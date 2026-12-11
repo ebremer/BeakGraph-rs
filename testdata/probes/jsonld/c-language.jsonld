@@ -1,0 +1,1 @@
+{"@context": {"@language": "EN-us", "p": "http://ex/p", "q": {"@id": "http://ex/q", "@language": null}, "r": {"@id": "http://ex/r", "@language": "DE"}, "d": {"@id": "http://ex/d", "@direction": "rtl"}}, "@id": "http://ex/s", "p": ["a", {"@value": "b", "@language": "FR"}, {"@value": "c"}, 1], "q": "no language", "r": "deutsch", "d": "directed"}

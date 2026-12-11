@@ -1,0 +1,1 @@
+{"@context": {"child": {"@reverse": "http://ex/parent"}}, "@id": "http://ex/s", "child": [{"http://ex/n": 1}, {"@id": "_:c", "child": {}}], "@reverse": {"http://ex/r": [{"http://ex/n": 2}]}}

@@ -1,0 +1,522 @@
+//! Reading the dictionary (SPEC §7): three sorted sections of terms, each a
+//! set of parallel per-node columns and type-specific value stores, and the
+//! ids that are ranks in them.
+
+use crate::bits::{BitPacked, Blocked, Fcd, IdSeq};
+use crate::container::{Array, Group};
+use crate::io::Data;
+use crate::javafmt;
+use crate::term::{Direction, Literal, Term, XSD};
+use crate::{Error, Result};
+
+/// How deep triple terms and sequences may nest (SPEC §9.5).
+pub const MAX_NESTING: usize = 1000;
+
+/// The `datatypes` column's values (SPEC §7.4). The ordinals are on-disk
+/// values: appended to, never reordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DataType {
+    /// A blank node: no payload, its label regenerated from its id.
+    Bnode = 0,
+    /// An IRI with a scheme, in the `iri` store.
+    Iri = 1,
+    /// A literal kept by lexical form, in the `strings` store.
+    String = 2,
+    /// An `xsd:int` kept by value.
+    Integer = 6,
+    /// An `xsd:long` kept by value.
+    Long = 7,
+    /// An `xsd:float` kept by value.
+    Float = 8,
+    /// An `xsd:double` kept by value.
+    Double = 9,
+    /// An IRI without a scheme: a relative reference, in the `iri` store.
+    RelativeIri = 12,
+    /// An RDF 1.2 triple term (format v5).
+    TripleTerm = 13,
+    /// An RDF-array sequence (format v7).
+    Sequence = 14,
+}
+
+impl DataType {
+    /// How many ordinals the enumeration has, the dead ones included: the
+    /// `datatypes` column is `1 + MinBits(COUNT - 1)` bits wide.
+    pub const COUNT: u64 = 15;
+
+    /// The data type of an ordinal; `None` for the reserved ones and for any unknown.
+    pub fn from_ordinal(ordinal: u64) -> Option<Self> {
+        Some(match ordinal {
+            0 => DataType::Bnode,
+            1 => DataType::Iri,
+            2 => DataType::String,
+            6 => DataType::Integer,
+            7 => DataType::Long,
+            8 => DataType::Float,
+            9 => DataType::Double,
+            12 => DataType::RelativeIri,
+            13 => DataType::TripleTerm,
+            14 => DataType::Sequence,
+            _ => return None,
+        })
+    }
+}
+
+/// The blank node label a reader gives an id: `b` and the id in 20 digits (SPEC §7.6).
+pub fn blank_node_label(id: u64) -> String {
+    format!("b{id:020}")
+}
+
+/// The bit-packed dataset `name` of `group`, absent when the store has none.
+pub(crate) fn bit_packed(group: &Group, name: &str) -> Result<Option<BitPacked>> {
+    let Some(array) = group.array(name) else {
+        return Ok(None);
+    };
+    Ok(Some(bit_packed_array(array)?))
+}
+
+fn count(array: &Array, name: &str) -> Result<u64> {
+    let v = array.int_attr(name)?;
+    u64::try_from(v).map_err(|_| Error::format(format!("Attribute '{name}' on '{}' is negative: {v}", array.path())))
+}
+
+pub(crate) fn bit_packed_array(array: &Array) -> Result<BitPacked> {
+    BitPacked::new(array.data()?, count(array, "width")?, count(array, "numEntries")?, array.path())
+}
+
+/// The id sequence `name` of `group` in whichever form it is stored: with a
+/// `blockEntries` attribute, block-structured beside its `<name>_blocks`
+/// directory (format v6); without, one width for all (SPEC §5.1a).
+pub(crate) fn id_seq(group: &Group, name: &str) -> Result<Option<IdSeq>> {
+    let Some(array) = group.array(name) else {
+        return Ok(None);
+    };
+    if !array.has_attr("blockEntries") {
+        return Ok(Some(IdSeq::Packed(bit_packed_array(array)?)));
+    }
+    let directory = group.array(&format!("{name}_blocks")).ok_or_else(|| {
+        Error::format(format!(
+            "'{}' is block-structured but has no '{name}_blocks' directory beside it (SPECIFICATIONS.md §5.1a)",
+            array.path()
+        ))
+    })?;
+    let width = if array.has_attr("width") { Some(count(array, "width")?) } else { None };
+    Ok(Some(IdSeq::Blocked(Blocked::new(
+        array.data()?,
+        &directory.data()?,
+        count(array, "numEntries")?,
+        count(array, "blockEntries")?,
+        width,
+        array.path(),
+    )?)))
+}
+
+/// The front-coded dictionary in the child group `name` of `group`.
+pub(crate) fn fcd(group: &Group, name: &str) -> Result<Option<Fcd>> {
+    let Some(g) = group.group(name) else {
+        return Ok(None);
+    };
+    let non_negative = |attr: &str| -> Result<u64> {
+        let v = g.int_attr(attr)?;
+        u64::try_from(v).map_err(|_| Error::format(format!("Attribute '{attr}' on '{}' is negative: {v}", g.path())))
+    };
+    let len = non_negative("numEntries")?;
+    let block_size = non_negative("blockSize")?;
+    let empty = || Data::empty();
+    let buffer = g.array("stringbuffer").map(Array::data).transpose()?.unwrap_or_else(empty);
+    let offsets = g.array("offsets").map(Array::data).transpose()?.unwrap_or_else(empty);
+    let compressed = bit_packed(g, "compressed")?;
+    if len > 0 && g.array("stringbuffer").is_none() {
+        return Err(Error::format(format!("'{}' declares {len} strings and has no 'stringbuffer'", g.path())));
+    }
+    Ok(Some(Fcd::new(g.path(), buffer, offsets, compressed, block_size, len)?))
+}
+
+/// A raw big-endian value sequence (SPEC §5.3): its bytes, checked against `numEntries`.
+fn raw_values(group: &Group, name: &str, element: u64) -> Result<Option<Data>> {
+    let Some(array) = group.array(name) else {
+        return Ok(None);
+    };
+    let data = array.data()?;
+    let entries = count(array, "numEntries")?;
+    if data.len() / element < entries {
+        return Err(Error::format(format!(
+            "'{}' declares {entries} entries of {element} bytes but holds {} bytes (truncated?)",
+            array.path(),
+            data.len()
+        )));
+    }
+    Ok(Some(data))
+}
+
+/// One sorted section of the dictionary (SPEC §7.2).
+#[derive(Debug)]
+pub struct Section {
+    path: String,
+    len: u64,
+    datatypes: BitPacked,
+    offsets: BitPacked,
+    typed_literals: Option<BitPacked>,
+    lang_tags: Option<BitPacked>,
+    lang_dirs: Option<BitPacked>,
+    iri: Option<Fcd>,
+    strings: Option<Fcd>,
+    integers: Option<BitPacked>,
+    longs: Option<BitPacked>,
+    floats: Option<Data>,
+    doubles: Option<Data>,
+    /// `typedLiteralsDictionary`, decoded once: the distinct datatype IRIs, sorted.
+    datatype_iris: Vec<Box<str>>,
+    /// `langs`, decoded once: the distinct language tags, sorted.
+    langs: Vec<Box<str>>,
+    triple_terms: Option<BitPacked>,
+    sequence_starts: Option<IdSeq>,
+    sequence_elements: Option<IdSeq>,
+}
+
+impl Section {
+    fn open(group: &Group) -> Result<Self> {
+        let path = group.path().to_owned();
+        let need = |name: &str| -> Result<BitPacked> {
+            bit_packed(group, name)?
+                .ok_or_else(|| Error::format(format!("section '{path}' has no '{name}' column (SPECIFICATIONS.md §7.2)")))
+        };
+        let datatypes = need("datatypes")?;
+        let offsets = need("offsets")?;
+        let len = datatypes.len();
+        let parallel = |name: &str, column: &Option<BitPacked>| -> Result<()> {
+            match column {
+                Some(c) if c.len() != len => Err(Error::format(format!(
+                    "'{path}/{name}' holds {} entries where the section has {len} nodes: every column has one entry a node (SPECIFICATIONS.md §7.2)",
+                    c.len()
+                ))),
+                _ => Ok(()),
+            }
+        };
+        parallel("offsets", &Some(offsets.clone()))?;
+        let typed_literals = bit_packed(group, "typedLiterals")?;
+        let lang_tags = bit_packed(group, "langTags")?;
+        let lang_dirs = bit_packed(group, "langDirs")?;
+        parallel("typedLiterals", &typed_literals)?;
+        parallel("langTags", &lang_tags)?;
+        parallel("langDirs", &lang_dirs)?;
+        let all = |f: Option<Fcd>| -> Result<Vec<Box<str>>> {
+            match f {
+                Some(f) => (0..f.len()).map(|i| f.get(i)).collect(),
+                None => Ok(Vec::new()),
+            }
+        };
+        Ok(Section {
+            len,
+            datatypes,
+            offsets,
+            typed_literals,
+            lang_tags,
+            lang_dirs,
+            iri: fcd(group, "iri")?,
+            strings: fcd(group, "strings")?,
+            integers: bit_packed(group, "integers")?,
+            longs: bit_packed(group, "longs")?,
+            floats: raw_values(group, "floats", 4)?,
+            doubles: raw_values(group, "doubles", 8)?,
+            datatype_iris: all(fcd(group, "typedLiteralsDictionary")?)?,
+            langs: all(fcd(group, "langs")?)?,
+            triple_terms: bit_packed(group, "tripleTerms")?,
+            sequence_starts: id_seq(group, "sequenceStarts")?,
+            sequence_elements: id_seq(group, "sequenceElements")?,
+            path,
+        })
+    }
+
+    /// How many nodes the section holds: its ids are 1 to this.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    /// Whether the section holds no node.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The data type of the node with section id `id`.
+    pub fn data_type(&self, id: u64) -> Result<DataType> {
+        self.check(id)?;
+        let ordinal = self.datatypes.get(id - 1);
+        DataType::from_ordinal(ordinal).ok_or_else(|| {
+            Error::format(format!(
+                "node {id} of '{}' has DataType ordinal {ordinal}, which no version of the format writes (SPECIFICATIONS.md §7.4)",
+                self.path
+            ))
+        })
+    }
+
+    fn check(&self, id: u64) -> Result<()> {
+        if id == 0 || id > self.len {
+            return Err(Error::format(format!("id {id} is not in '{}', whose ids are 1 to {}", self.path, self.len)));
+        }
+        Ok(())
+    }
+
+    fn corrupt(&self, id: u64, what: impl std::fmt::Display) -> Error {
+        Error::format(format!("node {id} of '{}': {what}", self.path))
+    }
+
+    fn string(&self, store: &Option<Fcd>, name: &str, id: u64, offset: u64) -> Result<Box<str>> {
+        let Some(f) = store else {
+            return Err(self.corrupt(id, format!("its value is in '{name}', which the section does not have")));
+        };
+        if offset >= f.len() {
+            return Err(self.corrupt(id, format!("offset {offset} is past the {} entries of '{name}'", f.len())));
+        }
+        f.get(offset)
+    }
+
+    fn packed<'a>(&self, store: &'a Option<BitPacked>, name: &str, id: u64, offset: u64) -> Result<&'a BitPacked> {
+        match store {
+            Some(s) if offset < s.len() => Ok(s),
+            Some(s) => Err(self.corrupt(id, format!("offset {offset} is past the {} entries of '{name}'", s.len()))),
+            None => Err(self.corrupt(id, format!("its value is in '{name}', which the section does not have"))),
+        }
+    }
+
+    fn raw<'a>(&self, store: &'a Option<Data>, name: &str, id: u64, offset: u64, size: u64) -> Result<&'a Data> {
+        match store {
+            Some(d) if offset.checked_add(1).and_then(|n| n.checked_mul(size)).is_some_and(|end| end <= d.len()) => Ok(d),
+            Some(d) => Err(self.corrupt(id, format!("offset {offset} is past the {} entries of '{name}'", d.len() / size))),
+            None => Err(self.corrupt(id, format!("its value is in '{name}', which the section does not have"))),
+        }
+    }
+
+    /// The `(first, end)` positions in `sequenceElements` of the sequence with ordinal `k`.
+    fn sequence_range(&self, id: u64, k: u64) -> Result<(u64, u64)> {
+        let Some(starts) = &self.sequence_starts else {
+            return Err(self.corrupt(id, "a sequence in a section without 'sequenceStarts'"));
+        };
+        if k + 1 >= starts.len() {
+            return Err(
+                self.corrupt(id, format!("sequence ordinal {k} is past the {} of 'sequenceStarts'", starts.len().saturating_sub(1)))
+            );
+        }
+        let (first, end) = (starts.get(k), starts.get(k + 1));
+        let held = self.sequence_elements.as_ref().map_or(0, IdSeq::len);
+        if first > end || end > held {
+            return Err(self.corrupt(id, format!("its elements {first}..{end} lie outside the {held} of 'sequenceElements'")));
+        }
+        Ok((first, end))
+    }
+}
+
+/// The dictionary of a store: its three sections (SPEC §7.1). A section a
+/// store does not need is absent, and an empty store has none.
+#[derive(Debug)]
+pub struct Dictionary {
+    entities: Option<Section>,
+    predicates: Option<Section>,
+    literals: Option<Section>,
+}
+
+/// Which id space an id is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdSpace {
+    /// Graph names, subjects and non-literal objects.
+    Entity,
+    /// Predicates.
+    Predicate,
+    /// Objects: the entities, then the literals section (SPEC §7.1).
+    Object,
+}
+
+impl Dictionary {
+    /// Opens the sections of the `dictionary` group.
+    pub fn open(group: &Group) -> Result<Self> {
+        let section = |name: &str| group.group(name).map(Section::open).transpose();
+        Ok(Dictionary { entities: section("entities")?, predicates: section("predicates")?, literals: section("literals")? })
+    }
+
+    /// The `entities` section.
+    pub fn entities(&self) -> Option<&Section> {
+        self.entities.as_ref()
+    }
+
+    /// The `predicates` section.
+    pub fn predicates(&self) -> Option<&Section> {
+        self.predicates.as_ref()
+    }
+
+    /// The `literals` section.
+    pub fn literals(&self) -> Option<&Section> {
+        self.literals.as_ref()
+    }
+
+    /// How many entities: the greatest entity id, and the offset of the literals in the object id space.
+    pub fn num_entities(&self) -> u64 {
+        self.entities.as_ref().map_or(0, Section::len)
+    }
+
+    /// How many predicates.
+    pub fn num_predicates(&self) -> u64 {
+        self.predicates.as_ref().map_or(0, Section::len)
+    }
+
+    /// How many nodes the literals section holds: literals, triple terms and sequences.
+    pub fn num_literals(&self) -> u64 {
+        self.literals.as_ref().map_or(0, Section::len)
+    }
+
+    /// The greatest object id.
+    pub fn num_objects(&self) -> u64 {
+        self.num_entities() + self.num_literals()
+    }
+
+    /// Whether the store holds no term at all (SPEC §7.9).
+    pub fn is_empty(&self) -> bool {
+        self.entities.is_none() && self.predicates.is_none() && self.literals.is_none()
+    }
+
+    /// The term with id `id` in `space` (SPEC §7.7).
+    pub fn term(&self, space: IdSpace, id: u64) -> Result<Term> {
+        self.extract(space, id, 0)
+    }
+
+    /// The entity with id `id`: a graph name or a subject.
+    pub fn entity(&self, id: u64) -> Result<Term> {
+        self.extract(IdSpace::Entity, id, 0)
+    }
+
+    /// The predicate with id `id`.
+    pub fn predicate(&self, id: u64) -> Result<Term> {
+        self.extract(IdSpace::Predicate, id, 0)
+    }
+
+    /// The object with object-space id `id`.
+    pub fn object(&self, id: u64) -> Result<Term> {
+        self.extract(IdSpace::Object, id, 0)
+    }
+
+    /// The id of `term` in `space`, or `None` when the store does not hold it:
+    /// a binary search of the section with the term order (SPEC §6), since an
+    /// id is a rank and nothing else records it. The term is looked up as it
+    /// is: a caller canonicalizes a number first ([`crate::ingest::canonical_numeric`]).
+    pub fn locate(&self, space: IdSpace, term: &Term) -> Result<Option<u64>> {
+        // An IRI or a blank node is an entity in every position but the predicate's.
+        let in_entities = !matches!(term, Term::Literal(_) | Term::Triple(_) | Term::Sequence(_));
+        let (section, section_space, base) = match space {
+            IdSpace::Predicate => (&self.predicates, IdSpace::Predicate, 0),
+            IdSpace::Entity => (&self.entities, IdSpace::Entity, 0),
+            IdSpace::Object if in_entities => (&self.entities, IdSpace::Entity, 0),
+            IdSpace::Object => (&self.literals, IdSpace::Object, self.num_entities()),
+        };
+        if space != IdSpace::Object && !in_entities {
+            return Ok(None);
+        }
+        let Some(section) = section else {
+            return Ok(None);
+        };
+        let (mut low, mut high) = (1u64, section.len());
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let candidate = self.extract(section_space, base + mid, 0)?;
+            match crate::order::compare(&candidate, term) {
+                std::cmp::Ordering::Equal => return Ok(Some(base + mid)),
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid - 1,
+            }
+        }
+        Ok(None)
+    }
+
+    fn section(&self, space: IdSpace, id: u64) -> Result<(&Section, u64)> {
+        let (section, name, local) = match space {
+            IdSpace::Entity => (&self.entities, "entities", id),
+            IdSpace::Predicate => (&self.predicates, "predicates", id),
+            IdSpace::Object if id <= self.num_entities() => (&self.entities, "entities", id),
+            IdSpace::Object => (&self.literals, "literals", id - self.num_entities()),
+        };
+        let section = section
+            .as_ref()
+            .ok_or_else(|| Error::format(format!("id {id} names a node of the '{name}' section, which the store does not have")))?;
+        section.check(local)?;
+        Ok((section, local))
+    }
+
+    fn extract(&self, space: IdSpace, id: u64, depth: usize) -> Result<Term> {
+        let (section, id) = self.section(space, id)?;
+        if depth > MAX_NESTING {
+            return Err(section.corrupt(id, format!("terms nested deeper than {MAX_NESTING} levels (SPECIFICATIONS.md §9.5)")));
+        }
+        let row = id - 1;
+        let offset = section.offsets.get(row);
+        let typed = |lexical: String, datatype: &str| Term::Literal(Literal::typed(lexical, format!("{XSD}{datatype}")));
+        Ok(match section.data_type(id)? {
+            DataType::Bnode => Term::Blank(blank_node_label(id).into()),
+            DataType::Iri | DataType::RelativeIri => Term::Iri(section.string(&section.iri, "iri", id, offset)?),
+            DataType::Integer => {
+                let v = section.packed(&section.integers, "integers", id, offset)?.get_signed(offset);
+                // Read as Java reads it: the low 32 bits, as an int.
+                typed((v as i32).to_string(), "int")
+            }
+            DataType::Long => {
+                let v = section.packed(&section.longs, "longs", id, offset)?.get_signed(offset);
+                typed(v.to_string(), "long")
+            }
+            DataType::Float => {
+                let d = section.raw(&section.floats, "floats", id, offset, 4)?;
+                typed(javafmt::xsd_float(f32::from_bits((d.u64_be(offset * 4) >> 32) as u32)), "float")
+            }
+            DataType::Double => {
+                let d = section.raw(&section.doubles, "doubles", id, offset, 8)?;
+                typed(javafmt::xsd_double(f64::from_bits(d.u64_be(offset * 8))), "double")
+            }
+            DataType::String => {
+                let lexical = section.string(&section.strings, "strings", id, offset)?;
+                let tag = section.lang_tags.as_ref().map_or(0, |c| c.get(row));
+                if tag > 0 {
+                    let language = section
+                        .langs
+                        .get(tag as usize - 1)
+                        .ok_or_else(|| section.corrupt(id, format!("language tag {tag} is past the {} of 'langs'", section.langs.len())))?;
+                    let direction = match section.lang_dirs.as_ref().map_or(0, |c| c.get(row)) {
+                        0 => None,
+                        1 => Some(Direction::Ltr),
+                        2 => Some(Direction::Rtl),
+                        other => {
+                            return Err(section
+                                .corrupt(id, format!("base direction {other}; it is 0, 1 (ltr) or 2 (rtl) (SPECIFICATIONS.md §7.5.3)")));
+                        }
+                    };
+                    Term::Literal(Literal::lang(lexical, language.clone(), direction))
+                } else {
+                    let datatype = section.typed_literals.as_ref().map_or(0, |c| c.get(row));
+                    let iri = (datatype > 0)
+                        .then(|| section.datatype_iris.get(datatype as usize - 1))
+                        .flatten()
+                        .ok_or_else(|| section.corrupt(id, format!("a literal without a language tag whose datatype id is {datatype}, of {} datatypes (SPECIFICATIONS.md §7.7)", section.datatype_iris.len())))?;
+                    Term::Literal(Literal::typed(lexical, iri.clone()))
+                }
+            }
+            DataType::TripleTerm => {
+                let store =
+                    section.triple_terms.as_ref().ok_or_else(|| section.corrupt(id, "a triple term in a section without 'tripleTerms'"))?;
+                let at = offset
+                    .checked_mul(3)
+                    .filter(|at| at + 2 < store.len())
+                    .ok_or_else(|| section.corrupt(id, format!("triple term {offset} is past the {} of 'tripleTerms'", store.len() / 3)))?;
+                Term::triple(
+                    self.extract(IdSpace::Entity, store.get(at), depth + 1)?,
+                    self.extract(IdSpace::Predicate, store.get(at + 1), depth + 1)?,
+                    self.extract(IdSpace::Object, store.get(at + 2), depth + 1)?,
+                )
+            }
+            DataType::Sequence => {
+                let (first, end) = section.sequence_range(id, offset)?;
+                let mut elements = Vec::with_capacity((end - first) as usize);
+                for at in first..end {
+                    let element = section.sequence_elements.as_ref().expect("a non-empty range was checked against it").get(at);
+                    // 0 is an empty slot: real ids start at 1 (SPEC §7.6b).
+                    elements.push(if element == 0 { None } else { Some(self.extract(IdSpace::Object, element, depth + 1)?) });
+                }
+                Term::Sequence(elements)
+            }
+        })
+    }
+}

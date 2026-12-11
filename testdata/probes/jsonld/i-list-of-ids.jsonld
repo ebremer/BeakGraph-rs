@@ -1,0 +1,1 @@
+{"@context": {"p": {"@id": "http://ex/p", "@type": "@id", "@container": "@list"}}, "@id": "http://ex/s", "p": ["a%20b", "caf%C3%A9", "x y", "http://ex/a b", "http://ex/a%20b", "http://ex/a/../b", "http://ex/é", "http://ex/a{b}", "urn:x", "urn:", "mailto:a@b", "#frag"]}

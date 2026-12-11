@@ -1,0 +1,15 @@
+@prefix ex:  <http://ex/> .   @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix cdt: <http://w3id.org/awslabs/neptune/SPARQL-CDTs/> .
+ex:s1 ex:p ex:o1 .            ex:s1 ex:p _:shared .
+_:shared ex:q "plain" .       <> ex:rel <sib.png> .
+ex:s1 ex:num "42"^^xsd:int .  ex:s1 ex:num "042"^^xsd:int .      # collapse to one term
+ex:s1 ex:num "-7"^^xsd:int .  ex:s1 ex:num "9000000000"^^xsd:long .
+ex:s1 ex:num "2.5"^^xsd:float .   ex:s1 ex:num "1.5E0"^^xsd:double .
+ex:s1 ex:num "12345678901234567890123"^^xsd:integer .
+ex:s1 ex:num "3.14"^^xsd:decimal .   ex:s1 ex:str "typed"^^xsd:string .
+ex:s1 ex:lang "hello"@en .    ex:s1 ex:lang "hello"@en-US .
+ex:s1 ex:lang "hello"@en--ltr .    ex:s1 ex:lang "hello"@en--rtl .
+ex:s1 ex:b "true"^^xsd:boolean .   ex:s1 ex:dt "2024-01-02T03:04:05Z"^^xsd:dateTime .
+ex:s1 ex:list '[1, 2, 3]'^^cdt:List .   ex:s1 ex:map '{"k": 5}'^^cdt:Map .
+ex:g1 { ex:s2 ex:p _:shared .  ex:s2 ex:p ex:o1 . }
+_:bg  { ex:s3 ex:p "in-bnode-graph" . }

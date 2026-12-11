@@ -1,0 +1,1 @@
+[{"@id": "http://ex/s"}, {"@value": "x"}, {"@list": [1]}, "scalar", {"@graph": [{"@id": "http://ex/t", "http://ex/p": 1}]}]

@@ -1,0 +1,1 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="rel/ns#" xml:base="http://base/dir/doc"><ex:T rdf:about="s"><ex:p ex:a="1">x</ex:p></ex:T></rdf:RDF>

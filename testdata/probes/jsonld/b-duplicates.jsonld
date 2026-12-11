@@ -1,0 +1,1 @@
+{"@id": "http://ex/s", "http://ex/p": [1, 1, 1.0, "1", {"@value": 1}, {"@id": "http://ex/o"}, {"@id": "http://ex/o"}, {"@value": "a", "@language": "en"}, {"@value": "a", "@language": "EN"}, {"@list": [1]}, {"@list": [1]}]}

@@ -1,0 +1,1 @@
+[{"@graph": [{"http://ex/p": 1}]}, {"@id": "_:g", "@graph": [{"@id": "_:x", "http://ex/p": {"@id": "_:g"}}]}, {"@id": "http://ex/g", "@graph": [{"http://ex/p": {"@list": [1, 2]}}, {"@id": "_:x", "http://ex/q": 2}]}, {"@id": "_:x", "http://ex/r": 3}]

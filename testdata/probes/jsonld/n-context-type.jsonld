@@ -1,0 +1,1 @@
+{"@context": {"p": {"@id": "http://ex/p", "@type": "http://www.w3.org/2001/XMLSchema#double"}, "q": {"@id": "http://ex/q", "@type": "@id"}}, "@id": "http://ex/s", "p": [1, 2.5, "x", true], "q": [1, "rel"]}

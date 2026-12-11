@@ -1,0 +1,1368 @@
+//! Turtle and TriG (RDF 1.2), as the reference reads them.
+//!
+//! The reference parses with a Jena that implements rdf-array, and three
+//! things follow that no other Turtle parser gives:
+//!
+//! * a collection, `( 1 2 3 )`, is ONE term, a sequence - not a ladder of
+//!   `rdf:first` / `rdf:rest` triples - and `undef` inside one is an empty slot;
+//! * statements leave the parser in Jena's order, which decides the order
+//!   blank nodes are first met in, and with it their ids in a store (SPEC §7.6);
+//! * Jena's leniencies are the format's too: a directive without its full
+//!   stop, a last statement without one, white space before `@en` and `^^`.
+//!
+//! So this follows Jena's `LangTurtleBase`, `LangTriG` and `TokenizerText`
+//! function by function. Every IRI is resolved against the base as Jena
+//! resolves it ([`crate::iri::resolve_lenient`]).
+
+use std::collections::HashMap;
+
+use super::format_language_tag;
+use super::ntriples::Statement;
+use crate::iri::resolve_lenient;
+use crate::term::{Direction, Literal, RDF, Term, XSD};
+use crate::{Error, Result};
+
+/// How deep collections, blank node property lists, triple terms and
+/// annotations may nest: Jena's limit.
+const RECURSION_LIMIT: usize = 500;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Tok {
+    /// `<...>`, escapes resolved, not yet resolved against the base.
+    Iri(String),
+    /// `prefix:local`.
+    Pname(String, String),
+    /// A bare word: `a`, `true`, `PREFIX`, `GRAPH`, `undef`.
+    Keyword(String),
+    /// `_:label`.
+    Bnode(String),
+    /// A string; whether it was written with three quotes.
+    Str(String, bool),
+    /// A string and what follows its `@`: a language tag, with `--dir` or without.
+    LitLang(String, String),
+    /// A string and its datatype: an `Iri` or a `Pname`.
+    LitDt(String, Box<Tok>),
+    Integer(String),
+    Decimal(String),
+    Double(String),
+    /// `@word`.
+    Directive(String),
+    Dot,
+    Semicolon,
+    Comma,
+    LBracket,
+    RBracket,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    /// `{|`
+    LAnn,
+    /// `|}`
+    RAnn,
+    /// `<<`
+    Lt2,
+    /// `>>`
+    Gt2,
+    /// `<<(`
+    LTriple,
+    /// `)>>`
+    RTriple,
+    Tilde,
+    VBar,
+    Equals,
+    Eof,
+}
+
+impl Tok {
+    /// Whether the token is an RDF term by itself (Jena's `Token.isNode`).
+    fn is_node(&self) -> bool {
+        matches!(
+            self,
+            Tok::Iri(_)
+                | Tok::Pname(..)
+                | Tok::Bnode(_)
+                | Tok::Str(..)
+                | Tok::LitLang(..)
+                | Tok::LitDt(..)
+                | Tok::Integer(_)
+                | Tok::Decimal(_)
+                | Tok::Double(_)
+        )
+    }
+
+    pub(super) fn describe(&self) -> String {
+        match self {
+            Tok::Iri(i) => format!("<{i}>"),
+            Tok::Pname(p, l) => format!("{p}:{l}"),
+            Tok::Keyword(k) => k.clone(),
+            Tok::Bnode(l) => format!("_:{l}"),
+            Tok::Str(s, _) | Tok::LitLang(s, _) | Tok::LitDt(s, _) => format!("\"{s}\""),
+            Tok::Integer(n) | Tok::Decimal(n) | Tok::Double(n) => n.clone(),
+            Tok::Directive(d) => format!("@{d}"),
+            Tok::Dot => ".".into(),
+            Tok::Semicolon => ";".into(),
+            Tok::Comma => ",".into(),
+            Tok::LBracket => "[".into(),
+            Tok::RBracket => "]".into(),
+            Tok::LParen => "(".into(),
+            Tok::RParen => ")".into(),
+            Tok::LBrace => "{".into(),
+            Tok::RBrace => "}".into(),
+            Tok::LAnn => "{|".into(),
+            Tok::RAnn => "|}".into(),
+            Tok::Lt2 => "<<".into(),
+            Tok::Gt2 => ">>".into(),
+            Tok::LTriple => "<<(".into(),
+            Tok::RTriple => ")>>".into(),
+            Tok::Tilde => "~".into(),
+            Tok::VBar => "|".into(),
+            Tok::Equals => "=".into(),
+            Tok::Eof => "the end of the document".into(),
+        }
+    }
+}
+
+fn is_pn_chars_base(c: char) -> bool {
+    matches!(c,
+        'a'..='z' | 'A'..='Z' | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}' | '\u{370}'..='\u{37D}'
+        | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}' | '\u{2070}'..='\u{218F}' | '\u{2C00}'..='\u{2FEF}'
+        | '\u{3001}'..='\u{D7FF}' | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}' | '\u{10000}'..='\u{EFFFF}')
+}
+
+fn is_pn_chars_u(c: char) -> bool {
+    is_pn_chars_base(c) || c == '_'
+}
+
+fn is_pn_chars(c: char) -> bool {
+    is_pn_chars_u(c) || c == '-' || c.is_ascii_digit() || c == '\u{B7}' || matches!(c, '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
+}
+
+pub(super) struct Lexer<'a> {
+    pub(super) s: &'a str,
+    pub(super) at: usize,
+}
+
+impl<'a> Lexer<'a> {
+    fn peek(&self) -> Option<char> {
+        self.s[self.at..].chars().next()
+    }
+
+    fn peek_byte(&self, ahead: usize) -> Option<u8> {
+        self.s.as_bytes().get(self.at + ahead).copied()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.at += c.len_utf8();
+        Some(c)
+    }
+
+    pub(super) fn error(&self, at: usize, what: impl std::fmt::Display) -> Error {
+        let before = &self.s[..at.min(self.s.len())];
+        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+        let column = before.rfind('\n').map_or(before.chars().count(), |nl| before[nl + 1..].chars().count()) + 1;
+        Error::invalid(format!("line {line}, column {column}: {what}"))
+    }
+
+    /// White space and comments.
+    fn skip(&mut self) {
+        loop {
+            match self.peek_byte(0) {
+                Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0C) => self.at += 1,
+                Some(b'#') => {
+                    while !matches!(self.peek_byte(0), None | Some(b'\n' | b'\r')) {
+                        self.at += 1;
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn hex(&mut self, digits: usize) -> Result<char> {
+        let start = self.at;
+        let text = self.s.get(start..start + digits).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Some(text) = text else {
+            return Err(self.error(start, "a \\u escape needs hexadecimal digits"));
+        };
+        self.at += digits;
+        let code = u32::from_str_radix(text, 16).expect("hexadecimal digits");
+        char::from_u32(code).ok_or_else(|| self.error(start, format!("\\u{text} is not a character")))
+    }
+
+    /// What follows a backslash in a string.
+    fn literal_escape(&mut self) -> Result<char> {
+        let at = self.at;
+        Ok(match self.bump() {
+            Some('t') => '\t',
+            Some('b') => '\u{8}',
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('f') => '\u{c}',
+            Some('"') => '"',
+            Some('\'') => '\'',
+            Some('\\') => '\\',
+            Some('u') => self.hex(4)?,
+            Some('U') => self.hex(8)?,
+            other => return Err(self.error(at, format!("illegal escape in a string: \\{}", other.map(String::from).unwrap_or_default()))),
+        })
+    }
+
+    fn iri(&mut self) -> Result<String> {
+        let start = self.at;
+        let mut iri = String::new();
+        loop {
+            let at = self.at;
+            match self.bump() {
+                None => return Err(self.error(start, "an IRI that is not closed with '>'")),
+                Some('>') => return Ok(iri),
+                Some('\n' | '\r') => return Err(self.error(at, "a line break in an IRI")),
+                Some('<') => return Err(self.error(at, "'<' in an IRI")),
+                Some('\t') => return Err(self.error(at, "a tab in an IRI")),
+                Some(' ') => return Err(self.error(at, "a space in an IRI")),
+                Some('\\') => match self.bump() {
+                    Some('u') => iri.push(self.hex(4)?),
+                    Some('U') => iri.push(self.hex(8)?),
+                    _ => return Err(self.error(at, "only \\u and \\U escapes are legal in an IRI")),
+                },
+                Some(c) => iri.push(c),
+            }
+        }
+    }
+
+    /// A string whose opening quote, `quote`, is read.
+    fn string(&mut self, quote: char) -> Result<(String, bool)> {
+        let start = self.at;
+        let q = quote as u8;
+        let mut value = String::new();
+        if self.peek_byte(0) == Some(q) {
+            self.at += 1;
+            if self.peek_byte(0) != Some(q) {
+                return Ok((value, false)); // the empty string
+            }
+            self.at += 1;
+            // A long string: to the first three quotes in a row.
+            loop {
+                match self.bump() {
+                    None => return Err(self.error(start, "a long string that is not closed")),
+                    Some(c) if c == quote => {
+                        if self.peek_byte(0) != Some(q) {
+                            value.push(c);
+                        } else if self.peek_byte(1) != Some(q) {
+                            self.at += 1;
+                            value.push(c);
+                            value.push(c);
+                        } else {
+                            self.at += 2;
+                            return Ok((value, true));
+                        }
+                    }
+                    Some('\\') => value.push(self.literal_escape()?),
+                    Some(c) => value.push(c),
+                }
+            }
+        }
+        loop {
+            let at = self.at;
+            match self.bump() {
+                None => return Err(self.error(start, "a string that is not closed")),
+                Some(c) if c == quote => return Ok((value, false)),
+                Some('\n' | '\r') => return Err(self.error(at, "a line break in a string")),
+                Some('\\') => value.push(self.literal_escape()?),
+                Some(c) => value.push(c),
+            }
+        }
+    }
+
+    /// What follows the `@` of a literal: letters, then `-` and letters or
+    /// digits any number of times, the last of them after `--` a base direction.
+    fn language_tag(&mut self) -> Result<String> {
+        let start = self.at;
+        while self.peek_byte(0).is_some_and(|b| b.is_ascii_alphabetic()) {
+            self.at += 1;
+        }
+        if self.at == start {
+            return Err(self.error(start, "a language tag starts with a letter"));
+        }
+        let mut direction = false;
+        while self.peek_byte(0) == Some(b'-') {
+            if direction {
+                return Err(self.error(self.at, "a language tag goes on after its base direction"));
+            }
+            self.at += 1;
+            if self.peek_byte(0) == Some(b'-') {
+                self.at += 1;
+                direction = true;
+            }
+            let part = self.at;
+            while self.peek_byte(0).is_some_and(|b| b.is_ascii_alphanumeric()) {
+                self.at += 1;
+            }
+            if self.at == part {
+                return Err(self.error(part, "a language tag ends in '-'"));
+            }
+        }
+        Ok(self.s[start..self.at].to_owned())
+    }
+
+    /// Name characters and dots; a dot at the very end is not part of the name.
+    fn name_tail(&mut self, out: &mut String, local: bool) -> Result<()> {
+        let mut dot = false;
+        loop {
+            let at = self.at;
+            match self.peek() {
+                Some(c @ ('%' | '\\')) if local => {
+                    self.at += 1;
+                    if std::mem::take(&mut dot) {
+                        out.push('.');
+                    }
+                    self.plx(c, at, out)?;
+                }
+                Some(c) if c == '.' || is_pn_chars(c) || (local && c == ':') => {
+                    self.at += c.len_utf8();
+                    if std::mem::take(&mut dot) {
+                        out.push('.');
+                    }
+                    if c == '.' {
+                        dot = true;
+                    } else {
+                        out.push(c);
+                    }
+                }
+                _ => break,
+            }
+        }
+        if dot {
+            self.at -= 1; // the dot ends the statement, not the name
+        }
+        Ok(())
+    }
+
+    /// A percent-encoded byte or an escaped character of a local name, its first character read.
+    fn plx(&mut self, first: char, at: usize, out: &mut String) -> Result<()> {
+        if first == '%' {
+            let hex = self.s.get(self.at..self.at + 2).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+            let Some(hex) = hex else {
+                return Err(self.error(at, "'%' in a name must be followed by two hexadecimal digits"));
+            };
+            out.push('%');
+            out.push_str(hex);
+            self.at += 2;
+        } else {
+            match self.bump() {
+                Some(c) if "_~.-!$&'()*+,;=/?#@%".contains(c) => out.push(c),
+                _ => return Err(self.error(at, "an escape a name cannot hold")),
+            }
+        }
+        Ok(())
+    }
+
+    /// A number whose sign, if it has one, is read: `start` is where the token began.
+    /// `None` when what follows is no number after all (a lone dot).
+    fn number(&mut self, start: usize) -> Result<Option<Tok>> {
+        let digits = |lx: &mut Self| {
+            let from = lx.at;
+            while lx.peek_byte(0).is_some_and(|b| b.is_ascii_digit()) {
+                lx.at += 1;
+            }
+            lx.at - from
+        };
+        let before = digits(self);
+        let mut point = false;
+        let mut after = 0;
+        if self.peek_byte(0) == Some(b'.') {
+            self.at += 1;
+            point = true;
+            after = digits(self);
+        }
+        if before == 0 && !point {
+            return Err(self.error(start, "not a number"));
+        }
+        if before == 0 && after == 0 {
+            self.at -= 1; // the dot
+            return Ok(None);
+        }
+        if matches!(self.peek_byte(0), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.peek_byte(0), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            if digits(self) == 0 {
+                return Err(self.error(start, "a number's exponent has no digits"));
+            }
+            return Ok(Some(Tok::Double(self.s[start..self.at].to_owned())));
+        }
+        if point && after == 0 {
+            self.at -= 1; // "1." is the integer 1 and a full stop
+            return Ok(Some(Tok::Integer(self.s[start..self.at].to_owned())));
+        }
+        let text = self.s[start..self.at].to_owned();
+        Ok(Some(if point { Tok::Decimal(text) } else { Tok::Integer(text) }))
+    }
+
+    /// The next token and where it starts.
+    pub(super) fn token(&mut self) -> Result<(Tok, usize)> {
+        self.skip();
+        let start = self.at;
+        let Some(c) = self.peek() else {
+            return Ok((Tok::Eof, start));
+        };
+        let simple = |lx: &mut Self, t: Tok, len: usize| {
+            lx.at += len;
+            Ok((t, start))
+        };
+        match c {
+            '<' => {
+                if self.peek_byte(1) != Some(b'<') {
+                    self.at += 1;
+                    return Ok((Tok::Iri(self.iri()?), start));
+                }
+                if self.peek_byte(2) == Some(b'(') { simple(self, Tok::LTriple, 3) } else { simple(self, Tok::Lt2, 2) }
+            }
+            '"' | '\'' => {
+                self.at += 1;
+                let (value, long) = self.string(c)?;
+                // Jena lets white space stand between a string and its @ or ^^.
+                self.skip();
+                if self.peek_byte(0) == Some(b'@') {
+                    self.at += 1;
+                    return Ok((Tok::LitLang(value, self.language_tag()?), start));
+                }
+                if self.peek_byte(0) == Some(b'^') {
+                    if self.peek_byte(1) != Some(b'^') {
+                        return Err(self.error(self.at, "expected '^^'"));
+                    }
+                    self.at += 2;
+                    let (datatype, at) = self.token()?;
+                    if !matches!(datatype, Tok::Iri(_) | Tok::Pname(..)) {
+                        return Err(self.error(at, "a datatype must be an IRI or a prefixed name"));
+                    }
+                    return Ok((Tok::LitDt(value, Box::new(datatype)), start));
+                }
+                Ok((Tok::Str(value, long), start))
+            }
+            '_' => {
+                if self.peek_byte(1) != Some(b':') {
+                    return Err(self.error(start, "'_' out of place"));
+                }
+                self.at += 2;
+                let mut label = String::new();
+                match self.peek() {
+                    Some(c) if is_pn_chars_u(c) || c.is_ascii_digit() => {
+                        self.at += c.len_utf8();
+                        label.push(c);
+                    }
+                    _ => return Err(self.error(self.at, "a blank node label starts with a letter, a digit or '_'")),
+                }
+                self.name_tail(&mut label, false)?;
+                Ok((Tok::Bnode(label), start))
+            }
+            '@' => {
+                self.at += 1;
+                let from = self.at;
+                while self.peek_byte(0).is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+                    self.at += 1;
+                }
+                Ok((Tok::Directive(self.s[from..self.at].to_owned()), start))
+            }
+            '.' => {
+                if self.peek_byte(1).is_some_and(|b| b.is_ascii_digit()) {
+                    if let Some(number) = self.number(start)? {
+                        return Ok((number, start));
+                    }
+                }
+                simple(self, Tok::Dot, 1)
+            }
+            '>' if self.peek_byte(1) == Some(b'>') => simple(self, Tok::Gt2, 2),
+            ';' => simple(self, Tok::Semicolon, 1),
+            ',' => simple(self, Tok::Comma, 1),
+            '[' => simple(self, Tok::LBracket, 1),
+            ']' => simple(self, Tok::RBracket, 1),
+            '(' => simple(self, Tok::LParen, 1),
+            ')' => {
+                if self.peek_byte(1) == Some(b'>') && self.peek_byte(2) == Some(b'>') {
+                    simple(self, Tok::RTriple, 3)
+                } else {
+                    simple(self, Tok::RParen, 1)
+                }
+            }
+            '{' => {
+                if self.peek_byte(1) == Some(b'|') {
+                    simple(self, Tok::LAnn, 2)
+                } else {
+                    simple(self, Tok::LBrace, 1)
+                }
+            }
+            '}' => simple(self, Tok::RBrace, 1),
+            '|' => {
+                if self.peek_byte(1) == Some(b'}') {
+                    simple(self, Tok::RAnn, 2)
+                } else {
+                    simple(self, Tok::VBar, 1)
+                }
+            }
+            '~' => simple(self, Tok::Tilde, 1),
+            '=' => simple(self, Tok::Equals, 1),
+            '+' | '-' => {
+                if !self.peek_byte(1).is_some_and(|b| b.is_ascii_digit() || b == b'.') {
+                    return Err(self.error(start, format!("'{c}' out of place")));
+                }
+                self.at += 1;
+                match self.number(start)? {
+                    Some(number) => Ok((number, start)),
+                    None => Err(self.error(start, format!("'{c}' out of place"))),
+                }
+            }
+            '0'..='9' => Ok((self.number(start)?.expect("a digit starts a number"), start)),
+            _ => {
+                // A prefixed name or a keyword.
+                let mut prefix = String::new();
+                if is_pn_chars_base(c) {
+                    self.at += c.len_utf8();
+                    prefix.push(c);
+                    self.name_tail(&mut prefix, false)?;
+                }
+                if self.peek_byte(0) != Some(b':') {
+                    if prefix.is_empty() {
+                        return Err(self.error(start, format!("unexpected character '{c}'")));
+                    }
+                    return Ok((Tok::Keyword(prefix), start));
+                }
+                self.at += 1;
+                let mut local = String::new();
+                let at = self.at;
+                match self.peek() {
+                    Some(':') => {
+                        self.at += 1;
+                        local.push(':');
+                        self.name_tail(&mut local, true)?;
+                    }
+                    Some(c @ ('%' | '\\')) => {
+                        self.at += 1;
+                        self.plx(c, at, &mut local)?;
+                        self.name_tail(&mut local, true)?;
+                    }
+                    Some(c) if is_pn_chars_u(c) || c.is_ascii_digit() => {
+                        self.at += c.len_utf8();
+                        local.push(c);
+                        self.name_tail(&mut local, true)?;
+                    }
+                    _ => {}
+                }
+                Ok((Tok::Pname(prefix, local), start))
+            }
+        }
+    }
+}
+
+/// A literal from its lexical form and what followed its `@`: a language
+/// tag, and after `--` a base direction. The error is the message.
+pub(super) fn language_literal(value: String, tag: &str) -> std::result::Result<Term, String> {
+    let (language, direction) = match tag.split_once("--") {
+        None => (tag, None),
+        Some((language, "ltr")) => (language, Some(Direction::Ltr)),
+        Some((language, "rtl")) => (language, Some(Direction::Rtl)),
+        Some((_, other)) => return Err(format!("invalid base direction '{other}': it must be 'ltr' or 'rtl'")),
+    };
+    Ok(Term::Literal(Literal::lang(value, format_language_tag(language), direction)))
+}
+
+struct Parser<'a, F> {
+    lexer: Lexer<'a>,
+    /// The token the parser is looking at, and where it starts.
+    tok: Tok,
+    tok_at: usize,
+    trig: bool,
+    base: String,
+    prefixes: HashMap<String, String>,
+    /// The graph statements go to: `None` is the default graph.
+    graph: Option<Term>,
+    anonymous: u64,
+    depth: usize,
+    sink: F,
+}
+
+impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
+    fn advance(&mut self) -> Result<Tok> {
+        let (next, at) = self.lexer.token()?;
+        self.tok_at = at;
+        Ok(std::mem::replace(&mut self.tok, next))
+    }
+
+    fn error(&self, what: impl std::fmt::Display) -> Error {
+        self.lexer.error(self.tok_at, what)
+    }
+
+    fn expect(&mut self, tok: Tok, what: &str) -> Result<()> {
+        if self.tok != tok {
+            return Err(self.error(format!("{what}: found {}", self.tok.describe())));
+        }
+        self.advance().map(|_| ())
+    }
+
+    fn nested<T>(&mut self, what: &str, inner: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.depth >= RECURSION_LIMIT {
+            return Err(self.error(format!("{what} nested deeper than {RECURSION_LIMIT} levels")));
+        }
+        self.depth += 1;
+        let result = inner(self);
+        self.depth -= 1;
+        result
+    }
+
+    fn emit(&mut self, subject: &Term, predicate: &Term, object: Term) -> Result<()> {
+        (self.sink)(Statement { subject: subject.clone(), predicate: predicate.clone(), object, graph: self.graph.clone() })
+    }
+
+    /// A blank node the document does not name: `[]`, a reifier left out.
+    fn fresh(&mut self) -> Term {
+        self.anonymous += 1;
+        // '[' cannot be in a label a document writes.
+        Term::Blank(format!("[]{}", self.anonymous).into())
+    }
+
+    /// An IRI against the base - or as it is written, when Jena does not
+    /// take it for an IRI: it warns, and hands it on unresolved.
+    fn resolve(&self, iri: &str) -> String {
+        resolve_lenient(&self.base, iri)
+    }
+
+    /// An IRI as a term. `<_:label>` is Jena's spelling of a blank node.
+    fn iri_term(&self, iri: &str) -> Term {
+        match iri.strip_prefix("_:") {
+            Some(label) => Term::Blank(label.into()),
+            None => Term::Iri(self.resolve(iri).into()),
+        }
+    }
+
+    fn expand(&self, prefix: &str, local: &str) -> Result<String> {
+        match self.prefixes.get(prefix) {
+            Some(namespace) => Ok(format!("{namespace}{local}")),
+            None => Err(self.error(format!("undefined prefix: {prefix}:"))),
+        }
+    }
+
+    /// The term a node token is.
+    fn term_of(&self, tok: Tok) -> Result<Term> {
+        let typed = |lexical: String, datatype: &str| Term::Literal(Literal::typed(lexical, format!("{XSD}{datatype}")));
+        Ok(match tok {
+            Tok::Iri(iri) => self.iri_term(&iri),
+            Tok::Pname(prefix, local) => self.iri_term(&self.expand(&prefix, &local)?),
+            Tok::Bnode(label) => Term::Blank(label.into()),
+            Tok::Str(value, _) => Term::Literal(Literal::simple(value)),
+            Tok::LitLang(value, tag) => language_literal(value, &tag).map_err(|what| self.error(what))?,
+            Tok::LitDt(value, datatype) => {
+                let iri = match *datatype {
+                    Tok::Iri(iri) => iri,
+                    Tok::Pname(prefix, local) => self.expand(&prefix, &local)?,
+                    _ => unreachable!("the lexer takes only an IRI or a prefixed name as a datatype"),
+                };
+                Term::Literal(Literal::typed(value, self.resolve(&iri)))
+            }
+            Tok::Integer(n) => typed(n, "integer"),
+            Tok::Decimal(n) => typed(n, "decimal"),
+            Tok::Double(n) => typed(n, "double"),
+            other => return Err(self.error(format!("expected an RDF term: found {}", other.describe()))),
+        })
+    }
+
+    /// Reads the node token the parser is looking at.
+    fn node(&mut self) -> Result<Term> {
+        if !self.tok.is_node() {
+            return Err(self.error(format!("expected an RDF term: found {}", self.tok.describe())));
+        }
+        let tok = self.advance()?;
+        // The token's own position is gone; an error in it is reported where the parser now stands.
+        self.term_of(tok)
+    }
+
+    // --- directives ---------------------------------------------------------
+
+    fn at_directive(&mut self, name: &str) -> Result<()> {
+        match name {
+            "base" => self.base_directive()?,
+            "prefix" => self.prefix_directive()?,
+            "version" => self.version_directive()?,
+            other => return Err(self.error(format!("unrecognized directive: @{other}"))),
+        }
+        // Not in strict mode: the full stop may be left out.
+        if self.tok == Tok::Dot {
+            self.advance()?;
+        }
+        Ok(())
+    }
+
+    fn prefix_directive(&mut self) -> Result<()> {
+        let prefix = match &self.tok {
+            Tok::Pname(prefix, local) if local.is_empty() => prefix.clone(),
+            other => return Err(self.error(format!("PREFIX or @prefix requires a prefix: found {}", other.describe()))),
+        };
+        self.advance()?;
+        let Tok::Iri(iri) = &self.tok else {
+            return Err(self.error(format!("@prefix requires an IRI: found {}", self.tok.describe())));
+        };
+        let namespace = self.resolve(iri);
+        self.prefixes.insert(prefix, namespace);
+        self.advance().map(|_| ())
+    }
+
+    fn base_directive(&mut self) -> Result<()> {
+        let Tok::Iri(iri) = &self.tok else {
+            return Err(self.error(format!("BASE or @base requires an IRI: found {}", self.tok.describe())));
+        };
+        self.base = self.resolve(iri);
+        self.advance().map(|_| ())
+    }
+
+    fn version_directive(&mut self) -> Result<()> {
+        // The lexer takes an '@' after a string, white space between or not, for a
+        // language tag: a directive on the next line shows up as one. Jena unpicks it.
+        let glued = match &self.tok {
+            Tok::Str(_, false) => None,
+            Tok::LitLang(_, directive) => Some(directive.clone()),
+            Tok::Str(_, true) => return Err(self.error("triple-quoted strings are not allowed for the version string")),
+            other => return Err(self.error(format!("version must be a string: found {}", other.describe()))),
+        };
+        self.advance()?;
+        match glued {
+            Some(directive) => self.at_directive(&directive),
+            None => Ok(()),
+        }
+    }
+
+    // --- terms that are more than a token -------------------------------------
+
+    /// `[]` where only an anonymous blank node may stand.
+    fn possible_anon(&mut self) -> Result<Option<Term>> {
+        if self.tok != Tok::LBracket {
+            return Ok(None);
+        }
+        self.advance()?;
+        self.expect(Tok::RBracket, "'[' here must be followed by ']'")?;
+        Ok(Some(self.fresh()))
+    }
+
+    /// `true` and `false`; any other keyword is an error here.
+    fn possible_boolean(&mut self) -> Result<Option<Term>> {
+        let Tok::Keyword(word) = &self.tok else {
+            return Ok(None);
+        };
+        let term = match word.as_str() {
+            "true" | "false" => Term::Literal(Literal::typed(word.clone(), format!("{XSD}boolean"))),
+            "a" => return Err(self.error("keyword 'a' is not legal at this point")),
+            other => return Err(self.error(format!("unrecognized keyword: {other}"))),
+        };
+        self.advance()?;
+        Ok(Some(term))
+    }
+
+    /// `~ id`, `~ []`, `~`, or nothing: the reifier of a triple.
+    fn possible_reifier(&mut self) -> Result<Term> {
+        if self.tok == Tok::VBar {
+            return Err(self.error("bad syntax: reifiers are '~', not '|'"));
+        }
+        if self.tok != Tok::Tilde {
+            return Ok(self.fresh());
+        }
+        self.advance()?;
+        match &self.tok {
+            Tok::LitDt(..) | Tok::LitLang(..) => Err(self.error("reifiers are IRIs or blank nodes")),
+            Tok::Iri(_) | Tok::Pname(..) | Tok::Bnode(_) => self.node(),
+            Tok::LBracket => {
+                self.advance()?;
+                self.expect(Tok::RBracket, "expected ] after [ in a reifier")?;
+                Ok(self.fresh())
+            }
+            _ => Ok(self.fresh()),
+        }
+    }
+
+    /// `<< s p o ~ r >>`: states that `r` reifies the triple, and is `r`.
+    fn reified_triple(&mut self) -> Result<Term> {
+        self.nested("triple terms", |p| {
+            p.advance()?; // <<
+            let subject = if p.tok == Tok::Lt2 {
+                p.reified_triple()?
+            } else if let Some(anon) = p.possible_anon()? {
+                anon
+            } else {
+                let s = p.node()?;
+                if !matches!(s, Term::Iri(_) | Term::Blank(_)) {
+                    return Err(p.error(format!("the subject of a reified triple is not an IRI, a blank node or a reified triple: {s}")));
+                }
+                s
+            };
+            let predicate = p.predicate()?;
+            let object = if p.tok == Tok::Lt2 {
+                p.reified_triple()?
+            } else if let Some(anon) = p.possible_anon()? {
+                anon
+            } else if let Some(boolean) = p.possible_boolean()? {
+                boolean
+            } else {
+                let o = p.node_term()?;
+                if matches!(o, Term::Sequence(_)) {
+                    return Err(p.error(format!("illegal object in a reified triple: {o}")));
+                }
+                o
+            };
+            let reifier = p.possible_reifier()?;
+            p.expect(Tok::Gt2, "expected >>")?;
+            p.emit(&reifier, &Term::iri(format!("{RDF}reifies")), Term::triple(subject, predicate, object))?;
+            Ok(reifier)
+        })
+    }
+
+    /// `<<( s p o )>>`.
+    fn triple_term(&mut self) -> Result<Term> {
+        self.nested("triple terms", |p| {
+            p.advance()?; // <<(
+            let subject = p.triple_term_part(true)?;
+            let predicate = p.predicate()?;
+            let object = p.triple_term_part(false)?;
+            p.expect(Tok::RTriple, "expected )>>")?;
+            Ok(Term::triple(subject, predicate, object))
+        })
+    }
+
+    fn triple_term_part(&mut self, subject: bool) -> Result<Term> {
+        let position = if subject { "subject" } else { "object" };
+        if self.tok == Tok::LTriple {
+            if subject {
+                return Err(self.error("the subject of a triple term is a triple term"));
+            }
+            return self.triple_term();
+        }
+        if self.tok == Tok::LBracket {
+            self.advance()?;
+            self.expect(Tok::RBracket, "expected ] after [ in a triple term")?;
+            return Ok(self.fresh());
+        }
+        if let Some(boolean) = self.possible_boolean()? {
+            if subject {
+                return Err(self.error("literals are not legal in the subject position"));
+            }
+            return Ok(boolean);
+        }
+        if !self.tok.is_node() {
+            return Err(self.error(format!("bad {position} in a triple term: {}", self.tok.describe())));
+        }
+        let node = self.node()?;
+        if subject && matches!(node, Term::Literal(_)) {
+            return Err(self.error("literals are not legal in the subject position"));
+        }
+        Ok(node)
+    }
+
+    /// A term that is one token, a reified triple or a triple term.
+    fn node_term(&mut self) -> Result<Term> {
+        match self.tok {
+            Tok::Lt2 => self.reified_triple(),
+            Tok::LTriple => self.triple_term(),
+            _ => self.node(),
+        }
+    }
+
+    fn predicate(&mut self) -> Result<Term> {
+        if let Tok::Keyword(word) = &self.tok {
+            if word == "a" {
+                self.advance()?;
+                return Ok(Term::iri(format!("{RDF}type")));
+            }
+            return Err(self.error(format!("unrecognized keyword: {word}")));
+        }
+        if !matches!(self.tok, Tok::Iri(_) | Tok::Pname(..)) {
+            return Err(self.error(format!("expected an IRI for a predicate: found {}", self.tok.describe())));
+        }
+        let predicate = self.node()?;
+        if !matches!(predicate, Term::Iri(_)) {
+            return Err(self.error(format!("expected an IRI for a predicate: found {predicate}")));
+        }
+        Ok(predicate)
+    }
+
+    fn peek_predicate(&self) -> bool {
+        match &self.tok {
+            Tok::Keyword(word) => word == "a",
+            Tok::Iri(_) | Tok::Pname(..) => true,
+            _ => false,
+        }
+    }
+
+    /// An object: a token, a reified triple, a triple term, a boolean, or
+    /// what starts with `[` or `(`.
+    fn triples_node(&mut self) -> Result<Term> {
+        if self.tok.is_node() {
+            return self.node();
+        }
+        match self.tok {
+            Tok::Lt2 => return self.reified_triple(),
+            Tok::LTriple => return self.triple_term(),
+            _ => {}
+        }
+        if let Some(boolean) = self.possible_boolean()? {
+            return Ok(boolean);
+        }
+        self.compound()
+    }
+
+    /// `[ ... ]`, a blank node and what is said of it, or `( ... )`, a sequence.
+    fn compound(&mut self) -> Result<Term> {
+        self.nested("structures", |p| match p.tok {
+            Tok::LBracket => {
+                p.advance()?;
+                let subject = p.fresh();
+                p.blank_node_body(&subject)?;
+                Ok(subject)
+            }
+            Tok::LParen => p.sequence(),
+            Tok::LBrace => Err(p.error("formulae and graph literals are not RDF")),
+            _ => Err(p.error(format!("expected an RDF term: found {}", p.tok.describe()))),
+        })
+    }
+
+    /// The inside of `[ ... ]`, the bracket read, and its `]`.
+    fn blank_node_body(&mut self, subject: &Term) -> Result<()> {
+        if self.peek_predicate() {
+            self.predicate_object_list(subject)?;
+        }
+        self.expect(Tok::RBracket, "triples not terminated properly in a []-list")
+    }
+
+    /// `( e1 e2 ... )`: one term, a sequence; `undef` is an empty slot.
+    fn sequence(&mut self) -> Result<Term> {
+        self.advance()?; // (
+        let mut elements = Vec::new();
+        loop {
+            match &self.tok {
+                Tok::Eof => return Err(self.error("unterminated list")),
+                Tok::RParen => {
+                    self.advance()?;
+                    return Ok(Term::Sequence(elements));
+                }
+                Tok::Keyword(word) if word.eq_ignore_ascii_case("undef") => {
+                    self.advance()?;
+                    elements.push(None);
+                }
+                _ => elements.push(Some(self.triples_node()?)),
+            }
+        }
+    }
+
+    // --- statements -----------------------------------------------------------
+
+    fn predicate_object_list(&mut self, subject: &Term) -> Result<()> {
+        loop {
+            let predicate = self.predicate()?;
+            self.object_list(subject, &predicate)?;
+            if self.tok != Tok::Semicolon {
+                return Ok(());
+            }
+            while self.tok == Tok::Semicolon {
+                self.advance()?;
+            }
+            if !self.peek_predicate() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn object_list(&mut self, subject: &Term, predicate: &Term) -> Result<()> {
+        loop {
+            let object = self.triples_node()?;
+            self.emit(subject, predicate, object.clone())?;
+            self.annotations(subject, predicate, &object)?;
+            if self.tok != Tok::Comma {
+                return Ok(());
+            }
+            self.advance()?;
+        }
+    }
+
+    /// `~ r` and `{| ... |}` after an object: each names a reifier of the triple just stated.
+    fn annotations(&mut self, subject: &Term, predicate: &Term, object: &Term) -> Result<()> {
+        while matches!(self.tok, Tok::Tilde | Tok::LAnn | Tok::VBar) {
+            let reifier = self.possible_reifier()?;
+            let triple = Term::triple(subject.clone(), predicate.clone(), object.clone());
+            self.emit(&reifier, &Term::iri(format!("{RDF}reifies")), triple)?;
+            if self.tok == Tok::LAnn {
+                self.advance()?;
+                if self.tok == Tok::RAnn {
+                    return Err(self.error("empty annotation"));
+                }
+                self.nested("annotations", |p| p.predicate_object_list(&reifier))?;
+                self.expect(Tok::RAnn, "missing end of annotation")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The end of a statement in Turtle: a full stop, or the end of the document.
+    fn end_of_triples_turtle(&mut self) -> Result<()> {
+        match self.tok {
+            Tok::Dot => self.advance().map(|_| ()),
+            Tok::Eof => Ok(()),
+            _ => Err(self.error(format!("triples not terminated by a full stop: found {}", self.tok.describe()))),
+        }
+    }
+
+    /// The end of a statement: in TriG a `}` ends one too.
+    fn end_of_triples(&mut self) -> Result<()> {
+        if !self.trig {
+            return self.end_of_triples_turtle();
+        }
+        match self.tok {
+            Tok::Dot => self.advance().map(|_| ()),
+            Tok::RBrace => Ok(()),
+            _ => Err(self.error(format!("triples not terminated properly: expected '.' or '}}', found {}", self.tok.describe()))),
+        }
+    }
+
+    fn triples(&mut self) -> Result<()> {
+        if self.tok.is_node() {
+            let subject = self.node()?;
+            self.predicate_object_list(&subject)?;
+            return self.end_of_triples();
+        }
+        match self.tok {
+            Tok::LBracket | Tok::LParen | Tok::LBrace => {
+                let subject = self.compound()?;
+                match self.tok {
+                    Tok::Eof => return Ok(()),
+                    Tok::Dot => return self.advance().map(|_| ()),
+                    _ => {}
+                }
+                if self.peek_predicate() {
+                    self.predicate_object_list(&subject)?;
+                }
+                self.end_of_triples()
+            }
+            Tok::Lt2 => {
+                let subject = self.reified_triple()?;
+                match self.tok {
+                    Tok::Dot => return self.advance().map(|_| ()),
+                    Tok::Eof | Tok::RBrace => return Ok(()),
+                    _ => {}
+                }
+                self.predicate_object_list(&subject)?;
+                self.end_of_triples()
+            }
+            Tok::LTriple => self.triple_term().map(|_| ()),
+            _ => Err(self.error(format!("out of place: {}", self.tok.describe()))),
+        }
+    }
+
+    /// One top-level element of a TriG document: a graph, or statements of the default graph.
+    fn graph_block(&mut self) -> Result<()> {
+        let mut must_be_graph = false;
+        if let Tok::Keyword(word) = &self.tok {
+            if !word.eq_ignore_ascii_case("GRAPH") {
+                return Err(self.error(format!("keyword '{word}' not allowed here")));
+            }
+            self.advance()?;
+            must_be_graph = true;
+        }
+        let no_graph = |p: &Self| p.error("keyword 'GRAPH' must start a named graph");
+        let mut name = None;
+        if self.tok == Tok::LBracket {
+            self.advance()?;
+            let blank = self.fresh();
+            if self.tok == Tok::RBracket {
+                self.advance()?;
+                if self.tok == Tok::LBrace {
+                    name = Some(blank);
+                } else {
+                    if must_be_graph {
+                        return Err(no_graph(self));
+                    }
+                    self.predicate_object_list(&blank)?;
+                    return self.end_of_triples_turtle();
+                }
+            } else {
+                if must_be_graph {
+                    return Err(no_graph(self));
+                }
+                self.blank_node_body(&blank)?;
+                if self.peek_predicate() {
+                    self.predicate_object_list(&blank)?;
+                }
+                return self.end_of_triples_turtle();
+            }
+        } else if self.tok.is_node() {
+            let node = self.node()?;
+            if self.tok == Tok::LBrace {
+                name = Some(node);
+            } else {
+                if must_be_graph {
+                    return Err(no_graph(self));
+                }
+                self.predicate_object_list(&node)?;
+                return self.end_of_triples_turtle();
+            }
+        } else if matches!(self.tok, Tok::LParen | Tok::Lt2) {
+            return self.triples();
+        }
+        if must_be_graph && name.is_none() {
+            return Err(self.error("keyword 'GRAPH' must be followed by a graph name"));
+        }
+        if let Some(n) = &name {
+            if !matches!(n, Term::Iri(_) | Term::Blank(_)) {
+                return Err(self.error(format!("not a legal graph name: {n}")));
+            }
+        }
+        self.graph = name;
+        if self.tok == Tok::Equals {
+            self.advance()?;
+        }
+        self.expect(Tok::LBrace, "expected the start of a graph")?;
+        while self.tok != Tok::RBrace {
+            self.triples()?;
+        }
+        self.advance()?;
+        if self.tok == Tok::Dot {
+            self.advance()?;
+        }
+        self.graph = None;
+        Ok(())
+    }
+
+    fn run(&mut self) -> Result<()> {
+        loop {
+            match &self.tok {
+                Tok::Eof => return Ok(()),
+                Tok::Directive(name) => {
+                    let name = name.clone();
+                    self.advance()?;
+                    self.at_directive(&name)?;
+                }
+                Tok::Keyword(word) if ["PREFIX", "BASE", "VERSION"].iter().any(|k| word.eq_ignore_ascii_case(k)) => {
+                    let word = word.to_ascii_uppercase();
+                    self.advance()?;
+                    match word.as_str() {
+                        "BASE" => self.base_directive()?,
+                        "PREFIX" => self.prefix_directive()?,
+                        _ => self.version_directive()?,
+                    }
+                }
+                _ => {
+                    if self.trig {
+                        self.graph_block()?;
+                    } else {
+                        self.triples()?;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Parses a Turtle document - a TriG one when `trig` - whose IRIs are
+/// resolved against `base`, and hands each statement to `sink` in the order
+/// the reference's parser states them.
+pub fn parse_str(text: &str, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut parser = Parser {
+        lexer: Lexer { s: text, at: 0 },
+        tok: Tok::Eof,
+        tok_at: 0,
+        trig,
+        base: base.to_owned(),
+        prefixes: HashMap::new(),
+        graph: None,
+        anonymous: 0,
+        depth: 0,
+        sink,
+    };
+    parser.advance()?;
+    parser.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "http://example.org/base/doc.ttl";
+
+    /// The statements of a document, each as an N-Quads line.
+    fn lines(text: &str, trig: bool) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        parse_str(text, trig, BASE, |st| {
+            let graph = st.graph.map(|g| format!(" {g}")).unwrap_or_default();
+            out.push(format!("{} {} {}{graph} .", st.subject, st.predicate, st.object));
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    fn turtle(text: &str) -> Vec<String> {
+        lines(text, false).unwrap_or_else(|e| panic!("{text}\n{e}"))
+    }
+
+    fn trig(text: &str) -> Vec<String> {
+        lines(text, true).unwrap_or_else(|e| panic!("{text}\n{e}"))
+    }
+
+    const X: &str = "http://www.w3.org/2001/XMLSchema#";
+
+    #[test]
+    fn statements_prefixes_and_literals() {
+        let got = turtle(
+            r#"@prefix ex: <http://ex/> . PREFIX : <#>
+               @base <http://other/dir/> .
+               ex:s ex:p ex:o , <rel> ; a :T ; ex:n 1 , -2.50 , 3e0 , true , "x" , 'y'@EN-us , "z"@en--rtl , "5"^^ex:dt , """l"o
+ng""" .
+               <s> ex:p "a\tbé" ."#,
+        );
+        assert_eq!(
+            got,
+            [
+                "<http://ex/s> <http://ex/p> <http://ex/o> .".to_owned(),
+                "<http://ex/s> <http://ex/p> <http://other/dir/rel> .".to_owned(),
+                "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/doc.ttl#T> .".to_owned(),
+                format!("<http://ex/s> <http://ex/n> \"1\"^^<{X}integer> ."),
+                format!("<http://ex/s> <http://ex/n> \"-2.50\"^^<{X}decimal> ."),
+                format!("<http://ex/s> <http://ex/n> \"3e0\"^^<{X}double> ."),
+                format!("<http://ex/s> <http://ex/n> \"true\"^^<{X}boolean> ."),
+                "<http://ex/s> <http://ex/n> \"x\" .".to_owned(),
+                "<http://ex/s> <http://ex/n> \"y\"@en-US .".to_owned(),
+                "<http://ex/s> <http://ex/n> \"z\"@en--rtl .".to_owned(),
+                "<http://ex/s> <http://ex/n> \"5\"^^<http://ex/dt> .".to_owned(),
+                "<http://ex/s> <http://ex/n> \"l\\\"o\\nng\" .".to_owned(),
+                "<http://other/dir/s> <http://ex/p> \"a\\tbé\" .".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_collection_is_one_sequence_term() {
+        let got = turtle("PREFIX ex: <http://ex/>\nex:s ex:p ( 1 ( ex:a undef ) \"x\" ) , () .");
+        assert_eq!(
+            got,
+            [
+                format!("<http://ex/s> <http://ex/p> ( \"1\"^^<{X}integer> ( <http://ex/a> undef ) \"x\" ) ."),
+                "<http://ex/s> <http://ex/p> () .".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_inside_is_stated_before_what_holds_it() {
+        // The order decides which blank node a store meets first (SPEC §7.6).
+        let got = turtle("PREFIX ex: <http://ex/>\nex:s ex:p [ ex:q [ ex:r ex:o ] ; ex:t ( [ ex:u 1 ] ) ] .");
+        assert_eq!(
+            got,
+            [
+                "_:B[]2 <http://ex/r> <http://ex/o> .".replace("[]", "X5BX5D"),
+                "_:B[]1 <http://ex/q> _:B[]2 .".replace("[]", "X5BX5D"),
+                format!("_:B[]3 <http://ex/u> \"1\"^^<{X}integer> .").replace("[]", "X5BX5D"),
+                "_:B[]1 <http://ex/t> ( _:B[]3 ) .".replace("[]", "X5BX5D"),
+                "<http://ex/s> <http://ex/p> _:B[]1 .".replace("[]", "X5BX5D"),
+            ]
+        );
+    }
+
+    #[test]
+    fn triple_terms_reified_triples_and_annotations() {
+        let reifies = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies>";
+        let got = turtle(
+            "PREFIX : <http://ex/>\n:s :p <<( :a :b <<( :x :y 42 )>> )>> .\n<< :a :b :c ~ :r >> :q :z .\n:s :p :o ~ :r2 {| :src :w |} {| :n 1 |} .",
+        );
+        let anon = |n: u32| format!("_:BX5BX5D{n}");
+        assert_eq!(
+            got,
+            [
+                format!(
+                    "<http://ex/s> <http://ex/p> <<( <http://ex/a> <http://ex/b> <<( <http://ex/x> <http://ex/y> \"42\"^^<{X}integer> )>> )>> ."
+                ),
+                format!("<http://ex/r> {reifies} <<( <http://ex/a> <http://ex/b> <http://ex/c> )>> ."),
+                "<http://ex/r> <http://ex/q> <http://ex/z> .".to_owned(),
+                "<http://ex/s> <http://ex/p> <http://ex/o> .".to_owned(),
+                format!("<http://ex/r2> {reifies} <<( <http://ex/s> <http://ex/p> <http://ex/o> )>> ."),
+                "<http://ex/r2> <http://ex/src> <http://ex/w> .".to_owned(),
+                format!("{} {reifies} <<( <http://ex/s> <http://ex/p> <http://ex/o> )>> .", anon(1)),
+                format!("{} <http://ex/n> \"1\"^^<{X}integer> .", anon(1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn trig_graphs() {
+        let got = trig(
+            "PREFIX : <http://ex/>\n:s :p :o .\n:g { :s :p 1 . :s :q 2 }\nGRAPH _:b { :s :p 3 }\n{ :d :p 4 . }\n[] { :s :p 5 }\n[ :p 6 ] .\n:g2 { }",
+        );
+        assert_eq!(
+            got,
+            [
+                "<http://ex/s> <http://ex/p> <http://ex/o> .".to_owned(),
+                format!("<http://ex/s> <http://ex/p> \"1\"^^<{X}integer> <http://ex/g> ."),
+                format!("<http://ex/s> <http://ex/q> \"2\"^^<{X}integer> <http://ex/g> ."),
+                format!("<http://ex/s> <http://ex/p> \"3\"^^<{X}integer> _:Bb ."),
+                format!("<http://ex/d> <http://ex/p> \"4\"^^<{X}integer> ."),
+                format!("<http://ex/s> <http://ex/p> \"5\"^^<{X}integer> _:BX5BX5D1 ."),
+                format!("_:BX5BX5D2 <http://ex/p> \"6\"^^<{X}integer> ."),
+            ]
+        );
+    }
+
+    #[test]
+    fn names_and_numbers_at_a_full_stop() {
+        let got = turtle(
+            "PREFIX ex: <http://ex/>\nex:s ex:p ex:o.\nex:a.b ex:p 1.\nex:s ex:p 1.5.\nex:s ex:p ex:%41\\~x, ex:1a:b, .5, +1, 1.e2 .\n_:b.c ex:p _:d.",
+        );
+        assert_eq!(
+            got,
+            [
+                "<http://ex/s> <http://ex/p> <http://ex/o> .".to_owned(),
+                format!("<http://ex/a.b> <http://ex/p> \"1\"^^<{X}integer> ."),
+                format!("<http://ex/s> <http://ex/p> \"1.5\"^^<{X}decimal> ."),
+                "<http://ex/s> <http://ex/p> <http://ex/%41~x> .".to_owned(),
+                "<http://ex/s> <http://ex/p> <http://ex/1a:b> .".to_owned(),
+                format!("<http://ex/s> <http://ex/p> \".5\"^^<{X}decimal> ."),
+                format!("<http://ex/s> <http://ex/p> \"+1\"^^<{X}integer> ."),
+                format!("<http://ex/s> <http://ex/p> \"1.e2\"^^<{X}double> ."),
+                "_:Bb.c <http://ex/p> _:Bd .".replace("b.c", "bX2Ec"),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_jena_lets_pass() {
+        // A directive without its full stop, a last statement without one, white space
+        // before @ and ^^, a version directive glued to the directive after it.
+        let got = turtle(
+            "@prefix ex: <http://ex/>\nVERSION \"1.2\"\n@prefix e2: <http://e2/> .\nex:s ex:p \"a\" @en , \"5\" ^^ ex:dt\n; e2:q <_:named>",
+        );
+        assert_eq!(
+            got,
+            [
+                "<http://ex/s> <http://ex/p> \"a\"@en .",
+                "<http://ex/s> <http://ex/p> \"5\"^^<http://ex/dt> .",
+                "<http://ex/s> <http://e2/q> _:Bnamed ."
+            ]
+        );
+    }
+
+    #[test]
+    fn errors_say_where() {
+        for (text, what) in [
+            ("<http://ex/s> <http://ex/p> .", "line 1"),
+            ("ex:s ex:p ex:o .", "undefined prefix"),
+            ("<s> <p> \"x\"@en--up .", "base direction"),
+            ("<s> <p> <o> ;; <p2> <o2> .\n<s> <p>", "line 2"),
+            ("<s> <p> ( 1 2", "unterminated"),
+            ("<s> <p> TRUE .", "unrecognized keyword"),
+            ("<s> <p> undef .", "unrecognized keyword"),
+            ("<s> <p o> <o> .", "space in an IRI"),
+            ("<s> <p> \"a\nb\" .", "line break in a string"),
+            ("@forall <x> .", "unrecognized directive"),
+            ("<s> <p> <<( <a> <b> )>> .", "triple term"),
+            ("<s> <p> <o> {| |} .", "empty annotation"),
+        ] {
+            let e = lines(text, false).unwrap_err().to_string();
+            assert!(e.contains(what), "{text:?}: {e}");
+        }
+        assert!(lines(":g { <s> <p> <o> ", true).is_err());
+        assert!(lines("GRAPH { <s> <p> <o> }", true).is_err());
+    }
+}

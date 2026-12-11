@@ -1,0 +1,1 @@
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/" xmlns:a="http://a/"><rdf:Description rdf:about="http://ex/s"><ex:p rdf:parseType="Literal"><a:x><a:y xmlns:a="http://other/"><a:z/></a:y><a:w/></a:x><a:x2/></ex:p><ex:q rdf:parseType="Literal"><a:x/></ex:q></rdf:Description></rdf:RDF>

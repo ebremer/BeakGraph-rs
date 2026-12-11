@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/">
+<rdf:Description rdf:about="urn:x-local:abc"><ex:p rdf:resource="urn:uuid:ABCDEF00-0000-0000-0000-000000000000"/><ex:q rdf:resource="mailto:a@b"/><ex:r rdf:resource="file:rel/x"/><ex:s rdf:resource="HTTP://EX/A"/><ex:t rdf:resource="http:///nohost"/><ex:u rdf:resource="urn:a"/></rdf:Description>
+</rdf:RDF>

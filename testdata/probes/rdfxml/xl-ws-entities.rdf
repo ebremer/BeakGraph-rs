@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!DOCTYPE rdf:RDF [ <!ENTITY e "<i>ent</i> &amp; text"> ]>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/">
+<rdf:Description rdf:about="http://ex/s"><ex:p rdf:parseType="Literal">  [&e;]  <![CDATA[<raw>&]]>&#65;
+	<b a="x	y&#10;z"/></ex:p></rdf:Description>
+</rdf:RDF>

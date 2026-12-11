@@ -1,0 +1,50 @@
+VERSION "1.2"
+PREFIX ex:  <http://ex/>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX cdt: <http://w3id.org/awslabs/neptune/SPARQL-CDTs/>
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+
+# numerics: value-typed routes and their canonical forms
+ex:n ex:int "0"^^xsd:int , "-0"^^xsd:int , "+17"^^xsd:int , "2147483647"^^xsd:int , "-2147483648"^^xsd:int , "abc"^^xsd:int , "2147483648"^^xsd:int .
+ex:n ex:long "0"^^xsd:long , "-9223372036854775808"^^xsd:long , "9223372036854775807"^^xsd:long , "0042"^^xsd:long , "1e3"^^xsd:long .
+ex:n ex:float "0"^^xsd:float , "-0.0"^^xsd:float , "1"^^xsd:float , "1.0E10"^^xsd:float , "3.4028235E38"^^xsd:float , "1.4E-45"^^xsd:float ,
+              "INF"^^xsd:float , "-INF"^^xsd:float , "NaN"^^xsd:float , "0.001"^^xsd:float , "0.0001"^^xsd:float , "1234567.0"^^xsd:float ,
+              "12345678"^^xsd:float , "0.1"^^xsd:float , "16777216"^^xsd:float , "3.14159274"^^xsd:float , "x"^^xsd:float .
+ex:n ex:double "0"^^xsd:double , "-0"^^xsd:double , 1.0e0 , 1.0E7 , 9999999.0e0 , 1.0E-3 , 9.99E-4 , 4.9E-324 , 1.7976931348623157E308 ,
+               "INF"^^xsd:double , "-INF"^^xsd:double , "NaN"^^xsd:double , 0.1e0 , 0.30000000000000004e0 , 1.0E23 , 2.0E-5 , 123456789012345680.0e0 ,
+               "+INF"^^xsd:double , " 5.5 "^^xsd:double , "1e400"^^xsd:double .
+ex:n ex:integer 0 , -1 , 1 , 007 , 123456789012345678901234567890 , "+5"^^xsd:integer , " 6 "^^xsd:integer .
+ex:n ex:decimal 0.0 , 1.50 , 1.5 , -0.0 , 100.000 , "1."^^xsd:decimal , ".5"^^xsd:decimal .
+ex:n ex:other "1"^^xsd:short , "1"^^xsd:byte , "300"^^xsd:byte , "1"^^xsd:unsignedInt , "-1"^^xsd:unsignedInt , "1"^^xsd:nonNegativeInteger , "1"^^xsd:positiveInteger , "0"^^xsd:positiveInteger .
+ex:n ex:bool true , false , "1"^^xsd:boolean , "0"^^xsd:boolean , "TRUE"^^xsd:boolean .
+
+# temporal
+ex:t ex:v "2024-01-02T03:04:05Z"^^xsd:dateTime , "2024-01-02T03:04:05"^^xsd:dateTime , "2024-01-02T03:04:05+00:00"^^xsd:dateTime ,
+          "2024-01-02T05:04:05+02:00"^^xsd:dateTime , "2024-01-02T03:04:05.5Z"^^xsd:dateTime , "2024-01-02"^^xsd:date , "2024-01-02Z"^^xsd:date ,
+          "03:04:05"^^xsd:time , "03:04:05Z"^^xsd:time , "2024"^^xsd:gYear , "2024-01"^^xsd:gYearMonth , "--01"^^xsd:gMonth , "--01-02"^^xsd:gMonthDay ,
+          "---02"^^xsd:gDay , "P1D"^^xsd:duration , "PT24H"^^xsd:duration , "P1M"^^xsd:duration , "P1Y2M"^^xsd:yearMonthDuration ,
+          "PT1.5S"^^xsd:dayTimeDuration , "-P1D"^^xsd:duration , "not a date"^^xsd:dateTime , "2024-13-45"^^xsd:date .
+
+# strings, languages, directions, unicode
+ex:s ex:v "" , "a" , "A" , "b" , "a\nb\t\"q\"\\" , "é" , "！" , "😀" , "" , "zebra"@en , "zebra"@EN-gb , "zebra"@fr , "zebra"@en--ltr , "zebra"@en--rtl , "apfel"@de-Latn-DE ,
+          "plain"^^xsd:string , "tok"^^xsd:token , "u"^^<http://ex/unknownType> , "u"^^<relType> , "http://ex/x"^^xsd:anyURI .
+ex:s ex:long "0123456789012345678901234567890123456789012345678901234567890123" , "POLYGON ((0 0, 0 100, 100 100, 100 0, 0 0), (10 10, 10 20, 20 20, 20 10, 10 10), (30 30, 30 40, 40 40, 40 30, 30 30))"^^geo:wktLiteral ,
+          "0123456789012345678901234567890123456789012345678901234567890123 and a tail that shares the long prefix" .
+ex:s ex:cdt "[1,2]"^^cdt:List , "[1, 2]"^^cdt:List , "{\"a\": 1}"^^cdt:Map .
+
+# relative IRIs
+<> ex:rel <sib.png> , <#frag> , <?q=1> , <sub/x> , <../up.png> , <../../upup> , </abs> .
+
+# triple terms
+ex:r ex:says <<( ex:a ex:b ex:c )>> , <<( ex:a ex:b "lit"@en--rtl )>> , <<( ex:a ex:b <<( ex:x ex:y 42 )>> )>> , <<( _:bn ex:b "007"^^xsd:int )>> .
+ex:onlyInside ex:marker ex:yes .
+_:bn ex:label "the blank inside the triple term" .
+<< ex:a ex:b ex:c >> ex:certainty 0.9e0 .
+
+# sequences (rdf-array) and collections
+ex:q ex:seq ( 1 2 3 ) , ( ) , ( 1 ( 2 3 ) "x" ex:a ) , ( 1.5e0 2.5e0 ) , ( "a"@en _:bn ) .
+
+# named graphs, one of them a blank node, and enough subjects to pad
+ex:g1 { ex:s1 ex:p ex:o1 , ex:o2 . ex:s2 ex:p ex:o1 . }
+ex:g2 { ex:s1 ex:p ex:o1 . }
+_:g3 { ex:s9 ex:p "in a blank graph" . }

@@ -1,0 +1,1 @@
+{"@id": "http://ex/s", "@reverse": {"http://ex/r": {"@list": [1]}}}

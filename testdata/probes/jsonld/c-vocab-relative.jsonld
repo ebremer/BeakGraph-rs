@@ -1,0 +1,1 @@
+{"@context": [{"@base": "http://base/a/"}, {"@vocab": "voc/"}, {"@vocab": "more#"}], "@id": "http://ex/s", "p": 1, "@type": "T"}

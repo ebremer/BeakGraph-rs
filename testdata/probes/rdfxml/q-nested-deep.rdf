@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/">
+<ex:A rdf:about="http://ex/a"><ex:p><ex:B><ex:q><ex:C ex:r="1"><ex:s rdf:parseType="Resource"><ex:t><ex:D/></ex:t></ex:s></ex:C></ex:q></ex:B></ex:p><ex:u>after</ex:u></ex:A>
+</rdf:RDF>

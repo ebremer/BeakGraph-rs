@@ -1,0 +1,17 @@
+[package]
+name = "beakgraph-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Command-line tool for BeakGraph stores: convert, export, verify"
+readme = "../../README.md"
+
+[[bin]]
+name = "beakgraph"
+path = "src/main.rs"
+
+[dependencies]
+beakgraph.workspace = true
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

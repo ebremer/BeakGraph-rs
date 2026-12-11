@@ -1,0 +1,1 @@
+{"@context": "ctx/array.jsonld", "@id": "me", "name": "Ann", "knows": "you"}

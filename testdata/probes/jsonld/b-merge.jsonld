@@ -1,0 +1,1 @@
+[{"@id": "http://ex/s", "@type": "http://ex/T", "http://ex/p": 1}, {"@id": "http://ex/s", "@type": ["http://ex/U", "http://ex/T"], "http://ex/p": [2, 1]}]

@@ -1,0 +1,1 @@
+{"@context": "./ctx/../ctx/context.jsonld", "@id": "me", "name": "Ann", "knows": "you"}

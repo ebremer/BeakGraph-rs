@@ -1,0 +1,30 @@
+//! BeakGraph in pure Rust.
+//!
+//! A BeakGraph store is a read-only, indexed RDF dataset: sorted term
+//! dictionaries and two bitmap-plus-sequence quad indexes (`GSPO`, `GPOS`),
+//! kept as named byte arrays with integer attributes in an HDF5 file or in a
+//! Zarr v3 hierarchy. The format is that of the Java reference
+//! implementation, <https://github.com/ebremer/BeakGraph>; its
+//! `SPECIFICATIONS.md` is cited throughout as "SPEC §n".
+
+pub mod bits;
+pub mod container;
+pub mod convert;
+pub mod dict;
+pub mod error;
+pub mod export;
+pub mod index;
+pub mod ingest;
+pub mod io;
+pub mod iri;
+pub mod javafmt;
+pub mod order;
+pub mod rdf;
+pub mod store;
+pub mod term;
+pub mod verify;
+pub mod writer;
+
+pub use error::{Error, Result};
+pub use store::{BeakGraph, QuadIds};
+pub use term::{Direction, Literal, Quad, Term, TripleTerm};

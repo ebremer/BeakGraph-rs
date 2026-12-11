@@ -1,0 +1,1 @@
+{"@context": {"@base": "http://ignored/", "ex": "http://ex/", "name": "ex:name", "knows": {"@id": "ex:knows", "@type": "@id"}}}

@@ -1,0 +1,1 @@
+{"@context": {"@base": "urn:x:y", "p": {"@id": "http://ex/p", "@type": "@id"}}, "@id": "me", "p": ["x", "#f", ""]}

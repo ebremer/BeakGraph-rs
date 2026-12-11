@@ -1,0 +1,4 @@
+# Text is stored, and checked out, with LF line ends on every platform.
+* text=auto eol=lf
+# Test data is compared byte for byte: stores, archives and sources stay exactly as they are.
+testdata/** -text

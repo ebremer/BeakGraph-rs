@@ -1,0 +1,1 @@
+{"@context": {"@vocab": "http://ex/", "T": {"@context": {"@propagate": true, "q": "http://scoped/q"}}}, "@id": "http://ex/s", "@type": "T", "p": {"q": "still scoped"}}

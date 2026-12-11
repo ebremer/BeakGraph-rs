@@ -1,0 +1,1340 @@
+### jsonld/b-colliding.jsonld REJECTED
+### jsonld/b-duplicates.jsonld STORE
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/p> <http://ex/o> .
+<http://ex/s> <http://ex/p> "1" .
+<http://ex/s> <http://ex/p> "a"@en .
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/b-free-floating.jsonld STORE
+<http://ex/t> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000001 .
+### jsonld/b-graph-null.jsonld REJECTED
+### jsonld/b-graph-scalar.jsonld REJECTED
+### jsonld/b-graphs.jsonld STORE
+_:Bb00000000000000000002 <http://ex/r> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000004 <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000003 .
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000005 _:Bb00000000000000000005 .
+_:Bb00000000000000000002 <http://ex/q> "2"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/g> .
+_:Bb00000000000000000006 <http://ex/p> _:Bb00000000000000000007 <http://ex/g> .
+_:Bb00000000000000000007 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "1"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/g> .
+_:Bb00000000000000000007 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000008 <http://ex/g> .
+_:Bb00000000000000000008 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "2"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/g> .
+_:Bb00000000000000000008 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> <http://ex/g> .
+### jsonld/b-id-null.jsonld REJECTED
+### jsonld/b-included.jsonld STORE
+_:Bb00000000000000000002 <http://ex/y> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://ex/z> _:Bb00000000000000000004 .
+_:Bb00000000000000000004 <http://ex/w> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000005 <http://ex/x> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000005 .
+### jsonld/b-index-conflict.jsonld REJECTED
+### jsonld/b-index-maps.jsonld STORE
+_:Bb00000000000000000002 <http://ex/n> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+_:Bb00000000000000000003 <http://ex/n> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000004 <http://ex/key> "had one" .
+_:Bb00000000000000000004 <http://ex/key> "k2" .
+_:Bb00000000000000000004 <http://ex/n> "11"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000005 <http://ex/n> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000005 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+_:Bb00000000000000000006 <http://ex/n> "5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000006 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+_:Bb00000000000000000007 <http://ex/n> "6"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000008 <http://ex/n> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000009 <http://ex/key> "k1" .
+_:Bb00000000000000000009 <http://ex/n> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/p> <http://ex/two> .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000005 .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000006 .
+<http://ex/s> <http://ex/r> _:Bb00000000000000000007 .
+<http://ex/s> <http://ex/r> _:Bb00000000000000000008 .
+<http://ex/s> <http://ex/r> "text" .
+<http://ex/s> <http://ex/s> _:Bb00000000000000000010 .
+<http://ex/s> <http://ex/s> <http://ex/g1> .
+<http://ex/s> <http://ex/t> _:Bb00000000000000000004 .
+<http://ex/s> <http://ex/t> _:Bb00000000000000000009 .
+<http://ex/two> <http://ex/n> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000011 <http://ex/n> "9"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000010 .
+_:Bb00000000000000000012 <http://ex/n> "8"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/g1> .
+### jsonld/b-index-same.jsonld REJECTED
+### jsonld/b-labels.jsonld STORE
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000003 .
+_:Bb00000000000000000003 <http://ex/p> _:Bb00000000000000000005 .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000004 .
+_:Bb00000000000000000005 <http://ex/p> _:Bb00000000000000000002 .
+_:Bb00000000000000000006 <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/b-list-in-reverse.jsonld REJECTED
+### jsonld/b-list-null.jsonld REJECTED
+### jsonld/b-many.jsonld STORE
+_:Bb00000000000000000002 <http://ex/m> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://ex/m> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000004 <http://ex/n> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000005 <http://ex/n> "8"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000006 <http://ex/n> "9"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000007 <http://ex/n> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000008 <http://ex/n> "11"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000009 <http://ex/n> "12"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000010 <http://ex/n> "13"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000011 <http://ex/n> "14"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000012 <http://ex/n> "15"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000013 <http://ex/n> "16"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000014 <http://ex/m> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000015 <http://ex/n> "17"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000016 <http://ex/n> "18"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000017 <http://ex/n> "19"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000018 <http://ex/n> "20"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000019 <http://ex/n> "21"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000020 <http://ex/n> "22"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000021 <http://ex/n> "23"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000022 <http://ex/n> "24"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000023 <http://ex/k> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000024 <http://ex/n> "0"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000025 <http://ex/n> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000026 <http://ex/n> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000027 <http://ex/n> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000028 <http://ex/n> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000029 <http://ex/n> "5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000030 <http://ex/n> "6"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000031 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> _:Bb00000000000000000023 .
+_:Bb00000000000000000031 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000032 .
+_:Bb00000000000000000032 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> _:Bb00000000000000000033 .
+_:Bb00000000000000000032 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000036 .
+_:Bb00000000000000000033 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> _:Bb00000000000000000034 .
+_:Bb00000000000000000033 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000035 .
+_:Bb00000000000000000035 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000035 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:Bb00000000000000000036 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "x" .
+_:Bb00000000000000000036 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s> <http://ex/a> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/a> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/a> _:Bb00000000000000000014 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000004 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000005 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000006 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000007 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000008 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000009 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000010 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000011 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000012 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000013 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000015 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000016 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000017 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000018 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000019 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000020 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000021 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000022 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000024 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000025 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000026 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000027 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000028 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000029 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000030 .
+<http://ex/s> <http://ex/z> _:Bb00000000000000000031 .
+### jsonld/b-merge.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+### jsonld/b-nest.jsonld STORE
+_:Bb00000000000000000002 <http://ex/x> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://ex/y> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/a> _:Bb00000000000000000004 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/r> _:Bb00000000000000000005 .
+### jsonld/b-properties.jsonld STORE
+<http://ex/s> <http://ex/a> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/b> _:Bb00000000000000000003 .
+### jsonld/b-reverse.jsonld REJECTED
+### jsonld/b-set.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/b-two-types-strings.jsonld STORE
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+### jsonld/b-two-types.jsonld STORE
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### jsonld/b-type-not-string.jsonld REJECTED
+### jsonld/b-value-null.jsonld STORE
+<http://ex/s> <http://ex/p> "null"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/b-value-object-extra.jsonld REJECTED
+### jsonld/c-array-document.jsonld REJECTED
+### jsonld/c-base-invalid.jsonld REJECTED
+### jsonld/c-base-null.jsonld STORE
+### jsonld/c-base-opaque.jsonld STORE
+<urn:me> <http://ex/p> <urn:x> .
+<urn:me> <http://ex/p> <urn:x:y> .
+<urn:me> <http://ex/p> <urn:x:y#f> .
+### jsonld/c-base-relative.jsonld STORE
+<http://base/a/c/me> <http://ex/p> <http://base/a/c/x> .
+### jsonld/c-base.jsonld STORE
+<http://base/a/b/me> <http://ex/p> <http://base/a/b/> .
+<http://base/a/b/me> <http://ex/p> <http://base/a/b/#f> .
+<http://base/a/b/me> <http://ex/p> <http://base/a/b/?q> .
+<http://base/a/b/me> <http://ex/p> <http://base/a/b/x> .
+<http://base/a/b/me> <http://ex/p> <http://base/a/y> .
+<http://base/a/b/me> <http://ex/p> <http://base/abs> .
+<http://base/a/b/me> <http://ex/p> <http://h/z> .
+### jsonld/c-cyclic.jsonld REJECTED
+### jsonld/c-direction-invalid.jsonld REJECTED
+### jsonld/c-direction.jsonld STORE
+<http://ex/s> <http://ex/p> "b" .
+<http://ex/s> <http://ex/p> "a"@ar .
+### jsonld/c-forward-object.jsonld REJECTED
+### jsonld/c-forward-prefix.jsonld STORE
+<http://ex/s> <http://ex/p> "x" .
+### jsonld/c-forward-string.jsonld STORE
+<http://ex/s> <http://ex/p> "x"^^<http://ex/dt> .
+### jsonld/c-fragment.jsonld REJECTED
+### jsonld/c-import-nested.jsonld REJECTED
+### jsonld/c-import.jsonld STORE
+<http://ignored/me> <http://ex/extra> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ignored/me> <http://ex/knows> <http://ignored/you> .
+<http://ignored/me> <http://other/name> "Ann" .
+### jsonld/c-keyword-alias.jsonld STORE
+<http://ex/s> <http://ex/p> "v"@en-GB .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### jsonld/c-keyword-like.jsonld STORE
+<http://ex/s> <http://ex/q> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-language.jsonld STORE
+<http://ex/s> <http://ex/d> "directed"@en-US .
+<http://ex/s> <http://ex/p> "c" .
+<http://ex/s> <http://ex/p> "a"@en-US .
+<http://ex/s> <http://ex/p> "b"@fr .
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/q> "no language" .
+<http://ex/s> <http://ex/r> "deutsch"@de .
+### jsonld/c-missing.jsonld REJECTED
+### jsonld/c-nested.jsonld REJECTED
+### jsonld/c-not-a-context.jsonld REJECTED
+### jsonld/c-not-a-uri.jsonld REJECTED
+### jsonld/c-null-then-reference.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### jsonld/c-other-scheme.jsonld REJECTED
+### jsonld/c-outside.jsonld REJECTED
+### jsonld/c-prefix-flag.jsonld STORE
+<http://ex/s> <a:x> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <c:x> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/b#x> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/dx> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-propagate.jsonld STORE
+_:Bb00000000000000000002 <http://scoped/q> "still scoped" .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### jsonld/c-property-scoped-reference.jsonld STORE
+_:Bb00000000000000000002 <http://ex/knows> <http://example.org/base/x> .
+_:Bb00000000000000000002 <http://ex/name> "in p" .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### jsonld/c-property-scoped.jsonld STORE
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000003 .
+_:Bb00000000000000000002 <http://scoped/q> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://scoped/q> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-protected-dependency.jsonld STORE
+<http://ex/s> <http://ex/p> "x" .
+<http://ex/s> <http://other/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-protected-null.jsonld REJECTED
+### jsonld/c-protected-same.jsonld STORE
+<http://ex/s> <http://ex/p> "x" .
+### jsonld/c-protected.jsonld REJECTED
+### jsonld/c-query.jsonld REJECTED
+### jsonld/c-relative-dot.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### jsonld/c-relative-escaped.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### jsonld/c-relative-term.jsonld STORE
+<http://ex/s> <x:y> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-relative.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### jsonld/c-remote-https.jsonld REJECTED
+### jsonld/c-remote.jsonld REJECTED
+### jsonld/c-scoped-missing.jsonld REJECTED
+### jsonld/c-scoped-reference.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+<http://example.org/base/me> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### jsonld/c-self.jsonld REJECTED
+### jsonld/c-term-colon.jsonld REJECTED
+### jsonld/c-twice.jsonld STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+<http://example.org/base/me> <http://ex/x> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-type-scoped.jsonld STORE
+_:Bb00000000000000000002 <http://ex/p> "inner: the scope has ended" .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+<http://ex/s> <http://scoped/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### jsonld/c-version-10.jsonld REJECTED
+### jsonld/c-version-110.jsonld REJECTED
+### jsonld/c-version-11e0.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-version-string.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-version.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-vocab-blank.jsonld STORE
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000002 .
+### jsonld/c-vocab-empty.jsonld STORE
+<http://ex/s> <http://example.org/base/%00p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/c-vocab-invalid.jsonld REJECTED
+### jsonld/c-vocab-relative.jsonld STORE
+<http://ex/s> <http://base/a/voc/more#p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://base/a/voc/more#T> .
+### jsonld/ctx/array.jsonld STORE
+### jsonld/ctx/context.jsonld STORE
+### jsonld/ctx/nested.jsonld STORE
+### jsonld/ctx/not-a-context.jsonld STORE
+### jsonld/ctx/self.jsonld REJECTED
+### jsonld/i-datatypes.jsonld REJECTED
+### jsonld/i-graphs.jsonld STORE
+<http://ex/s> <http://ex/n> "17"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000001 .
+<http://ex/s> <http://ex/n> "18"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/n> "19"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/n> "20"^^<http://www.w3.org/2001/XMLSchema#integer> _:Bb00000000000000000004 .
+<http://ex/s> <http://ex/n> "2"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://ex/n> "36"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://ex/n> "37"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://ex/n> "49"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://ex/n> "48"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/> .
+<http://ex/s> <http://ex/n> "13"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/up> .
+<http://ex/s> <http://ex/n> "46"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/> .
+<http://ex/s> <http://ex/n> "47"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/> .
+<http://ex/s> <http://ex/n> "29"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/A> .
+<http://ex/s> <http://ex/n> "24"^^<http://www.w3.org/2001/XMLSchema#integer> <HTTP://EX/Upper> .
+<http://ex/s> <http://ex/n> "44"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/a/b> .
+<http://ex/s> <http://ex/n> "30"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/a/c> .
+<http://ex/s> <http://ex/n> "1"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/café> .
+<http://ex/s> <http://ex/n> "16"^^<http://www.w3.org/2001/XMLSchema#integer> <http://[::1]/> .
+<http://ex/s> <http://ex/n> "4"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/a%20b> .
+<http://ex/s> <http://ex/n> "15"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/a?b[c]> .
+<http://ex/s> <http://ex/n> "5"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/b> .
+<http://ex/s> <http://ex/n> "45"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/c> .
+<http://ex/s> <http://ex/n> "42"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/caf%C3%A9> .
+<http://ex/s> <http://ex/n> "6"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/é> .
+<http://ex/s> <http://ex/n> "28"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex/😀> .
+<http://ex/s> <http://ex/n> "33"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex:80/> .
+<http://ex/s> <http://ex/n> "34"^^<http://www.w3.org/2001/XMLSchema#integer> <http://ex:port/> .
+<http://ex/s> <http://ex/n> "14"^^<http://www.w3.org/2001/XMLSchema#integer> <http://host/x> .
+<http://ex/s> <http://ex/n> "35"^^<http://www.w3.org/2001/XMLSchema#integer> <http://user:pw@ex/> .
+<http://ex/s> <http://ex/n> "31"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/leading> .
+<http://ex/s> <http://ex/n> "10"^^<http://www.w3.org/2001/XMLSchema#integer> <mailto:a@b> .
+<http://ex/s> <http://ex/n> "23"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/rel> .
+<http://ex/s> <http://ex/n> "40"^^<http://www.w3.org/2001/XMLSchema#integer> <tag:x,2020:y> .
+<http://ex/s> <http://ex/n> "32"^^<http://www.w3.org/2001/XMLSchema#integer> <http://example.org/base/trailing> .
+<http://ex/s> <http://ex/n> "8"^^<http://www.w3.org/2001/XMLSchema#integer> <urn:x> .
+<http://ex/s> <http://ex/n> "43"^^<http://www.w3.org/2001/XMLSchema#integer> <�> .
+### jsonld/i-ids.jsonld STORE
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000003 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000004 .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000005 .
+<http://ex/s> <http://ex/p> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://ex/p> <http://example.org/> .
+<http://ex/s> <http://ex/p> <http://example.org/up> .
+<http://ex/s> <http://ex/p> <http://example.org/base/> .
+<http://ex/s> <http://ex/p> <http://example.org/base/A> .
+<http://ex/s> <http://ex/p> <HTTP://EX/Upper> .
+<http://ex/s> <http://ex/p> <http://example.org/base/a/b> .
+<http://ex/s> <http://ex/p> <http://example.org/base/a/c> .
+<http://ex/s> <http://ex/p> <http://example.org/base/café> .
+<http://ex/s> <http://ex/p> <http://[::1]/> .
+<http://ex/s> <http://ex/p> <http://ex/a%20b> .
+<http://ex/s> <http://ex/p> <http://ex/a?b[c]> .
+<http://ex/s> <http://ex/p> <http://ex/b> .
+<http://ex/s> <http://ex/p> <http://ex/c> .
+<http://ex/s> <http://ex/p> <http://ex/caf%C3%A9> .
+<http://ex/s> <http://ex/p> <http://ex/é> .
+<http://ex/s> <http://ex/p> <http://ex/😀> .
+<http://ex/s> <http://ex/p> <http://ex:80/> .
+<http://ex/s> <http://ex/p> <http://ex:port/> .
+<http://ex/s> <http://ex/p> <http://host/x> .
+<http://ex/s> <http://ex/p> <http://user:pw@ex/> .
+<http://ex/s> <http://ex/p> <http://example.org/base/leading> .
+<http://ex/s> <http://ex/p> <mailto:a@b> .
+<http://ex/s> <http://ex/p> <http://example.org/base/rel> .
+<http://ex/s> <http://ex/p> <tag:x,2020:y> .
+<http://ex/s> <http://ex/p> <http://example.org/base/trailing> .
+<http://ex/s> <http://ex/p> <urn:x> .
+<http://ex/s> <http://ex/p> <�> .
+### jsonld/i-list-of-ids.jsonld STORE
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000003 .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/base/café> .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000004 .
+_:Bb00000000000000000004 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/base/doc.ttl> .
+_:Bb00000000000000000004 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000005 .
+_:Bb00000000000000000005 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000006 .
+_:Bb00000000000000000006 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://ex/a%20b> .
+_:Bb00000000000000000006 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000007 .
+_:Bb00000000000000000007 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://ex/b> .
+_:Bb00000000000000000007 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000008 .
+_:Bb00000000000000000008 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://ex/é> .
+_:Bb00000000000000000008 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000009 .
+_:Bb00000000000000000009 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000010 .
+_:Bb00000000000000000010 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <urn:x> .
+_:Bb00000000000000000010 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000011 .
+_:Bb00000000000000000011 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000012 .
+_:Bb00000000000000000012 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <mailto:a@b> .
+_:Bb00000000000000000012 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:Bb00000000000000000013 .
+_:Bb00000000000000000013 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### jsonld/i-properties.jsonld STORE
+<http://ex/s> <HTTP://EX/Upper> "24"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://[::1]/> "16"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/a%20b> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/a?b[c]> "15"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/b> "5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/c> "45"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/caf%C3%A9> "42"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/é> "6"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/😀> "28"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex:80/> "33"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex:port/> "34"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://user:pw@ex/> "35"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <mailto:a@b> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://example.org/base/rel> "23"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <tag:x,2020:y> "40"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <urn:x> "8"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/i-subjects.jsonld STORE
+_:Bb00000000000000000002 <http://ex/n> "17"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000003 <http://ex/n> "18"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000004 <http://ex/n> "19"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:Bb00000000000000000005 <http://ex/n> "20"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/doc.ttl> <http://ex/n> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/doc.ttl> <http://ex/n> "36"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/doc.ttl> <http://ex/n> "37"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/doc.ttl> <http://ex/n> "49"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/> <http://ex/n> "48"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/up> <http://ex/n> "13"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/> <http://ex/n> "46"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/> <http://ex/n> "47"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/A> <http://ex/n> "29"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<HTTP://EX/Upper> <http://ex/n> "24"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/a/b> <http://ex/n> "44"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/a/c> <http://ex/n> "30"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/café> <http://ex/n> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://[::1]/> <http://ex/n> "16"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/a%20b> <http://ex/n> "4"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/a?b[c]> <http://ex/n> "15"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/b> <http://ex/n> "5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/c> <http://ex/n> "45"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/caf%C3%A9> <http://ex/n> "42"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/é> <http://ex/n> "6"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/😀> <http://ex/n> "28"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex:80/> <http://ex/n> "33"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex:port/> <http://ex/n> "34"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://host/x> <http://ex/n> "14"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://user:pw@ex/> <http://ex/n> "35"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/leading> <http://ex/n> "31"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<mailto:a@b> <http://ex/n> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/rel> <http://ex/n> "23"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<tag:x,2020:y> <http://ex/n> "40"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://example.org/base/trailing> <http://ex/n> "32"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<urn:x> <http://ex/n> "8"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<�> <http://ex/n> "43"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/i-types.jsonld STORE
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000002 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000003 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000004 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000005 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/doc.ttl> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/up> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/A> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <HTTP://EX/Upper> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/a/b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/a/c> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/café> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://[::1]/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/a%20b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/a?b[c]> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/c> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/caf%C3%A9> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/é> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/😀> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex:80/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex:port/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://host/x> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://user:pw@ex/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/leading> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <mailto:a@b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/rel> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <tag:x,2020:y> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/trailing> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:x> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <�> .
+### jsonld/i-vocab-types.jsonld STORE
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000002 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000003 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000004 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:Bb00000000000000000005 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <HTTP://EX/Upper> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://[::1]/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/a%20b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/a?b[c]> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/c> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/caf%C3%A9> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#%41> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#%C3> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#.> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#..> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#../up> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#./> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#//host/x> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#1a:b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#?q> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#a%20b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#a%2Fb> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#a/./b/../c> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#a:> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#caf%C3%A9> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#urn:> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/v#x:> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/é> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/😀> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex:80/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex:port/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://user:pw@ex/> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <mailto:a@b> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/base/rel> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <tag:x,2020:y> .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:x> .
+### jsonld/j-array-of-scalars.jsonld STORE
+### jsonld/j-bad-utf8.jsonld STORE
+<http://ex/s> <http://ex/p> "caf\uFFFD \uFFFD\uFFFD x" .
+### jsonld/j-bom.jsonld STORE
+<http://ex/s> <http://ex/p> "café" .
+### jsonld/j-comment.jsonld REJECTED
+### jsonld/j-control.jsonld REJECTED
+### jsonld/j-deep-1100.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/j-deep-5000.jsonld REJECTED
+### jsonld/j-deep-900.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/j-duplicate-keys.jsonld STORE
+<http://ex/b> <http://ex/p> "second" .
+### jsonld/j-empty-array.jsonld STORE
+### jsonld/j-empty-object.jsonld STORE
+### jsonld/j-leading-zero.jsonld REJECTED
+### jsonld/j-lone-surrogate.jsonld STORE
+<http://ex/s> <http://ex/p> "a?b" .
+### jsonld/j-nan.jsonld REJECTED
+### jsonld/j-null.jsonld REJECTED
+### jsonld/j-plus.jsonld REJECTED
+### jsonld/j-scalar.jsonld REJECTED
+### jsonld/j-single-quotes.jsonld REJECTED
+### jsonld/j-string.jsonld REJECTED
+### jsonld/j-surrogate-pair.jsonld STORE
+<http://ex/s> <http://ex/p> "a😀b    /" .
+### jsonld/j-trailing-comma.jsonld REJECTED
+### jsonld/j-trailing-value.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/j-trailing.jsonld STORE
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/j-unclosed.jsonld REJECTED
+### jsonld/j-unquoted-key.jsonld REJECTED
+### jsonld/j-utf16be.jsonld STORE
+<http://ex/s> <http://ex/p> "café" .
+### jsonld/j-utf16le-bom.jsonld STORE
+<http://ex/s> <http://ex/p> "café" .
+### jsonld/j-utf16le.jsonld STORE
+<http://ex/s> <http://ex/p> "café" .
+### jsonld/j-utf32be.jsonld STORE
+<http://ex/s> <http://ex/p> "café" .
+### jsonld/j-whitespace.jsonld REJECTED
+### jsonld/l-direction-invalid.jsonld REJECTED
+### jsonld/l-direction.jsonld STORE
+<http://ex/s> <http://ex/p> "b" .
+<http://ex/s> <http://ex/p> "a"@ar .
+### jsonld/l-map.jsonld STORE
+<http://ex/s> <http://ex/p> "alias of none" .
+<http://ex/s> <http://ex/p> "no tag" .
+<http://ex/s> <http://ex/p> "v  en"@ en .
+<http://ex/s> <http://ex/p> "a"@de .
+<http://ex/s> <http://ex/p> "b"@de .
+<http://ex/s> <http://ex/p> "v de-CH-1996"@de-CH-1996 .
+<http://ex/s> <http://ex/p> "v en"@en .
+<http://ex/s> <http://ex/p> "v EN-LATN-us-POSIX"@en-Latn-US-posix .
+<http://ex/s> <http://ex/p> "v EN-us"@en-US .
+<http://ex/s> <http://ex/p> "v en-a-bb"@en-a-bb .
+<http://ex/s> <http://ex/p> "v X-AB"@x-ab .
+<http://ex/s> <http://ex/p> "v x-private"@x-private .
+<http://ex/s> <http://ex/p> "v zh-Hant-TW"@zh-Hant-TW .
+### jsonld/l-not-string.jsonld REJECTED
+### jsonld/l-number-value.jsonld REJECTED
+### jsonld/l-tags.jsonld STORE
+<http://ex/s> <http://ex/p> " en"@ en .
+<http://ex/s> <http://ex/p> "de-CH-1996"@de-CH-1996 .
+<http://ex/s> <http://ex/p> "en"@en .
+<http://ex/s> <http://ex/p> "EN-LATN-us-POSIX"@en-Latn-US-posix .
+<http://ex/s> <http://ex/p> "EN-us"@en-US .
+<http://ex/s> <http://ex/p> "en-a-bb"@en-a-bb .
+<http://ex/s> <http://ex/p> "X-AB"@x-ab .
+<http://ex/s> <http://ex/p> "x-private"@x-private .
+<http://ex/s> <http://ex/p> "zh-Hant-TW"@zh-Hant-TW .
+### jsonld/l-with-type.jsonld REJECTED
+### jsonld/n-context-type.jsonld STORE
+<http://ex/s> <http://ex/p> "1.0"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "2.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "true"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "x"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/q> <http://example.org/base/rel> .
+<http://ex/s> <http://ex/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/n-huge-exponent.jsonld STORE
+<http://ex/s> <http://ex/p> "INF"^^<http://www.w3.org/2001/XMLSchema#double> .
+### jsonld/n-id-number.jsonld REJECTED
+### jsonld/n-json-huge.jsonld STORE
+<http://ex/s> <http://ex/p> "[1e+400]"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/n-json-keys.jsonld STORE
+<http://ex/s> <http://ex/p> "{\"é\":10,\"k\\u0001\":2,\"k\\n\":3,\"k\\\"\":5,\"k/\":4,\"k\\\\\":6,\"k\\u007f\":1,\"é\":9,\"😀\":7,\"￿\":8}"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/n-json-negative.jsonld STORE
+<http://ex/s> <http://ex/p> "[-2e00,-2e00,-1e00,-1e01,-5e-01,-1e07,1e-21,0,1e-22,0.1234568,0.1234568,0.1234568,0,0,0.0000002,10,100000000000000000000,-1e-30,-1e30,1e+22,2e+21,2e+21,999999999999999999999,1e+21]"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/n-json-scalars.jsonld STORE
+<http://ex/s> <http://ex/p> "\"s\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+<http://ex/s> <http://ex/p> "1.5"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+<http://ex/s> <http://ex/p> "[]"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+<http://ex/s> <http://ex/p> "null"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+<http://ex/s> <http://ex/p> "true"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+<http://ex/s> <http://ex/p> "{}"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/n-json.jsonld STORE
+<http://ex/s> <http://ex/p> "[1,1e+21,0.0000001,0.000001,\"é\\n\\u0001\\\"\\\\/ \",{\"\":4,\"A\":2,\"a\":[true,false],\"aa\":3,\"b\":null,\"é\":1},123456789012345680000,0,4.5,100000000000000000000,333333333.3333333,0.002,5e-324,2e+308,12345678901234567890,1,100]"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .
+### jsonld/n-long.jsonld STORE
+<http://ex/s> <http://ex/p> "INF"^^<http://www.w3.org/2001/XMLSchema#double> .
+### jsonld/n-plain.jsonld STORE
+<http://ex/s> <http://ex/p> "-INF"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "-1000000000000000000000"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "-999999999999999999999"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "-1.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "-1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "0"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "4.9E-324"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "1.0E-7"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "0.1"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "0.1234567890123456"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "0.1234567890123458"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "1.1"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "10"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "100"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "2500"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "1.234567891234568E8"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "99999999999999995"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "12345678901234567890"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "100000000000000000000"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "999999999999999999999"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "1.0E21"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "INF"^^<http://www.w3.org/2001/XMLSchema#double> .
+### jsonld/n-tiny-exponent.jsonld STORE
+<http://ex/s> <http://ex/p> "0"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### jsonld/n-typed.jsonld STORE
+<http://ex/s> <http://ex/p> "true" .
+<http://ex/s> <http://ex/p> "0.0"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "1"^^<http://www.w3.org/2001/XMLSchema#decimal> .
+<http://ex/s> <http://ex/p> "1.0"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s> <http://ex/p> "2.0"^^<http://www.w3.org/2001/XMLSchema#float> .
+<http://ex/s> <http://ex/p> "100"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://ex/s> <http://ex/p> "1.0E21"^^<http://ex/dt> .
+<http://ex/s> <http://ex/p> "1.5E0"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/p> "false"^^<http://ex/dt> .
+<http://ex/s> <http://ex/p> "text"^^<http://www.w3.org/2001/XMLSchema#double> .
+### jsonld/z-gzip.jsonld.gz STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### jsonld/z-zip.jsonld.zip STORE
+<http://example.org/base/me> <http://ex/knows> <http://example.org/base/you> .
+<http://example.org/base/me> <http://ex/name> "Ann" .
+### rdfxml/attrs-250.rdf REJECTED
+### rdfxml/bad-after-root.rdf REJECTED
+### rdfxml/bad-amp.rdf REJECTED
+### rdfxml/bad-attr-prefix.rdf REJECTED
+### rdfxml/bad-cdata-end.rdf REJECTED
+### rdfxml/bad-charref-0.rdf REJECTED
+### rdfxml/bad-charref-fffe.rdf REJECTED
+### rdfxml/bad-charref-surrogate.rdf REJECTED
+### rdfxml/bad-charref.rdf REJECTED
+### rdfxml/bad-comment-end.rdf REJECTED
+### rdfxml/bad-comment.rdf REJECTED
+### rdfxml/bad-ctrl.rdf REJECTED
+### rdfxml/bad-decl-encoding-first.rdf REJECTED
+### rdfxml/bad-decl-late.rdf REJECTED
+### rdfxml/bad-decl-noversion.rdf REJECTED
+### rdfxml/bad-decl-only.rdf REJECTED
+### rdfxml/bad-decl-standalone.rdf REJECTED
+### rdfxml/bad-doctype-late.rdf REJECTED
+### rdfxml/bad-doctype-twice.rdf REJECTED
+### rdfxml/bad-dup-attr-ns.rdf REJECTED
+### rdfxml/bad-dup-attr.rdf REJECTED
+### rdfxml/bad-enc-unknown.rdf REJECTED
+### rdfxml/bad-end-ws.rdf REJECTED
+### rdfxml/bad-fffe-literal.rdf REJECTED
+### rdfxml/bad-lt-attr.rdf REJECTED
+### rdfxml/bad-mismatch.rdf REJECTED
+### rdfxml/bad-name-start.rdf REJECTED
+### rdfxml/bad-no-space-attrs.rdf REJECTED
+### rdfxml/bad-pi-xml.rdf REJECTED
+### rdfxml/bad-prefix.rdf REJECTED
+### rdfxml/bad-qname.rdf REJECTED
+### rdfxml/bad-ref-prolog.rdf REJECTED
+### rdfxml/bad-text-only.rdf REJECTED
+### rdfxml/bad-two-roots.rdf REJECTED
+### rdfxml/bad-unclosed.rdf REJECTED
+### rdfxml/bad-unquoted.rdf REJECTED
+### rdfxml/bad-ws-only.rdf REJECTED
+### rdfxml/bad-xmlns-empty.rdf REJECTED
+### rdfxml/bad-xmlns-xml.rdf REJECTED
+### rdfxml/bad-xmlns-xmlns.rdf REJECTED
+### rdfxml/cdata-in-empty.rdf REJECTED
+### rdfxml/cdata.rdf STORE
+<http://ex/s> <http://ex/p> "<a> & ]]>" .
+<http://ex/s> <http://ex/q> <http://ex/o> .
+### rdfxml/crlf.rdf STORE
+<http://ex/s> <http://ex/a> "a b c" .
+<http://ex/s> <http://ex/p> "line1\nline2\nline3\r\n" .
+### rdfxml/deep-120.rdf REJECTED
+### rdfxml/deep-40.rdf STORE
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000003 .
+_:Bb00000000000000000003 <http://ex/p> _:Bb00000000000000000004 .
+_:Bb00000000000000000004 <http://ex/p> _:Bb00000000000000000005 .
+_:Bb00000000000000000005 <http://ex/p> _:Bb00000000000000000006 .
+_:Bb00000000000000000006 <http://ex/p> _:Bb00000000000000000007 .
+_:Bb00000000000000000007 <http://ex/p> _:Bb00000000000000000008 .
+_:Bb00000000000000000008 <http://ex/p> _:Bb00000000000000000009 .
+_:Bb00000000000000000009 <http://ex/p> _:Bb00000000000000000010 .
+_:Bb00000000000000000010 <http://ex/p> _:Bb00000000000000000011 .
+_:Bb00000000000000000011 <http://ex/p> _:Bb00000000000000000012 .
+_:Bb00000000000000000012 <http://ex/p> _:Bb00000000000000000013 .
+_:Bb00000000000000000013 <http://ex/p> _:Bb00000000000000000014 .
+_:Bb00000000000000000014 <http://ex/p> _:Bb00000000000000000015 .
+_:Bb00000000000000000015 <http://ex/p> _:Bb00000000000000000016 .
+_:Bb00000000000000000016 <http://ex/p> _:Bb00000000000000000017 .
+_:Bb00000000000000000017 <http://ex/p> _:Bb00000000000000000018 .
+_:Bb00000000000000000018 <http://ex/p> _:Bb00000000000000000019 .
+_:Bb00000000000000000019 <http://ex/p> _:Bb00000000000000000020 .
+_:Bb00000000000000000020 <http://ex/p> _:Bb00000000000000000021 .
+_:Bb00000000000000000021 <http://ex/p> _:Bb00000000000000000022 .
+### rdfxml/dir-bad.rdf REJECTED
+### rdfxml/dir-nolang.rdf STORE
+<http://ex/s> <http://ex/a> "1" .
+### rdfxml/dir-on-root.rdf STORE
+<http://ex/s> <http://ex/a> "1"@he--rtl .
+### rdfxml/dir-sticky.rdf STORE
+<http://ex/s> <http://ex/a> "1"@ar--rtl .
+<http://ex/s> <http://ex/b> "2"@en--rtl .
+<http://ex/s> <http://ex/c> "3" .
+<http://ex/s> <http://ex/d> "4"@en--rtl .
+<http://ex/s> <http://ex/e> "5"@en--ltr .
+### rdfxml/dir-with-dashdash.rdf STORE
+<http://ex/s> <http://ex/a> "1"@ar--ltr--rtl .
+### rdfxml/dtd-attlist-default.rdf STORE
+<http://ex/s> <http://ex/dflt> "fixed value" .
+<http://ex/s> <http://ex/p> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .
+### rdfxml/dtd-attlist-tokens.rdf STORE
+<http://ex/s> <http://ex/cd> "  a   b  " .
+<http://ex/s> <http://ex/tok> "a b" .
+### rdfxml/dtd-attlist-xmlns.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/dtd-element-decls.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/dtd-pe-in-value.rdf REJECTED
+### rdfxml/dtd-percent-in-value.rdf REJECTED
+### rdfxml/dtd-public.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/empty-comment.rdf STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### rdfxml/empty-none.rdf STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### rdfxml/empty-ws.rdf REJECTED
+### rdfxml/enc-ascii-bad.rdf REJECTED
+### rdfxml/enc-ascii.rdf STORE
+<http://ex/s> <http://ex/p> "plain" .
+### rdfxml/enc-bad-utf8.rdf REJECTED
+### rdfxml/enc-cp1252.rdf STORE
+<http://ex/s> <http://ex/p> "café € “" .
+### rdfxml/enc-latin1-lower.rdf STORE
+<http://ex/s> <http://ex/p> "café" .
+### rdfxml/enc-latin1.rdf STORE
+<http://ex/s> <http://ex/p> "café ÿ" .
+### rdfxml/enc-mismatch-utf16-decl.rdf REJECTED
+### rdfxml/enc-utf16be-bom.rdf STORE
+<http://ex/s> <http://ex/p> "café € 中" .
+### rdfxml/enc-utf16be-nobom.rdf STORE
+<http://ex/s> <http://ex/p> "café € 中" .
+### rdfxml/enc-utf16le-bom.rdf STORE
+<http://ex/s> <http://ex/p> "café € 中" .
+### rdfxml/enc-utf8-bom.rdf STORE
+<http://ex/s> <http://ex/p> "café € 中" .
+### rdfxml/enc-utf8-declared-upper.rdf STORE
+<http://ex/s> <http://ex/p> "café € 中" .
+### rdfxml/ent-attr.rdf STORE
+<http://ex/s> <http://ex/p> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s> <http://ex/r> <http://ex/o> .
+### rdfxml/ent-big-text.rdf REJECTED
+### rdfxml/ent-ext-attr.rdf REJECTED
+### rdfxml/ent-ext-content.rdf STORE
+<http://ex/s> <http://ex/p> "[]" .
+### rdfxml/ent-first-binds.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ent-lt-in-attr-bad.rdf REJECTED
+### rdfxml/ent-lt-in-attr.rdf STORE
+<http://ex/s> <http://ex/a> "<" .
+### rdfxml/ent-many.rdf REJECTED
+### rdfxml/ent-markup.rdf STORE
+<http://ex/s> <http://ex/q> "inner" .
+### rdfxml/ent-recursive.rdf REJECTED
+### rdfxml/ent-text.rdf STORE
+<http://ex/s> <http://ex/p> "[some & text ☺] [from pe] [<>'\"AB]" .
+### rdfxml/ent-undeclared-extsubset.rdf STORE
+_:Bb00000000000000000002 <http://ex/a> "[]" .
+<http://ex/s> <http://ex/p> "[]" .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000002 .
+### rdfxml/ent-undeclared-standalone.rdf REJECTED
+### rdfxml/ent-undeclared.rdf REJECTED
+### rdfxml/ent-ws-in-attr.rdf STORE
+<http://ex/s> <http://ex/a> "[a b c d] x y z\t\n\r." .
+### rdfxml/host-00.rdf STORE
+<http://[1::2::3::4::5::6::7::8]/a> <http://ex/p> "x" .
+### rdfxml/host-01.rdf REJECTED
+### rdfxml/host-02.rdf REJECTED
+### rdfxml/host-03.rdf REJECTED
+### rdfxml/host-04.rdf STORE
+<http://[::1%25eth0]/a> <http://ex/p> "x" .
+### rdfxml/host-05.rdf STORE
+<http://[1:2:3:4:5:6:7:8]/a> <http://ex/p> "x" .
+### rdfxml/host-06.rdf STORE
+<http://[::ffff:192.168.0.1]/a> <http://ex/p> "x" .
+### rdfxml/host-07.rdf STORE
+<http://[1:2:3:4:5:6:1.2.3.4]/a> <http://ex/p> "x" .
+### rdfxml/host-08.rdf STORE
+<http://[::]/a> <http://ex/p> "x" .
+### rdfxml/host-09.rdf STORE
+<http://[::1]/a> <http://ex/p> "x" .
+### rdfxml/host-10.rdf STORE
+<http://[1::]/a> <http://ex/p> "x" .
+### rdfxml/host-11.rdf REJECTED
+### rdfxml/host-12.rdf REJECTED
+### rdfxml/host-13.rdf REJECTED
+### rdfxml/host-14.rdf REJECTED
+### rdfxml/host-15.rdf STORE
+<http://[v1.x]/a> <http://ex/p> "x" .
+### rdfxml/host-16.rdf STORE
+<http://[vF.a:b]/a> <http://ex/p> "x" .
+### rdfxml/host-17.rdf REJECTED
+### rdfxml/host-18.rdf REJECTED
+### rdfxml/host-19.rdf REJECTED
+### rdfxml/host-20.rdf REJECTED
+### rdfxml/host-21.rdf REJECTED
+### rdfxml/host-22.rdf REJECTED
+### rdfxml/host-23.rdf STORE
+<http://[::1]x/a> <http://ex/p> "x" .
+### rdfxml/host-24.rdf STORE
+<http://x[::1]/a> <http://ex/p> "x" .
+### rdfxml/host-25.rdf STORE
+<http://[::1]:80/a> <http://ex/p> "x" .
+### rdfxml/host-26.rdf STORE
+<http://[::1]:/a> <http://ex/p> "x" .
+### rdfxml/host-27.rdf REJECTED
+### rdfxml/host-28.rdf REJECTED
+### rdfxml/host-29.rdf STORE
+<http://user:pw@host/a> <http://ex/p> "x" .
+### rdfxml/host-30.rdf STORE
+<http://user@[::1]/a> <http://ex/p> "x" .
+### rdfxml/host-31.rdf REJECTED
+### rdfxml/host-32.rdf STORE
+<http://host:080/a> <http://ex/p> "x" .
+### rdfxml/host-33.rdf STORE
+<http://ho%20st/a> <http://ex/p> "x" .
+### rdfxml/host-34.rdf REJECTED
+### rdfxml/host-35.rdf STORE
+<http://host./a> <http://ex/p> "x" .
+### rdfxml/host-36.rdf STORE
+<http://./a> <http://ex/p> "x" .
+### rdfxml/host-37.rdf STORE
+<http://1.2.3.4/a> <http://ex/p> "x" .
+### rdfxml/host-38.rdf STORE
+<http://999.1.1.1/a> <http://ex/p> "x" .
+### rdfxml/host-39.rdf STORE
+<http://xn--caf-dma.ex/a> <http://ex/p> "x" .
+### rdfxml/host-40.rdf STORE
+<http://café.ex/a> <http://ex/p> "x" .
+### rdfxml/host-41.rdf STORE
+<http://HOST.EX/a> <http://ex/p> "x" .
+### rdfxml/id-ncname-ok.rdf STORE
+<http://example.org/base/doc.ttl#1notncname> <http://ex/p> "x" .
+<http://example.org/base/doc.ttl#1notncname> <http://ex/q> _:Bb00000000000000000002 .
+<http://example.org/base/doc.ttl#a:b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> "x" .
+<http://example.org/base/doc.ttl#a:b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <http://ex/p> .
+<http://example.org/base/doc.ttl#a:b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <http://example.org/base/doc.ttl#1notncname> .
+<http://example.org/base/doc.ttl#a:b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement> .
+<http://example.org/base/doc.ttl#dup> <http://ex/p> "y" .
+### rdfxml/id-ncname.rdf REJECTED
+### rdfxml/iri-about-bigport.rdf REJECTED
+### rdfxml/iri-about-fragment2.rdf REJECTED
+### rdfxml/iri-about-ipv6-bad.rdf STORE
+<http://[2001:db8::1::2]/a> <http://ex/p> "x" .
+### rdfxml/iri-about-ipv6.rdf STORE
+<http://[2001:db8::1]:8080/a> <http://ex/p> <http://[::1]/> .
+<http://[2001:db8::1]:8080/a> <http://ex/q> <http://[v7.a:b]/> .
+### rdfxml/iri-about-nonascii.rdf REJECTED
+### rdfxml/iri-about-port.rdf REJECTED
+### rdfxml/iri-about-private.rdf STORE
+<http://ex/ok> <http://ex/p> <http://ex/?q=> .
+<http://ex/ok> <http://ex/q> <http://ex/#󰀀> .
+### rdfxml/iri-about-urn.rdf STORE
+<urn:x-local:abc> <http://ex/p> <urn:uuid:ABCDEF00-0000-0000-0000-000000000000> .
+<urn:x-local:abc> <http://ex/q> <mailto:a@b> .
+<urn:x-local:abc> <http://ex/r> <file:rel/x> .
+<urn:x-local:abc> <http://ex/s> <HTTP://EX/A> .
+<urn:x-local:abc> <http://ex/t> <http:///nohost> .
+<urn:x-local:abc> <http://ex/u> <urn:a> .
+### rdfxml/iri-annotation-bad.rdf STORE
+<http://ex/a\u0020b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://ex/s> <http://ex/p> <http://ex/o> )>> .
+<http://ex/a\u007Bb\u007D/../c> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://ex/s> <http://ex/q> <http://ex/o> )>> .
+<http://ex/s> <http://ex/p> <http://ex/o> .
+<http://ex/s> <http://ex/q> <http://ex/o> .
+### rdfxml/iri-annotation-relative.rdf STORE
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://other/base/s> <http://ex/q> <http://other/base/o> )>> .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://other/base/s> <http://ex/r> "lit" )>> .
+<http://other/base/s> <http://ex/p> <http://other/base/o> .
+<http://other/base/s> <http://ex/q> <http://other/base/o> .
+<http://other/base/s> <http://ex/r> "lit" .
+<http://example.org/base/r> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://other/base/s> <http://ex/p> <http://other/base/o> )>> .
+### rdfxml/iri-bad-about.rdf REJECTED
+### rdfxml/iri-bad-namespace.rdf STORE
+<http://ex/s> <http://ex/a\u007Bb\u007D/x/../T> "" .
+<http://ex/s> <http://ex/a\u007Bb\u007D/x/../p> "x" .
+### rdfxml/iri-bad-pct.rdf REJECTED
+### rdfxml/iri-base-bad.rdf REJECTED
+### rdfxml/iri-base-variants.rdf STORE
+<http://base/dir/a> <http://ex/p> <http://base/dir/b> .
+<http://base/dir/doc?query> <http://ex/p> <http://base/dir/doc?query#f> .
+<http://base/dir/doc?query> <http://ex/q> <http://base/dir/doc?q> .
+<http://base/dir/doc?query> <http://ex/r> <http://base/x> .
+<http://base/dir/doc?query> <http://ex/s> <http://host/p> .
+<http://base/dir/doc?query> <http://ex/t> <http://base/abs> .
+<http://base/dir/doc?query> <http://ex/u> <http://base/dir/> .
+<http://base/dir/doc?query> <http://ex/v> <http://base/dir/rel> .
+<http://base/dir/sub/dir/file#id1> <http://ex/p> <http://base/dir/sub/dir/file> .
+<http://base/dir/sub/dir/file#id1> <http://ex/q> <http://base/dir/sub/dir/x> .
+### rdfxml/iri-bnode-about.rdf STORE
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000003 .
+_:Bb00000000000000000002 <http://ex/q> _:Bb00000000000000000002 .
+### rdfxml/iri-datatype-empty.rdf STORE
+<http://ex/s> <http://ex/p> "x"^^<http://example.org/base/doc.ttl> .
+### rdfxml/iri-datatype-langstring.rdf STORE
+<http://ex/s> <http://ex/p> "x"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString> .
+### rdfxml/iri-datatype-relative.rdf STORE
+<http://ex/s> <http://ex/p> "x"^^<http://example.org/base/dt> .
+<http://ex/s> <http://ex/q> "y"^^<http://ex/a\u0020b> .
+<http://ex/s> <http://ex/r> "z"^^<http://ex/a/../dt> .
+### rdfxml/iri-datatype-string.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/iri-dots-namespace.rdf STORE
+<http://ex/s> <http://ex/b/p> "x" .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/b/T> .
+### rdfxml/iri-local.rdf REJECTED
+### rdfxml/iri-nobase-relative.rdf STORE
+<http://example.org/base/doc.ttl#anID> <http://ex/p> "x" .
+<http://example.org/base/rel/s> <http://ex/p> <http://example.org/o> .
+<http://example.org/base/rel/s> <http://ex/q> <http://example.org/base/doc.ttl#frag> .
+<http://example.org/base/rel/s> <http://ex/r> <http://example.org/base/doc.ttl> .
+### rdfxml/iri-relative-namespace.rdf REJECTED
+### rdfxml/iri-space-about.rdf REJECTED
+### rdfxml/iri-space-namespace.rdf STORE
+<http://ex/s> <http://ex/a\u0020b/p> "x" .
+### rdfxml/iri-space-resource.rdf REJECTED
+### rdfxml/lang-00.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-US .
+### rdfxml/lang-01.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en_US .
+### rdfxml/lang-02.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x-ab-cdef .
+### rdfxml/lang-03.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x-ab .
+### rdfxml/lang-04.rdf STORE
+<http://ex/s> <http://ex/p> "x"@123 .
+### rdfxml/lang-05.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en- .
+### rdfxml/lang-06.rdf STORE
+<http://ex/s> <http://ex/p> "x"@-EN .
+### rdfxml/lang-07.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en--ltr .
+### rdfxml/lang-08.rdf REJECTED
+### rdfxml/lang-09.rdf REJECTED
+### rdfxml/lang-10.rdf REJECTED
+### rdfxml/lang-11.rdf REJECTED
+### rdfxml/lang-12.rdf REJECTED
+### rdfxml/lang-13.rdf REJECTED
+### rdfxml/lang-14.rdf STORE
+<http://ex/s> <http://ex/p> "x"@a b .
+### rdfxml/lang-15.rdf STORE
+<http://ex/s> <http://ex/p> "x"@i-klingon .
+### rdfxml/lang-16.rdf STORE
+<http://ex/s> <http://ex/p> "x"@sgn-BE-FR .
+### rdfxml/lang-17.rdf STORE
+<http://ex/s> <http://ex/p> "x"@zh-Hant-TW-x-priv .
+### rdfxml/lang-18.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a-bb-cccc .
+### rdfxml/lang-19.rdf STORE
+<http://ex/s> <http://ex/p> "x"@toolonglanguage .
+### rdfxml/lang-20.rdf STORE
+<http://ex/s> <http://ex/p> "x"@de-CH-1996 .
+### rdfxml/lang-21.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-US-GB .
+### rdfxml/lang-22.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x-toolongsubtag-AB .
+### rdfxml/lang-23.rdf STORE
+<http://ex/s> <http://ex/p> "x"@eé .
+### rdfxml/lang-24.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x .
+### rdfxml/lang-25.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x- .
+### rdfxml/lang-26.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn-cyrl .
+### rdfxml/lang-27.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn-US-posix .
+### rdfxml/lang-attr-props.rdf STORE
+_:Bb00000000000000000002 <http://ex/b> "2"@de .
+<http://ex/s> <http://ex/a> "1"@fr .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### rdfxml/lang2-00.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn-cyrl .
+### rdfxml/lang2-01.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn-US-posix .
+### rdfxml/lang2-02.rdf STORE
+<http://ex/s> <http://ex/p> "x"@zh-yue-HK .
+### rdfxml/lang2-03.rdf STORE
+<http://ex/s> <http://ex/p> "x"@zh-cmn-Hans-CN .
+### rdfxml/lang2-04.rdf STORE
+<http://ex/s> <http://ex/p> "x"@zh-abc-def-ghi-jkl .
+### rdfxml/lang2-05.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-GB-oed .
+### rdfxml/lang2-06.rdf STORE
+<http://ex/s> <http://ex/p> "x"@zh-min-nan .
+### rdfxml/lang2-07.rdf STORE
+<http://ex/s> <http://ex/p> "x"@art-lojban .
+### rdfxml/lang2-08.rdf STORE
+<http://ex/s> <http://ex/p> "x"@sgn-CH-DE .
+### rdfxml/lang2-09.rdf STORE
+<http://ex/s> <http://ex/p> "x"@sgn-BE .
+### rdfxml/lang2-10.rdf STORE
+<http://ex/s> <http://ex/p> "x"@i-default .
+### rdfxml/lang2-11.rdf STORE
+<http://ex/s> <http://ex/p> "x"@i-Nope .
+### rdfxml/lang2-12.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a-bb-a-cc .
+### rdfxml/lang2-13.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a-bb-b-cc .
+### rdfxml/lang2-14.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a-b .
+### rdfxml/lang2-15.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a .
+### rdfxml/lang2-16.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-x .
+### rdfxml/lang2-17.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-x-a .
+### rdfxml/lang2-18.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-x-toolongsubtag .
+### rdfxml/lang2-19.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-1abc-2def .
+### rdfxml/lang2-20.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Abcd-efgh .
+### rdfxml/lang2-21.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-12345678-abcde .
+### rdfxml/lang2-22.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-123456789 .
+### rdfxml/lang2-23.rdf STORE
+<http://ex/s> <http://ex/p> "x"@de-1996-1901 .
+### rdfxml/lang2-24.rdf STORE
+<http://ex/s> <http://ex/p> "x"@abcd .
+### rdfxml/lang2-25.rdf STORE
+<http://ex/s> <http://ex/p> "x"@abcdefgh .
+### rdfxml/lang2-26.rdf STORE
+<http://ex/s> <http://ex/p> "x"@abcdefghi .
+### rdfxml/lang2-27.rdf STORE
+<http://ex/s> <http://ex/p> "x"@ab1 .
+### rdfxml/lang2-28.rdf STORE
+<http://ex/s> <http://ex/p> "x"@a1 .
+### rdfxml/lang2-29.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-US-u-co-phonebk .
+### rdfxml/lang2-30.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-u-co .
+### rdfxml/lang2-31.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-0-ab .
+### rdfxml/lang2-32.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-GB-x-a-b-c .
+### rdfxml/lang2-33.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn .
+### rdfxml/lang2-34.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-Latn-latn .
+### rdfxml/lang2-35.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-001 .
+### rdfxml/lang2-36.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-01 .
+### rdfxml/lang2-37.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-A1 .
+### rdfxml/lang2-38.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-1A .
+### rdfxml/lang2-39.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-abc-Abcd .
+### rdfxml/lang2-40.rdf STORE
+<http://ex/s> <http://ex/p> "x"@abc-def .
+### rdfxml/lang2-41.rdf STORE
+<http://ex/s> <http://ex/p> "x"@abcd-efg .
+### rdfxml/lang2-42.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-US-latn .
+### rdfxml/lang2-43.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-x-ab-x-cd .
+### rdfxml/lang2-44.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-AB-CD .
+### rdfxml/lang2-45.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x-a-b .
+### rdfxml/lang2-46.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x .
+### rdfxml/lang2-47.rdf STORE
+<http://ex/s> <http://ex/p> "x"@x-123456789 .
+### rdfxml/lang2-48.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en-a-bb-x-y-z-a .
+### rdfxml/lang2-49.rdf REJECTED
+### rdfxml/lang2-50.rdf STORE
+<http://ex/s> <http://ex/p> "x"@a-b-c .
+### rdfxml/name-1200.rdf REJECTED
+### rdfxml/no-xml-decl.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ok-charref-big.rdf STORE
+<http://ex/s> <http://ex/p> "😀􏿿\uFFFD" .
+### rdfxml/ok-decl-spaces.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ok-del-c1-literal.rdf STORE
+<http://ex/s> <http://ex/p> "abc\uFFFDd" .
+### rdfxml/ok-end-ws.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+<http://ex/s> <http://ex/q> <http://ex/o> .
+### rdfxml/ok-name-chars.rdf STORE
+<http://ex/s> <http://ex/_p> "y" .
+<http://ex/s> <http://ex/p-1.x_é中> "x" .
+### rdfxml/ok-quotes.rdf STORE
+_:Bb00000000000000000002 <http://ex/a> "single \"dq\"" .
+_:Bb00000000000000000002 <http://ex/b> "double 'sq'" .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### rdfxml/ok-xmlns-xml.rdf STORE
+<http://ex/s> <http://ex/p> "x"@en .
+### rdfxml/pi-and-comment.rdf STORE
+<http://ex/s> <http://ex/p> "abc" .
+### rdfxml/q-annotation-both.rdf REJECTED
+### rdfxml/q-annotation-kinds.rdf REJECTED
+### rdfxml/q-datatype-with-attrs.rdf STORE
+_:Bb00000000000000000002 <http://ex/a> "1" .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### rdfxml/q-default-ns-ex.rdf REJECTED
+### rdfxml/q-default-ns.rdf STORE
+_:Bb00000000000000000002 <http://example.org/base/about> "http://ex/s" .
+_:Bb00000000000000000002 <http://ex/p> _:Bb00000000000000000003 .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> "v" .
+_:Bb00000000000000000003 <http://example.org/base/resource> "http://ex/o" .
+### rdfxml/q-lexical-then-node.rdf REJECTED
+### rdfxml/q-li-resource.rdf STORE
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#_2> "2" .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#_3> "3" .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#_1> "a" .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#_2> "b" .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Seq> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://ex/q> _:Bb00000000000000000003 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_1> "1" .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_2> "explicit" .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_4> "4" .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_5> "5" .
+### rdfxml/q-nested-deep.rdf STORE
+_:Bb00000000000000000002 <http://ex/q> _:Bb00000000000000000003 .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/B> .
+_:Bb00000000000000000003 <http://ex/r> "1" .
+_:Bb00000000000000000003 <http://ex/s> _:Bb00000000000000000004 .
+_:Bb00000000000000000003 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/C> .
+_:Bb00000000000000000004 <http://ex/t> _:Bb00000000000000000005 .
+_:Bb00000000000000000005 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/D> .
+<http://ex/a> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/a> <http://ex/u> "after" .
+<http://ex/a> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/A> .
+### rdfxml/q-node-then-ws.rdf STORE
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+### rdfxml/q-parsetype-collection-lower.rdf REJECTED
+### rdfxml/q-parsetype-plain.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+<http://ex/s> <http://ex/q> "y<b></b>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/r> "z"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/s> <<( <http://ex/a> <http://ex/b> "c" )>> .
+### rdfxml/q-parsetype-resource-lower.rdf REJECTED
+### rdfxml/q-rdf-after.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/q-rdf-empty.rdf STORE
+### rdfxml/q-rdf-in-literal.rdf STORE
+<http://ex/s> <http://ex/p> "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"x\"></rdf:Description></rdf:RDF> tail"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/q> "after" .
+### rdfxml/q-rdf-nested.rdf REJECTED
+### rdfxml/q-rdf-text.rdf REJECTED
+### rdfxml/q-reify-kinds.rdf REJECTED
+### rdfxml/q-root-description.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/q-root-html.rdf REJECTED
+### rdfxml/q-root-node.rdf STORE
+<http://ex/s> <http://ex/a> "1" .
+<http://ex/s> <http://ex/p> "x" .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/Thing> .
+### rdfxml/q-root-unqualified.rdf REJECTED
+### rdfxml/q-root-version.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/q-root-xml-id.rdf REJECTED
+### rdfxml/q-tt-annotation-inside.rdf REJECTED
+### rdfxml/q-tt-text.rdf STORE
+<http://ex/s> <http://ex/p> <<( <http://ex/a> <http://ex/r> "1" )>> .
+### rdfxml/q-tt-two-nodes.rdf STORE
+<http://ex/s> <http://ex/p> <<( <http://ex/b> <http://ex/r> "1" )>> .
+### rdfxml/q-tt-typed.rdf STORE
+<http://ex/s> <http://ex/p> <<( <http://ex/a> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> )>> .
+<http://ex/s> <http://ex/q> <<( _:Bb00000000000000000002 <http://ex/r> <<( _:Bb00000000000000000003 <http://ex/x> _:Bb00000000000000000002 )>> )>> .
+### rdfxml/q-type-then-attrs.rdf STORE
+_:Bb00000000000000000002 <http://ex/c> "3" .
+_:Bb00000000000000000002 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/U> .
+<http://ex/s> <http://ex/a> "1" .
+<http://ex/s> <http://ex/p> _:Bb00000000000000000002 .
+<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .
+### rdfxml/q-typed-member.rdf STORE
+<http://ex/a> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_1> .
+<http://ex/b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#bar> "x" .
+<http://ex/b> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/1999/02/22-rdf-syntax-ns#Foo> .
+<http://ex/c> <http://www.w3.org/1999/02/22-rdf-syntax-ns#_3> "three" .
+<http://ex/c> <http://www.w3.org/1999/02/22-rdf-syntax-ns#foo> "f" .
+<http://ex/c> <http://www.w3.org/1999/02/22-rdf-syntax-ns#value> "v" .
+### rdfxml/q-unqualified-other.rdf REJECTED
+### rdfxml/q-unqualified-xml.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/q-unqualified.rdf STORE
+<http://ex/s> <http://example.org/base/ID> "i" .
+<http://ex/s> <http://example.org/base/about> "a" .
+<http://ex/s> <http://example.org/base/parseType> "p" .
+<http://ex/s> <http://example.org/base/resource> "r" .
+<http://ex/s> <http://example.org/base/type> "t" .
+### rdfxml/ws-2003-lex.rdf STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### rdfxml/ws-2003.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ws-2007-lex.rdf REJECTED
+### rdfxml/ws-2007.rdf REJECTED
+### rdfxml/ws-200b-lex.rdf REJECTED
+### rdfxml/ws-200b.rdf REJECTED
+### rdfxml/ws-2028-lex.rdf STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### rdfxml/ws-2028.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ws-3000-lex.rdf STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### rdfxml/ws-3000.rdf STORE
+<http://ex/s> <http://ex/p> "x" .
+### rdfxml/ws-85-lex.rdf REJECTED
+### rdfxml/ws-85.rdf REJECTED
+### rdfxml/ws-a0-lex.rdf REJECTED
+### rdfxml/ws-a0.rdf REJECTED
+### rdfxml/ws-feff-lex.rdf REJECTED
+### rdfxml/ws-feff.rdf REJECTED
+### rdfxml/xl-attr-order.rdf STORE
+<http://ex/s> <http://ex/p> "<b xmlns:ex=\"http://ex/\" Z=\"5\" _u=\"7\" a=\"2\" ex:A=\"6\" ex:m=\"3\" zz=\"1\" é=\"4\"></b>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xl-empty.rdf STORE
+<http://ex/s> <http://ex/p> ""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/q> ""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/r> " "^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xl-lang.rdf STORE
+<http://ex/s> <http://ex/p> "<b>x</b>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xl-namespaces.rdf STORE
+<http://ex/s> <http://ex/p> "t1 &amp; &lt; &gt; \" ' <x xmlns=\"http://default/\" xmlns:a=\"http://a/\" xmlns:b=\"http://b/\" a:y=\"2\" b:z=\"1\" plain=\"&quot;&lt;>&amp;'\"><a:in xmlns:c=\"http://c/\" c:w=\"3\"><none>deep<x xmlns=\"http://default/\"></x></none></a:in><b:in></b:in><b:in xmlns:xml=\"http://www.w3.org/XML/1998/namespace\" xml:lang=\"en\" xml:space=\"preserve\"></b:in></x><!-- c --><?pi data?><?pi2 ?> end"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xl-redeclare.rdf STORE
+<http://ex/s> <http://ex/p> "<a:x xmlns:a=\"http://a/\"><a:y xmlns:a=\"http://other/\"><a:z></a:z></a:y><a:w></a:w></a:x><a:x2 xmlns:a=\"http://a/\"></a:x2>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+<http://ex/s> <http://ex/q> "<a:x xmlns:a=\"http://a/\"></a:x>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xl-ws-entities.rdf STORE
+<http://ex/s> <http://ex/p> "  [<i>ent</i> &amp; text]  &lt;raw&gt;&amp;A\n\t<b a=\"x y\nz\"></b>"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral> .
+### rdfxml/xml-version-2.rdf REJECTED
+### rdfxml/xml10-ctrl-ref.rdf REJECTED
+### rdfxml/xml11.rdf STORE
+<http://ex/s> <http://ex/p> "xy" .
+### sources/Z10.TTL.ZIP STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/bad-iris.ttl STORE
+<http://ex/s> <http://ex/p> <../x\u007By\u007D> .
+<http://ex/s> <http://ex/p> <http://ex/a/../b\u007Bc\u007D> .
+<http://ex/s> <http://ex/p> <http://ex/ok2> .
+<http://ex/s> <http://ex/p> <local:a/../b> .
+<http://ex/s> <http://ex/p> <http://example.org/base/ok> .
+### sources/e_Nq.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_TTL.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_csv.ttl.zip REJECTED
+### sources/e_jena.ttl.zip REJECTED
+### sources/e_json.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_jsonld11.ttl.zip REJECTED
+### sources/e_n3.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_owl.ttl.zip REJECTED
+### sources/e_pbrdf.ttl.zip REJECTED
+### sources/e_rj.ttl.zip REJECTED
+### sources/e_rpb.ttl.zip REJECTED
+### sources/e_shaclc.ttl.zip REJECTED
+### sources/e_shc.ttl.zip REJECTED
+### sources/e_srj.ttl.zip REJECTED
+### sources/e_srx.ttl.zip REJECTED
+### sources/e_text.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_thrift.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/e_trix.ttl.zip REJECTED
+### sources/e_tsv.ttl.zip REJECTED
+### sources/e_xml.ttl.zip REJECTED
+### sources/ha#sh.nq REJECTED
+### sources/ha#sh2.nq STORE
+<http://ex/s> <http://ex/p> <http://ex/o> .
+### sources/z1.ttl.zip STORE
+<http://ex/s> <http://ex/p> "nq" <http://ex/g> .
+### sources/z11.nq.zip STORE
+<http://ex/s> <http://ex/p> "nq" <http://ex/g> .
+### sources/z12.ttl.zip REJECTED
+### sources/z13.ttl.zip REJECTED
+### sources/z14.rdf.zip STORE
+<http://ex/s> <http://ex/p> "xml" .
+### sources/z15.ttl.zip REJECTED
+### sources/z16.ttl.zip REJECTED
+### sources/z2.nt.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/z3.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/z4.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/z5.ttl.zip REJECTED
+### sources/z6.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/z7.nq.zip STORE
+<http://ex/s> <http://ex/p> "xml" .
+### sources/z8.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .
+### sources/z9.ttl.zip STORE
+<http://ex/s> <http://ex/p> "ttl" .

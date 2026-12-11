@@ -1,0 +1,22 @@
+[package]
+name = "beakgraph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../README.md"
+
+[dependencies]
+memmap2 = "0.9"
+num-bigint = "0.4"
+ruzstd = "0.9"
+serde_json = { version = "1", features = ["preserve_order"] }
+crc32fast = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+indexmap = "2"
+
+[dev-dependencies]

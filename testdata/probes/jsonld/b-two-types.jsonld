@@ -1,0 +1,1 @@
+{"@context": {"type": "@type", "kind": "@type"}, "@id": "http://ex/s", "type": "http://ex/T", "kind": ["http://ex/U", "http://ex/V"]}

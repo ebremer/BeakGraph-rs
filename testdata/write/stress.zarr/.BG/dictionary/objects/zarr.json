@@ -1,0 +1,1 @@
+{"zarr_format":3,"node_type":"array","shape":[7080],"data_type":"uint8","chunk_grid":{"name":"regular","configuration":{"chunk_shape":[7080]}},"chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},"fill_value":0,"codecs":[{"name":"bytes"}],"attributes":{"blockEntries":1024,"numEntries":5654,"width":10}}

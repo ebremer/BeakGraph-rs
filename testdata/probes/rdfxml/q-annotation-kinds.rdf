@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/">
+<rdf:Description rdf:about="http://ex/s"><ex:a rdf:annotation="http://ex/r1">lit</ex:a><ex:c rdf:annotationNodeID="b3" ex:x="1"/><ex:d rdf:annotation="http://ex/r4" rdf:ID="both" rdf:parseType="Resource"><ex:y>2</ex:y></ex:d><ex:e rdf:annotation="http://ex/r5" rdf:parseType="Collection"><ex:T/></ex:e><ex:i rdf:annotation="http://ex/r9" rdf:parseType="Triple"><rdf:Description rdf:about="http://ex/a"><ex:b>c</ex:b></rdf:Description></ex:i></rdf:Description>
+</rdf:RDF>

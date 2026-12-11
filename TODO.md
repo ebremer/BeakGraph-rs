@@ -1,0 +1,562 @@
+# RustBeakGraph - TODO
+
+A pure-Rust implementation of [BeakGraph](https://github.com/ebremer/BeakGraph): read-only, indexed RDF
+datasets, HDT-style succinct structures (sorted dictionaries, bitmap-plus-sequence quad indexes) kept
+in an HDF5 file or, the same store, in a Zarr v3 hierarchy (a directory, or one ZIP archive).
+
+The goal is **file compatibility in both directions**: every store the Java reference writes is read
+here, and every store written here is read by the Java reference, answers the same queries, and passes
+its `-verify -deep`.
+
+- Written: 2026-12-11
+- Status (2026-12-11): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
+  in-memory writer, done. Phase 7, the sources, done but for streaming and remote JSON-LD contexts:
+  Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD, plain, gzipped or zipped. Milestones **M1**
+  ("we read theirs") and **M2** ("they read ours") hold on the fixtures, on 3,628 documents of the W3C
+  and rdf-array suites, on 489 probes, and on a store of 1,000,000 quads. Next: Turtle and TriG export
+  (Phase 5), then Phase 13, querying.
+- Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
+  benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
+  `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
+- Measured on 1,200,000 statements about 200,000 nodes, the same data in two syntaxes (one machine, one
+  run): from JSON-LD 16 s (reference: 18 s), the reference's store blank node for blank node; from
+  RDF/XML 5.8 s (the reference, on Java 25, refuses the document: it has 200,000 entity references).
+- Format authority: `SPECIFICATIONS.md` of BeakGraph 0.20.0 (format v7; v8 optional), referred to below
+  as **SPEC §n**. Where this plan and the spec disagree, the spec wins and this file is wrong.
+- Reference implementation (the oracle): BeakGraph 0.20.0 on Falcon 0.3.0,
+  `java -jar BeakGraph-0.20.0.jar`.
+
+Legend: `[ ]` open, `[x]` done and verified by a test in this repository, `[~]` partly done (the line
+says what is missing). **Gate** lines are what must hold before a phase counts as done; they are
+checkboxes too.
+
+---
+
+## Ground rules
+
+1. **Pure Rust.** No C or C++ library and no `-sys` crate that wraps one: no libhdf5, no libzstd, no
+   zlib. Operating-system calls through `std` and `memmap2` are fine. Every dependency is checked
+   against this rule when it is added (`cargo tree` shows no `cc`/`cmake` build of a native library).
+2. **The format is not ours to change.** Dataset names, attribute names and types, byte order, the
+   term order (SPEC §6) and the ingest normalization (SPEC §9) are reproduced exactly. A feature the
+   format does not have is not added to stores written here.
+3. **Verified against the reference, not against ourselves.** A round trip through our own reader
+   proves little. Each phase has fixtures built by the Java reference (checked in under `testdata/`)
+   and, where it writes, an opt-in test that runs the reference jar over our output
+   (`BEAKGRAPH_REF_JAR=<path to BeakGraph-0.20.0.jar>`, needs Java 25).
+4. **Readers are defensive, writers are strict.** A reader takes anything the spec says a reader MUST
+   accept (any power-of-two block size, any regular Zarr chunking, attributes of any integer width,
+   v3-v8 stores) and names the dataset and the rule in every error. A writer emits exactly what the
+   reference writers emit.
+5. **MIT** for everything in this repository; dependencies MIT, Apache-2.0 or BSD.
+
+## Decisions
+
+Defaults taken so that work can start. Each can be revisited; the phase that depends on it is named.
+
+| # | Decision | Affects |
+|---|---|---|
+| D1 | **Workspace of two crates**: `beakgraph` (the library) and `beakgraph-cli` (the `beakgraph` binary, same options as the Java CLI). Heavy dependencies (RDF parsers, SPARQL, HTTP) sit behind cargo features of the library so the core stays small. | Phase 0 |
+| D2 | **Our own HDF5 and Zarr code**, for the narrow profiles of SPEC §3 and §3a, as modules with no knowledge of RDF (`container::hdf5`, `container::zarr`). No third-party HDF5 crate: the pure-Rust ones are read-only or incomplete, and the profile is small. They can be split into crates of their own later. | Phases 2, 3 |
+| D3 | **HDF5 as Falcon writes it**: superblock v3, version-2 object headers, link messages in the header (compact groups). The reader also takes what older stores hold (jHDF and libhdf5 output: superblock v0-v3, version-1 object headers, symbol-table groups, dense groups in a fractal heap). | Phase 2 |
+| D4 | **Our own term model** (`Term`: IRI, blank node, literal, triple term, sequence with slots), converted to and from `oxrdf` at the parser and SPARQL boundaries. `oxrdf` has no sequences. | Phase 6 |
+| D5 | **Parsers of our own**, each the reference's parser followed function by function. N-Triples and N-Quads take RDF 1.2 triple terms and rdf-array sequences (what the reference's exports write). Turtle and TriG need their own: the reference reads a collection `( 1 2 3 )` as ONE sequence term, not as an `rdf:first`/`rdf:rest` ladder, and no parser crate does (`oxttl` cannot be made to). RDF/XML and JSON-LD were to be `oxrdfxml` and `oxjsonld`; they are our own too - an XML reader, `java.net.URI` and Titanium's JSON-LD algorithms included - because a store is the reference's only if the statements leave the parser in the reference's order (blank nodes are numbered in it), and because Jena's RDF/XML parser and Titanium are not their specifications in a dozen small ways each. Where the reference behaves differently from a specification (language-tag case, what an IRI is, a number in an `rdf:JSON` literal), our layer reproduces the reference. | Phase 7, 10 |
+| D6 | **zstd through `ruzstd`** (pure Rust, decoder and encoder). Frames differ from the reference's bytes, which SPEC §5.4 allows. | Phase 1 |
+| D7 | **Two writer engines, six method numbers.** An in-memory engine (parallel) and an external-memory engine (spill and merge). `-method 0/2/3` select the first, `1/4/5` the second, so scripts written for the Java CLI keep working. | Phases 8, 12 |
+| D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
+| D9 | **SPARQL through `spargebra` + `spareval`**, evaluating on ids over our indexes. BeakGraph's own fast paths (range pushdown, spatial seeding, grouping on ids) are added on top, measured. | Phase 13 |
+
+---
+
+## Phase 0 - Project scaffold
+
+- [x] Cargo workspace, `beakgraph` and `beakgraph-cli` crates, edition 2024
+- [x] `LICENSE` (MIT), `README.md`, `.gitignore`, this file
+- [x] `testdata/` with stores built by the reference from one fixture (SPEC Appendix A): `.h5`, `.zarr`,
+      `.zarr.zip`, and the reference's N-Quads export of it
+- [ ] `git init`, first commit (left to the owner)
+- [ ] CI: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` on Linux, Windows, macOS
+- [ ] CI job with Java 25 and the reference jar for the opt-in parity tests
+- [ ] `cargo deny` (licenses, and a ban on `-sys` crates that build native code)
+
+## Phase 1 - Primitive encodings (SPEC §5)
+
+- [x] `MinBits`, byte-rounded widths (SPEC §2)
+- [x] Bit-packed sequence reader: widths 1-57 and 64, MSB-first, the unaligned 64-bit read, signed
+      values at widths 32 and 64 (§5.1)
+- [x] Bit-packed sequence writer, final byte zero-padded (§5.1)
+- [x] Block-structured sequence reader: directory of 9-byte entries, width 0, width 64, the 8-byte
+      tail; any power-of-two `blockEntries` (§5.1a)
+- [x] Block-structured sequence writer: block size from `numEntries` alone (1024, x4, at most 2^22
+      blocks), base = smallest entry, widths 58-63 become 64 (§5.1a)
+- [x] Searches over a block-structured run: `binary_search`, `lower_bound`, `upper_bound`, narrowed by
+      the bases of whole blocks (§5.1a, informative)
+- [x] VByte, HDT convention (§5.2)
+- [~] Raw big-endian value sequences: int64, binary32, binary64 (§5.3)
+      (read in the dictionary reader; the writer side comes with Phase 8)
+- [x] Compressed fragment: 4-byte length + zstd frame, with a bound on the declared length (§5.4)
+- [x] FCD reader: blocks of 16, UTF-16 prefix lengths, per-entry `compressed` bits, a block cache
+      (§5.5)
+- [x] FCD writer: longest common prefix by code point, compression at 64 bytes and above (§5.5)
+- [x] Bitmap `select1` / `next_set` with the `SB`/`BB` directory, and the linear fallback for v1-v2
+      stores (§8.4)
+- [x] Rank/select directory writer: seeds, 512/64 crossings, widths (§8.4)
+- [x] **Gate:** unit tests for every item, including the spec's worked bytes (§5.2, §5.5.6, Appendix A.3)
+- [x] **Gate:** property tests: write then read returns the input, for random widths and lengths
+
+## Phase 2 - Container: HDF5 (SPEC §3)
+
+Reader:
+
+- [x] Superblock v0, v1, v2, v3; base address; the 8-byte offset and length sizes only (others refused)
+- [~] Object headers: version 1 (with continuation blocks) and version 2 (`OHDR`/`OCHK`, checksums
+      verified)
+      (version 1 is written but has no fixture yet: no store by libhdf5 or jHDF at hand)
+- [~] Messages: dataspace (v1, v2), datatype (fixed-point, floating-point, string, enum,
+      variable-length), fill value, data layout (v3 contiguous; compact and chunked recognised and
+      refused by the profile rule), attribute (v1, v2, v3), link, link info, group info, symbol table,
+      header continuation, filter pipeline (for `/.BG/arrays`)
+      (chunked and filtered datasets are recognised and refused; reading them is Phase 11)
+- [~] Groups: link messages (compact); symbol tables (B-tree v1, local heap, `SNOD`); dense storage
+      (fractal heap direct and indirect blocks, B-tree v2 name index)
+      (link messages and dense storage are tested on the reference's files; symbol tables are written and untested)
+- [~] Attributes as integers of any width, and strings (fixed and variable-length through the global
+      heap)
+      (variable-length strings are written and untested)
+- [~] A contiguous dataset as a byte range of the file: memory-mapped locally (`memmap2`), or read by
+      ranges through a `RangeRead` trait
+      (memory-mapped; the `RangeRead` trait is Phase 15)
+- [x] Errors that name the object and the profile rule (SPEC §3, items 1-4)
+
+Writer:
+
+- [~] Streaming writer: dataset bytes first as they are given, metadata at the end, superblock patched
+      last; written beside the destination and moved into place (the reference's atomic publish)
+      (an array is given whole; one written a piece at a time is Phase 12)
+- [x] Version-2 object headers with Jenkins lookup3 checksums; groups with link info, group info and
+      link messages
+- [x] Datasets: 1-D int8, contiguous, with the fill-value and layout messages the reference writes
+- [x] Scalar attributes: int32, int64, fixed-length string
+- [x] **Gate:** our reader reads the reference's `.h5` fixtures: every group, dataset length and
+      attribute equals the reference's Zarr copy of the same store
+- [x] **Gate:** the reference reads a file our writer wrote (`-verify -deep` over a store copied
+      dataset by dataset from a fixture)
+- [~] **Gate:** h5py / libhdf5 opens our files (opt-in Python test), so they are valid HDF5 and not
+      only Falcon-readable
+      (checked by hand with h5py 3.16 / HDF5 2.0.0: objects, bytes, attribute types equal the reference's; not yet a test)
+- [ ] Reads of stores written by BeakGraph <= 0.18.0 (jHDF and libhdf5 output), from fixtures
+
+## Phase 3 - Container: Zarr v3 (SPEC §3a)
+
+- [x] `zarr.json` for groups and arrays, read and written with the reference's key order and spelling
+      (so that a tree written here equals the reference's, byte for byte)
+- [x] Directory store reader: one chunk memory-mapped; several chunks read as one array; a missing
+      chunk reads as zeros; the padding of the last chunk is not data; `int8` accepted
+- [x] Refusals by rule: other shapes, element types, codecs, a non-zero fill value with a missing chunk
+- [x] Consolidated metadata: read when present, written as the reference writes it
+- [x] Directory store writer: one chunk up to 2^30 bytes, else the fewest equal chunks; a zero-length
+      array has no chunk; built beside the destination and moved into place
+- [~] ZIP archive reader: stored entries only, Zip64, chunks mapped where they lie; a compressed entry
+      refused by rule; container detected by content (`PK\x03\x04`), not by name
+      (Zip64 is read and written but has no archive past 4 GiB to test it)
+- [x] ZIP archive writer: root `zarr.json` first, then keys in order, method 0, the 1980 timestamp,
+      Zip64 when needed: the same store is the same archive
+- [x] Container abstraction above both: `StoreGroup`, `StoreArray`, attributes; nothing above it knows
+      which container it has
+- [x] **Gate:** the reference's `.zarr` and `.zarr.zip` fixtures read identically to its `.h5`
+- [x] **Gate:** a store copied HDF5 -> Zarr -> ZIP -> HDF5 here is unchanged, and the Zarr tree and the
+      archive equal the reference's byte for byte
+- [~] **Gate:** zarr-python opens our directory and ZIP stores (opt-in Python test)
+      (checked by hand with zarr-python 3.4.2; not yet a test)
+
+## Phase 4 - Reading a store: dictionary and indexes (SPEC §4, §7, §8)
+
+- [x] Open: `.BG`, `formatVersion` (absent = 1; newer than supported refused), `numQuads`, the empty
+      store (§4.1, §7.9)
+- [x] Section reader: `datatypes`, `offsets`, `typedLiterals`, `langTags`, `langDirs`, and the value
+      stores `iri`, `strings`, `integers`, `longs`, `floats`, `doubles`, `typedLiteralsDictionary`,
+      `langs`; absent datasets mean "not used" (§7.2)
+- [x] `extract(id) -> Term` for every routing-table row: blank node labels `b%020d`, relative IRIs
+      verbatim, canonical lexical forms of the value-typed rows (§7.7)
+- [x] `Float.toString` / `Double.toString` as Java prints them, tested against values printed by a JVM
+- [x] Object id space: entities then literals (§7.1)
+- [~] Role lists `graphs`, `subjects`, `objects`: block-structured (v6+) and single-width (v3-v5) (§7.8)
+      (the single-width form of v3-v5 is read by the same code but has no fixture)
+- [x] Index reader: `S<c>`, `B<c>`, `SB<c>`, `BB<c>` for `GSPO` and `GPOS`, both sequence forms,
+      padding rows skipped (§8)
+- [x] Traversal on ids for every access path of SPEC §8.5: (G,S,P,?), (G,S,?,?), (G,?,P,O), (G,?,P,?),
+      (G,?,?,O) by one probe per predicate, (G,?,?,?), and each with every position bound
+- [~] Graph variable: fan out over `graphs`; union graph with duplicates removed
+      (the graph list and a scan a graph are there; the union graph with duplicates removed is not)
+- [x] Triple terms (v5): `tripleTerms`, recursive extract, the band's range test (§7.6a)
+- [x] Sequences (v7): `sequenceStarts`, `sequenceElements`, slots, recursive extract (§7.6b)
+- [x] **Gate:** N-Quads written from our reader equal the reference's `-export NQ` of the same store,
+      line for line after sorting, for every fixture and for all three containers
+- [x] **Gate:** every pattern shape over a fixture returns what a scan filtered in memory returns
+
+## Phase 5 - Export and verify (CLI, read side)
+
+- [~] `beakgraph -src <store|dir> -export NT|NQ|TTL|TRIG` with the reference's rules: quad upgrade,
+      metadata graphs left out, relative IRIs need `-base` for NT/NQ, atomic write, `-compress` (gzip)
+      (NT and NQ, byte for byte the reference's; TTL and TRIG are not written yet)
+- [x] `beakgraph -verify <store|dir>`: the structural pass (both indexes, equal row counts, declared
+      sizes fit the bytes, sampled dictionary order and re-location), the reference's output lines and
+      exit codes
+- [~] `-verify -deep`: whole dictionary order, every triple through GSPO, the same rows through GPOS
+      (the dictionary, GSPO and GPOS; not yet the reference's extra checks of sequences and compound bands)
+- [x] Tree walks: `.h5`/`.hdf5`, `*.zarr.zip`, `*.zarr` directories; a store named outright opened by
+      what it is
+- [ ] `-export JSON-LD` (refused for stores with triple terms or sequences, as the reference does)
+- [x] **Gate (milestone M1 - "we read theirs"):** export and verify agree with the reference on every
+      fixture and on a store of some millions of quads
+      (every fixture, and a store of 1,000,000 quads: exports identical, each tool's deep verify passes on the other's store)
+
+## Phase 6 - Terms and the total order (SPEC §6)
+
+The heart of the format: ids are ranks in this order. A drifted comparator writes stores whose terms
+cannot be found.
+
+- [x] `Term` model: IRI (absolute or relative), blank node, literal (lexical form, datatype, language,
+      direction), triple term, sequence with slots (D4)
+- [x] UTF-16 code-unit string comparison without allocating (§2)
+- [x] Top level: default-graph sentinels, macro kinds, blank nodes by label, IRIs, triple terms and
+      sequences by recursion (§6.1)
+- [x] XSD lexical parsing as the reference's Jena does it: numeric types and their ranges, boolean,
+      the seven date/time types, duration; well-formedness decides the value space
+- [x] Exact numeric order: arbitrary-precision decimals, floats and doubles converted exactly,
+      `-INF < finite < +INF < NaN` (§6.2 rule 4)
+- [x] Temporal order: kind ranks in the instant space, missing timezone pinned to UTC, date, time,
+      durations by months then seconds (§6.2 rule 3)
+- [x] Language-tagged literals by (tag, lexical form, direction); composites by datatype then lexical
+      form (§6.2 rules 1-2)
+- [x] The cross-space ranks and the clusters of ill-formed and unknown-datatype literals (§6.2 rule 5)
+- [x] The exact-term tie-break (§6.3)
+- [x] `locate(term) -> id` by binary search with this order, per section and over the object space
+- [x] **Gate:** every reference fixture's dictionary is strictly ascending under our comparator, and
+      every extracted term is located at its own id
+      (on five dictionaries, and on 217,470 pairs compared by the reference; `-verify -deep` locates the terms)
+- [x] **Gate:** a stress set of some thousands of literals (the §11 traps: timezones, `P1D` vs `PT24H`,
+      value-equal numerics across datatypes, language and direction variants, CDT spellings, ill-typed
+      literals, supplementary characters) sorted by the reference and by us: the same permutation
+- [x] **Gate:** shuffled input sorts the same; antisymmetry and transitivity hold on random triples of
+      terms (a property test)
+
+## Phase 7 - Ingest: parsing and normalization (SPEC §9)
+
+- [x] Sources by file name: `.ttl`, `.nt`, `.nq`, `.trig`, `.rdf`, `.jsonld`, each also `.gz` and `.zip`
+      (the one RDF document of the archive)
+      (the syntax is the one the reference's Jena gives the name, which is not always the extension's: see the
+      defects below, `#`. A `.zip` is read as the reference reads it - the one entry that is an RDF source, or
+      else the one file; its syntax by its own name, or else by the archive's - but an entry in RDF/JSON, TriX,
+      RDF Thrift or Protobuf is refused: not read here)
+- [x] Parsers to our `Term`, with RDF 1.2 (triple terms, reified triples, annotations, base direction)
+      (Turtle and TriG: `rdf/turtle.rs`, Jena's parser function by function, so that triples leave it in Jena's
+      order and blank nodes get the reference's ids; N-Triples and N-Quads: `rdf/ntriples.rs`, a line at a time,
+      on the same tokens - Jena has one tokenizer for the family, and its leniencies are the format's.
+      RDF/XML: `rdf/rdfxml.rs`, Jena's "RRX" SAX parser function by function, on an XML reader of our own,
+      `rdf/xml.rs` - encodings, the internal subset's entities and attribute defaults, namespaces - that reads
+      no external entity, as the reference's does not.
+      JSON-LD 1.1: `rdf/jsonld/`, Titanium 1.7.0 class by class - `json.rs` (JSON with numbers kept as the
+      decimals they were written as, and Titanium's canonical JSON), `uri.rs` (`java.net.URI` as far as
+      Titanium uses it, and its resolver), `context.rs`, `expand.rs`, `nodemap.rs` (node map generation and
+      the quads from it, in Titanium's order))
+- [ ] Streaming: a Turtle, TriG or RDF/XML document is read whole into memory before it is parsed (the
+      reference streams them; JSON-LD it holds in memory too, as we do)
+- [x] Default graph named `urn:x-arq:DefaultGraph` (§9.1)
+- [x] Relative IRIs: parse against the sentinel base, relativize back to reference form at any depth,
+      datatype IRIs too; merged sources relative to the merge root (§9.2)
+      (resolution as Jena resolves, `iri::resolve_jena`: non-strict RFC 3986, and its own removal of dot segments.
+      What Jena does not take for an IRI - `iri::jena_syntax_error`, its grammar walked as it walks it - is kept
+      as written, unresolved, where its parsers are lenient (Turtle, an XML name), and gives the document up
+      where they are not (`rdf:about`, `rdf:resource`, `rdf:ID`, `xml:base`); an export leaves it as it is)
+- [x] Language tags formatted as Jena formats them (`en-us` -> `en-US`)
+      (`rdf::format_language_tag`: Jena's parser of RFC 5646 with its own reading of a variant, then its
+      fallback by the subtags' lengths, then the tag as written; 79 tags checked against the reference)
+- [x] Blank nodes scoped per document, relabelled in first-encounter order (§9.4, §7.6)
+- [x] Numeric canonicalization of `xsd:int`, `long`, `float`, `double` objects, inside triple terms
+      too (§9.3)
+- [~] Term guards: positions, triple terms outside the object position, blank nodes inside `cdt:`
+      literals, nesting depth (§9.5)
+      (a blank node inside a `cdt:` literal is found by scanning its text, not by parsing the composite)
+- [x] `numQuads` counts source quads before deduplication (§9.6)
+- [~] JSON-LD `@context` loading rules (local tree only unless `-jsonLdRemote`)
+      (a context by reference is loaded from the tree of sources - next to the document, by a `file:` URL
+      inside the tree - as the reference loads it; `-jsonLdRemote`, fetching over http(s), is not implemented:
+      a remote context fails the file, as it does in the reference without the option)
+- [x] **Gate:** for each source syntax, our normalized quads equal the reference's export of the store
+      it built from the same file
+      (3,628 documents: the W3C RDF 1.1 and 1.2 suites for Turtle, TriG, N-Triples, N-Quads and RDF/XML, the
+      rdf-array suite, and all 2,143 JSON-LD documents of the W3C JSON-LD API suite; and 489 probes of our
+      own - XML features, the ways of Jena's RDF/XML parser, JSON numbers, contexts from files, IRIs,
+      language tags, blank node order, file names, archives - each refused or stored as the reference does,
+      `tests/syntax_suites.rs`. Seven probes are converted here that the reference refuses: see the defects
+      below. A merge of JSON-LD and Turtle documents that share contexts gives the reference's store, blank
+      node for blank node)
+
+## Phase 8 - The in-memory writer (SPEC §7, §8)
+
+- [x] Sections: entities, predicates (isolated), literals; terms inside triple terms recursed into
+      (§7.1)
+- [x] Section writer: the per-node columns with their widths, the value stores, `typedLiteralsDictionary`,
+      `langs`, zero placeholders (the parallel-array invariant) (§7.2-§7.5)
+- [x] Widths of `integers` and `longs` (32 and 64 when negative) (§7.2)
+- [x] Role lists, block-structured (§7.8)
+- [x] Index construction: sort, deduplicate, runs, padding rows for every unused L0 id, for `GSPO`
+      and `GPOS` (§8.1-§8.3)
+- [x] Rank/select directories with the reference's widths (§8.4)
+- [x] The empty store (§7.9)
+- [ ] Parallel sort and parallel index emission (`rayon`), with the same bytes as the sequential path
+- [x] Triple terms: the `tripleTerms` store and the band (§7.6a)
+- [~] `beakgraph -src <file|dir> -dest <path>`: per-file mode, `-merge`, `-force`, `-threads`,
+      `-cores`, `-zarr`, `-zip`, destination naming and skipping rules, `-status`
+      (per-file mode, `-merge`, `-force`, `-zarr`, `-zip`, naming and skipping; `-threads`, `-cores` and `-status` are accepted and do nothing: one thread)
+- [x] **Gate (milestone M2 - "they read ours"):** the reference's `-verify -deep` passes on stores
+      written here in all three containers, and its `-export NQ` equals the source dataset
+      (for N-Triples and N-Quads sources: all three containers, fixtures and a store of 1,000,000 quads)
+- [x] **Gate:** dataset-level byte parity with the reference (D8) on the fixtures; Zarr trees equal
+- [~] **Gate:** round-trip isomorphism: source dataset = our export of our store, for every fixture
+      (through the reference's export of our store, which equals its export of its own)
+
+## Phase 9 - RDF 1.2 and composite literals, end to end
+
+- [x] W3C RDF 1.2 N-Triples, N-Quads, Turtle and TriG suites (syntax and evaluation) through ingest
+      and export
+      (and the RDF 1.1 suites, against the reference's own verdict on each file: `tests/syntax_suites.rs`)
+- [ ] Base-direction literals stored and matched term-exactly (`langDirs`)
+- [ ] `cdt:List` / `cdt:Map`: stored verbatim, ordered lexically, blank nodes inside refused; relative
+      references inside refused
+- [ ] **Gate:** stores built here from the suites' documents equal the reference's, dataset for dataset
+
+## Phase 10 - RDF-array sequences (format v7, SPEC §7.6b-§7.6d)
+
+- [x] Syntax: Turtle-array and TriG-array (a collection is one sequence term), `undef`, in N-Triples
+      and N-Quads too; a parser of our own where `oxttl` cannot be extended (D5)
+- [x] Ingest: recursion into sequences, the guards of §9.5, value semantics (equal sequences are one
+      term)
+- [x] Writer: sequence rows as the literals section's suffix, `sequenceStarts`, `sequenceElements`,
+      `numSlots`
+      (written and equal to the reference's on the `rich` fixture; here because the N-Quads parser already reads sequences)
+- [ ] Locating a concrete sequence on element ids
+- [ ] The element index, `-seqindex` (§7.6d)
+- [~] Export of sequences in NT, NQ, TTL, TRIG
+      (NT and NQ)
+- [x] **Gate:** the rdf-array contrib suites' documents build stores equal to the reference's
+      (its Turtle, TriG, N-Triples and N-Quads documents, in `tests/syntax_suites.rs`)
+
+## Phase 11 - Native arrays (format v7 `-arrays`, v8 `-arrays-only`, SPEC §7.6c, §7.6e)
+
+- [ ] HDF5 typed datasets: N-D, float64/float32/int64/int32/uint16, the bool enumeration,
+      variable-length strings; chunked with shuffle and deflate (`miniz_oxide`); string attributes
+- [ ] Zarr typed arrays: `data_type`s, `dimension_names`, sharding with zstd, `vlen-utf8`
+- [ ] Packing rules: which sequences pack, tensor, ragged and record classes, class names and numbers,
+      `sequenceArrays`, masks
+- [ ] Reading packed sequences from `values` and `mask`
+- [ ] v8: `arraysOnly`, empty `sequenceStarts` ranges, `shared`, locating by terms
+- [ ] `-arrays`, `-arrays-min`, `-arrays-min-rows`, `-arrays-time-unit`, `-arrays-compress`,
+      `-arrays-only`
+- [ ] **Gate:** h5py, zarr-python, pandas and xarray read our arrays as they read the reference's
+- [ ] **Gate:** the reference reads our v8 stores
+
+## Phase 12 - The external-memory writer (`-method 1/4/5`)
+
+- [ ] Term sorters that spill sorted runs by record count or by bytes, and merge with a bounded fan-in
+- [ ] Id assignment by merge; quads rewritten to id tuples; external sort of both index orders
+- [ ] Streaming dictionary and index emission: datasets written a piece at a time
+- [ ] Parallel multi-file ingest for `-merge`
+- [ ] `-workdir`, `-spillMB`, `-termSpillBatch`, `-idSpillBatch`, `-mergeFanIn`
+- [ ] Zarr arrays past 2^30 bytes cut into chunks
+- [ ] **Gate:** a store built with a small spill budget is isomorphic to the in-memory engine's
+- [ ] **Gate:** a build larger than RAM completes with bounded memory (measured)
+
+## Phase 13 - Querying
+
+- [ ] Library API: `BeakGraph::open(path)`, `quads_matching(g, s, p, o)`, graph listing, counts read
+      off the index, conversion to `oxrdf`
+- [ ] Resolution of relative IRIs against a base at query time
+- [ ] SPARQL 1.1 queries through `spareval` on ids (`QueryableDataset`), results in JSON, XML, CSV, TSV
+- [ ] SPARQL 1.2 triple-term patterns answered from the index
+- [ ] Dataset clauses: `FROM`, `FROM NAMED`, the union graph
+- [ ] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
+- [ ] Join reordering from VoID statistics when present, a fixed heuristic otherwise
+- [ ] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
+      ids, parallel scans, the graph-variable walk
+- [ ] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
+- [ ] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
+- [ ] **Gate:** a query corpus answered identically by the reference endpoint and ours
+
+## Phase 14 - Statistics and spatial (SPEC §10)
+
+- [ ] VoID / SD statistics graph: `-void` (exact), `-voidsketch` (HyperLogLog, the reference's hash so
+      estimates agree), `-voidbase`
+- [ ] Hilbert curve, 2 x 31 bits, bit-identical to `hilbert-curve` 0.2.3
+- [ ] `-spatial`: cell covers for `geo:wktLiteral` objects (`hal:hilbertCell{s}` as `xsd:long`)
+- [ ] `geof:sfIntersects`: seeding from the cell index, exact verification of candidates (`geo`, `wkt`)
+- [ ] The pyramid `hal:asWKT{s}` and the grid-tile graphs (viewer support; bit parity with JTS is not
+      promised and is measured instead)
+- [ ] `-features`: 2-D shape features (informational, as in the reference)
+- [ ] **Gate:** the Hilbert cell quads of a geometry fixture equal the reference's
+- [ ] **Gate:** `geof:sfIntersects` answers equal the reference's on a geometry fixture
+
+## Phase 15 - Remote stores and the endpoint
+
+- [ ] Range reads over HTTP: block cache, read-ahead, retries, validators (`ETag`, `Last-Modified`),
+      for an `.h5` file and for a `.zarr` directory store
+- [ ] TLS without a C library, or behind a feature that is off by default if none is good enough
+- [ ] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
+      dataset parameters, a query page at `/sparql`
+- [ ] Reader pool, replaced stores reopened, result cache
+- [ ] `-endpoint <dir>`: the directory as W3C LWS storage, every store answering SPARQL at its URL,
+      `beakgraph.ttl.gz`
+- [ ] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
+      by the reference's
+
+## Phase 16 - Performance and hardening
+
+- [ ] Benchmarks (`criterion`) for the read path: `select1`, run searches, `extract`, `locate`, pattern
+      scans; compared with the reference's JMH figures on the same stores
+- [ ] Caches of the reference where they pay: decoded FCD blocks, located terms, id to term
+- [ ] Fuzzing (`cargo fuzz`) of every reader that takes bytes from a file: HDF5, Zarr JSON, ZIP,
+      primitives, dictionary rows. A damaged store is an error, never a panic or an unbounded
+      allocation
+- [ ] A better zstd encoder if stores come out much larger than the reference's
+      (measured: 29 MB against the reference's 25 MB on 1,000,000 quads with long literals; `ruzstd` has only its fastest level)
+- [ ] JSON-LD: a property with very many values costs the square of their number (each new value is
+      compared with those before it, as Titanium does: 30,000 values take 8 s here, 18 s there); and each
+      IRI of each statement is parsed again as a `java.net.URI` and resolved again as Jena resolves
+- [ ] `unsafe` kept to the memory mapping, and audited
+- [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
+
+## Phase 17 - Documentation and release
+
+- [ ] `README.md`: building, the CLI, the library API, what is and is not implemented
+- [ ] rustdoc for the public API, with examples that run as tests
+- [ ] `docs/COMPATIBILITY.md`: the matrix of format versions and features, read and written, and how
+      each line is tested against the reference
+- [ ] `CHANGELOG.md`
+- [ ] Publish `beakgraph` and `beakgraph-cli` on crates.io
+
+---
+
+## Defects found in the reference
+
+Found while testing against BeakGraph 0.20.0 (2026-12-11): the first two with the term order, the
+others with the parsers - of Turtle, RDF/XML and JSON-LD in turn. The first two make "the same as the reference" undefined for some inputs, so
+each needs a decision in the format, not only here; the others are the reference's, or its Jena's, to fix.
+
+- [ ] **The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`.**
+      Jena's calendar class compares two values with the *same* timezone field by field as they stand,
+      and two with *different* timezones after normalizing both to UTC, where a value without a date
+      wraps around (a time around midnight, a gDay around the month, a gMonth around the year). So
+      `"01:00:00+02:00" < "23:00:00+02:00"` (same zone), `"23:00:00+02:00" < "22:00:00Z"` (21:00 UTC)
+      and `"22:00:00Z" < "01:00:00+02:00"` (23:00 UTC, the day before, wrapped): a cycle. The reference
+      builds a store from those three literals whose dictionary is not in its own order, and on larger
+      mixes fails with `Cannot resolve Object (not in dictionary)`. `xsd:dateTime`, `date`, `gYear` and
+      `gYearMonth` are not affected (a shift by a timezone keeps their order), nor are values that all
+      have one timezone, or none and `Z`.
+      *Here:* each pair is compared exactly as the reference compares it (`tests/reference_pairs.rs`),
+      so stores agree wherever the reference's order is an order. A build sorts with a sort that
+      takes any comparison, then checks that its dictionary ascends from each term to the next, and
+      fails with an error that names two literals when it does not (`tests/defects.rs`); a mix that
+      happens to sort that way is written, as the reference writes it, and may not find all its
+      terms again. *For the format:* compare these kinds on a timeline without wrapping (XSD's own order),
+      in SPEC §6.2 rule 3 and in both implementations, under a new format version.
+- [ ] **The writers and the reader classify some literals differently.** The writers' sort keys ask
+      Jena `isWellFormed()` first (`NodeValues.of`), and Jena's own date/time parser, run on what its
+      validator accepted, throws `NumberFormatException` where a number does not fit an `int`: a
+      fraction of a second of more than about nine digits (`"...T03:04:05.12345678912Z"`), a duration's
+      seconds past 2^31, or seconds written `.5S`. The writers then order the literal as unparseable;
+      the reader's comparator (`NodeValue.makeNode`) reads it as a value. `-method 0` fails on a store
+      with one such `xsd:dateTime` and three other literals (`Cannot resolve Object`); methods 1 and 3
+      write a store the reader cannot search for that literal.
+      *Here:* such a literal is unparseable for every comparison (`Calendar::valued`,
+      `Duration::valued`), which is what the reference's own comment says it intends, and what its
+      writers do. *For the reference:* classify once, in one place, for writer and reader.
+- [ ] **Jena's N-Triples writer escapes control characters in an IRI only below 20, decimal** (`c < 20`
+      in `QuotedURI.isControlChar`, where `0x20` was meant): U+0014 to U+001F go out raw. Harmless, and
+      reproduced here so that an export is the reference's byte for byte; one for Jena's tracker.
+- [ ] **On Java 24 and later the reference refuses RDF/XML that Java 23 took.** JDK 24 lowered the
+      limits of its XML parser (JAXP), and Jena's RDF/XML reader runs under them: a document with more
+      than 2,500 entity references (`JAXP00010001 ... "jdk.xml.entityExpansionLimit"`), an element more
+      than 100 deep, more than 200 attributes on an element, a name of more than 1,000 characters or
+      an entity of more than 100,000 is `Failed while parsing/processing RDF source`. The first is not
+      rare: ontologies written with `&xsd;`, `&owl;` and `&rdfs;` use an entity in most attributes.
+      *Here:* no such limit; only a bound on what entities may expand to in all, a gigabyte
+      (`tests/syntax_suites.rs`, `REFUSED_BY_THE_RUNTIME`: five probes). *For the reference:* raise the
+      limits on its own `XMLReader`, or say in its documentation to run it with
+      `-Djdk.xml.entityExpansionLimit=0` and its like.
+- [ ] **A source whose name has a `#` in it is read as Turtle**, whatever its extension. The reference
+      asks Jena `RDFLanguages.filenameToLang`, which takes a file name for a URI, cuts it at the `#`,
+      and finds no extension in what is left: `run#3.nq` is read as Turtle and its quads are syntax
+      errors; `run#3.rdf` is not XML to it. *Here:* the same (`rdf::Syntax::of`), so that a store is
+      the reference's. *For the reference:* take the extension itself, as `RdfSources.isSupported` does.
+- [ ] **Jena's RDF/XML parser ("RRX") is not the specification's in these ways,** each reproduced here
+      (`rdf/rdfxml.rs`, whose head lists them) and each one for Jena's tracker:
+      a property attribute written after `rdf:type` on the same element is dropped
+      (`outputPropertyAttributes` returns at `rdf:type`); `its:dir` is not taken back at the end of
+      its element, and holds for the rest of the document (`popParserFrame` restores the language, not
+      the direction); `rdf:parseType="Resource"` counts its `rdf:li` on with the enclosing node's;
+      `about`, `ID`, `resource`, `parseType` and `type` without a prefix are property attributes whose
+      property is the bare name, a relative IRI (`attributeToIRI` works out the RDF namespace and then
+      does not use it); an `rdf:parseType` it does not know is an error, where the specification says
+      a literal; `isSyntaxAttribute` asks for the RDF syntax attributes in the XML namespace.
+- [ ] **Smaller ones in Jena, met on the way,** reproduced where a store depends on them: its parser
+      of language tags takes any subtag of four characters for a variant (`ch >= '0' || ch <= '9'`,
+      always true: `en-Latn-Cyrl` becomes `en-Latn-cyrl`); its check of an IPv6 literal forgets a
+      `::` at the next one (`http://[2001:db8::1::2]/` is an IRI to it); an `http:` IRI whose port
+      does not fit an `int` is a `NumberFormatException` out of `IRI3986`, and the document fails (not
+      reproduced: converted here); a ZIP entry named `.rt` or `.trdf` is read as RDF Thrift whatever
+      it holds, and text read so gives an empty store without an error (not reproduced: refused here).
+- [ ] **JSON-LD: what `java.net.URI` does not take is dropped without a word.** Titanium asks
+      `java.net.URI` whether a string is an IRI, and takes its parts decoded when it resolves one. So a
+      subject, object or datatype IRI with a character RFC 2396 has no place for - `|`, `{`, `}`, a
+      backslash, a space - loses its statements silently, where the same IRI in Turtle is stored with a
+      warning; a relative IRI with an escape in it is resolved to one without (`caf%C3%A9` to `café`),
+      and `a%20b` to one with a space, which is then no IRI and is dropped too; a relative reference
+      that is no URI at all resolves to the base, and the statement is made about the document.
+      *Here:* the same, by an implementation of `java.net.URI`'s grammar and of Titanium's resolver
+      (`rdf/jsonld/uri.rs`). *For the reference:* at least a count of what was dropped.
+- [ ] **JSON-LD: a number in an `rdf:JSON` literal is not written as JSON canonicalization writes it.**
+      Titanium's canonicalizer writes zero as `0`, a number from 10^21 on as ONE digit and an exponent
+      (`2e+308` for the largest double), a number from 10^-21 down the same way - and its test for that
+      (`compareTo(10^-21) <= 0`) is true of every negative number: `-1.5` is `-2e00`, `-123456` is
+      `-1e05`. Anything between keeps seven digits of its fraction. Two documents with different
+      negative numbers in a JSON literal can so give one literal. *Here:* reproduced
+      (`Number::titanium_canonical`), since the literal's lexical form is what the store holds. *For
+      Titanium:* RFC 8785 says how a number is written.
+- [ ] **JSON-LD: smaller ones in Titanium,** reproduced: a base direction (`@direction`) is not stated
+      at all (the reference sets no `rdfDirection`); a language tag Titanium's own parser does not take
+      (`sgn-be-fr`, `en_US`) drops its value; a term that another term's definition needs is defined on
+      the way without the context's `@protected`; a context loaded from a file has no URL, so a
+      relative context reference inside it fails; a second `@index` on one node is an error even when
+      it is the same; the reference's JSON parser reads one value and does not ask whether the document
+      ends there (`{...} anything` is taken); half a surrogate pair in a string is stored as `?`. And
+      one that is not: a document nested deeper than a few thousand arrays overflows the stack of the
+      thread Jena parses on (`StackOverflowError` at 5,000, not at 1,100); here the processor runs on
+      a stack of its own and takes 20,000.
+- [ ] **Not a defect, but a trap:** Jena does not use the JDK's `XMLGregorianCalendar`. It has its own
+      older copy of Xerces' JAXP classes, in which hour 24 stays 24 (so `24:00:00` sorts after
+      `23:59:59` in its own timezone), year 0000 is a year, and `--MM--` is a gMonth. SPEC §6.2 says
+      "compare as instants"; an implementer who reads that with the JDK, or with XSD 1.1, in mind
+      writes a different order. Worth a paragraph in the specification.
+
+## How to check against the reference
+
+```
+# build a store with the reference, in each container
+java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.h5
+java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.zarr
+java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.zarr.zip
+
+# the two oracles for a store written here
+java -jar BeakGraph-0.20.0.jar -verify ours.h5 -deep
+java -jar BeakGraph-0.20.0.jar -src ours.h5 -export NQ
+```
+
+`BEAKGRAPH_REF_JAR` names the jar for the tests that run it; without it they are skipped and say so.
+
+## Out of scope
+
+- Writing stores in format versions below 7, or the legacy spatial entries.
+- A Jena binding: the Java reference is the Jena implementation.
+- SPARQL Update: a store is read-only.
+- Bit parity of zstd frames, of HDF5 metadata bytes, and of the Java2D-dependent shape features.

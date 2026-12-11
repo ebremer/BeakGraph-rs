@@ -1,0 +1,1 @@
+{"@context": {"id": "@id", "type": "@type", "value": "@value", "lang": "@language", "p": "http://ex/p"}, "id": "http://ex/s", "type": "http://ex/T", "p": {"value": "v", "lang": "EN-gb"}}

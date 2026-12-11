@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE rdf:RDF SYSTEM "http://example.org/x.dtd" [ <!ENTITY ex "http://ex/"> ]>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:ex="http://ex/"><rdf:Description rdf:about="&ex;s"><ex:p>[&nope;]</ex:p><ex:q ex:a="[&nope2;]"/></rdf:Description></rdf:RDF>

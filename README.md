@@ -1,0 +1,106 @@
+# RustBeakGraph
+
+[BeakGraph](https://github.com/ebremer/BeakGraph) in pure Rust: read-only, indexed RDF datasets -
+[RDF HDT](https://www.rdfhdt.org/)-style succinct structures, sorted term dictionaries and
+bitmap-plus-sequence quad indexes - kept in an [HDF5](https://www.hdfgroup.org/solutions/hdf5/) file
+or, the same store, in a [Zarr](https://zarr.dev/) v3 directory or ZIP archive.
+
+The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v7). Stores written by the
+Java reference are read here, and stores written here are read by the Java reference: its
+`-verify -deep` passes on them and its `-export` gives the source back. There is no C library
+underneath: HDF5, Zarr, ZIP and zstd are all Rust.
+
+**Status: early.** Reading is complete for the canonical format; writing works from every syntax the
+reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL, the endpoint and the
+optional features (statistics, spatial index, native arrays) are not written yet. [`TODO.md`](TODO.md) is the plan and
+the state of it, step by step.
+
+## What works
+
+| | |
+|---|---|
+| Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
+| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids |
+| Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
+| Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
+| Writing | the in-memory engine: the reference's datasets, to the byte |
+| Commands | convert (per file, `-merge`), `-export NT|NQ`, `-verify` and `-verify -deep` |
+
+## Building
+
+```
+cargo build --release          # target/release/beakgraph
+cargo test                     # reads the reference-built stores under testdata/
+```
+
+Rust 1.85 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
+tests also run the reference over every store they write:
+
+```
+BEAKGRAPH_REF_JAR=/path/to/BeakGraph-0.20.0.jar cargo test
+```
+
+## Command line
+
+The options are the reference tool's, so a script written for one runs with the other.
+
+```
+beakgraph -src data.ttl -dest data.h5           # one HDF5 file
+beakgraph -src data.ttl -dest data.zarr         # a Zarr v3 directory store
+beakgraph -src data.ttl -dest data.zarr.zip     # that Zarr store in one ZIP archive
+beakgraph -src tree/ -dest out/                 # one store a source, mirroring the tree (-zarr, -zip)
+beakgraph -src tree/ -dest all.h5 -merge        # one store from all of them
+
+beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
+beakgraph -verify stores/ -deep                 # OK / FAIL a store; exit code 2 if any is damaged
+```
+
+## In your code
+
+```rust
+use beakgraph::BeakGraph;
+
+let bg = BeakGraph::open("data.h5")?;           // or a .zarr directory, or a .zarr.zip archive
+for graph in bg.graph_ids() {
+    // every quad of the graph, as ids, in GSPO order; bind positions to narrow it
+    for ids in bg.quad_ids(graph, None, None, None) {
+        let quad = bg.quad(ids)?;
+        println!("{} {} {} {}", quad.subject, quad.predicate, quad.object, quad.graph);
+    }
+}
+
+// a term's id is its rank in the format's term order: found by binary search
+let id = bg.dictionary().locate(beakgraph::dict::IdSpace::Entity, &beakgraph::Term::iri("http://example.org/s"))?;
+```
+
+Writing: `beakgraph::convert::convert(&[source], dest, None)`, or a `beakgraph::writer::StoreBuilder`
+fed with quads normalized by `beakgraph::ingest::Normalizer`.
+
+## Compatibility is tested, not assumed
+
+`testdata/` holds stores built by the Java reference, and the tests compare against them:
+
+- the N-Quads written from our reader are the bytes of the reference's own export, from each container;
+- a store built here from a source equals the reference's store from the same source, dataset for
+  dataset and attribute for attribute (the Zarr tree file for file where no zstd frame is involved,
+  since SPEC §5.4 leaves a frame's bytes to the encoder);
+- every Turtle, TriG, N-Triples, N-Quads and RDF/XML document of the W3C RDF 1.1 and 1.2 suites, of
+  the rdf-array suite, and every JSON-LD document of the W3C JSON-LD API suite - 3,628 in all - is
+  refused or stored exactly as the reference refuses or stores it, blank node order included; so are
+  489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
+  (`TODO.md`, the defects);
+- the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
+- numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
+
+That testing found two defects in the reference's term order (timezoned `xsd:time` and friends are
+not ordered transitively; some literals are classified differently by its writers and its reader).
+They are written up in [`TODO.md`](TODO.md), "Defects found in the reference".
+
+## License
+
+MIT - see [`LICENSE`](LICENSE). (The Java reference is Apache-2.0; this is an independent
+implementation of its file format.) The test suites under `testdata/suites/` are W3C's and
+rdf-array's, under the W3C test-suite license: see `testdata/suites/LICENSE.md`. The parsers follow
+those of Apache Jena and of Titanium JSON-LD (both Apache-2.0), which the reference reads its sources
+with: their behaviour, not their code.
+"# RustBeakGraph" 

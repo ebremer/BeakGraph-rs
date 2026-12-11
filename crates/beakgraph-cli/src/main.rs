@@ -1,0 +1,402 @@
+//! `beakgraph`: convert RDF to BeakGraph stores, export them back, verify them.
+//!
+//! The options are the reference tool's (`java -jar BeakGraph.jar -help`), so
+//! that a script written for one runs with the other. Exit codes: 0 success,
+//! 1 bad arguments or missing paths, 2 at least one conversion, export or
+//! store failed.
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use beakgraph::BeakGraph;
+use beakgraph::container::Container;
+use beakgraph::convert::convert;
+use beakgraph::export::{has_named_graphs, write_lines};
+use beakgraph::rdf::Syntax;
+use beakgraph::verify::{find_stores, is_zarr_store, verify};
+
+const USAGE: &str = "\
+Usage: beakgraph [options]
+
+  Convert RDF to stores:
+    -src <path>        Source file, or a directory tree walked recursively
+                       (.ttl, .trig, .nt, .nq, .rdf, .jsonld, each also .gz or .zip)
+    -dest <path>       Destination: the store for one file or with -merge, else the
+                       directory that mirrors the -src tree
+    -merge             Merge all sources under -src into ONE store at -dest
+    -force             Rebuild destination stores that already exist
+    -zarr              Write Zarr v3 directory stores (<name>.zarr) instead of HDF5 files
+    -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
+    -method <0-5>      Accepted for compatibility; the in-memory engine is used
+    -cores <n>, -threads <n>, -status
+                       Accepted for compatibility
+
+  Export stores back to RDF:
+    -src <store|dir> -export NT|NQ
+    -base <url>        Resolve the store's document-relative IRIs against this URL
+    -compress          gzip the output (adds .gz)
+
+  Verify stores:
+    -verify <store|dir>  One OK/FAIL line a store; exit code 2 if any is damaged
+    -deep                Also check the whole dictionary and read every quad through both indexes
+
+  -version, -v         Print the version
+  -help                Print this text
+";
+
+/// The options given on the command line.
+#[derive(Default)]
+struct Options {
+    src: Option<PathBuf>,
+    dest: Option<PathBuf>,
+    export: Option<String>,
+    verify: Option<PathBuf>,
+    base: Option<String>,
+    merge: bool,
+    force: bool,
+    zarr: bool,
+    zip: bool,
+    deep: bool,
+    compress: bool,
+    version: bool,
+    help: bool,
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut o = Options::default();
+    let mut i = 0;
+    let value = |i: &mut usize, name: &str| -> Result<String, String> {
+        *i += 1;
+        args.get(*i).cloned().ok_or_else(|| format!("{name} needs a value"))
+    };
+    while i < args.len() {
+        let arg = args[i].as_str();
+        match arg {
+            "-src" => o.src = Some(value(&mut i, arg)?.into()),
+            "-dest" => o.dest = Some(value(&mut i, arg)?.into()),
+            "-export" => o.export = Some(value(&mut i, arg)?.to_ascii_uppercase()),
+            "-verify" => o.verify = Some(value(&mut i, arg)?.into()),
+            "-base" => o.base = Some(value(&mut i, arg)?),
+            "-merge" => o.merge = true,
+            "-force" => o.force = true,
+            "-zarr" => o.zarr = true,
+            "-zip" => o.zip = true,
+            "-deep" => o.deep = true,
+            "-compress" => o.compress = true,
+            "-version" | "-v" => o.version = true,
+            "-help" => o.help = true,
+            "-status" | "-huge" => {}
+            // Engines and their tuning: one engine here, so these change nothing.
+            "-method" | "-cores" | "-threads" | "-workdir" | "-spillMB" | "-termSpillBatch" | "-idSpillBatch" | "-mergeFanIn" => {
+                value(&mut i, arg)?;
+            }
+            "-endpoint" | "-port" | "-timeout" | "-void" | "-voidsketch" | "-voidbase" | "-spatial" | "-features" | "-arrays"
+            | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" | "-seqindex"
+            | "-jsonLdRemote" => {
+                return Err(format!("{arg} is not implemented yet in this build (see TODO.md)"));
+            }
+            other => return Err(format!("unknown option {other}")),
+        }
+        i += 1;
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match parse(&args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("Error: {e}\n\n{USAGE}");
+            return ExitCode::from(1);
+        }
+    };
+    if options.version {
+        println!("beakgraph - Version : {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    if options.help || args.is_empty() {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    let code = if let Some(path) = &options.verify {
+        run_verify(path, options.deep)
+    } else if let Some(format) = &options.export {
+        run_export(&options, format)
+    } else {
+        run_convert(&options)
+    };
+    ExitCode::from(code)
+}
+
+fn run_verify(root: &Path, deep: bool) -> u8 {
+    if !root.exists() {
+        println!("Error: -verify path does not exist: {}", root.display());
+        return 1;
+    }
+    let stores = match find_stores(root) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("Error scanning {}: {e}", root.display());
+            return 1;
+        }
+    };
+    if stores.is_empty() {
+        println!("No BeakGraph (.h5/.hdf5/.zarr/.zarr.zip) stores found under {}", root.display());
+        return 1;
+    }
+    let mut failed = 0;
+    for store in &stores {
+        let verdict = verify(store, deep);
+        let version = verdict.format_version.map(|v| format!("  (format v{v})")).unwrap_or_default();
+        if verdict.ok() {
+            println!("OK    {}{version}", store.display());
+        } else {
+            failed += 1;
+            println!("FAIL  {}{version}", store.display());
+            for problem in &verdict.problems {
+                println!("      - {problem}");
+            }
+        }
+    }
+    println!("Verified {} file(s){}: {} OK, {failed} FAILED", stores.len(), if deep { " (deep)" } else { "" }, stores.len() - failed);
+    if failed > 0 { 2 } else { 0 }
+}
+
+/// A store's path without the suffix that says its container: where an export of it is written.
+fn store_stem(store: &Path) -> PathBuf {
+    let name = store.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    let cut = [".zarr.zip", ".zarr", ".hdf5", ".h5"].iter().find(|s| lower.ends_with(**s)).map_or(name.len(), |s| name.len() - s.len());
+    store.with_file_name(&name[..cut])
+}
+
+fn run_export(options: &Options, format: &str) -> u8 {
+    let Some(src) = &options.src else {
+        eprintln!("Error: -export needs -src <store or directory>");
+        return 1;
+    };
+    if !matches!(format, "NT" | "NQ") {
+        eprintln!("Error: -export {format} is not implemented yet in this build: NT and NQ are (see TODO.md)");
+        return 1;
+    }
+    let stores = match find_stores(src) {
+        Ok(s) if !s.is_empty() => s,
+        Ok(_) => {
+            eprintln!("Error: no BeakGraph stores found under {}", src.display());
+            return 1;
+        }
+        Err(e) => {
+            eprintln!("Error scanning {}: {e}", src.display());
+            return 1;
+        }
+    };
+    let mut failed = 0;
+    for store in &stores {
+        let result = (|| -> beakgraph::Result<PathBuf> {
+            let bg = BeakGraph::open(store)?;
+            // Triples become quads when the store holds named graphs of its own.
+            let quads = format == "NQ" || has_named_graphs(&bg)?;
+            let mut out = store_stem(store).into_os_string();
+            out.push(if quads { ".nq" } else { ".nt" });
+            if options.compress {
+                out.push(".gz");
+            }
+            let out = PathBuf::from(out);
+            let mut tmp = out.clone().into_os_string();
+            tmp.push(".tmp");
+            let tmp = PathBuf::from(tmp);
+            let written = (|| -> beakgraph::Result<()> {
+                let file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+                if options.compress {
+                    let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+                    write_lines(&bg, &mut gz, quads, options.base.as_deref())?;
+                    gz.finish()?.flush()?;
+                } else {
+                    write_lines(&bg, file, quads, options.base.as_deref())?;
+                }
+                Ok(())
+            })();
+            if let Err(e) = written {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+            std::fs::rename(&tmp, &out)?;
+            Ok(out)
+        })();
+        match result {
+            Ok(out) => eprintln!("Exported {} -> {}", store.display(), out.display()),
+            Err(e) => {
+                failed += 1;
+                eprintln!("Failed to export {}: {e}", store.display());
+            }
+        }
+    }
+    if failed > 0 { 2 } else { 0 }
+}
+
+/// Which container the stores this run names itself are written in.
+fn named_container(options: &Options) -> Container {
+    if options.zip {
+        Container::ZarrZip
+    } else if options.zarr {
+        Container::Zarr
+    } else {
+        Container::Hdf5
+    }
+}
+
+/// The container a destination's own name asks for, if it asks for one.
+fn container_of_name(dest: &Path) -> Option<Container> {
+    let name = dest.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        Some(Container::ZarrZip)
+    } else if name.ends_with(".zarr") {
+        Some(Container::Zarr)
+    } else if name.ends_with(".h5") || name.ends_with(".hdf5") {
+        Some(Container::Hdf5)
+    } else {
+        None
+    }
+}
+
+/// Every RDF source under `root`, in path order, with its path relative to `root`.
+fn find_sources(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                if !is_zarr_store(&path) {
+                    walk(&path, out)?;
+                }
+            } else if Syntax::of(&path).is_some() {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out)?;
+    Ok(out)
+}
+
+/// A source's name without its last extension, as the reference names the
+/// store it makes of it: `a.ttl` is `a`, and `a.ttl.gz` is `a.ttl`.
+fn source_stem(source: &Path) -> String {
+    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let cut = name.rfind('.').unwrap_or(name.len());
+    name[..cut].to_owned()
+}
+
+fn exists_as_store(dest: &Path) -> bool {
+    is_zarr_store(dest) || std::fs::metadata(dest).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+fn run_convert(options: &Options) -> u8 {
+    let (Some(src), Some(dest)) = (&options.src, &options.dest) else {
+        eprintln!("Error: converting needs both -src and -dest\n\n{USAGE}");
+        return 1;
+    };
+    if !src.exists() {
+        eprintln!("Error: -src path does not exist: {}", src.display());
+        return 1;
+    }
+    let named = named_container(options);
+
+    if options.merge {
+        // One store from everything under -src. A destination without a store's
+        // suffix is a directory that receives "merged".
+        let sources = if src.is_dir() {
+            match find_sources(src) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("Error scanning {}: {e}", src.display());
+                    return 1;
+                }
+            }
+        } else {
+            vec![src.clone()]
+        };
+        let (target, container) = match container_of_name(dest).filter(|_| !dest.is_dir() || is_zarr_store(dest)) {
+            Some(c) => (dest.clone(), c),
+            None => (dest.join(format!("merged{}", named.suffix())), named),
+        };
+        let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let root = src.is_dir().then_some(src.as_path());
+        return match convert(&refs, root, &target, Some(container)) {
+            Ok(done) => {
+                eprintln!("Merged {} source(s), {} quads -> {}", sources.len(), done.source_quads, target.display());
+                0
+            }
+            Err(e) => {
+                eprintln!("Failed to merge into {}: {e}", target.display());
+                2
+            }
+        };
+    }
+
+    // Per-file mode: one store a source.
+    let jobs: Vec<(PathBuf, PathBuf, Container)> = if src.is_file() {
+        if dest.is_dir() && !is_zarr_store(dest) {
+            vec![(src.clone(), dest.join(format!("{}{}", source_stem(src), named.suffix())), named)]
+        } else {
+            vec![(src.clone(), dest.clone(), container_of_name(dest).unwrap_or(named))]
+        }
+    } else {
+        let sources = match find_sources(src) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Error scanning {}: {e}", src.display());
+                return 1;
+            }
+        };
+        sources
+            .into_iter()
+            .map(|source| {
+                let relative = source.strip_prefix(src).unwrap_or(&source).to_owned();
+                let target = dest.join(relative).with_file_name(format!("{}{}", source_stem(&source), named.suffix()));
+                (source, target, named)
+            })
+            .collect()
+    };
+    if jobs.is_empty() {
+        eprintln!("No RDF sources found under {}", src.display());
+        return 1;
+    }
+    let (mut converted, mut skipped, mut empty, mut failed) = (0, 0, 0, 0);
+    let mut taken: HashSet<PathBuf> = HashSet::new();
+    for (source, target, container) in jobs {
+        if !taken.insert(target.clone()) {
+            // a.ttl and a.nt name one store: the first in path order is converted.
+            eprintln!("Failed to convert {}: {} is already written from another source", source.display(), target.display());
+            failed += 1;
+            continue;
+        }
+        // An empty file is no document: the reference passes over it without a word.
+        if std::fs::metadata(&source).is_ok_and(|m| m.len() == 0) {
+            eprintln!("Skipped (empty): {}", source.display());
+            empty += 1;
+            continue;
+        }
+        if !options.force && src.is_dir() && exists_as_store(&target) {
+            eprintln!("Skipped (existing): {}", target.display());
+            skipped += 1;
+            continue;
+        }
+        match convert(&[&source], None, &target, Some(container)) {
+            Ok(done) => {
+                eprintln!("Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
+                converted += 1;
+            }
+            Err(e) => {
+                eprintln!("Failed to convert {}: {e}", source.display());
+                failed += 1;
+            }
+        }
+    }
+    eprintln!("Converted: {converted}   Skipped (existing): {skipped}   Skipped (empty): {empty}   Failed: {failed}");
+    if failed > 0 { 2 } else { 0 }
+}

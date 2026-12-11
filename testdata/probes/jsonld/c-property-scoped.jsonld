@@ -1,0 +1,1 @@
+{"@context": {"@vocab": "http://ex/", "p": {"@context": {"q": "http://scoped/q"}}}, "@id": "http://ex/s", "q": 1, "p": {"q": 2, "p": {"q": 3}}}

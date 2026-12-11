@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!DOCTYPE rdf:RDF [
+  <!ENTITY rdf 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+  <!ENTITY xsd "http://www.w3.org/2001/XMLSchema#">
+  <!ENTITY ex "http://ex/">
+  <!ENTITY int "&xsd;integer">
+  <!ENTITY text "some &amp; text &#x263A;">
+  <!ENTITY markup "<ex:q>inner</ex:q>">
+  <!ENTITY % pe "<!ENTITY viaPe 'from pe'>">
+  %pe;
+  <!ENTITY ext SYSTEM "http://example.org/never">
+  
+]>
+<rdf:RDF xmlns:rdf="&rdf;" xmlns:ex="&ex;"><rdf:Description rdf:about="&ext;s"><ex:p>x</ex:p></rdf:Description></rdf:RDF>

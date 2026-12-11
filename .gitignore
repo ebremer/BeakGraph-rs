@@ -1,0 +1,8 @@
+/target/
+**/*.rs.bk
+*.tmp
+/logs/
+/scratch/
+.idea/
+.vscode/
+*.swp

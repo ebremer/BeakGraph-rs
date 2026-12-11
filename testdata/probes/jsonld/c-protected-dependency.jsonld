@@ -1,0 +1,1 @@
+{"@context": [{"@protected": true, "p": "ex:p", "ex": "http://ex/"}, {"ex": "http://other/"}], "@id": "http://ex/s", "p": "x", "ex:q": 1}

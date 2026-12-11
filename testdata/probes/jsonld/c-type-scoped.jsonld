@@ -1,0 +1,1 @@
+{"@context": {"@vocab": "http://ex/", "T": {"@context": {"p": "http://scoped/p", "U": {"@context": {"p": "http://deeper/p"}}}}}, "@id": "http://ex/s", "@type": "T", "p": {"p": "inner: the scope has ended", "@type": "U"}}

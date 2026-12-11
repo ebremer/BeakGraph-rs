@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE rdf:RDF [ <!ATTLIST rdf:RDF xmlns:ex CDATA #FIXED "http://ex/"> ]>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="http://ex/s"><ex:p>x</ex:p></rdf:Description></rdf:RDF>

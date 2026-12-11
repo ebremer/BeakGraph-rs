@@ -1,0 +1,1 @@
+{"@context": {"@foo": "http://ex/foo", "p": {"@id": "@bar"}, "q": "http://ex/q"}, "@id": "http://ex/s", "@foo": 1, "p": 2, "q": 3, "@baz": 4}
