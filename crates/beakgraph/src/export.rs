@@ -1,10 +1,11 @@
 //! Writing a store back out as RDF.
 //!
-//! The line-based syntaxes stream straight off the `GSPO` index: graph after
-//! graph in id order, each in subject, predicate, object order - the order,
-//! and the bytes, of the reference's `-export NT|NQ`.
+//! Every syntax streams straight off the `GSPO` index: graph after graph in id
+//! order, each in subject, predicate, object order - the order, and the bytes,
+//! of the reference's `-export NT|NQ|TTL|TRIG`.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::io::Write;
 
@@ -12,6 +13,10 @@ use crate::dict::IdSpace;
 use crate::store::BeakGraph;
 use crate::term::{Term, has_scheme};
 use crate::{Error, Result, iri};
+
+mod turtle;
+
+pub use turtle::write_turtle;
 
 /// The graph the writers keep VoID statistics in (SPEC §10.1).
 pub const VOID_GRAPH: &str = "urn:x-beakgraph:void";
@@ -35,34 +40,51 @@ pub struct Exported {
     pub graphs: u64,
     /// Whether any statement was outside the default graph.
     pub named_graphs: bool,
+    /// Whether a document-relative IRI was written as it is stored, for want
+    /// of a base to resolve it against (Turtle and TriG only: the line-based
+    /// syntaxes refuse one).
+    pub relative_iris: bool,
+}
+
+/// The IRIs an export writes: a document-relative one resolved against the
+/// base when there is one, else kept as stored, and noted.
+struct Resolver<'a> {
+    base: Option<&'a str>,
+    unresolved: Cell<bool>,
+}
+
+impl<'a> Resolver<'a> {
+    fn new(base: Option<&'a str>) -> Self {
+        Resolver { base, unresolved: Cell::new(false) }
+    }
+
+    fn map<'i>(&self, iri: &'i str) -> Cow<'i, str> {
+        if has_scheme(iri) {
+            return Cow::Borrowed(iri);
+        }
+        match self.base {
+            // As the reference resolves: by Jena's rules, and what Jena does
+            // not take for an IRI stays the reference it is.
+            Some(base) => iri::resolve_checked(base, iri).map_or(Cow::Borrowed(iri), Cow::Owned),
+            None => {
+                self.unresolved.set(true);
+                Cow::Borrowed(iri)
+            }
+        }
+    }
 }
 
 /// Writes terms in N-Triples syntax, relative IRIs resolved against a base.
 struct TermText<'a> {
-    base: Option<&'a str>,
+    iris: Resolver<'a>,
 }
 
 impl TermText<'_> {
     /// `term` appended to `out`. A relative IRI without a base to resolve it
     /// against is an error: the line-based syntaxes cannot carry one.
     fn write(&self, term: &Term, out: &mut String) -> Result<()> {
-        let unresolved = std::cell::Cell::new(false);
-        term.write_nt(out, &|i: &str| {
-            if has_scheme(i) {
-                return Cow::Borrowed(i);
-            }
-            match self.base {
-                // As the reference resolves: by Jena's rules, and what Jena
-                // does not take for an IRI stays the reference it is.
-                Some(base) => iri::resolve_checked(base, i).map_or(Cow::Borrowed(i), Cow::Owned),
-                None => {
-                    unresolved.set(true);
-                    Cow::Borrowed(i)
-                }
-            }
-        })
-        .expect("writing to a String does not fail");
-        if unresolved.get() {
+        term.write_nt(out, &|i: &str| self.iris.map(i)).expect("writing to a String does not fail");
+        if self.iris.unresolved.get() {
             return Err(Error::invalid(
                 "the store holds document-relative IRIs, which N-Triples and N-Quads cannot carry: pass -base <URL the store is served from> to resolve them",
             ));
@@ -75,7 +97,7 @@ impl TermText<'_> {
 /// graph names left out. Relative IRIs are resolved against `base`; without
 /// one, a store that holds any cannot be written in these syntaxes.
 pub fn write_lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
-    let text = TermText { base };
+    let text = TermText { iris: Resolver::new(base) };
     let dictionary = bg.dictionary();
     let mut exported = Exported::default();
     let mut line = String::new();

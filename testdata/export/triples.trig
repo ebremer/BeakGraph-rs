@@ -1,0 +1,79 @@
+<urn:x-arq:DefaultGraph> {
+    _:b0    <http://ex/p>  _:b1 .
+    _:b1    <http://ex/p>  "y" .
+    _:b2    <http://ex/certainty>  0.9;
+            <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies>  <<( <http://ex/a> <http://ex/b> <http://ex/c> )>> .
+    <>      <http://ex/rel>  <#frag>;
+            <http://ex/rel>  <../up>;
+            <http://ex/rel>  <sib.png> .
+    <http://ex/a>  <http://ex/p>  <http://ex/o>;
+            a              <http://ex/Other>;
+            a              <http://ex/Thing>;
+            <http://www.w3.org/1999/02/22-rdf-syntax-ns#value>  "v" .
+    <http://ex/a-subject-well-past-twenty-columns>
+            <http://ex/p>  1;
+            <http://ex/q>  2 .
+    <http://ex/abcdefghi>
+            <http://ex/p>  1 .
+    <http://ex/abcdefghij>
+            <http://ex/p>  1 .
+    <http://ex/b>  a  <http://ex/Thing> .
+    <http://ex/dt>  <http://ex/v>  "u"^^<relType> .
+    <http://ex/n>  <http://ex/bool>  "0"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/bool>     false;
+            <http://ex/bool>     "1"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/bool>     true;
+            <http://ex/bool>     "TRUE"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/decimal>  -2.5;
+            <http://ex/decimal>  -.5;
+            <http://ex/decimal>  0.0;
+            <http://ex/decimal>  .5;
+            <http://ex/decimal>  +1.0;
+            <http://ex/decimal>  "1."^^<http://www.w3.org/2001/XMLSchema#decimal>;
+            <http://ex/decimal>  1.50;
+            <http://ex/decimal>  "."^^<http://www.w3.org/2001/XMLSchema#decimal>;
+            <http://ex/double>   "-0.002"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "1.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "5.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   1.5E10;
+            <http://ex/double>   "INF"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "NaN"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "x"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/float>    "1.5"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.0E10"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/int>      "7"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "9000000000"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/integer>  -1;
+            <http://ex/integer>  0;
+            <http://ex/integer>  +5;
+            <http://ex/integer>  " 6 "^^<http://www.w3.org/2001/XMLSchema#integer>;
+            <http://ex/integer>  42;
+            <http://ex/integer>  +;
+            <http://ex/integer>  -;
+            <http://ex/integer>  "x"^^<http://www.w3.org/2001/XMLSchema#integer>;
+            <http://ex/str>      "a\nb\t\"q\"\\";
+            <http://ex/str>      "plain";
+            <http://ex/str>      "typed";
+            <http://ex/str>      "é😀";
+            <http://ex/str>      "dir"@en--rtl;
+            <http://ex/str>      "en"@en;
+            <http://ex/str>      "tok"^^<http://www.w3.org/2001/XMLSchema#token> .
+    <http://ex/r>  <http://ex/says>  <<( _:b3 <http://ex/b> _:b0 )>>;
+            <http://ex/says>  <<( <http://ex/a> <http://ex/b> "lit"@en--ltr )>>;
+            <http://ex/says>  <<( <http://ex/a> <http://ex/b> <<( _:b4 <http://ex/y> 42 )>> )>> .
+    <http://ex/w>  <http://ex/abcdefghijklmnop>  2;
+            <http://ex/abcdefghijklmnopq>  3;
+            <http://ex/abcdefghijklmnopqrstuvwxyz>  4;
+            <http://ex/p>                  1 .
+    <http://ex/x>  <http://ex/p>          2;
+            <http://ex/😀😀😀😀😀😀😀😀>  1 .
+    <http://ex/y>  <http://ex/p>            2;
+            <http://ex/😀😀😀😀😀😀😀😀😀>  1 .
+    <http://ex/z>  <http://ex/p>  2;
+            <http://ex/sp\u0020ace>  "an escaped IRI" .
+    <http://ex/😀😀😀😀>
+            <http://ex/p>  1 .
+    <http://ex/😀😀😀😀😀>
+            <http://ex/p>  1 .
+    <rel/s>  <relp>  "relative predicate" .
+}

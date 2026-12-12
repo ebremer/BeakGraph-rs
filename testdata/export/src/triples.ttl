@@ -1,0 +1,40 @@
+PREFIX ex:  <http://ex/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+
+# rdf:type is written 'a', and its width is that of the whole IRI
+ex:a a ex:Thing , ex:Other ; ex:p ex:o ; rdf:value "v" .
+ex:b rdf:type ex:Thing .
+
+# literals Turtle writes bare, and the ones it does not
+ex:n ex:integer 0 , -1 , 42 , "+5"^^xsd:integer , " 6 "^^xsd:integer , "+"^^xsd:integer , "-"^^xsd:integer , "x"^^xsd:integer .
+ex:n ex:decimal 0.0 , 1.50 , -2.5 , "1."^^xsd:decimal , ".5"^^xsd:decimal , "-.5"^^xsd:decimal , "+1.0"^^xsd:decimal , "."^^xsd:decimal .
+ex:n ex:double 1.0e0 , 1.5E10 , -2E-3 , ".5e1"^^xsd:double , "5."^^xsd:double , "INF"^^xsd:double , "NaN"^^xsd:double , "1"^^xsd:double , "x"^^xsd:double .
+ex:n ex:float "1.5"^^xsd:float , "1.0E10"^^xsd:float .
+ex:n ex:bool true , false , "1"^^xsd:boolean , "0"^^xsd:boolean , "TRUE"^^xsd:boolean .
+ex:n ex:int "7"^^xsd:int , "9000000000"^^xsd:long .
+ex:n ex:str "plain" , "a\nb\t\"q\"\\" , "é😀" , "typed"^^xsd:string , "en"@en , "dir"@en--rtl , "tok"^^xsd:token .
+
+# subjects around the 20-column break, counted in UTF-16 code units
+<http://ex/abcdefghi> ex:p 1 .
+<http://ex/abcdefghij> ex:p 1 .
+<http://ex/😀😀😀😀> ex:p 1 .
+<http://ex/😀😀😀😀😀> ex:p 1 .
+<http://ex/a-subject-well-past-twenty-columns> ex:p 1 ; ex:q 2 .
+
+# predicates around the 30-column width, counted the same way
+ex:w <http://ex/p> 1 ; <http://ex/abcdefghijklmnop> 2 ; <http://ex/abcdefghijklmnopq> 3 ; <http://ex/abcdefghijklmnopqrstuvwxyz> 4 .
+ex:x <http://ex/😀😀😀😀😀😀😀😀> 1 ; <http://ex/p> 2 .
+ex:y <http://ex/😀😀😀😀😀😀😀😀😀> 1 ; <http://ex/p> 2 .
+ex:z <http://ex/sp\u0020ace> "an escaped IRI" ; <http://ex/p> 2 .
+
+# blank nodes: labels in the order they are written, triple terms included
+_:z ex:p _:y .
+ex:r ex:says <<( _:x ex:b _:z )>> , <<( ex:a ex:b <<( _:w ex:y 42 )>> )>> , <<( ex:a ex:b "lit"@en--ltr )>> .
+_:y ex:p "y" .
+<< ex:a ex:b ex:c >> ex:certainty 0.9 .
+
+# relative IRIs
+<> ex:rel <sib.png> , <#frag> , <../up> .
+<rel/s> <relp> "relative predicate" .
+ex:dt ex:v "u"^^<relType> .

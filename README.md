@@ -24,7 +24,8 @@ the state of it, step by step.
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
 | Writing | the in-memory engine: the reference's datasets, to the byte |
-| Commands | convert (per file, `-merge`), `-export NT|NQ`, `-verify` and `-verify -deep` |
+| Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
+| Commands | convert (per file, `-merge`), `-export NT|NQ|TTL|TRIG`, `-verify` and `-verify -deep` |
 
 ## Building
 
@@ -52,6 +53,7 @@ beakgraph -src tree/ -dest out/                 # one store a source, mirroring 
 beakgraph -src tree/ -dest all.h5 -merge        # one store from all of them
 
 beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
+beakgraph -src data.h5 -export TTL              # -> data.ttl, or data.trig if it has named graphs
 beakgraph -verify stores/ -deep                 # OK / FAIL a store; exit code 2 if any is damaged
 ```
 
@@ -73,14 +75,15 @@ for graph in bg.graph_ids() {
 let id = bg.dictionary().locate(beakgraph::dict::IdSpace::Entity, &beakgraph::Term::iri("http://example.org/s"))?;
 ```
 
-Writing: `beakgraph::convert::convert(&[source], dest, None)`, or a `beakgraph::writer::StoreBuilder`
+Writing: `beakgraph::convert::convert(&[source], None, dest, None)`, or a `beakgraph::writer::StoreBuilder`
 fed with quads normalized by `beakgraph::ingest::Normalizer`.
 
 ## Compatibility is tested, not assumed
 
 `testdata/` holds stores built by the Java reference, and the tests compare against them:
 
-- the N-Quads written from our reader are the bytes of the reference's own export, from each container;
+- the N-Quads written from our reader are the bytes of the reference's own export, from each container,
+  and so are the Turtle and the TriG;
 - a store built here from a source equals the reference's store from the same source, dataset for
   dataset and attribute for attribute (the Zarr tree file for file where no zstd frame is involved,
   since SPEC §5.4 leaves a frame's bytes to the encoder);
@@ -103,4 +106,3 @@ implementation of its file format.) The test suites under `testdata/suites/` are
 rdf-array's, under the W3C test-suite license: see `testdata/suites/LICENSE.md`. The parsers follow
 those of Apache Jena and of Titanium JSON-LD (both Apache-2.0), which the reference reads its sources
 with: their behaviour, not their code.
-"# RustBeakGraph" 

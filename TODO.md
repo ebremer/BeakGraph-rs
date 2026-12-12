@@ -9,12 +9,12 @@ here, and every store written here is read by the Java reference, answers the sa
 its `-verify -deep`.
 
 - Written: 2026-12-11
-- Status (2026-12-11): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
+- Status (2026-12-12): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
   in-memory writer, done. Phase 7, the sources, done but for streaming and remote JSON-LD contexts:
   Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD, plain, gzipped or zipped. Milestones **M1**
   ("we read theirs") and **M2** ("they read ours") hold on the fixtures, on 3,628 documents of the W3C
-  and rdf-array suites, on 489 probes, and on a store of 1,000,000 quads. Next: Turtle and TriG export
-  (Phase 5), then Phase 13, querying.
+  and rdf-array suites, on 489 probes, and on a store of 1,000,000 quads. Export writes NT, NQ, TTL and
+  TRIG as the reference does, byte for byte (Phase 5; JSON-LD is open). Next: Phase 13, querying.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -196,9 +196,14 @@ Writer:
 
 ## Phase 5 - Export and verify (CLI, read side)
 
-- [~] `beakgraph -src <store|dir> -export NT|NQ|TTL|TRIG` with the reference's rules: quad upgrade,
+- [x] `beakgraph -src <store|dir> -export NT|NQ|TTL|TRIG` with the reference's rules: quad upgrade,
       metadata graphs left out, relative IRIs need `-base` for NT/NQ, atomic write, `-compress` (gzip)
-      (NT and NQ, byte for byte the reference's; TTL and TRIG are not written yet)
+      (TTL and TRIG: `export/turtle.rs`, Jena's streaming "blocks" writer followed function by function -
+      its column arithmetic in UTF-16 code units, `a` for `rdf:type`, bare numbers and booleans by its own
+      tests, `_:b<n>` labels in the order written, the default graph as a block named
+      `<urn:x-arq:DefaultGraph>`. Byte for byte the reference's on `testdata/export/` and on `gen`
+      (`tests/turtle_export.rs`); and, as a one-off sweep on 2026-12-12, on all 3,262 stores the reference's
+      main line builds from the suites and probes, as TTL, as TRIG and as TTL with `-base`)
 - [x] `beakgraph -verify <store|dir>`: the structural pass (both indexes, equal row counts, declared
       sizes fit the bytes, sampled dictionary order and re-location), the reference's output lines and
       exit codes
@@ -339,7 +344,9 @@ cannot be found.
 - [ ] Locating a concrete sequence on element ids
 - [ ] The element index, `-seqindex` (§7.6d)
 - [~] Export of sequences in NT, NQ, TTL, TRIG
-      (NT and NQ)
+      (NT and NQ against the reference; TTL and TRIG written as the N-Triples spell a sequence, elements in
+      Turtle's forms, and read back to the same statements - not yet compared with the v7 reference, whose
+      Jena fork was not at hand: `testdata/export/README.md`)
 - [x] **Gate:** the rdf-array contrib suites' documents build stores equal to the reference's
       (its Turtle, TriG, N-Triples and N-Quads documents, in `tests/syntax_suites.rs`)
 
@@ -506,6 +513,12 @@ each needs a decision in the format, not only here; the others are the reference
       does not fit an `int` is a `NumberFormatException` out of `IRI3986`, and the document fails (not
       reproduced: converted here); a ZIP entry named `.rt` or `.trdf` is read as RDF Thrift whatever
       it holds, and text read so gives an empty store without an error (not reproduced: refused here).
+- [ ] **Jena's Turtle writer writes some literals bare that Turtle cannot read back.** Its test for a bare
+      `xsd:integer` takes a sign alone (`"+"^^xsd:integer` is written `+`), and its test for a bare
+      `xsd:double` asks for mantissa digits only when there is a `.` (`"e5"^^xsd:double` is written `e5`,
+      which reads as a prefixed name). Such a store's `-export TTL|TRIG` is not a Turtle document.
+      *Here:* the same (`export/turtle.rs`), so that an export is the reference's byte for byte.
+      *For Jena:* `NodeFormatterTTL.validInteger` and `validDouble`.
 - [ ] **JSON-LD: what `java.net.URI` does not take is dropped without a word.** Titanium asks
       `java.net.URI` whether a string is an IRI, and takes its parts decoded when it resolves one. So a
       subject, object or datatype IRI with a character RFC 2396 has no place for - `|`, `{`, `}`, a
@@ -553,6 +566,13 @@ java -jar BeakGraph-0.20.0.jar -src ours.h5 -export NQ
 ```
 
 `BEAKGRAPH_REF_JAR` names the jar for the tests that run it; without it they are skipped and say so.
+
+Building the reference: BeakGraph 0.20.0 with format v7 is the `rdfarray` branch of
+`github.com/ebremer/BeakGraph`. It needs Falcon 0.3.0 (`github.com/ebremer/falcon`, tag `0.3.0`:
+`mvn install -pl core,hdf5,zarr -am`) and a build of Jena's `rdf-array` branch installed as
+`6.3.0-array-SNAPSHOT`, which is on no public repository. Without that Jena, the `master` branch builds
+with stock Jena 6.2.0 and writes format v6 with no sequences: an oracle for everything else, as
+`testdata/export/` uses it (the export code is the same).
 
 ## Out of scope
 

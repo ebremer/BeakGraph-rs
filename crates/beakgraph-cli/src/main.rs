@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use beakgraph::BeakGraph;
 use beakgraph::container::Container;
 use beakgraph::convert::convert;
-use beakgraph::export::{has_named_graphs, write_lines};
+use beakgraph::export::{Exported, has_named_graphs, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
 
@@ -34,8 +34,10 @@ Usage: beakgraph [options]
                        Accepted for compatibility
 
   Export stores back to RDF:
-    -src <store|dir> -export NT|NQ
+    -src <store|dir> -export NT|NQ|TTL|TRIG
+                       NT and TTL become NQ and TRIG for a store with named graphs
     -base <url>        Resolve the store's document-relative IRIs against this URL
+                       (NT and NQ need it for a store that holds any)
     -compress          gzip the output (adds .gz)
 
   Verify stores:
@@ -178,8 +180,8 @@ fn run_export(options: &Options, format: &str) -> u8 {
         eprintln!("Error: -export needs -src <store or directory>");
         return 1;
     };
-    if !matches!(format, "NT" | "NQ") {
-        eprintln!("Error: -export {format} is not implemented yet in this build: NT and NQ are (see TODO.md)");
+    if !matches!(format, "NT" | "NQ" | "TTL" | "TRIG") {
+        eprintln!("Error: -export {format} is not implemented yet in this build: NT, NQ, TTL and TRIG are (see TODO.md)");
         return 1;
     }
     let stores = match find_stores(src) {
@@ -198,9 +200,15 @@ fn run_export(options: &Options, format: &str) -> u8 {
         let result = (|| -> beakgraph::Result<PathBuf> {
             let bg = BeakGraph::open(store)?;
             // Triples become quads when the store holds named graphs of its own.
-            let quads = format == "NQ" || has_named_graphs(&bg)?;
+            let turtle = matches!(format, "TTL" | "TRIG");
+            let quads = matches!(format, "NQ" | "TRIG") || has_named_graphs(&bg)?;
             let mut out = store_stem(store).into_os_string();
-            out.push(if quads { ".nq" } else { ".nt" });
+            out.push(match (turtle, quads) {
+                (false, false) => ".nt",
+                (false, true) => ".nq",
+                (true, false) => ".ttl",
+                (true, true) => ".trig",
+            });
             if options.compress {
                 out.push(".gz");
             }
@@ -208,22 +216,37 @@ fn run_export(options: &Options, format: &str) -> u8 {
             let mut tmp = out.clone().into_os_string();
             tmp.push(".tmp");
             let tmp = PathBuf::from(tmp);
-            let written = (|| -> beakgraph::Result<()> {
-                let file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+            let base = options.base.as_deref();
+            let write = |w: &mut dyn Write| {
+                if turtle { write_turtle(&bg, w, quads, base) } else { write_lines(&bg, w, quads, base) }
+            };
+            let written = (|| -> beakgraph::Result<Exported> {
+                let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
                 if options.compress {
                     let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-                    write_lines(&bg, &mut gz, quads, options.base.as_deref())?;
+                    let exported = write(&mut gz)?;
                     gz.finish()?.flush()?;
+                    Ok(exported)
                 } else {
-                    write_lines(&bg, file, quads, options.base.as_deref())?;
+                    let exported = write(&mut file)?;
+                    file.flush()?;
+                    Ok(exported)
                 }
-                Ok(())
             })();
-            if let Err(e) = written {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(e);
-            }
+            let exported = match written {
+                Ok(exported) => exported,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+            };
             std::fs::rename(&tmp, &out)?;
+            if exported.relative_iris {
+                eprintln!(
+                    "Warning: {} holds document-relative IRIs; without -base they are written as stored and will resolve against the exported file's own location",
+                    store.display()
+                );
+            }
             Ok(out)
         })();
         match result {

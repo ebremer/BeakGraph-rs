@@ -185,21 +185,7 @@ impl Term {
                 Ok(())
             }
             Term::Literal(l) => {
-                out.write_char('"')?;
-                for c in l.lexical.chars() {
-                    match c {
-                        '"' => out.write_str("\\\"")?,
-                        '\\' => out.write_str("\\\\")?,
-                        '\n' => out.write_str("\\n")?,
-                        '\r' => out.write_str("\\r")?,
-                        '\t' => out.write_str("\\t")?,
-                        '\u{c}' => out.write_str("\\f")?,
-                        // Jena writes the replacement character as an escape, so that it shows.
-                        '\u{fffd}' => out.write_str("\\uFFFD")?,
-                        c => out.write_char(c)?,
-                    }
-                }
-                out.write_char('"')?;
+                write_quoted(out, &l.lexical)?;
                 if let Some(lang) = &l.language {
                     write!(out, "@{lang}")?;
                     if let Some(d) = l.direction {
@@ -239,12 +225,32 @@ impl Term {
     }
 }
 
+/// A lexical form between double quotes, as Jena writes one in N-Triples,
+/// Turtle and TriG alike.
+pub(crate) fn write_quoted(out: &mut impl Write, lexical: &str) -> fmt::Result {
+    out.write_char('"')?;
+    for c in lexical.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            '\n' => out.write_str("\\n")?,
+            '\r' => out.write_str("\\r")?,
+            '\t' => out.write_str("\\t")?,
+            '\u{c}' => out.write_str("\\f")?,
+            // Jena writes the replacement character as an escape, so that it shows.
+            '\u{fffd}' => out.write_str("\\uFFFD")?,
+            c => out.write_char(c)?,
+        }
+    }
+    out.write_char('"')
+}
+
 /// An IRI between its angle brackets, as Jena writes one: a character an IRI
 /// may not hold - a space, `<>"{}|^` and the backtick, a backslash, DEL - as a
 /// `\u` escape. Of the control characters Jena escapes those below 20, in
 /// decimal, where 0x20 was meant; an export is the reference's byte for byte
 /// only with the same slip.
-fn write_iri(out: &mut impl Write, iri: &str) -> fmt::Result {
+pub(crate) fn write_iri(out: &mut impl Write, iri: &str) -> fmt::Result {
     for c in iri.chars() {
         match c {
             '\u{0}'..='\u{13}' | ' ' | '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\' | '\u{7f}' => {

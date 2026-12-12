@@ -1,0 +1,8 @@
+<http://ex/g1> {
+    <http://ex/s>  <http://ex/p>  <http://ex/o> .
+}
+
+<http://ex/g2> {
+    <http://ex/s>  <http://ex/p>  <http://ex/o>;
+            <http://ex/q>  <http://ex/o> .
+}
