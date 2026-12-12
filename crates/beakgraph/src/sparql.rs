@@ -25,12 +25,17 @@
 //! stored if not, language tags in the case Jena gives them (`en-US`), in
 //! results and in expressions alike - `LANG` is `"en-US"` - and a query's own
 //! tags are given that case too, as Jena's parser does. A query's relative
-//! IRIs are resolved against the base. Where they differ:
+//! IRIs are resolved against the base. A number an expression computes is
+//! written as Jena writes one: a decimal with a point (`6.0`), a double with
+//! an exponent (`3.0e0`), a float as Java does; but a double the store holds
+//! is its stored term, since the store keeps doubles by value - which is what
+//! Jena gives for `MAX`, `MIN` or unary `+` of stored doubles. Where they differ:
 //!
 //! - a value computed from a stored term takes the datatype SPARQL gives it,
 //!   where Jena keeps the stored term: `MAX` of `xsd:int` values is an
 //!   `xsd:integer` here, and so is `OBJECT` of a triple term whose object is
-//!   an `xsd:int`;
+//!   an `xsd:int`; and a computed double equal to a stored one is the stored
+//!   term here (`"0.2"`), not Jena's computed form (`"0.2e0"`);
 //! - an RDF-array sequence has no SPARQL form yet: a query that has to give
 //!   one out fails.
 
@@ -56,9 +61,10 @@ use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 use crate::dict::IdSpace;
 use crate::index::Bound;
 use crate::interop::Mode;
+use crate::javafmt;
 use crate::rdf::format_language_tag;
 use crate::store::{BeakGraph, QuadIds};
-use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, Term, UNION_GRAPH};
 use crate::{Error, Result};
 
 mod fast;
@@ -394,6 +400,10 @@ const EXACT_DATATYPE: &str = "urn:x-beakgraph:datatype";
 /// literal `?v` was read from, not that of its value (`"1.5"^^xsd:double`
 /// is `"1.5"`, as in Jena, not `"1.5E0"`).
 const EXACT_STR: &str = "urn:x-beakgraph:str";
+
+const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
+const XSD_FLOAT: &str = "http://www.w3.org/2001/XMLSchema#float";
+const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
 
 /// The last literal an expression was given, by the value it was given as
 /// and as stored. `DATATYPE(?v)` and `STR(?v)` read their argument right after
@@ -892,6 +902,20 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
         }
         let term = match term {
             ExpressionTerm::Triple(_) => self.exact(term)?,
+            ExpressionTerm::DoubleLiteral(v) => {
+                let v = f64::from(v);
+                // The store keeps a double by value: the value's one stored term.
+                if let Some(node) = stored(self.bg, &Term::Literal(Literal::typed(javafmt::xsd_double(v), XSD_DOUBLE)))? {
+                    return Ok(node);
+                }
+                ox::Literal::new_typed_literal(javafmt::jena_double(v), ox::NamedNode::new_unchecked(XSD_DOUBLE)).into()
+            }
+            ExpressionTerm::FloatLiteral(v) => {
+                ox::Literal::new_typed_literal(javafmt::xsd_float(f32::from(v)), ox::NamedNode::new_unchecked(XSD_FLOAT)).into()
+            }
+            ExpressionTerm::DecimalLiteral(v) => {
+                ox::Literal::new_typed_literal(javafmt::jena_decimal(&v.to_string()), ox::NamedNode::new_unchecked(XSD_DECIMAL)).into()
+            }
             other => other.into(),
         };
         node_of(self.bg, term)

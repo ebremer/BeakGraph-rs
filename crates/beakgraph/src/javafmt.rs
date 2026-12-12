@@ -166,9 +166,36 @@ pub fn xsd_float(v: f32) -> String {
     float_to_string(v)
 }
 
+/// The lexical form Jena gives an `xsd:double` it computed (`XSDNumUtils.stringForm`):
+/// `Double.toString`, with an exponent always - `3.0e0` - and XSD's
+/// spellings of the infinities.
+pub fn jena_double(v: f64) -> String {
+    let s = xsd_double(v);
+    if s.contains(['E', 'e']) || v.is_nan() || v.is_infinite() { s } else { s + "e0" }
+}
+
+/// The lexical form Jena gives an `xsd:decimal` it computed
+/// (`XSDNumUtils.canonicalDecimalStrWithDot`), from the canonical form of
+/// XSD 1.1, which has no trailing zeros: with a point always, `6.0`.
+pub fn jena_decimal(canonical: &str) -> String {
+    if canonical.contains('.') { canonical.to_owned() } else { format!("{canonical}.0") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_forms_jena_gives_values_it_computed() {
+        for (v, s) in [(3.0, "3.0e0"), (0.2, "0.2e0"), (-3.0, "-3.0e0"), (1.0e7, "1.0E7"), (2.0e-5, "2.0E-5"), (-0.0, "-0.0e0")] {
+            assert_eq!(jena_double(v), s);
+        }
+        assert_eq!(jena_double(f64::NEG_INFINITY), "-INF");
+        assert_eq!(jena_double(f64::NAN), "NaN");
+        for (d, s) in [("6", "6.0"), ("0", "0.0"), ("-3", "-3.0"), ("1.5", "1.5"), ("-0.25", "-0.25")] {
+            assert_eq!(jena_decimal(d), s);
+        }
+    }
 
     #[test]
     fn the_forms_the_specification_names() {

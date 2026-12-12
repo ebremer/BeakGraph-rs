@@ -159,15 +159,19 @@ fn against_reference(set: &str, store: &str) {
                 continue;
             }
         };
-        if case.known.is_some() {
-            known += 1;
-            continue;
-        }
         let want = match (expected.get("srj"), expected.get("nt")) {
             (Some(srj), _) => from_srj(srj, ordered(&case.text)),
             (_, Some(nt)) => from_nt(nt.as_str().unwrap()),
             _ => panic!("{set} #{n}: an entry is srj, nt or error"),
         };
+        if let Some(why) = &case.known {
+            // A difference that went away is no longer known: the line goes.
+            if got == want {
+                failures.push(format!("{set} #{n}: known to differ ({why}), and the same as the reference"));
+            }
+            known += 1;
+            continue;
+        }
         if got == want {
             same += 1;
         } else {

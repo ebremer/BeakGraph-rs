@@ -20,7 +20,10 @@ its `-verify -deep`.
   `FROM NAMED`, Jena's `DESCRIBE`), `-query` on the command line: 121 queries checked against the
   reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
   off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
-  lookups in the order its counts favour. Next: the W3C SPARQL suites.
+  lookups in the order its counts favour. The W3C SPARQL 1.0, 1.1 and 1.2 query suites run over
+  stores built here, 1,051 of 1,090 tests passing, and the reference endpoint answers 554 of their 602
+  queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`). Next:
+  SPARQL-array, or VoID statistics.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -432,12 +435,17 @@ cannot be found.
       protocol's `default-graph-uri` and `named-graph-uri`, which replace the clauses, and Jena's
       union default graph)
 - Where our answers differ from the reference's - spareval is not ARQ - each a `#known` query in
-  `testdata/sparql/sq.rq`, for the corpus gate below to settle:
+  `testdata/sparql/sq.rq` or a line of `testdata/sparql-suites/expected.txt`:
   `MIN`/`MAX` and `OBJECT()` give a value (`xsd:integer`) where Jena keeps the stored term
-  (`xsd:int`); `GROUP_CONCAT` keeps a language tag its values share; literals of mixed types order
-  differently; a computed double is `3` here and `3.0e0` in Jena, a computed decimal `123` and
-  `123.0`, and a decimal division has 18 digits here and 24 there; `STR` of a triple term is an
-  error here and a string in Jena.
+  (`xsd:int`), and so do unary `+` and a cast to the type a literal has; a cast from a string keeps
+  its lexical form in Jena (`"+33.3300"^^xsd:decimal`), not here; a computed double equal to a stored
+  one is the stored term here (`"0.2"`), as computed in Jena (`"0.2e0"`); `GROUP_CONCAT` keeps a
+  language tag its values share; literals of mixed types order differently; a decimal division has
+  18 digits here and 24 there; `STR` of a triple term is an error here and a string in Jena. And
+  spareval's own ways, where Jena follows the W3C suites: a `GRAPH` variable is in scope inside the
+  pattern it names, `VALUES` and a subquery inside `GRAPH ?g` are evaluated once and not once per
+  graph, a zero-length path from a constant gives no row over an empty dataset, `BNODE(str)` is one
+  node in every solution; and seven verdicts of spargebra's parser.
 - [x] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
       (`sparql/range.rs`: `?v > c`, `>=`, `<`, `<=` of a filter over `?s <p> ?v` - through joins,
       `OPTIONAL`, `UNION`, `GRAPH`, `BIND`, the left of `MINUS`, not a subquery, `LIMIT` or aggregate -
@@ -471,8 +479,29 @@ cannot be found.
       Open: grouping on ids over more than one pattern, and parallel scans - spareval evaluates on
       one thread; neither has a measured need yet)
 - [ ] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
-- [ ] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
-- [ ] **Gate:** a query corpus answered identically by the reference endpoint and ours
+- [x] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
+      (`tests/sparql_suites.rs`, `testdata/sparql-suites`: the SPARQL 1.0, 1.1 query and results, and
+      1.2 suites of rdf-tests, 1,090 tests, 602 of them queries over data. Each dataset is built into
+      a store by our parsers and writer - `qt:data` the default graph, `qt:graphData` and what `FROM`
+      names the named graphs - and the answer held to the suite's, as RDF terms, blank nodes up to
+      their labels. 1,051 pass, 35 by value: the store keeps four numeric types by value (SPEC §9.3),
+      and a number computed is written as Jena writes it, `6.0`, `3.0e0`. Each other test has a line in
+      `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 5
+      collections, which the store holds as RDF-array sequences; 27 spareval's or spargebra's, the
+      same answer spareval gives over its own in-memory dataset; 21 Jena's ways where ours are the
+      suites'. Computed numbers are now written as Jena writes them, and a double as the stored term
+      of its value; a query's absolute IRI with dot segments is looked up as a parser stores it)
+- [x] **Gate:** a query corpus answered identically by the reference endpoint and ours
+      (two corpora. `testdata/sparql`: 121 queries of our own over a store with `xsd:int`, language
+      tags in mixed case, triple terms, graphs named by blank nodes, relative IRIs - 115 answered as
+      the reference does, the 6 others `#known`, and a `#known` query that answers as the reference
+      fails the test. `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each
+      of the 602 W3C queries, over its own store of the same dataset - 554 the same, and each of the
+      other 48 a line of `expected.txt`: 39 answered otherwise (19 where ours is the suites' answer and
+      the reference's is not, or is written otherwise; 20 of spareval's ways, where the reference's is
+      the suites' in 19), 6 the reference fails, 3 spargebra refuses. Of the suites' queries the
+      reference answers 576 of 598 as they say, ours 567 of 602. With the v6 reference: the v7 build
+      needs a Jena fork not at hand)
 
 ## Phase 14 - Statistics and spatial (SPEC §10)
 
@@ -637,6 +666,15 @@ each needs a decision in the format, not only here; the others are the reference
 - [ ] **SPARQL: a triple pattern with more than four variables fails.** A nested triple-term pattern,
       `?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>>`, binds five in one pattern; the reference's
       `BindingNodeId` holds four (`IllegalStateException`, HTTP 500). *Here:* answered.
+- [ ] **SPARQL: where Jena 6.2.0 does not answer as the W3C suites say** (`testdata/sparql-suites/expected.txt`;
+      ours do). `HAVING (COUNT(*) > 1) (COUNT(*) < 3)` applies the first condition only
+      (`agg-multiple-having`). `!!"a"@en` is `true`, where a language-tagged string has no effective
+      boolean value (`not-not`). `TRIPLE()` makes a triple term with a literal or a triple term as its
+      subject (`triple-on-literals`). A `VALUES` variable in the `SELECT` of a grouped query is refused,
+      HTTP 400 (`values-group-by-projection`). `"1" + "2"` is `"12"` (ARQ's string `+`,
+      `plus-2-corrected`). `MINUTES`, `HOURS`, `DAY`, `MONTH`, `SECONDS` keep the digits the dateTime
+      has, `"02"^^xsd:integer` - the right value, not the canonical form. *For Jena:* each a test of
+      rdf-tests to run.
 - [ ] **Not a defect, but a trap:** Jena does not use the JDK's `XMLGregorianCalendar`. It has its own
       older copy of Xerces' JAXP classes, in which hour 24 stays 24 (so `24:00:00` sorts after
       `23:59:59` in its own timezone), year 0000 is a year, and `--MM--` is a gMonth. SPEC §6.2 says

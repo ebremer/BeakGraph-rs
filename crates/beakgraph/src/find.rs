@@ -175,12 +175,27 @@ impl BeakGraph {
     /// A term as the store would hold it (`RelativeIRIResolver.absoluteToStorage`):
     /// an absolute IRI the store does not hold, which a relative IRI it holds
     /// resolves to against the base, becomes that relative IRI; so does a
-    /// literal's datatype. Inside triple terms and sequences too.
+    /// literal's datatype. Inside triple terms and sequences too. And an
+    /// absolute IRI with `.` or `..` segments that the store does not hold is
+    /// the IRI without them if the store holds that: a parser resolves every
+    /// IRI it reads, and Jena's resolver removes them from an absolute one too
+    /// (`<eXAMPLE://a/./b/../b/c>` is stored as `<eXAMPLE://a/b/c>`), as it does
+    /// from a query's.
     pub(crate) fn to_storage(&self, term: &Term) -> Result<Term> {
-        match self.base() {
-            Some(base) => self.storage(base, term),
-            None => Ok(term.clone()),
+        let term = match self.base() {
+            Some(base) => self.storage(base, term)?,
+            None => term.clone(),
+        };
+        if let Term::Iri(i) = &term {
+            let dotted = |s: &str| s.contains("/./") || s.contains("/../") || s.ends_with("/.") || s.ends_with("/..");
+            if has_scheme(i) && dotted(i.split(['?', '#']).next().unwrap_or("")) && !self.holds(&term)? {
+                let resolved = Term::iri(iri::resolve_lenient(i, i));
+                if self.holds(&resolved)? {
+                    return Ok(resolved);
+                }
+            }
         }
+        Ok(term)
     }
 
     fn storage(&self, base: &str, term: &Term) -> Result<Term> {

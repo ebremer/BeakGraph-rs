@@ -15,8 +15,8 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 A block of a query set may open with lines that say how it is checked:
 
 - `#known: <why>` - our answer differs from the reference's for a reason given there (Jena keeps the
-  stored term for `MAX`, orders literals of mixed types its own way, writes computed doubles as
-  `3.0e0`, ...). The query is run, not compared.
+  stored term for `MAX`, orders literals of mixed types its own way, ...). The query is run and
+  compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#reference-fails: <how>` - the reference answers with an error (`HTTP 500`); ours must answer.
 - `#default-graph-uri: <iri>`, `#named-graph-uri: <iri>` - the protocol's dataset.
 - `#base: <url>` (once, in `relative.rq`) - the base the test gives the store.

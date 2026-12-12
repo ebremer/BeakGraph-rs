@@ -129,10 +129,15 @@ fed with quads normalized by `beakgraph::ingest::Normalizer`.
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
-- of 121 SPARQL queries (`testdata/sparql`), 111 get the reference endpoint's answers, one is refused
-  by both, two fail in the reference and are answered here, and seven differ where Jena's evaluator
+- of 121 SPARQL queries (`testdata/sparql`), 112 get the reference endpoint's answers, one is refused
+  by both, two fail in the reference and are answered here, and six differ where Jena's evaluator
   and spareval part ways, each named there; and on 384 more, the store's own planning - counts off
   the index, range filters as ranges of ids, its join order - gives what spareval's plan alone gives;
+- the W3C SPARQL 1.0, 1.1 and 1.2 query suites (`testdata/sparql-suites`) run over stores built here
+  from their datasets: 1,051 of 1,090 tests pass, and the reference endpoint, over its own stores of
+  the same datasets, answers 554 of their 602 queries as we do. Each other test is listed with the
+  reason: the store keeps some numbers by value, a collection is a sequence, spareval's semantics, or
+  Jena's;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 
@@ -143,7 +148,8 @@ They are written up in [`TODO.md`](TODO.md), "Defects found in the reference".
 ## License
 
 MIT - see [`LICENSE`](LICENSE). (The Java reference is Apache-2.0; this is an independent
-implementation of its file format.) The test suites under `testdata/suites/` are W3C's and
-rdf-array's, under the W3C test-suite license: see `testdata/suites/LICENSE.md`. The parsers follow
+implementation of its file format.) The test suites under `testdata/suites/` and
+`testdata/sparql-suites/` are W3C's and rdf-array's, under the W3C test-suite license: see the
+`LICENSE.md` in each. The parsers follow
 those of Apache Jena and of Titanium JSON-LD (both Apache-2.0), which the reference reads its sources
 with: their behaviour, not their code.

@@ -1,7 +1,7 @@
 # Queries over sq.h5 (built from src.trig by the reference), answered by the
 # reference's endpoint in sq.expected.json. A query is a block between lines
 # '----'. Lines that open a block:
-#   #known: <why>              our answer is known to differ; it is run, not compared
+#   #known: <why>              our answer is known to differ, and must: it is run and compared
 #   #reference-fails: <how>    the reference fails on it; ours must answer
 #   #default-graph-uri: <iri>  #named-graph-uri: <iri>   the protocol's dataset
 SELECT * WHERE { ?s ?p ?o }
@@ -195,7 +195,6 @@ PREFIX ex: <http://ex/> SELECT ?x (STR(?x) AS ?s) WHERE { ?x a ?t }
 ----
 PREFIX ex: <http://ex/> SELECT ?v (STR(?v + 0) AS ?s) (DATATYPE(?v + 0) AS ?d) WHERE { ?x ex:age ?v }
 ----
-#known: a computed double is written 3.0e0 by Jena, 3 by spareval
 PREFIX ex: <http://ex/> SELECT * WHERE { ?x ex:score ?v BIND(STR(?v) AS ?s) BIND(?v * 2 AS ?d) }
 ----
 #default-graph-uri: http://ex/g1
