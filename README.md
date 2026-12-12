@@ -11,10 +11,11 @@ Java reference are read here, and stores written here are read by the Java refer
 underneath: HDF5, Zarr, ZIP and zstd are all Rust.
 
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
-reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries run
-on the store's ids; the endpoint, SPARQL over RDF-array sequences and the optional features
-(statistics, spatial index, native arrays) are not written yet. [`TODO.md`](TODO.md) is the plan and
-the state of it, step by step.
+reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,
+SPARQL-array among them, run on the store's ids, from the command line or the endpoint, which serves
+one store or a whole directory as Linked Web Storage; builds write the VoID statistics on request. The
+spatial index and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the state
+of it, step by step.
 
 ## What works
 
@@ -27,7 +28,9 @@ the state of it, step by step.
 | Writing | the in-memory engine: the reference's datasets, to the byte |
 | Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
 | SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
-| Commands | convert (per file, `-merge`, `-seqindex`), `-export NT|NQ|TTL|TRIG`, `-query`, `-verify` and `-verify -deep` |
+| Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
+| Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers; a query page at `/sparql/`. HTTP on the standard library |
+| Commands | convert (per file, `-merge`, `-seqindex`, `-void`, `-voidsketch`), `-export NT|NQ|TTL|TRIG`, `-query`, `-endpoint`, `-verify` and `-verify -deep` |
 
 ## Building
 
@@ -53,6 +56,7 @@ beakgraph -src data.ttl -dest data.zarr         # a Zarr v3 directory store
 beakgraph -src data.ttl -dest data.zarr.zip     # that Zarr store in one ZIP archive
 beakgraph -src tree/ -dest out/                 # one store a source, mirroring the tree (-zarr, -zip)
 beakgraph -src tree/ -dest all.h5 -merge        # one store from all of them
+beakgraph -src data.ttl -dest data.h5 -void     # with the VoID statistics graph (urn:x-beakgraph:void)
 
 beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
 beakgraph -src data.h5 -export TTL              # -> data.ttl, or data.trig if it has named graphs
@@ -62,6 +66,9 @@ beakgraph -src data.h5 -query 'SELECT * WHERE { ?s ?p ?o } LIMIT 10'   # TSV on 
 beakgraph -src data.h5 -query q.rq -results JSON -dest out.srj          # JSON, XML, CSV or TSV
 beakgraph -src data.h5 -query q.rq -explain     # the plan, each step with its rows and time
 beakgraph -src data.h5 -query q.rq -plain       # spareval's plan alone, for comparison
+
+beakgraph -endpoint data.h5 -port 8888          # SPARQL at http://localhost:8888/rdf
+beakgraph -endpoint stores/ -timeout 60         # the directory as storage: every store at its URL
 ```
 
 `-query` is this tool's own (the reference answers SPARQL only from its endpoint, `-endpoint`).
@@ -112,8 +119,12 @@ let options = QueryOptions { default_graphs: vec!["http://example.org/g1".into()
 let results = bg.evaluate(&query, &options)?;
 ```
 
-Writing: `beakgraph::convert::convert(&[source], None, dest, None)`, or a `beakgraph::writer::StoreBuilder`
-fed with quads normalized by `beakgraph::ingest::Normalizer`.
+Writing: `beakgraph::convert::convert(&[source], None, dest, None)` (`convert_with` and `BuildOptions`
+for `-seqindex` and the statistics), or a `beakgraph::writer::StoreBuilder` fed with quads normalized
+by `beakgraph::ingest::Normalizer`.
+
+With the `endpoint` feature (the command line has it), `beakgraph::endpoint::Endpoint::start(Config::new(path))`
+serves a store or a directory as `-endpoint` does.
 
 ## Compatibility is tested, not assumed
 
@@ -142,6 +153,13 @@ fed with quads normalized by `beakgraph::ingest::Normalizer`.
   the same datasets, answers 553 of their 602 queries as we do. Each other test is listed with the
   reason: the store keeps some numbers by value, a collection is a sequence, spareval's semantics, or
   Jena's;
+- the VoID statistics graph is the reference's, blank nodes aside, for a source of every kind of term
+  and for one past the sketch's limit, where the HyperLogLog estimates are equal to the unit
+  (`testdata/void`);
+- the endpoint answers as the reference's does, request for request: statuses, media types, entity
+  tags, `Link` headers and listings of a directory served by both, and the reference's reader opens
+  stores over HTTP from ours, an HDF5 file by its ranges and a Zarr store by its keys
+  (`tests/endpoint.rs`, with `BEAKGRAPH_REF_JAR`);
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 

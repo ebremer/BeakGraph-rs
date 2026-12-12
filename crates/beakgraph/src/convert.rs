@@ -7,6 +7,7 @@ use crate::container::Container;
 use crate::ingest::Normalizer;
 use crate::iri;
 use crate::rdf;
+use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
 use crate::writer::StoreBuilder;
 
 /// What a conversion read and wrote.
@@ -74,10 +75,14 @@ pub fn convert(sources: &[&Path], root: Option<&Path>, dest: &Path, container: O
 }
 
 /// What a build writes besides the dataset: the reference's optional structures.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuildOptions {
     /// The element index of the sequences (`-seqindex`, SPEC §7.6d).
     pub sequence_index: bool,
+    /// The VoID statistics graph, counted so (`-void`, `-voidsketch`, SPEC §10.1).
+    pub void: Option<VoidMode>,
+    /// The `sd:Dataset` the statistics describe (`-voidbase`); [`VOID_DATASET_IRI`] when `None`.
+    pub void_base: Option<String>,
 }
 
 /// [`convert`], with `options`.
@@ -90,15 +95,24 @@ pub fn convert_with(
 ) -> Result<Converted> {
     let mut normalizer = Normalizer::new();
     let mut builder = StoreBuilder::new().sequence_index(options.sequence_index);
+    let mut stats = options.void.map(|mode| VoidStats::new(mode, options.void_base.as_deref().unwrap_or(VOID_DATASET_IRI)));
     for source in sources {
         normalizer.new_document();
         rdf::read_file_with_base(source, &parse_base(source, sources, root), |st| {
             let quad = normalizer.quad(st.graph, st.subject, st.predicate, st.object)?;
+            if let Some(stats) = &mut stats {
+                stats.add(&quad);
+            }
             builder.add(&quad);
             Ok(())
         })?;
     }
     let converted = Converted { source_quads: builder.len() };
+    if let Some(stats) = stats {
+        for quad in stats.quads() {
+            builder.add_derived(&quad);
+        }
+    }
     builder.write_in(dest, container.unwrap_or_else(|| Container::for_destination(dest)))?;
     Ok(converted)
 }

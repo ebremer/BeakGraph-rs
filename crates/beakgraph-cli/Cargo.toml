@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Command-line tool for BeakGraph stores: convert, export, verify"
+description = "Command-line tool for BeakGraph stores: convert, export, query, serve, verify"
 readme = "../../README.md"
 
 [[bin]]
@@ -13,5 +13,5 @@ name = "beakgraph"
 path = "src/main.rs"
 
 [dependencies]
-beakgraph = { workspace = true, features = ["sparql"] }
+beakgraph = { workspace = true, features = ["sparql", "endpoint"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

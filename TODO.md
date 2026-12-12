@@ -25,7 +25,11 @@ its `-verify -deep`.
   queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`). RDF-array
   sequences are located on their elements' ids, `-seqindex` writes their element index, and SPARQL-array
   (sequence patterns with gaps and slots, `UNNEST`, the sequence functions, sequences in every results
-  format) passes the rdf-array contrib suite's 197 SPARQL tests. Next: VoID statistics, or the endpoint.
+  format) passes the rdf-array contrib suite's 197 SPARQL tests. Builds write the VoID statistics
+  (`-void`, `-voidsketch`) as the reference writes them, sketch estimates included, and `-endpoint`
+  serves a store, or a directory as Linked Web Storage, answering as the reference's endpoint does -
+  the same entity tags for the same files - while the reference reads stores over HTTP from it. Next:
+  `-export JSON-LD`, base directions and `cdt:` literals, or remote stores (our reader over HTTP).
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -540,8 +544,19 @@ cannot be found.
 
 ## Phase 14 - Statistics and spatial (SPEC §10)
 
-- [ ] VoID / SD statistics graph: `-void` (exact), `-voidsketch` (HyperLogLog, the reference's hash so
+- [x] VoID / SD statistics graph: `-void` (exact), `-voidsketch` (HyperLogLog, the reference's hash so
       estimates agree), `-voidbase`
+      (`void.rs`, the reference's `BGVoIDSD`: per graph named by an IRI and the default graph, the
+      statements - each source quad, a repeated one too - predicates, classes, distinct subjects and
+      objects, typed entities, a partition a predicate and a class, the vocabularies, the subjects'
+      `void:uriSpace` and its pattern as `Pattern.quote` spells it; counts as `xsd:long`, in
+      `urn:x-beakgraph:void`, indexed and not counted in `numQuads`. `-voidsketch` counts exactly to
+      65,536 nodes a counter and then in 2^14 HyperLogLog registers fed the reference's hash - a
+      polynomial over UTF-16 units, kind by kind, structural for triple terms and sequences, splitmix64
+      after. `tests/void.rs`: the graph the reference wrote into its store of `testdata/void/void.trig`,
+      with and without `-voidbase`, and for 140,000 quads past the sketch's limit, where its estimates
+      (69,666, 69,127, 69,882) are ours to the unit. The statistics' blank nodes are labelled after the
+      source's, so those keep their ids)
 - [ ] Hilbert curve, 2 x 31 bits, bit-identical to `hilbert-curve` 0.2.3
 - [ ] `-spatial`: cell covers for `geo:wktLiteral` objects (`hal:hilbertCell{s}` as `xsd:long`)
 - [ ] `geof:sfIntersects`: seeding from the cell index, exact verification of candidates (`geo`, `wkt`)
@@ -556,13 +571,47 @@ cannot be found.
 - [ ] Range reads over HTTP: block cache, read-ahead, retries, validators (`ETag`, `Last-Modified`),
       for an `.h5` file and for a `.zarr` directory store
 - [ ] TLS without a C library, or behind a feature that is off by default if none is good enough
-- [ ] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
+- [x] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
       dataset parameters, a query page at `/sparql`
-- [ ] Reader pool, replaced stores reopened, result cache
-- [ ] `-endpoint <dir>`: the directory as W3C LWS storage, every store answering SPARQL at its URL,
+      (`endpoint/`, feature `endpoint`, on an HTTP/1.1 server of its own over the standard library: a
+      thread a connection, persistent connections, request bodies by length or in chunks up to 1 MiB,
+      IPv6 and IPv4. `service.rs` is the reference's `BGSparqlService`: GET, form and direct POST,
+      `default-graph-uri`/`named-graph-uri`, the format by its substring tests of `Accept` - XML when
+      nothing matches - relative IRIs resolved against the live base plus `rdf` (`Forwarded` and
+      `X-Forwarded-*` honoured, `-base` over both), an answer held back for 16 KiB so a failure there is
+      a status, streamed in chunks past that and cut off by a failure, JSON-LD and RDF/XML held whole to
+      a million triples and refused for triple terms; errors as Jetty writes them, HTML or text as
+      `Accept` allows. `-timeout` throws spareval's cancellation token: 503, or a cut-off transfer once
+      streaming. Where it differs: JSON-LD in expanded form and RDF/XML one `rdf:Description` a subject,
+      not Jena's text; a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
+      the v6 jar at hand answers XML; the query page is ours, not YASGUI; the JSON-LD `user-profile`
+      framing is not done)
+- [x] Reader pool, replaced stores reopened, result cache
+      (an open store a file and base, shared by every request, reopened when its file's size or time
+      changes, 64 kept; answers kept under the opening, the query as sent, the base and the format -
+      spargebra names an aggregate's variable at random, so not the query as parsed - never for `NOW()`,
+      `RAND()`, `UUID()`, `STRUUID()`, `BNODE()` or `SERVICE`, 256 MiB in all and 32 MiB an answer by
+      default, least used first; `X-BeakGraph-Cache: hit|miss|bypass`)
+- [x] `-endpoint <dir>`: the directory as W3C LWS storage, every store answering SPARQL at its URL,
       `beakgraph.ttl.gz`
-- [ ] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
+      (`lws.rs` and `meta.rs`, the reference's `LWSStorageServlet` and `LWSMetadataGenerator`: the model
+      under its canonical base, cached gzipped and read back, refreshed when the tree's fingerprint
+      differs - at start, every 30 s, and when a request names a file the snapshot lacks; hidden
+      entries, the cache and names of fixed routes left out; containers in five representations and the
+      LWS profile, five items a page with `Link` navigation, linksets, the storage description, ranges,
+      If-Match/If-None-Match/If-(Un)Modified-Since, problem details, 405 for every write, Zarr keys,
+      each store's SPARQL with its own URL as base, `/rdf` the metadata through spareval. Entity tags
+      are computed as the reference computes them - SHA-256 of the same bytes - and come out equal.
+      `tests/endpoint.rs`: both modes over HTTP; with `BEAKGRAPH_REF_JAR` the reference serves a copy of
+      the same directory and 24 requests get the same statuses, media types, tags, links and bodies, and
+      each reads the other's `beakgraph.ttl.gz` as current (by hand). Where it differs: `/rdf` withholds
+      the `owl:sameAs` server paths (the defects); media types by extension are the reference's table,
+      without the platform's own guesses past it)
+- [~] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
       by the reference's
+      (the first half: `testdata/java/RemoteOpen.java`, the reference's `BG.getBeakGraph(URI)`, opens an
+      HDF5 file by ranges and a Zarr store by keys from our endpoint and counts what ours counts. The
+      second waits for our own reader over HTTP, the first line of this phase)
 
 ## Phase 16 - Performance and hardening
 
@@ -710,6 +759,11 @@ each needs a decision in the format, not only here; the others are the reference
       `plus-2-corrected`). `MINUTES`, `HOURS`, `DAY`, `MONTH`, `SECONDS` keep the digits the dateTime
       has, `"02"^^xsd:integer` - the right value, not the canonical form. *For Jena:* each a test of
       rdf-tests to run.
+- [ ] **The directory endpoint's `/rdf` tells every client where the server keeps its files.** The
+      metadata model links each resource to its file with `owl:sameAs <file:///C:/...>`, and the servlet
+      withholds those - "server-local URIs must never leave the server" - but `/rdf` serves the same model
+      to SPARQL whole: `SELECT ?f { ?r owl:sameAs ?f }` lists the absolute paths. Ours leaves those
+      statements out of `/rdf`. *For BeakGraph:* filter them there too.
 - [ ] **Not a defect, but a trap:** Jena does not use the JDK's `XMLGregorianCalendar`. It has its own
       older copy of Xerces' JAXP classes, in which hour 24 stays 24 (so `24:00:00` sorts after
       `23:59:59` in its own timezone), year 0000 is a year, and `--MM--` is a gMonth. SPEC §6.2 says

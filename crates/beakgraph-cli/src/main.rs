@@ -1,4 +1,4 @@
-//! `beakgraph`: convert RDF to BeakGraph stores, export them back, query and verify them.
+//! `beakgraph`: convert RDF to BeakGraph stores, export them back, query, serve and verify them.
 //!
 //! The options are the reference tool's (`java -jar BeakGraph.jar -help`), so
 //! that a script written for one runs with the other. Exit codes: 0 success,
@@ -17,6 +17,7 @@ use beakgraph::export::{Exported, has_named_graphs, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{QueryResultsFormat, write_results};
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
+use beakgraph::void::VoidMode;
 
 const USAGE: &str = "\
 Usage: beakgraph [options]
@@ -32,6 +33,11 @@ Usage: beakgraph [options]
     -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
     -seqindex          Also write the element index of the RDF-array sequences: which
                        sequences hold each element
+    -void              Also write the VoID/SD statistics graph (urn:x-beakgraph:void),
+                       counted exactly
+    -voidsketch        The same, exact up to 65536 distinct nodes a counter and estimated
+                       past that (HyperLogLog, as the reference estimates)
+    -voidbase <iri>    The sd:Dataset the statistics describe (default urn:x-beakgraph:dataset)
     -method <0-5>      Accepted for compatibility; the in-memory engine is used
     -cores <n>, -threads <n>, -status
                        Accepted for compatibility
@@ -56,6 +62,17 @@ Usage: beakgraph [options]
                        no range filter read as a range, no join order from the counts
     -base <url>        Resolve the store's relative IRIs, and the query's, against this URL
 
+  Serve stores over HTTP:
+    -endpoint <store|dir>
+                       A store as a SPARQL endpoint at /rdf, or a directory as W3C Linked
+                       Web Storage: every store in it answering SPARQL at its own URL, the
+                       metadata at /rdf (cached in the directory as beakgraph.ttl.gz)
+    -port <n>          HTTP port (default 8888; 0 picks a free port)
+    -timeout <s>       Seconds a query may take (default 30; 0 = unlimited); a query over the
+                       limit is answered with HTTP 503
+    -base <url>        The public base URL clients reach the endpoint on, behind a proxy that
+                       sends no Forwarded/X-Forwarded-* headers
+
   Verify stores:
     -verify <store|dir>  One OK/FAIL line a store; exit code 2 if any is damaged
     -deep                Also check the whole dictionary and read every quad through both indexes
@@ -75,12 +92,18 @@ struct Options {
     explain: bool,
     plain: bool,
     verify: Option<PathBuf>,
+    endpoint: Option<PathBuf>,
+    port: Option<String>,
+    timeout: Option<String>,
     base: Option<String>,
     merge: bool,
     force: bool,
     zarr: bool,
     zip: bool,
     seqindex: bool,
+    void: bool,
+    voidsketch: bool,
+    voidbase: Option<String>,
     deep: bool,
     compress: bool,
     version: bool,
@@ -103,6 +126,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-query" => o.query = Some(value(&mut i, arg)?),
             "-results" => o.results = Some(value(&mut i, arg)?.to_ascii_uppercase()),
             "-verify" => o.verify = Some(value(&mut i, arg)?.into()),
+            "-endpoint" => o.endpoint = Some(value(&mut i, arg)?.into()),
+            "-port" => o.port = Some(value(&mut i, arg)?),
+            "-timeout" => o.timeout = Some(value(&mut i, arg)?),
             "-base" => o.base = Some(value(&mut i, arg)?),
             "-merge" => o.merge = true,
             "-explain" => o.explain = true,
@@ -111,6 +137,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-zarr" => o.zarr = true,
             "-zip" => o.zip = true,
             "-seqindex" => o.seqindex = true,
+            "-void" => o.void = true,
+            "-voidsketch" => o.voidsketch = true,
+            "-voidbase" => o.voidbase = Some(value(&mut i, arg)?),
             "-deep" => o.deep = true,
             "-compress" => o.compress = true,
             "-version" | "-v" => o.version = true,
@@ -120,13 +149,18 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-method" | "-cores" | "-threads" | "-workdir" | "-spillMB" | "-termSpillBatch" | "-idSpillBatch" | "-mergeFanIn" => {
                 value(&mut i, arg)?;
             }
-            "-endpoint" | "-port" | "-timeout" | "-void" | "-voidsketch" | "-voidbase" | "-spatial" | "-features" | "-arrays"
-            | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" | "-jsonLdRemote" => {
+            "-spatial" | "-features" | "-arrays" | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress"
+            | "-arrays-only" | "-jsonLdRemote" => {
                 return Err(format!("{arg} is not implemented yet in this build (see TODO.md)"));
             }
             other => return Err(format!("unknown option {other}")),
         }
         i += 1;
+    }
+    if o.void && o.voidsketch {
+        return Err("-void and -voidsketch are mutually exclusive. Use -void for exact in-memory statistics or \
+             -voidsketch for the bounded-memory HyperLogLog version."
+            .into());
     }
     Ok(o)
 }
@@ -148,7 +182,9 @@ fn main() -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let code = if let Some(path) = &options.verify {
+    let code = if let Some(path) = &options.endpoint {
+        run_endpoint(&options, path)
+    } else if let Some(path) = &options.verify {
         run_verify(path, options.deep)
     } else if let Some(format) = &options.export {
         run_export(&options, format)
@@ -158,6 +194,62 @@ fn main() -> ExitCode {
         run_convert(&options)
     };
     ExitCode::from(code)
+}
+
+fn run_endpoint(options: &Options, path: &Path) -> u8 {
+    if !path.exists() {
+        eprintln!("Error: -endpoint does not exist: {}", path.display());
+        return 1;
+    }
+    let mut config = beakgraph::endpoint::Config::new(path);
+    if let Some(port) = &options.port {
+        match port.trim().parse::<u16>() {
+            Ok(p) => config.port = p,
+            Err(_) => {
+                eprintln!("Error: -port must be between 0 and 65535 (got {port})");
+                return 1;
+            }
+        }
+    }
+    if let Some(timeout) = &options.timeout {
+        match timeout.trim().parse::<u64>() {
+            Ok(t) => config.timeout = std::time::Duration::from_secs(t),
+            Err(_) => {
+                eprintln!("Error: -timeout must be a number of seconds (got {timeout})");
+                return 1;
+            }
+        }
+    }
+    match beakgraph::endpoint::public_base(options.base.as_deref()) {
+        Ok(base) => config.base = base,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return 1;
+        }
+    }
+    let directory = path.is_dir() && !is_zarr_store(path);
+    let endpoint = match beakgraph::endpoint::Endpoint::start(config.clone()) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Error: cannot serve {}: {e}", path.display());
+            return 2;
+        }
+    };
+    let port = endpoint.addr().port();
+    if directory {
+        eprintln!("Directory mode (LWS): {}", path.display());
+    } else {
+        eprintln!("Single-store mode: {}", path.display());
+    }
+    eprintln!("SPARQL: http://localhost:{port}/rdf/query");
+    eprintln!("LWS: http://localhost:{port}/");
+    match &config.base {
+        Some(b) => eprintln!("Public base URL (from -base): {b}"),
+        None => eprintln!("Public base URL: derived from each request (Forwarded/X-Forwarded-* honoured; -base overrides)"),
+    }
+    println!("Press Ctrl+C to stop the server...");
+    endpoint.wait();
+    0
 }
 
 fn run_verify(root: &Path, deep: bool) -> u8 {
@@ -400,7 +492,17 @@ fn exists_as_store(dest: &Path) -> bool {
 }
 
 fn run_convert(options: &Options) -> u8 {
-    let build = BuildOptions { sequence_index: options.seqindex };
+    let build = BuildOptions {
+        sequence_index: options.seqindex,
+        void: if options.void {
+            Some(VoidMode::Exact)
+        } else if options.voidsketch {
+            Some(VoidMode::Sketch)
+        } else {
+            None
+        },
+        void_base: options.voidbase.clone().filter(|b| !b.trim().is_empty()),
+    };
     let (Some(src), Some(dest)) = (&options.src, &options.dest) else {
         eprintln!("Error: converting needs both -src and -dest\n\n{USAGE}");
         return 1;

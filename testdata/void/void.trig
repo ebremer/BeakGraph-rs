@@ -1,0 +1,38 @@
+# VoID statistics: what BGVoIDSD counts, graph by graph.
+@prefix ex:   <http://example.org/ns#> .
+@prefix d:    <http://example.org/data/> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+# The default graph: two classes, an entity with both, a typed blank node
+# (not an entity: a class member is an IRI), a repeated statement, numbers
+# equal by value, a relative subject, a predicate with neither # nor /.
+d:s1 a ex:Person , ex:Agent .
+d:s2 a ex:Person .
+_:b1 a ex:Person .
+d:s1 ex:name "Ann" .
+d:s1 ex:name "Ann" .
+d:s1 ex:age "042"^^xsd:int .
+d:s2 ex:age "42"^^xsd:int .
+d:s2 ex:label "hello"@en-us , "hello"@en--ltr , "hello"@en--rtl .
+d:s2 ex:knows <<( d:s1 ex:knows d:s2 )>> .
+<rel/x> ex:name "relative" .
+d:s3 <urn:x-p> d:s1 .
+d:s3 <relp> d:s2 .
+d:s3 a <RelClass> .
+d:s3 a <urn:x-class> .
+
+ex:g1 {
+    d:s1 ex:knows d:s2 .
+    d:s2 ex:knows d:s1 .
+    d:s2 a ex:Person .
+}
+
+# A graph named by a blank node: counted, not described.
+_:g2 { d:s9 ex:name "unnamed" . }
+
+# A relative graph name; subjects that share less than 11 characters.
+<rel/g3> {
+    <http://a.org/x> ex:p "1"^^xsd:long .
+    <urn:y> ex:p "2"^^xsd:double .
+}

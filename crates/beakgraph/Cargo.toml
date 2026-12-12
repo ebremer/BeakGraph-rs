@@ -32,5 +32,7 @@ quick-xml = { version = "0.42", optional = true }
 [features]
 oxrdf = ["dep:oxrdf"]
 sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
+# The SPARQL endpoint and the directory as Linked Web Storage, over HTTP on the standard library.
+endpoint = ["sparql"]
 
 [dev-dependencies]

@@ -40,7 +40,7 @@ fn sources() -> Vec<PathBuf> {
 /// when the source is one the reference refuses.
 fn build(source: &Path, index: bool, n: usize) -> Option<BeakGraph> {
     let dest = scratch(&format!("{n}-{index}.h5"));
-    convert_with(&[source], None, &dest, None, &BuildOptions { sequence_index: index }).ok()?;
+    convert_with(&[source], None, &dest, None, &BuildOptions { sequence_index: index, ..Default::default() }).ok()?;
     Some(BeakGraph::open(&dest).unwrap())
 }
 

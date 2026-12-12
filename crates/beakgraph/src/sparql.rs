@@ -100,7 +100,52 @@ pub struct QueryOptions {
     /// read off the index, no range filter read as a range of ids, no join
     /// order from the store's counts. The same answers, for comparison.
     pub plain: bool,
+    /// A switch that stops the evaluation: once it is thrown, the results end in an error.
+    pub cancellation: Option<Cancellation>,
 }
+
+/// A query's stop switch, shared between the evaluation and whoever may stop
+/// it: an endpoint's time limit, a client gone. Any two compare equal - a
+/// switch is not part of what a query asks.
+#[derive(Clone, Default)]
+pub struct Cancellation(spareval::CancellationToken);
+
+impl Cancellation {
+    /// A switch not thrown.
+    pub fn new() -> Self {
+        Cancellation(spareval::CancellationToken::new())
+    }
+
+    /// Throws the switch: the evaluation stops at its next step.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    /// Whether the switch has been thrown.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    /// The evaluator's token the switch throws.
+    #[cfg(feature = "endpoint")]
+    pub(crate) fn token(&self) -> spareval::CancellationToken {
+        self.0.clone()
+    }
+}
+
+impl std::fmt::Debug for Cancellation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Cancellation").field(&self.is_cancelled()).finish()
+    }
+}
+
+impl PartialEq for Cancellation {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Cancellation {}
 
 impl BeakGraph {
     /// Parses a SPARQL 1.1 or 1.2 query, its relative IRIs resolved against
@@ -204,6 +249,9 @@ impl BeakGraph {
             reorder::query(&mut query, &dataset)?;
         }
         let mut evaluator = QueryEvaluator::new();
+        if let Some(c) = &options.cancellation {
+            evaluator = evaluator.with_cancellation_token(c.0.clone());
+        }
         if let Some(slot) = &dataset.state.exact {
             evaluator = with_exact_functions(evaluator, slot);
         }

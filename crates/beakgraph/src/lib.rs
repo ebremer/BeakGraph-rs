@@ -11,6 +11,8 @@ pub mod bits;
 pub mod container;
 pub mod convert;
 pub mod dict;
+#[cfg(feature = "endpoint")]
+pub mod endpoint;
 pub mod error;
 pub mod export;
 pub mod find;
@@ -28,6 +30,7 @@ pub mod sparql;
 pub mod store;
 pub mod term;
 pub mod verify;
+pub mod void;
 pub mod writer;
 
 pub use error::{Error, Result};
