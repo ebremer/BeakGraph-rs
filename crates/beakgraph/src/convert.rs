@@ -70,8 +70,26 @@ fn encode_path_segment(segment: &str) -> String {
 /// `-src` of the command line). The container is the one `dest`'s name says,
 /// unless `container` does.
 pub fn convert(sources: &[&Path], root: Option<&Path>, dest: &Path, container: Option<Container>) -> Result<Converted> {
+    convert_with(sources, root, dest, container, &BuildOptions::default())
+}
+
+/// What a build writes besides the dataset: the reference's optional structures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuildOptions {
+    /// The element index of the sequences (`-seqindex`, SPEC §7.6d).
+    pub sequence_index: bool,
+}
+
+/// [`convert`], with `options`.
+pub fn convert_with(
+    sources: &[&Path],
+    root: Option<&Path>,
+    dest: &Path,
+    container: Option<Container>,
+    options: &BuildOptions,
+) -> Result<Converted> {
     let mut normalizer = Normalizer::new();
-    let mut builder = StoreBuilder::new();
+    let mut builder = StoreBuilder::new().sequence_index(options.sequence_index);
     for source in sources {
         normalizer.new_document();
         rdf::read_file_with_base(source, &parse_base(source, sources, root), |st| {

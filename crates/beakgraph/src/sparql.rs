@@ -36,8 +36,17 @@
 //!   `xsd:integer` here, and so is `OBJECT` of a triple term whose object is
 //!   an `xsd:int`; and a computed double equal to a stored one is the stored
 //!   term here (`"0.2"`), not Jena's computed form (`"0.2e0"`);
-//! - an RDF-array sequence has no SPARQL form yet: a query that has to give
-//!   one out fails.
+//!
+//! RDF-array sequences are SPARQL-array's (the reference's `RDFARRY.md`):
+//! a collection in a pattern is a sequence pattern - constants, variables,
+//! nested patterns, `undef`, the gaps `...` and `...?rest` - matched on ids
+//! against the stored sequences; `UNNEST(s AS ?x AT ?i)`, `SEQ(...)`,
+//! `SEQLEN`, `isSEQ`, `s[i]`, `s[m...n]`, `x IN s`, `=` and `sameTerm` on
+//! sequences, `ORDER BY` in their order; a sequence in a `CONSTRUCT`
+//! template; results with sequences in every format ([`sequence_of`] reads
+//! one back from a solution). Where they differ from the reference: `SEQ` of
+//! a stored `xsd:int` holds an `xsd:integer`, as any value computed here
+//! does; `<` and `>` between sequences are an error.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -67,9 +76,14 @@ use crate::store::{BeakGraph, QuadIds};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, Term, UNION_GRAPH};
 use crate::{Error, Result};
 
+mod array;
 mod fast;
 mod range;
 mod reorder;
+mod results;
+mod seq;
+
+pub use seq::{SEQUENCE, sequence_of};
 
 /// What a query reads besides its text: the SPARQL protocol's dataset
 /// parameters, which replace the query's `FROM` and `FROM NAMED` when either
@@ -97,7 +111,8 @@ impl BeakGraph {
         if let Some(base) = self.base() {
             parser = parser.with_base_iri(base).map_err(|e| Error::invalid(format!("base <{base}>: {e}")))?;
         }
-        let mut parsed = parser.parse_query(query).map_err(|e| Error::Query(e.to_string()))?;
+        let translated = array::translate(query)?;
+        let mut parsed = parser.parse_query(translated.as_deref().unwrap_or(query)).map_err(|e| Error::Query(e.to_string()))?;
         if selects_star(query) {
             if let Query::Select { pattern, .. } = &mut parsed {
                 order_star(pattern);
@@ -170,7 +185,12 @@ impl BeakGraph {
     fn plan(&self, query: &Query, options: &QueryOptions) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
         let mut query = query.clone();
         let reads = rewrite::query(&mut query);
-        let dataset = Dataset::new(self, &query, options, reads)?;
+        // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
+        let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
+        let patterns = array::finish(&mut query, sequences)?;
+        let dataset = Dataset::new(self, &query, options, reads, sequences)?;
+        let compiled = patterns.iter().map(|p| dataset.compile(p)).collect::<Result<Vec<_>>>()?;
+        *dataset.state.patterns.borrow_mut() = compiled;
         if !options.plain {
             // Fast paths first: a pattern they answer is no other's.
             *dataset.state.fast.borrow_mut() = fast::query(&mut query, &dataset)?;
@@ -186,6 +206,9 @@ impl BeakGraph {
         let mut evaluator = QueryEvaluator::new();
         if let Some(slot) = &dataset.state.exact {
             evaluator = with_exact_functions(evaluator, slot);
+        }
+        if let Some(shared) = &dataset.state.seq {
+            evaluator = seq::with_functions(evaluator, shared);
         }
         Ok((query, dataset, evaluator))
     }
@@ -211,7 +234,7 @@ impl BeakGraph {
                 }
             }
         }
-        let dataset = Dataset::new(self, select, &QueryOptions::default(), rewrite::Reads::default())?;
+        let dataset = Dataset::new(self, select, &QueryOptions::default(), rewrite::Reads::default(), false)?;
         let mut graphs: Vec<u64> = self.default_graph_id()?.into_iter().collect();
         graphs.extend(self.named_graph_ids()?);
         let mut triples = indexmap::IndexSet::new();
@@ -243,16 +266,7 @@ pub fn write_results(results: QueryResults<'_>, format: QueryResultsFormat, mut 
             serializer.serialize_boolean_to_writer(out, value)?.flush()?;
             Ok(1)
         }
-        QueryResults::Solutions(solutions) => {
-            let mut writer = serializer.serialize_solutions_to_writer(out, solutions.variables().to_vec())?;
-            let mut n = 0;
-            for solution in solutions {
-                writer.serialize(&solution.map_err(query_error)?)?;
-                n += 1;
-            }
-            writer.finish()?.flush()?;
-            Ok(n)
-        }
+        QueryResults::Solutions(solutions) => results::write_solutions(solutions, format, out),
         QueryResults::Graph(triples) => {
             let mut n = 0;
             let mut line = String::new();
@@ -260,7 +274,7 @@ pub fn write_results(results: QueryResults<'_>, format: QueryResultsFormat, mut 
                 let triple = triple.map_err(query_error)?;
                 line.clear();
                 let subject = Term::from_oxrdf(&triple.subject.into());
-                let object = Term::from_oxrdf(&triple.object);
+                let object = sequence_of(&triple.object).unwrap_or_else(|| Term::from_oxrdf(&triple.object));
                 writeln!(line, "{subject} {} {object} .", Term::iri(triple.predicate.as_str())).expect("a String takes any text");
                 out.write_all(line.as_bytes())?;
                 n += 1;
@@ -425,6 +439,10 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEva
     let last = Arc::clone(slot);
     let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_DATATYPE), move |args| {
         let [arg] = args else { return None };
+        // A sequence has no datatype, nor a lexical form below.
+        if seq::handle_of(arg).is_some() {
+            return None;
+        }
         match (exact_literal(&last, arg), arg) {
             (Some(stored), _) => Some(stored.datatype().into_owned().into()),
             (None, ox::Term::Literal(l)) => Some(l.datatype().into_owned().into()),
@@ -434,6 +452,9 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEva
     let last = Arc::clone(slot);
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_STR), move |args| {
         let [arg] = args else { return None };
+        if seq::handle_of(arg).is_some() {
+            return None;
+        }
         let lexical = match (exact_literal(&last, arg), arg) {
             (Some(stored), _) => stored.value().to_owned(),
             (None, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
@@ -461,6 +482,11 @@ enum Node {
     Predicate(u64),
     /// A term the store does not hold, its language tags in Jena's case.
     Other(Rc<ox::Term>),
+    /// A sequence the store does not hold: its elements' nodes, `None` a slot.
+    Seq(Rc<[Option<Node>]>),
+    /// A match of a sequence pattern or a member of `UNNEST`: the values it
+    /// binds, `None` where it binds nothing (see `seq`).
+    Tuple(Rc<[Option<Node>]>),
 }
 
 /// How many of the terms expressions were last given are remembered, to
@@ -504,10 +530,19 @@ struct State {
     ranges: RefCell<HashMap<Node, Bound>>,
     /// The fast paths, by the index their reserved predicate names (see `fast`).
     fast: RefCell<Vec<fast::Fast>>,
+    /// The sequence values the query's functions share, when it may meet a
+    /// sequence (see `seq`).
+    seq: Option<seq::Shared>,
+    /// The query's sequence patterns, by the number their reserved predicate names.
+    patterns: RefCell<Vec<seq::Compiled>>,
+    /// The match last given to an expression.
+    tuple: RefCell<Option<Rc<[Option<Node>]>>>,
+    /// The nodes of `UNNEST`'s indexes.
+    index_nodes: RefCell<HashMap<usize, Node>>,
 }
 
 impl<'a> Dataset<'a> {
-    fn new(bg: &'a BeakGraph, query: &Query, options: &QueryOptions, reads: rewrite::Reads) -> Result<Self> {
+    fn new(bg: &'a BeakGraph, query: &Query, options: &QueryOptions, reads: rewrite::Reads, sequences: bool) -> Result<Self> {
         let iris = |names: &mut dyn Iterator<Item = &str>| names.map(Term::iri).collect::<Vec<_>>();
         let (from, from_named) = if !options.default_graphs.is_empty() || !options.named_graphs.is_empty() {
             (iris(&mut options.default_graphs.iter().map(String::as_str)), Some(iris(&mut options.named_graphs.iter().map(String::as_str))))
@@ -580,6 +615,10 @@ impl<'a> Dataset<'a> {
             exact: reads.exact.then(ExactSlot::default),
             ranges: RefCell::default(),
             fast: RefCell::default(),
+            seq: sequences.then(seq::Shared::default),
+            patterns: RefCell::default(),
+            tuple: RefCell::default(),
+            index_nodes: RefCell::default(),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -677,6 +716,16 @@ impl<'a> Dataset<'a> {
         if let Some(n) = predicate.and_then(fast::index_of) {
             return self.fast(n, subject, predicate, object, graph);
         }
+        if let Some(Node::Other(p)) = predicate {
+            if let ox::Term::NamedNode(iri) = &**p {
+                if iri.as_str().starts_with(seq::NS) {
+                    return match self.sequence_quads(iri.as_str(), subject, predicate, object, graph) {
+                        Ok(quads) => Box::new(quads.into_iter().map(Ok)),
+                        Err(e) => Box::new(std::iter::once(Err(e))),
+                    };
+                }
+            }
+        }
         let pattern = match self.pattern(subject, predicate, object) {
             Ok(Some([s, p, o])) => {
                 let o = match (o, predicate.and_then(|p| self.state.ranges.borrow().get(p).copied())) {
@@ -712,6 +761,64 @@ impl<'a> Dataset<'a> {
                 }))
             }
         }
+    }
+
+    /// The quads of a reserved predicate of `seq`: a sequence pattern's
+    /// matches (`MATCH` and its number), or `UNNEST`'s members, each a tuple,
+    /// in every graph asked for, since they belong to none.
+    fn sequence_quads(
+        &self,
+        iri: &str,
+        subject: Option<&Node>,
+        predicate: Option<&Node>,
+        object: Option<&Node>,
+        graph: Option<Option<&Node>>,
+    ) -> Result<Vec<InternalQuad<Node>>> {
+        let predicate = predicate.cloned().expect("a reserved predicate is bound");
+        let mut tuples: Vec<(Node, Vec<Option<Node>>)> = Vec::new();
+        if let Some(k) = iri.strip_prefix(seq::MATCH) {
+            let k: usize = k.parse().map_err(|_| Error::Query(format!("no sequence pattern {k}")))?;
+            let patterns = self.state.patterns.borrow();
+            let pattern = patterns.get(k).ok_or_else(|| Error::Query(format!("no sequence pattern {k}")))?;
+            let subjects: Vec<Node> = match subject {
+                Some(s) => vec![s.clone()],
+                None => self.candidates(pattern)?.into_iter().map(Node::Object).collect(),
+            };
+            for s in subjects {
+                for row in self.matches(pattern, &s)? {
+                    tuples.push((s.clone(), row));
+                }
+            }
+        } else if iri == seq::UNNEST {
+            // A member a row: the element, a slot leaving it unbound, and its index from 1.
+            let Some(s) = subject else { return Ok(Vec::new()) };
+            if let Some(elements) = self.elements_of(s)? {
+                for (i, e) in elements.into_iter().enumerate() {
+                    tuples.push((s.clone(), vec![e, Some(self.index_node(i + 1)?)]));
+                }
+            }
+        }
+        let names: Vec<Option<Node>> = match graph {
+            Some(None) => vec![None],
+            Some(Some(g)) => vec![Some(g.clone())],
+            None => self.state.named.iter().map(|(name, _)| Some(name.clone())).collect(),
+        };
+        let mut quads = Vec::with_capacity(tuples.len() * names.len());
+        for (s, values) in tuples {
+            let tuple = Node::Tuple(values.into());
+            if object.is_some_and(|o| *o != tuple) {
+                continue;
+            }
+            for name in &names {
+                quads.push(InternalQuad {
+                    subject: s.clone(),
+                    predicate: predicate.clone(),
+                    object: tuple.clone(),
+                    graph_name: name.clone(),
+                });
+            }
+        }
+        Ok(quads)
     }
 
     /// The rows of fast path `n`, in the default graph, that match the bound
@@ -787,14 +894,17 @@ impl<'a> Dataset<'a> {
             Node::Object(id) => self.term(IdSpace::Object, *id)?,
             Node::Predicate(id) => self.term(IdSpace::Predicate, *id)?,
             Node::Other(t) => return Ok((**t).clone()),
-        };
-        term.to_oxrdf_with(Mode::AsJena).map_err(|e| {
-            if matches!(term, Term::Sequence(_)) {
-                Error::unsupported(format!("SPARQL over RDF-array sequences is not implemented yet: {e}"))
-            } else {
-                e
+            Node::Seq(_) => {
+                let term = self.sequence_term(node)?.expect("a sequence node");
+                return Ok(seq::spelled_literal(&term));
             }
-        })
+            Node::Tuple(_) => return Err(Error::Query("a match of a sequence pattern has no term".into())),
+        };
+        // A sequence goes out spelled out, a literal of the datatype `SEQUENCE`.
+        if matches!(term, Term::Sequence(_)) {
+            return Ok(seq::spelled_literal(&term));
+        }
+        term.to_oxrdf_with(Mode::AsJena)
     }
 
     /// The `oxrdf` term of an expression value, exact where the value is one
@@ -852,7 +962,7 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_term(&self, term: ox::Term) -> Result<Node> {
-        node_of(self.bg, term)
+        self.internal(term)
     }
 
     fn externalize_term(&self, node: Node) -> Result<ox::Term> {
@@ -860,6 +970,20 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn externalize_expression_term(&self, node: Node) -> Result<ExpressionTerm> {
+        // A sequence goes to an expression as a handle, a match as which of its values are bound.
+        match &node {
+            Node::Tuple(values) => return Ok(ExpressionTerm::from(self.tuple_literal(values))),
+            Node::Seq(_) => {
+                let shared = self.state.seq.as_ref().ok_or_else(|| Error::Query("a sequence where none was expected".into()))?;
+                return Ok(ExpressionTerm::from(self.handle(shared, &node)?));
+            }
+            Node::Object(id) if self.bg.dictionary().is_sequence(*id) => {
+                if let Some(shared) = &self.state.seq {
+                    return Ok(ExpressionTerm::from(self.handle(shared, &node)?));
+                }
+            }
+            _ => {}
+        }
         let term = self.ox_term(&node)?;
         let stored = match (&self.state.exact, &term) {
             (Some(_), ox::Term::Literal(l)) => Some(l.clone()),
@@ -893,6 +1017,26 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_expression_term(&self, term: ExpressionTerm) -> Result<Node> {
+        if let Some(shared) = &self.state.seq {
+            match &term {
+                ExpressionTerm::NamedNode(n) => {
+                    if let Some(node) = self.part(n.as_str()) {
+                        return node;
+                    }
+                }
+                ExpressionTerm::OtherTypedLiteral { datatype, .. } if datatype.as_str() == seq::VALUE => {
+                    return self.handle_node(shared, &ox::Term::from(term));
+                }
+                _ => {}
+            }
+            // The element s[i] gave, exactly as stored, if this is its value.
+            let exact = shared.lock().ok().and_then(|mut v| v.exact.take());
+            if let Some(exact) = exact {
+                if ExpressionTerm::from(exact.clone()) == term {
+                    return self.internal(exact);
+                }
+            }
+        }
         {
             let mut parts = self.state.parts.borrow_mut();
             if parts.front().is_some_and(|(part, _)| *part == term) {

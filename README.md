@@ -26,8 +26,8 @@ the state of it, step by step.
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
 | Writing | the in-memory engine: the reference's datasets, to the byte |
 | Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
-| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour |
-| Commands | convert (per file, `-merge`), `-export NT|NQ|TTL|TRIG`, `-query`, `-verify` and `-verify -deep` |
+| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
+| Commands | convert (per file, `-merge`, `-seqindex`), `-export NT|NQ|TTL|TRIG`, `-query`, `-verify` and `-verify -deep` |
 
 ## Building
 
@@ -133,9 +133,13 @@ fed with quads normalized by `beakgraph::ingest::Normalizer`.
   by both, two fail in the reference and are answered here, and six differ where Jena's evaluator
   and spareval part ways, each named there; and on 384 more, the store's own planning - counts off
   the index, range filters as ranges of ids, its join order - gives what spareval's plan alone gives;
+- the rdf-array contrib suite's 197 SPARQL tests (`testdata/sparql-array`) - sequence patterns,
+  slots, `UNNEST`, the functions, the results formats - pass over stores built here, as they pass over
+  the reference's; every stored sequence is found again by its elements' ids, and the element index
+  of `-seqindex` is the transpose of the sequences it indexes;
 - the W3C SPARQL 1.0, 1.1 and 1.2 query suites (`testdata/sparql-suites`) run over stores built here
-  from their datasets: 1,051 of 1,090 tests pass, and the reference endpoint, over its own stores of
-  the same datasets, answers 554 of their 602 queries as we do. Each other test is listed with the
+  from their datasets: 1,055 of 1,090 tests pass, and the reference endpoint, over its own stores of
+  the same datasets, answers 553 of their 602 queries as we do. Each other test is listed with the
   reason: the store keeps some numbers by value, a collection is a sequence, spareval's semantics, or
   Jena's;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
@@ -148,8 +152,8 @@ They are written up in [`TODO.md`](TODO.md), "Defects found in the reference".
 ## License
 
 MIT - see [`LICENSE`](LICENSE). (The Java reference is Apache-2.0; this is an independent
-implementation of its file format.) The test suites under `testdata/suites/` and
-`testdata/sparql-suites/` are W3C's and rdf-array's, under the W3C test-suite license: see the
-`LICENSE.md` in each. The parsers follow
+implementation of its file format.) The test suites under `testdata/suites/`,
+`testdata/sparql-suites/` and `testdata/sparql-array/` are W3C's and rdf-array's, under the W3C
+test-suite license: see the `LICENSE.md` in each. The parsers follow
 those of Apache Jena and of Titanium JSON-LD (both Apache-2.0), which the reference reads its sources
 with: their behaviour, not their code.

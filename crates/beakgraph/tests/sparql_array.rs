@@ -1,0 +1,552 @@
+//! SPARQL-array: the rdf-array contrib suite's SPARQL tests over stores built
+//! here (`testdata/sparql-array`, from rdf-tests-contrib, branch `rdf-undef`,
+//! commit `3f13149e`, by way of the reference's copy).
+//!
+//! Every query evaluation test runs over a store built from its data, and
+//! its answer must be the expected one, term for term, blank nodes up to
+//! their labels, rows in order where the query orders them - as the
+//! reference's `RdfArrayContribSuiteTest` holds the reference, which passes
+//! them all. The results-format tests hold what our writers write; a syntax
+//! test is parsed, or refused.
+
+#![cfg(feature = "sparql")]
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use beakgraph::ingest::Normalizer;
+use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
+use beakgraph::writer::StoreBuilder;
+use beakgraph::{BeakGraph, Term};
+use oxrdf as ox;
+use serde_json::Value;
+
+const BASE: &str = "https://w3c.github.io/rdf-tests/contrib/sparql/";
+const MF: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-manifest#";
+const QT: &str = "http://www.w3.org/2001/sw/DataAccess/tests/test-query#";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/sparql-array")
+}
+
+fn url_of(path: &Path) -> String {
+    let relative = path.strip_prefix(root()).unwrap();
+    let segments: Vec<String> = relative.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    format!("{BASE}{}", segments.join("/"))
+}
+
+fn path_of(url: &str) -> PathBuf {
+    root().join(url.strip_prefix(BASE).unwrap_or_else(|| panic!("not a document of the suite: {url}")))
+}
+
+/// A term as answers are compared: a sequence with its elements, `None` a slot.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum T {
+    Iri(String),
+    Blank(String),
+    Literal(String, String, Option<String>),
+    Triple(Box<[T; 3]>),
+    Seq(Vec<Option<T>>),
+}
+
+impl T {
+    fn of_store(term: &Term) -> T {
+        match term {
+            Term::Iri(i) => T::Iri(i.to_string()),
+            Term::Blank(b) => T::Blank(b.to_string()),
+            Term::Literal(l) => T::Literal(
+                l.lexical().to_owned(),
+                if l.language().is_some() { String::new() } else { l.datatype().to_owned() },
+                l.language().map(|t| t.to_ascii_lowercase()),
+            ),
+            Term::Triple(t) => T::Triple(Box::new([T::of_store(&t.subject), T::of_store(&t.predicate), T::of_store(&t.object)])),
+            Term::Sequence(e) => T::Seq(e.iter().map(|x| x.as_ref().map(T::of_store)).collect()),
+        }
+    }
+
+    fn of_ox(term: &ox::Term) -> T {
+        if let Some(seq) = sequence_of(term) {
+            return T::of_store(&seq);
+        }
+        T::of_store(&Term::from_oxrdf(term))
+    }
+
+    fn of_json(v: &Value) -> Option<T> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        Some(match v.get("type").and_then(Value::as_str).unwrap_or("") {
+            "uri" => T::Iri(s("value")),
+            "bnode" => T::Blank(s("value")),
+            "undef" => return None,
+            "seq" => T::Seq(v["value"].as_array().unwrap().iter().map(T::of_json).collect()),
+            "triple" => {
+                let t = &v["value"];
+                T::Triple(Box::new([T::of_json(&t["subject"])?, T::of_json(&t["predicate"])?, T::of_json(&t["object"])?]))
+            }
+            _ => {
+                let lang = v.get("xml:lang").and_then(Value::as_str).map(str::to_ascii_lowercase);
+                let datatype = if lang.is_some() {
+                    String::new()
+                } else {
+                    v.get("datatype").and_then(Value::as_str).unwrap_or(beakgraph::term::XSD_STRING).to_owned()
+                };
+                T::Literal(s("value"), datatype, lang)
+            }
+        })
+    }
+
+    fn has_blank(&self) -> bool {
+        match self {
+            T::Blank(_) => true,
+            T::Triple(t) => t.iter().any(T::has_blank),
+            T::Seq(e) => e.iter().flatten().any(T::has_blank),
+            _ => false,
+        }
+    }
+}
+
+type Row = Vec<Option<T>>;
+
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Boolean(bool),
+    Solutions(Vec<String>, Vec<Row>),
+    Graph(Vec<Row>),
+}
+
+#[derive(Default, Clone)]
+struct Bijection(HashMap<String, String>, HashMap<String, String>);
+
+fn unify(a: &T, b: &T, m: &mut Bijection) -> bool {
+    match (a, b) {
+        (T::Blank(x), T::Blank(y)) => match (m.0.get(x), m.1.get(y)) {
+            (Some(p), Some(q)) => p == y && q == x,
+            (None, None) => {
+                m.0.insert(x.clone(), y.clone());
+                m.1.insert(y.clone(), x.clone());
+                true
+            }
+            _ => false,
+        },
+        (T::Triple(x), T::Triple(y)) => x.iter().zip(y.iter()).all(|(a, b)| unify(a, b, m)),
+        (T::Seq(x), T::Seq(y)) => {
+            x.len() == y.len()
+                && x.iter().zip(y).all(|(a, b)| match (a, b) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => unify(a, b, m),
+                    _ => false,
+                })
+        }
+        _ => a == b,
+    }
+}
+
+fn unify_row(a: &Row, b: &Row, m: &mut Bijection) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (None, None) => true,
+            (Some(x), Some(y)) => unify(x, y, m),
+            _ => false,
+        })
+}
+
+fn same_rows(expected: &[Row], actual: &[Row], ordered: bool) -> bool {
+    if expected.len() != actual.len() {
+        return false;
+    }
+    if ordered {
+        let mut m = Bijection::default();
+        return expected.iter().zip(actual).all(|(e, a)| unify_row(e, a, &mut m));
+    }
+    let ground = |r: &&Row| !r.iter().flatten().any(T::has_blank);
+    let (mut eg, mut ag): (Vec<&Row>, Vec<&Row>) = (expected.iter().filter(ground).collect(), actual.iter().filter(ground).collect());
+    eg.sort();
+    ag.sort();
+    if eg != ag {
+        return false;
+    }
+    let e: Vec<&Row> = expected.iter().filter(|r| !ground(r)).collect();
+    let a: Vec<&Row> = actual.iter().filter(|r| !ground(r)).collect();
+    fn search(e: &[&Row], a: &[&Row], used: &mut [bool], i: usize, m: &Bijection) -> bool {
+        if i == e.len() {
+            return true;
+        }
+        for j in 0..a.len() {
+            if !used[j] {
+                let mut m2 = m.clone();
+                if unify_row(e[i], a[j], &mut m2) {
+                    used[j] = true;
+                    if search(e, a, used, i + 1, &m2) {
+                        return true;
+                    }
+                    used[j] = false;
+                }
+            }
+        }
+        false
+    }
+    search(&e, &a, &mut vec![false; a.len()], 0, &Bijection::default())
+}
+
+fn same_answer(expected: &Answer, actual: &Answer, ordered: bool) -> bool {
+    match (expected, actual) {
+        (Answer::Boolean(a), Answer::Boolean(b)) => a == b,
+        (Answer::Solutions(ev, er), Answer::Solutions(av, ar)) => {
+            if ev.iter().collect::<BTreeSet<_>>() != av.iter().collect::<BTreeSet<_>>() {
+                return false;
+            }
+            let index: Vec<usize> = ev.iter().map(|v| av.iter().position(|w| w == v).unwrap()).collect();
+            let ar: Vec<Row> = ar.iter().map(|r| index.iter().map(|&i| r[i].clone()).collect()).collect();
+            same_rows(er, &ar, ordered)
+        }
+        (Answer::Graph(e), Answer::Graph(a)) => {
+            let set = |r: &[Row]| r.iter().cloned().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+            same_rows(&set(e), &set(a), false)
+        }
+        _ => false,
+    }
+}
+
+fn collect(results: QueryResults<'_>) -> Result<Answer, String> {
+    Ok(match results {
+        QueryResults::Boolean(b) => Answer::Boolean(b),
+        QueryResults::Solutions(solutions) => {
+            let vars: Vec<String> = solutions.variables().iter().map(|v| v.as_str().to_owned()).collect();
+            let mut rows = Vec::new();
+            for s in solutions {
+                let s = s.map_err(|e| e.to_string())?;
+                rows.push(vars.iter().map(|v| s.get(v.as_str()).map(T::of_ox)).collect());
+            }
+            Answer::Solutions(vars, rows)
+        }
+        QueryResults::Graph(triples) => {
+            let mut rows = Vec::new();
+            for t in triples {
+                let t = t.map_err(|e| e.to_string())?;
+                rows.push(vec![
+                    Some(T::of_ox(&t.subject.into())),
+                    Some(T::Iri(t.predicate.as_str().to_owned())),
+                    Some(T::of_ox(&t.object)),
+                ]);
+            }
+            Answer::Graph(rows)
+        }
+    })
+}
+
+fn srj(path: &Path) -> Answer {
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    if let Some(b) = j.get("boolean").and_then(Value::as_bool) {
+        return Answer::Boolean(b);
+    }
+    let vars: Vec<String> = j["head"]["vars"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect();
+    let rows =
+        j["results"]["bindings"].as_array().unwrap().iter().map(|b| vars.iter().map(|v| b.get(v).and_then(T::of_json)).collect()).collect();
+    Answer::Solutions(vars, rows)
+}
+
+/// SPARQL XML results, with sequences: `<seq>`, and `<unbound/>` for a slot.
+fn srx(text: &str) -> Answer {
+    enum E {
+        Open(String, HashMap<String, String>),
+        Close,
+        Text(String),
+    }
+    let decode = |s: &str| -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('&') {
+            out.push_str(&rest[..i]);
+            let j = rest[i..].find(';').unwrap() + i;
+            let entity = &rest[i + 1..j];
+            match entity {
+                "lt" => out.push('<'),
+                "gt" => out.push('>'),
+                "amp" => out.push('&'),
+                "quot" => out.push('"'),
+                "apos" => out.push('\''),
+                e => out.push(char::from_u32(e.trim_start_matches('#').parse().unwrap()).unwrap()),
+            }
+            rest = &rest[j + 1..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let mut events = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        let between = &rest[..i];
+        if !between.trim().is_empty() {
+            events.push(E::Text(decode(between)));
+        }
+        let j = rest[i..].find('>').unwrap() + i;
+        let tag = &rest[i + 1..j];
+        rest = &rest[j + 1..];
+        if tag.starts_with('?') {
+            continue;
+        }
+        if tag.starts_with('/') {
+            events.push(E::Close);
+            continue;
+        }
+        let empty = tag.ends_with('/');
+        let tag = tag.trim_end_matches('/');
+        let (name, mut attributes) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
+        let mut attrs = HashMap::new();
+        while let Some(eq) = attributes.find('=') {
+            let key = attributes[..eq].trim().to_owned();
+            let after = &attributes[eq + 1..];
+            let quote = after.trim_start().chars().next().unwrap();
+            let open = after.find(quote).unwrap();
+            let close = after[open + 1..].find(quote).unwrap() + open + 1;
+            attrs.insert(key, decode(&after[open + 1..close]));
+            attributes = &after[close + 1..];
+        }
+        events.push(E::Open(name.to_owned(), attrs));
+        if empty {
+            events.push(E::Close);
+        }
+    }
+    // A term from events[i] (an opening): the term, and the index past it.
+    fn term(events: &[E], i: usize) -> (Option<T>, usize) {
+        let E::Open(name, attrs) = &events[i] else { panic!("a term opens") };
+        let (text, mut j) = match events.get(i + 1) {
+            Some(E::Text(t)) => (t.clone(), i + 2),
+            _ => (String::new(), i + 1),
+        };
+        let t = match name.as_str() {
+            "uri" => Some(T::Iri(text)),
+            "bnode" => Some(T::Blank(text)),
+            "literal" => {
+                let lang = attrs.get("xml:lang").map(|l| l.to_ascii_lowercase());
+                let datatype = if lang.is_some() {
+                    String::new()
+                } else {
+                    attrs.get("datatype").cloned().unwrap_or_else(|| beakgraph::term::XSD_STRING.to_owned())
+                };
+                Some(T::Literal(text, datatype, lang))
+            }
+            "unbound" => None,
+            "seq" => {
+                let mut elements = Vec::new();
+                while !matches!(events[j], E::Close) {
+                    let (e, k) = term(events, j);
+                    elements.push(e);
+                    j = k;
+                }
+                Some(T::Seq(elements))
+            }
+            other => panic!("a term of kind {other}"),
+        };
+        (t, j + 1)
+    }
+    let mut variables = Vec::new();
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        match &events[i] {
+            E::Open(name, attrs) if name == "variable" => variables.push(attrs["name"].clone()),
+            E::Open(name, _) if name == "boolean" => {
+                if let Some(E::Text(t)) = events.get(i + 1) {
+                    return Answer::Boolean(t.trim() == "true");
+                }
+            }
+            E::Open(name, _) if name == "result" => {
+                let mut row = vec![None; variables.len()];
+                i += 1;
+                while !matches!(events[i], E::Close) {
+                    let E::Open(_, attrs) = &events[i] else { panic!("a binding") };
+                    let at = variables.iter().position(|v| *v == attrs["name"]).unwrap();
+                    let (t, k) = term(&events, i + 1);
+                    row[at] = t;
+                    i = k + 1;
+                }
+                rows.push(row);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Answer::Solutions(variables, rows)
+}
+
+fn ntriples(path: &Path) -> Answer {
+    let mut rows = Vec::new();
+    beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+        rows.push(vec![Some(T::of_store(&st.subject)), Some(T::of_store(&st.predicate)), Some(T::of_store(&st.object))]);
+        Ok(())
+    })
+    .unwrap();
+    Answer::Graph(rows)
+}
+
+/// The statements of a manifest, by subject.
+struct Graph(HashMap<Term, Vec<(String, Term)>>);
+
+impl Graph {
+    fn load(path: &Path) -> Graph {
+        let mut g: HashMap<Term, Vec<(String, Term)>> = HashMap::new();
+        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+            g.entry(st.subject).or_default().push((st.predicate.as_iri().unwrap().to_owned(), st.object));
+            Ok(())
+        })
+        .unwrap();
+        Graph(g)
+    }
+
+    fn objects(&self, s: &Term, p: &str) -> Vec<Term> {
+        self.0.get(s).into_iter().flatten().filter(|(q, _)| q == p).map(|(_, o)| o.clone()).collect()
+    }
+
+    fn object(&self, s: &Term, p: &str) -> Option<Term> {
+        self.objects(s, p).into_iter().next()
+    }
+}
+
+struct Test {
+    name: String,
+    kind: String,
+    query: PathBuf,
+    /// The documents, each with the named graph it goes into, `None` the default graph.
+    data: Vec<(Option<String>, PathBuf)>,
+    result: Option<PathBuf>,
+}
+
+fn tests(suite: &str) -> Vec<Test> {
+    let manifest = root().join(suite).join("manifest.ttl");
+    let g = Graph::load(&manifest);
+    let this = Term::iri(url_of(&manifest));
+    let Some(Term::Sequence(entries)) = g.object(&this, &format!("{MF}entries")) else { panic!("{suite}: no entries") };
+    entries
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let kind =
+                g.object(&entry, "http://www.w3.org/1999/02/22-rdf-syntax-ns#type").unwrap().as_iri().unwrap()[MF.len()..].to_owned();
+            let action = g.object(&entry, &format!("{MF}action")).unwrap();
+            let file = |t: &Term| path_of(t.as_iri().unwrap());
+            let (query, data) = match &action {
+                Term::Iri(_) => (file(&action), Vec::new()),
+                _ => {
+                    let mut data: Vec<(Option<String>, PathBuf)> =
+                        g.objects(&action, &format!("{QT}data")).iter().map(|d| (None, file(d))).collect();
+                    for named in g.objects(&action, &format!("{QT}graphData")) {
+                        data.push((named.as_iri().map(str::to_owned), file(&named)));
+                    }
+                    (file(&g.object(&action, &format!("{QT}query")).unwrap()), data)
+                }
+            };
+            Test {
+                name: format!("{suite}#{}", entry.as_iri().unwrap().rsplit('#').next().unwrap()),
+                kind,
+                query,
+                data,
+                result: g.object(&entry, &format!("{MF}result")).as_ref().map(file),
+            }
+        })
+        .collect()
+}
+
+/// A store of `data`; the refusal when ingest refuses it.
+fn build(data: &[(Option<String>, PathBuf)], dest: &Path) -> Result<(), String> {
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    for (graph, path) in data {
+        normalizer.new_document();
+        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+            let graph = st.graph.or_else(|| graph.as_ref().map(|g| Term::iri(g.as_str())));
+            builder.add(&normalizer.quad(graph, st.subject, st.predicate, st.object)?);
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    }
+    builder.write(dest).map_err(|e| e.to_string())
+}
+
+fn orders(text: &str) -> bool {
+    text.to_ascii_uppercase().contains("ORDER BY")
+}
+
+fn run(dir: &Path, n: usize, test: &Test) -> Result<(), String> {
+    let text = std::fs::read_to_string(&test.query).unwrap();
+    match test.kind.as_str() {
+        "PositiveSyntaxTest11" | "NegativeSyntaxTest11" => {
+            let empty = dir.join("empty.h5");
+            if !empty.exists() {
+                StoreBuilder::new().write(&empty).unwrap();
+            }
+            let mut bg = BeakGraph::open(&empty).unwrap();
+            bg.set_base(Some(&url_of(&test.query))).unwrap();
+            return match (test.kind.starts_with("Positive"), bg.parse_query(&text)) {
+                (true, Ok(_)) | (false, Err(_)) => Ok(()),
+                (true, Err(e)) => Err(format!("refused: {e}")),
+                (false, Ok(q)) => Err(format!("parsed: {q}")),
+            };
+        }
+        "QueryEvaluationTest" | "CSVResultFormatTest" => {}
+        other => return Err(format!("a test of kind {other}")),
+    }
+    let store = dir.join(format!("{n}.h5"));
+    build(&test.data, &store).map_err(|e| format!("data refused: {e}"))?;
+    let mut bg = BeakGraph::open(&store).unwrap();
+    bg.set_base(Some(&url_of(&test.query))).unwrap();
+    let query = bg.parse_query(&text).map_err(|e| format!("query refused: {e}"))?;
+    let result = test.result.as_ref().expect("a result");
+    let extension = result.extension().unwrap().to_str().unwrap();
+    let written = |format| -> Result<String, String> {
+        let mut out = Vec::new();
+        write_results(bg.evaluate(&query, &QueryOptions::default()).map_err(|e| e.to_string())?, format, &mut out)
+            .map_err(|e| e.to_string())?;
+        Ok(String::from_utf8(out).unwrap())
+    };
+    let ours = match extension {
+        "csv" => {
+            let got = written(QueryResultsFormat::Csv)?.replace("\r\n", "\n");
+            let want = std::fs::read_to_string(result).unwrap().replace("\r\n", "\n");
+            return if got == want { Ok(()) } else { Err(format!("\n      expected:\n{want}      ours:\n{got}")) };
+        }
+        "tsv" => {
+            let got = written(QueryResultsFormat::Tsv)?.replace("\r\n", "\n");
+            let want = std::fs::read_to_string(result).unwrap().replace("\r\n", "\n");
+            return if got == want { Ok(()) } else { Err(format!("\n      expected:\n{want}      ours:\n{got}")) };
+        }
+        "srx" => {
+            let (got, want) = (srx(&written(QueryResultsFormat::Xml)?), srx(&std::fs::read_to_string(result).unwrap()));
+            return if same_answer(&want, &got, orders(&text)) {
+                Ok(())
+            } else {
+                Err(format!("\n      expected: {want:?}\n      ours:     {got:?}"))
+            };
+        }
+        _ => collect(bg.evaluate(&query, &QueryOptions::default()).map_err(|e| format!("evaluation failed: {e}"))?)?,
+    };
+    let expected = match extension {
+        "srj" => srj(result),
+        "nt" => ntriples(result),
+        other => return Err(format!("results in .{other}")),
+    };
+    if same_answer(&expected, &ours, orders(&text)) {
+        Ok(())
+    } else {
+        Err(format!("\n      expected: {expected:?}\n      ours:     {ours:?}"))
+    }
+}
+
+#[test]
+fn rdf_array_contrib_sparql_suite() {
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("sparql-array-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for suite in ["syntax-query", "eval", "results"] {
+        for (n, test) in tests(suite).iter().enumerate() {
+            count += 1;
+            if let Err(e) = run(&dir, count * 1000 + n, test) {
+                failures.push(format!("{} ({}): {e}", test.name, test.kind));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!("{count} tests, {} failed", failures.len());
+    assert!(failures.is_empty(), "{} of {count} tests failed:\n{}", failures.len(), failures.join("\n"));
+}

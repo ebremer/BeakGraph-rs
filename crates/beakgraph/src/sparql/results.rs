@@ -1,0 +1,553 @@
+//! Query results in the SPARQL formats, with RDF-array sequences.
+//!
+//! The writers write what `sparesults` writes - the same events through the
+//! same JSON and XML writers, the same CSV and TSV - and add what it has no
+//! term for: a sequence (SPARQL-array's results formats, the reference's
+//! `RDFARRY.md` §1 item 9), `{"type": "seq", "value": [...]}` in JSON with
+//! `{"type": "undef"}` for an empty slot, `<seq>` in XML with `<unbound/>`,
+//! one cell in CSV, the Turtle spelling in TSV.
+
+use std::io::Write;
+
+use json_event_parser::{JsonEvent, WriterJsonSerializer};
+use oxrdf as ox;
+use oxrdf::vocab::xsd;
+use quick_xml::Writer;
+use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
+use spareval::QuerySolutionIter;
+
+use super::seq::sequence_of;
+use super::{QueryResultsFormat, query_error};
+use crate::Result;
+use crate::term::{Term, XSD_STRING};
+
+/// Writes `solutions` in `format`; returns how many there were.
+pub(super) fn write_solutions(solutions: QuerySolutionIter<'_>, format: QueryResultsFormat, out: impl Write) -> Result<u64> {
+    let variables: Vec<ox::Variable> = solutions.variables().to_vec();
+    let mut writer = match format {
+        QueryResultsFormat::Json => Solutions::Json(WriterJsonSerializer::new(out)),
+        QueryResultsFormat::Xml => Solutions::Xml(Writer::new(out)),
+        QueryResultsFormat::Csv => Solutions::Csv(out),
+        // TSV, and any format sparesults may add.
+        _ => Solutions::Tsv(out),
+    };
+    writer.start(&variables)?;
+    let mut n = 0;
+    for solution in solutions {
+        let solution = solution.map_err(query_error)?;
+        let values: Vec<(&ox::Variable, &ox::Term)> = solution.iter().collect();
+        writer.solution(&variables, &values)?;
+        n += 1;
+    }
+    writer.finish()?;
+    Ok(n)
+}
+
+enum Solutions<W: Write> {
+    Json(WriterJsonSerializer<W>),
+    Xml(Writer<W>),
+    Csv(W),
+    Tsv(W),
+}
+
+impl<W: Write> Solutions<W> {
+    fn start(&mut self, variables: &[ox::Variable]) -> Result<()> {
+        match self {
+            Solutions::Json(w) => {
+                let mut events = vec![
+                    JsonEvent::StartObject,
+                    JsonEvent::ObjectKey("head".into()),
+                    JsonEvent::StartObject,
+                    JsonEvent::ObjectKey("vars".into()),
+                    JsonEvent::StartArray,
+                ];
+                events.extend(variables.iter().map(|v| JsonEvent::String(v.as_str().into())));
+                events.extend([
+                    JsonEvent::EndArray,
+                    JsonEvent::EndObject,
+                    JsonEvent::ObjectKey("results".into()),
+                    JsonEvent::StartObject,
+                    JsonEvent::ObjectKey("bindings".into()),
+                    JsonEvent::StartArray,
+                ]);
+                for e in events {
+                    w.serialize_event(e)?;
+                }
+            }
+            Solutions::Xml(w) => {
+                w.write_event(Event::Decl(BytesDecl::new("1.0", None, None)))?;
+                w.write_event(Event::Start(
+                    BytesStart::new("sparql").with_attributes([("xmlns", "http://www.w3.org/2005/sparql-results#")]),
+                ))?;
+                w.write_event(Event::Start(BytesStart::new("head")))?;
+                for v in variables {
+                    w.write_event(Event::Empty(BytesStart::new("variable").with_attributes([("name", v.as_str())])))?;
+                }
+                w.write_event(Event::End(BytesEnd::new("head")))?;
+                w.write_event(Event::Start(BytesStart::new("results")))?;
+            }
+            Solutions::Csv(w) => {
+                let names: Vec<&str> = variables.iter().map(ox::Variable::as_str).collect();
+                w.write_all(format!("{}\r\n", names.join(",")).as_bytes())?;
+            }
+            Solutions::Tsv(w) => {
+                let names: Vec<String> = variables.iter().map(|v| format!("?{}", v.as_str())).collect();
+                w.write_all(format!("{}\n", names.join("\t")).as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn solution(&mut self, variables: &[ox::Variable], values: &[(&ox::Variable, &ox::Term)]) -> Result<()> {
+        match self {
+            Solutions::Json(w) => {
+                let mut events = vec![JsonEvent::StartObject];
+                for (v, t) in values {
+                    events.push(JsonEvent::ObjectKey(v.as_str().to_owned().into()));
+                    json_term(&mut events, t);
+                }
+                events.push(JsonEvent::EndObject);
+                for e in events {
+                    w.serialize_event(e)?;
+                }
+            }
+            Solutions::Xml(w) => {
+                w.write_event(Event::Start(BytesStart::new("result")))?;
+                for (v, t) in values {
+                    w.write_event(Event::Start(BytesStart::new("binding").with_attributes([("name", v.as_str())])))?;
+                    xml_term(w, t)?;
+                    w.write_event(Event::End(BytesEnd::new("binding")))?;
+                }
+                w.write_event(Event::End(BytesEnd::new("result")))?;
+            }
+            Solutions::Csv(_) | Solutions::Tsv(_) => {
+                let tsv = matches!(self, Solutions::Tsv(_));
+                let mut line = String::new();
+                for (i, v) in variables.iter().enumerate() {
+                    if i > 0 {
+                        line.push(if tsv { '\t' } else { ',' });
+                    }
+                    if let Some((_, t)) = values.iter().find(|(w, _)| *w == v) {
+                        if tsv { tsv_term(&mut line, t) } else { csv_term(&mut line, t) }
+                    }
+                }
+                line.push_str(if tsv { "\n" } else { "\r\n" });
+                let (Solutions::Csv(w) | Solutions::Tsv(w)) = self else { unreachable!() };
+                w.write_all(line.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<()> {
+        match self {
+            Solutions::Json(mut w) => {
+                for e in [JsonEvent::EndArray, JsonEvent::EndObject, JsonEvent::EndObject] {
+                    w.serialize_event(e)?;
+                }
+                w.finish()?.flush()?;
+            }
+            Solutions::Xml(mut w) => {
+                w.write_event(Event::End(BytesEnd::new("results")))?;
+                w.write_event(Event::End(BytesEnd::new("sparql")))?;
+                w.into_inner().flush()?;
+            }
+            Solutions::Csv(mut w) | Solutions::Tsv(mut w) => w.flush()?,
+        }
+        Ok(())
+    }
+}
+
+// -- JSON ------------------------------------------------------------------
+
+fn json_term(out: &mut Vec<JsonEvent<'static>>, term: &ox::Term) {
+    if let Some(seq) = sequence_of(term) {
+        return json_stored(out, Some(&seq));
+    }
+    let mut object = |kind: &str, value: String| {
+        out.push(JsonEvent::StartObject);
+        out.push(JsonEvent::ObjectKey("type".into()));
+        out.push(JsonEvent::String(kind.to_owned().into()));
+        out.push(JsonEvent::ObjectKey("value".into()));
+        out.push(JsonEvent::String(value.into()));
+    };
+    match term {
+        ox::Term::NamedNode(n) => {
+            object("uri", n.as_str().to_owned());
+            out.push(JsonEvent::EndObject);
+        }
+        ox::Term::BlankNode(b) => {
+            object("bnode", b.as_str().to_owned());
+            out.push(JsonEvent::EndObject);
+        }
+        ox::Term::Literal(l) => {
+            object("literal", l.value().to_owned());
+            if let Some(language) = l.language() {
+                out.push(JsonEvent::ObjectKey("xml:lang".into()));
+                out.push(JsonEvent::String(language.to_owned().into()));
+                if let Some(direction) = l.direction() {
+                    out.push(JsonEvent::ObjectKey("its:dir".into()));
+                    out.push(JsonEvent::String(direction.to_string().into()));
+                }
+            } else if l.datatype() != xsd::STRING {
+                out.push(JsonEvent::ObjectKey("datatype".into()));
+                out.push(JsonEvent::String(l.datatype().as_str().to_owned().into()));
+            }
+            out.push(JsonEvent::EndObject);
+        }
+        ox::Term::Triple(t) => {
+            out.push(JsonEvent::StartObject);
+            out.push(JsonEvent::ObjectKey("type".into()));
+            out.push(JsonEvent::String("triple".into()));
+            out.push(JsonEvent::ObjectKey("value".into()));
+            out.push(JsonEvent::StartObject);
+            out.push(JsonEvent::ObjectKey("subject".into()));
+            json_term(out, &t.subject.clone().into());
+            out.push(JsonEvent::ObjectKey("predicate".into()));
+            json_term(out, &t.predicate.clone().into());
+            out.push(JsonEvent::ObjectKey("object".into()));
+            json_term(out, &t.object);
+            out.push(JsonEvent::EndObject);
+            out.push(JsonEvent::EndObject);
+        }
+    }
+}
+
+/// An element of a sequence, or the sequence itself; `None` an empty slot.
+fn json_stored(out: &mut Vec<JsonEvent<'static>>, term: Option<&Term>) {
+    match term {
+        None => {
+            out.push(JsonEvent::StartObject);
+            out.push(JsonEvent::ObjectKey("type".into()));
+            out.push(JsonEvent::String("undef".into()));
+            out.push(JsonEvent::EndObject);
+        }
+        Some(Term::Sequence(elements)) => {
+            out.push(JsonEvent::StartObject);
+            out.push(JsonEvent::ObjectKey("type".into()));
+            out.push(JsonEvent::String("seq".into()));
+            out.push(JsonEvent::ObjectKey("value".into()));
+            out.push(JsonEvent::StartArray);
+            for e in elements {
+                json_stored(out, e.as_ref());
+            }
+            out.push(JsonEvent::EndArray);
+            out.push(JsonEvent::EndObject);
+        }
+        Some(t) => match t.to_oxrdf() {
+            Ok(ox) => json_term(out, &ox),
+            Err(_) => json_term(out, &ox::Literal::new_simple_literal(t.to_string()).into()),
+        },
+    }
+}
+
+// -- XML -------------------------------------------------------------------
+
+fn xml_term<W: Write>(w: &mut Writer<W>, term: &ox::Term) -> std::io::Result<()> {
+    if let Some(seq) = sequence_of(term) {
+        return xml_stored(w, Some(&seq));
+    }
+    match term {
+        ox::Term::NamedNode(n) => {
+            w.write_event(Event::Start(BytesStart::new("uri")))?;
+            w.write_event(Event::Text(BytesText::new(n.as_str())))?;
+            w.write_event(Event::End(BytesEnd::new("uri")))
+        }
+        ox::Term::BlankNode(b) => {
+            w.write_event(Event::Start(BytesStart::new("bnode")))?;
+            w.write_event(Event::Text(BytesText::new(b.as_str())))?;
+            w.write_event(Event::End(BytesEnd::new("bnode")))
+        }
+        ox::Term::Literal(l) => {
+            let mut start = BytesStart::new("literal");
+            if let Some(language) = l.language() {
+                start.push_attribute(("xml:lang", language));
+                if let Some(direction) = l.direction() {
+                    let direction = direction.to_string();
+                    start.push_attribute(("its:dir", direction.as_str()));
+                    start.push_attribute(("xmlns:its", "http://www.w3.org/2005/11/its"));
+                    start.push_attribute(("its:version", "2.0"));
+                }
+            } else if l.datatype() != xsd::STRING {
+                start.push_attribute(("datatype", l.datatype().as_str()));
+            }
+            w.write_event(Event::Start(start))?;
+            w.write_event(Event::Text(BytesText::from_escaped(escape_including_bound_whitespaces(l.value()))))?;
+            w.write_event(Event::End(BytesEnd::new("literal")))
+        }
+        ox::Term::Triple(t) => {
+            w.write_event(Event::Start(BytesStart::new("triple")))?;
+            for (name, part) in
+                [("subject", t.subject.clone().into()), ("predicate", t.predicate.clone().into()), ("object", t.object.clone())]
+            {
+                w.write_event(Event::Start(BytesStart::new(name)))?;
+                xml_term(w, &part)?;
+                w.write_event(Event::End(BytesEnd::new(name)))?;
+            }
+            w.write_event(Event::End(BytesEnd::new("triple")))
+        }
+    }
+}
+
+fn xml_stored<W: Write>(w: &mut Writer<W>, term: Option<&Term>) -> std::io::Result<()> {
+    match term {
+        None => w.write_event(Event::Empty(BytesStart::new("unbound"))),
+        Some(Term::Sequence(elements)) => {
+            w.write_event(Event::Start(BytesStart::new("seq")))?;
+            for e in elements {
+                xml_stored(w, e.as_ref())?;
+            }
+            w.write_event(Event::End(BytesEnd::new("seq")))
+        }
+        Some(t) => match t.to_oxrdf() {
+            Ok(ox) => xml_term(w, &ox),
+            Err(_) => xml_term(w, &ox::Literal::new_simple_literal(t.to_string()).into()),
+        },
+    }
+}
+
+/// A literal's text, its leading and trailing white space as character references so that it survives.
+fn escape_including_bound_whitespaces(value: &str) -> std::borrow::Cow<'_, str> {
+    let bound = |c: char| matches!(c, '\t' | '\n' | '\r' | ' ');
+    let trimmed = value.trim_matches(bound);
+    let escaped = quick_xml::escape::escape(trimmed);
+    if trimmed.len() == value.len() {
+        return escaped;
+    }
+    let reference = |c: char| match c {
+        '\t' => "&#9;",
+        '\n' => "&#10;",
+        '\r' => "&#13;",
+        _ => "&#32;",
+    };
+    let start = value.len() - value.trim_start_matches(bound).len();
+    let mut out: String = value[..start].chars().map(reference).collect();
+    out.push_str(&escaped);
+    out.extend(value[start + trimmed.len()..].chars().map(reference));
+    out.into()
+}
+
+// -- CSV and TSV -----------------------------------------------------------
+
+fn csv_term(out: &mut String, term: &ox::Term) {
+    if let Some(seq) = sequence_of(term) {
+        let mut cell = String::new();
+        csv_stored(&mut cell, Some(&seq));
+        return csv_escaped(out, &cell);
+    }
+    match term {
+        ox::Term::NamedNode(n) => out.push_str(n.as_str()),
+        ox::Term::BlankNode(b) => {
+            out.push_str("_:");
+            out.push_str(b.as_str());
+        }
+        ox::Term::Literal(l) => csv_escaped(out, l.value()),
+        ox::Term::Triple(t) => {
+            csv_term(out, &t.subject.clone().into());
+            out.push(' ');
+            csv_term(out, &t.predicate.clone().into());
+            out.push(' ');
+            csv_term(out, &t.object);
+        }
+    }
+}
+
+/// A sequence in a CSV cell: IRIs bare, literals' lexical forms quoted.
+fn csv_stored(out: &mut String, term: Option<&Term>) {
+    match term {
+        None => out.push_str("undef"),
+        Some(Term::Sequence(elements)) => {
+            out.push('(');
+            for (i, e) in elements.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                csv_stored(out, e.as_ref());
+            }
+            out.push(')');
+        }
+        Some(Term::Iri(i)) => out.push_str(i),
+        Some(Term::Blank(b)) => {
+            out.push_str("_:");
+            out.push_str(b);
+        }
+        Some(Term::Literal(l)) => {
+            out.push('"');
+            out.push_str(l.lexical());
+            out.push('"');
+        }
+        Some(t @ Term::Triple(_)) => out.push_str(&t.to_string()),
+    }
+}
+
+fn csv_escaped(out: &mut String, s: &str) {
+    if s.bytes().any(|c| matches!(c, b'"' | b',' | b'\n' | b'\r')) {
+        out.push('"');
+        out.push_str(&s.replace('"', "\"\""));
+        out.push('"');
+    } else {
+        out.push_str(s);
+    }
+}
+
+fn tsv_term(out: &mut String, term: &ox::Term) {
+    if let Some(seq) = sequence_of(term) {
+        return tsv_stored(out, Some(&seq));
+    }
+    match term {
+        ox::Term::NamedNode(n) => {
+            out.push('<');
+            out.push_str(n.as_str());
+            out.push('>');
+        }
+        ox::Term::BlankNode(b) => {
+            out.push_str("_:");
+            out.push_str(b.as_str());
+        }
+        ox::Term::Literal(l) => {
+            let value = l.value();
+            if let Some(language) = l.language() {
+                tsv_quoted(out, value);
+                out.push('@');
+                out.push_str(language);
+                if let Some(direction) = l.direction() {
+                    out.push_str("--");
+                    out.push_str(&direction.to_string());
+                }
+            } else {
+                let datatype = l.datatype();
+                if (datatype == xsd::BOOLEAN && matches!(value, "true" | "false"))
+                    || (datatype == xsd::INTEGER && is_turtle_integer(value))
+                    || (datatype == xsd::DECIMAL && is_turtle_decimal(value))
+                    || (datatype == xsd::DOUBLE && is_turtle_double(value))
+                {
+                    out.push_str(value);
+                } else if datatype == xsd::STRING {
+                    tsv_quoted(out, value);
+                } else {
+                    tsv_quoted(out, value);
+                    out.push_str("^^<");
+                    out.push_str(datatype.as_str());
+                    out.push('>');
+                }
+            }
+        }
+        ox::Term::Triple(t) => {
+            out.push_str("<<( ");
+            tsv_term(out, &t.subject.clone().into());
+            out.push(' ');
+            tsv_term(out, &t.predicate.clone().into());
+            out.push(' ');
+            tsv_term(out, &t.object);
+            out.push_str(" )>>");
+        }
+    }
+}
+
+/// A sequence in TSV: its elements in Turtle's full forms, a datatype always written.
+fn tsv_stored(out: &mut String, term: Option<&Term>) {
+    match term {
+        None => out.push_str("undef"),
+        Some(Term::Sequence(elements)) => {
+            out.push('(');
+            for (i, e) in elements.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                tsv_stored(out, e.as_ref());
+            }
+            out.push(')');
+        }
+        Some(Term::Literal(l)) => {
+            tsv_quoted(out, l.lexical());
+            if let Some(language) = l.language() {
+                out.push('@');
+                out.push_str(language);
+                if let Some(d) = l.direction() {
+                    out.push_str("--");
+                    out.push_str(d.as_str());
+                }
+            } else if l.datatype() != XSD_STRING {
+                out.push_str("^^<");
+                out.push_str(l.datatype());
+                out.push('>');
+            }
+        }
+        Some(t) => match t.to_oxrdf() {
+            Ok(ox) => tsv_term(out, &ox),
+            Err(_) => out.push_str(&t.to_string()),
+        },
+    }
+}
+
+fn tsv_quoted(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn unsigned(value: &str) -> &[u8] {
+    value.strip_prefix(['+', '-']).unwrap_or(value).as_bytes()
+}
+
+/// `[+-]? [0-9]+`
+fn is_turtle_integer(value: &str) -> bool {
+    let v = unsigned(value);
+    !v.is_empty() && v.iter().all(u8::is_ascii_digit)
+}
+
+/// `[+-]? [0-9]* '.' [0-9]+`
+fn is_turtle_decimal(value: &str) -> bool {
+    let v = unsigned(value);
+    let digits = v.iter().take_while(|c| c.is_ascii_digit()).count();
+    let Some(rest) = v[digits..].strip_prefix(b".") else { return false };
+    !rest.is_empty() && rest.iter().all(u8::is_ascii_digit)
+}
+
+/// `[+-]? ([0-9]+ '.' [0-9]* EXPONENT | '.' [0-9]+ EXPONENT | [0-9]+ EXPONENT)`
+fn is_turtle_double(value: &str) -> bool {
+    let mut v = unsigned(value);
+    let before = v.iter().take_while(|c| c.is_ascii_digit()).count();
+    v = &v[before..];
+    let mut after = 0;
+    if let Some(rest) = v.strip_prefix(b".") {
+        after = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        v = &rest[after..];
+    }
+    let Some(rest) = v.strip_prefix(b"e").or_else(|| v.strip_prefix(b"E")) else { return false };
+    let rest = rest.strip_prefix(b"+").or_else(|| rest.strip_prefix(b"-")).unwrap_or(rest);
+    (before > 0 || after > 0) && !rest.is_empty() && rest.iter().all(u8::is_ascii_digit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turtle_number_forms() {
+        assert!(is_turtle_integer("-12") && !is_turtle_integer("1.0") && !is_turtle_integer(""));
+        assert!(is_turtle_decimal("1.5") && is_turtle_decimal(".5") && !is_turtle_decimal("1.") && !is_turtle_decimal("1"));
+        assert!(
+            is_turtle_double("1e5")
+                && is_turtle_double("1.0E-3")
+                && is_turtle_double(".5e1")
+                && !is_turtle_double("1.5")
+                && !is_turtle_double("e5")
+        );
+    }
+
+    #[test]
+    fn bound_white_space_is_kept() {
+        assert_eq!(escape_including_bound_whitespaces(" a<b\n"), "&#32;a&lt;b&#10;");
+        assert_eq!(escape_including_bound_whitespaces("a b"), "a b");
+    }
+}

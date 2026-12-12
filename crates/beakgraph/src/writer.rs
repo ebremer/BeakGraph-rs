@@ -52,6 +52,8 @@ pub struct StoreBuilder {
     literals: Interner,
     quads: Vec<(u32, u32, u32, ObjectRef)>,
     source_quads: u64,
+    /// Whether to write the element index of the sequences (`-seqindex`, SPEC §7.6d).
+    sequence_index: bool,
 }
 
 /// A sort that takes any comparison: the standard ones may panic on one that
@@ -181,6 +183,15 @@ impl StoreBuilder {
     /// An empty store.
     pub fn new() -> Self {
         StoreBuilder::default()
+    }
+
+    /// Writes the element index of the sequences too (`-seqindex`, SPEC
+    /// §7.6d): which sequences hold each element. Off by default, as in the
+    /// reference; a store without sequences, or whose sequences are all `()`,
+    /// has none either way.
+    pub fn sequence_index(mut self, on: bool) -> Self {
+        self.sequence_index = on;
+        self
     }
 
     /// How many quads were added, duplicates included.
@@ -513,10 +524,41 @@ impl StoreBuilder {
             put_blocked(w, &format!("{path}/sequenceStarts"), &sequence_starts)?;
             if put_blocked(w, &format!("{path}/sequenceElements"), &sequence_elements)? {
                 w.attr(&format!("{path}/sequenceElements"), "numSlots", slots as i64)?;
+                if self.sequence_index {
+                    let [elements, starts, ordinals] = sequence_index(&sequence_starts, &sequence_elements);
+                    put_blocked(w, &format!("{path}/sequenceIndexElements"), &elements)?;
+                    put_blocked(w, &format!("{path}/sequenceIndexStarts"), &starts)?;
+                    put_blocked(w, &format!("{path}/sequenceIndexSequences"), &ordinals)?;
+                }
             }
         }
         Ok(())
     }
+}
+
+/// The element index (SPEC §7.6d, the reference's `SequenceIndex.build`):
+/// the transpose of `sequenceStarts` and `sequenceElements`. The distinct
+/// element ids ascending (0, a slot, first); for each, where its sequences
+/// start; and the sequences' ordinals, ascending within an element and each
+/// once however often the sequence holds it. A function of the sequences
+/// alone, so every writer writes the same bytes.
+pub fn sequence_index(starts: &[u64], elements: &[u64]) -> [Vec<u64>; 3] {
+    let mut pairs: Vec<(u64, u64)> = Vec::with_capacity(elements.len());
+    for (k, w) in starts.windows(2).enumerate() {
+        pairs.extend(elements[w[0] as usize..w[1] as usize].iter().map(|&e| (e, k as u64)));
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    let (mut ids, mut first, mut ordinals) = (Vec::new(), Vec::new(), Vec::with_capacity(pairs.len()));
+    for (i, &(element, ordinal)) in pairs.iter().enumerate() {
+        if i == 0 || pairs[i - 1].0 != element {
+            ids.push(element);
+            first.push(ordinals.len() as u64);
+        }
+        ordinals.push(ordinal);
+    }
+    first.push(ordinals.len() as u64);
+    [ids, first, ordinals]
 }
 
 /// The ids of terms, once every section is ranked.

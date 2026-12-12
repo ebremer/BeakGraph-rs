@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use beakgraph::BeakGraph;
 use beakgraph::container::Container;
-use beakgraph::convert::convert;
+use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::{Exported, has_named_graphs, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{QueryResultsFormat, write_results};
@@ -30,6 +30,8 @@ Usage: beakgraph [options]
     -force             Rebuild destination stores that already exist
     -zarr              Write Zarr v3 directory stores (<name>.zarr) instead of HDF5 files
     -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
+    -seqindex          Also write the element index of the RDF-array sequences: which
+                       sequences hold each element
     -method <0-5>      Accepted for compatibility; the in-memory engine is used
     -cores <n>, -threads <n>, -status
                        Accepted for compatibility
@@ -78,6 +80,7 @@ struct Options {
     force: bool,
     zarr: bool,
     zip: bool,
+    seqindex: bool,
     deep: bool,
     compress: bool,
     version: bool,
@@ -107,6 +110,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-force" => o.force = true,
             "-zarr" => o.zarr = true,
             "-zip" => o.zip = true,
+            "-seqindex" => o.seqindex = true,
             "-deep" => o.deep = true,
             "-compress" => o.compress = true,
             "-version" | "-v" => o.version = true,
@@ -117,8 +121,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 value(&mut i, arg)?;
             }
             "-endpoint" | "-port" | "-timeout" | "-void" | "-voidsketch" | "-voidbase" | "-spatial" | "-features" | "-arrays"
-            | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" | "-seqindex"
-            | "-jsonLdRemote" => {
+            | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" | "-jsonLdRemote" => {
                 return Err(format!("{arg} is not implemented yet in this build (see TODO.md)"));
             }
             other => return Err(format!("unknown option {other}")),
@@ -397,6 +400,7 @@ fn exists_as_store(dest: &Path) -> bool {
 }
 
 fn run_convert(options: &Options) -> u8 {
+    let build = BuildOptions { sequence_index: options.seqindex };
     let (Some(src), Some(dest)) = (&options.src, &options.dest) else {
         eprintln!("Error: converting needs both -src and -dest\n\n{USAGE}");
         return 1;
@@ -427,7 +431,7 @@ fn run_convert(options: &Options) -> u8 {
         };
         let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let root = src.is_dir().then_some(src.as_path());
-        return match convert(&refs, root, &target, Some(container)) {
+        return match convert_with(&refs, root, &target, Some(container), &build) {
             Ok(done) => {
                 eprintln!("Merged {} source(s), {} quads -> {}", sources.len(), done.source_quads, target.display());
                 0
@@ -487,7 +491,7 @@ fn run_convert(options: &Options) -> u8 {
             skipped += 1;
             continue;
         }
-        match convert(&[&source], None, &target, Some(container)) {
+        match convert_with(&[&source], None, &target, Some(container), &build) {
             Ok(done) => {
                 eprintln!("Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
                 converted += 1;

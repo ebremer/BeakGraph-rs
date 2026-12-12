@@ -34,15 +34,16 @@ the store is asked the query, and the answer is held to three others:
 reason. As of this writing there are 60:
 
 - 7 the store's keeping of numbers by value, which the reference shares;
-- 5 collections, which the store holds as RDF-array sequences;
+- 5 collections, sequences in rdf-array: 4 tests over data the v6 reference cannot read, which pass
+  here, and a collection as a template's subject, which a sequence may not be;
 - 27 spareval's (GRAPH scoping, `VALUES` and subqueries inside `GRAPH`, zero-length paths over an
   empty dataset, `GROUP_CONCAT`'s language tag, `BNODE(str)`, and seven parser verdicts);
 - 21 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
   `TODO.md`; the others are values it writes another way, such as a cast keeping its lexical form.
 
-Of the 602 queries, 554 are answered as the reference answers them, 39 otherwise; the reference fails 6
+Of the 602 queries, 553 are answered as the reference answers them, 40 otherwise; the reference fails 6
 that are answered here, and spargebra refuses 3 that the reference answers. Held to the suites
-themselves, the reference answers 576 of the 598 it has stores for as they say; this repository, 567
+themselves, the reference answers 576 of the 598 it has stores for as they say; this repository, 571
 of 602.
 
 **Which reference.** As for `../sparql` and `../export`: the main line of BeakGraph 0.20.0

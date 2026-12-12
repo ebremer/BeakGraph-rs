@@ -25,9 +25,12 @@ oxrdf = { version = "0.3", optional = true, features = ["rdf-12"] }
 spargebra = { version = "0.4.9", optional = true, features = ["sparql-12", "sep-0006"] }
 spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-0002", "sep-0006"] }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
+# The results writers, which add RDF-array sequences to what sparesults writes, through the same writers.
+json-event-parser = { version = "0.2.3", optional = true }
+quick-xml = { version = "0.42", optional = true }
 
 [features]
 oxrdf = ["dep:oxrdf"]
-sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:sparesults"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
 
 [dev-dependencies]

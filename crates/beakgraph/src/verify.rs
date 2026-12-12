@@ -84,8 +84,40 @@ pub fn verify(path: &Path, deep: bool) -> Verdict {
         if let Err(e) = deep_scan(&bg, problems) {
             problems.push(format!("scan: {e}"));
         }
+        if let Err(e) = sequences(&bg, problems) {
+            problems.push(format!("sequences: {e}"));
+        }
     }
     verdict
+}
+
+/// Checks the sequences on their ids (SPEC §7.6b): every element a slot or an
+/// object id, none the sequence itself, the suffix strictly ascending as id
+/// arrays; and the element index, when the store has one, the transpose of
+/// the sequences it is a function of (SPEC §7.6d).
+fn sequences(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
+    let d = bg.dictionary();
+    let (first, n) = (d.first_sequence_id(), d.num_sequences());
+    let (mut starts, mut elements) = (vec![0u64], Vec::new());
+    let mut previous: Option<Vec<u64>> = None;
+    for id in first..first + n {
+        let ids = d.sequence_ids(id)?.unwrap_or_default();
+        if let Some(bad) = ids.iter().find(|&&e| e > d.num_objects() || e == id) {
+            problems.push(format!("sequence {id} holds {bad}, which is no element it may hold"));
+        }
+        if previous.as_ref().is_some_and(|p| p >= &ids) {
+            problems.push(format!("sequence {id} is not after the sequence before it, as id arrays"));
+        }
+        elements.extend_from_slice(&ids);
+        starts.push(elements.len() as u64);
+        previous = Some(ids);
+    }
+    if let Some(stored) = d.sequence_index_columns() {
+        if stored != crate::writer::sequence_index(&starts, &elements) {
+            problems.push("the element index is not the transpose of the sequences (SPECIFICATIONS.md §7.6d)".into());
+        }
+    }
+    Ok(())
 }
 
 /// Checks that the terms of a section are in the term order - every pair of

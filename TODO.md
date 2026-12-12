@@ -21,9 +21,11 @@ its `-verify -deep`.
   reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
   off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
   lookups in the order its counts favour. The W3C SPARQL 1.0, 1.1 and 1.2 query suites run over
-  stores built here, 1,051 of 1,090 tests passing, and the reference endpoint answers 554 of their 602
-  queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`). Next:
-  SPARQL-array, or VoID statistics.
+  stores built here, 1,055 of 1,090 tests passing, and the reference endpoint answers 553 of their 602
+  queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`). RDF-array
+  sequences are located on their elements' ids, `-seqindex` writes their element index, and SPARQL-array
+  (sequence patterns with gaps and slots, `UNNEST`, the sequence functions, sequences in every results
+  format) passes the rdf-array contrib suite's 197 SPARQL tests. Next: VoID statistics, or the endpoint.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -231,7 +233,9 @@ Writer:
       sizes fit the bytes, sampled dictionary order and re-location), the reference's output lines and
       exit codes
 - [~] `-verify -deep`: whole dictionary order, every triple through GSPO, the same rows through GPOS
-      (the dictionary, GSPO and GPOS; not yet the reference's extra checks of sequences and compound bands)
+      (the dictionary, GSPO and GPOS; the sequences on ids - elements in range, none itself, the suffix
+      ascending - and the element index against its sequences; not yet the reference's checks of
+      compound bands)
 - [x] Tree walks: `.h5`/`.hdf5`, `*.zarr.zip`, `*.zarr` directories; a store named outright opened by
       what it is
 - [ ] `-export JSON-LD` (refused for stores with triple terms or sequences, as the reference does)
@@ -364,8 +368,20 @@ cannot be found.
 - [x] Writer: sequence rows as the literals section's suffix, `sequenceStarts`, `sequenceElements`,
       `numSlots`
       (written and equal to the reference's on the `rich` fixture; here because the N-Quads parser already reads sequences)
-- [ ] Locating a concrete sequence on element ids
-- [ ] The element index, `-seqindex` (§7.6d)
+- [x] Locating a concrete sequence on element ids
+      (`Dictionary::locate` of a sequence: its elements located, then a binary search of the suffix on
+      id arrays, which order the sequences (§7.6b), no candidate extracted; `sequences_with_prefix`, the
+      contiguous run of those that begin with given ids. `tests/sequences.rs`: every sequence of the
+      rich fixture and of the rdf-array suites found at its id, one element longer found only if stored,
+      every prefix's run against a scan of them all)
+- [x] The element index, `-seqindex` (§7.6d)
+      (`writer::sequence_index`, the reference's `SequenceIndex.build`: distinct element ids, their starts,
+      the sequences' ordinals, each a block-structured dataset after `sequenceElements`, none when every
+      sequence is `()`; `-seqindex` on the command line; read by `sequences_holding`, which the matcher
+      uses to narrow a pattern's candidates to those holding a constant or `undef`; checked by
+      `-verify -deep` as the transpose it is. `tests/sequences.rs`: against a scan of every sequence, in
+      30 stores. Not compared with the reference's bytes: the v7 jar was not at hand; the index is a
+      function of the sequences alone)
 - [~] Export of sequences in NT, NQ, TTL, TRIG
       (NT and NQ against the reference; TTL and TRIG written as the N-Triples spell a sequence, elements in
       Turtle's forms, and read back to the same statements - not yet compared with the v7 reference, whose
@@ -478,16 +494,34 @@ cannot be found.
       `GRAPH ?g` reads graph by graph, and a lookup in a graph without the predicate is one search.
       Open: grouping on ids over more than one pattern, and parallel scans - spareval evaluates on
       one thread; neither has a measured need yet)
-- [ ] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
+- [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
+      (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
+      pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,
+      which the algebra then turns into a join (or, when its variables are its own, a lateral join) with
+      the matches of a reserved predicate; `UNNEST` a `BIND` and a `LATERAL` group on another; `SEQ`,
+      `SEQLEN`, `isSEQ`, `s[i]`, `s[m...n]`, `x IN s` calls of functions; a template's sequence a `SEQ`
+      bound in `WHERE`. A query without any of it is parsed as written. `sparql/seq.rs`: the match on ids,
+      as the reference's `SequenceMatcher` (a constant by id, `undef` only a slot, a variable at a slot
+      unbound, a gap a row a placement but the last one's run closed, a named gap bound to the stored run
+      or a sequence of its own), its prefix's run and the element index's candidates; a stored sequence is
+      its id, another a node of its elements' nodes, so equal ones join; in expressions a handle that
+      orders after every other literal and stored ones by id; `=`, `!=` and `sameTerm` made to compare
+      sequences by their elements where the store holds sequences. `sparql/results.rs`: the four formats
+      as `sparesults` writes them, byte for byte (`tests/sparql.rs`, 300 answers), and sequences and slots.
+      `tests/sparql_array.rs`: the rdf-array contrib suite's 197 SPARQL tests, all passing, as the
+      reference passes them. On 200,000 sequences of eight integers: `( 1 2 3 ... )` 0.09 s, `( ... 5 ... )`
+      0.15 s, `UNNEST` of 1.6 M members 1.2 s. Where it differs: `SEQ` of a stored `xsd:int` holds an
+      `xsd:integer` (a value through spareval); `<` and `>` between sequences are an error; a computed
+      sequence orders after stored ones, and a sequence before a triple term)
 - [x] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
       (`tests/sparql_suites.rs`, `testdata/sparql-suites`: the SPARQL 1.0, 1.1 query and results, and
       1.2 suites of rdf-tests, 1,090 tests, 602 of them queries over data. Each dataset is built into
       a store by our parsers and writer - `qt:data` the default graph, `qt:graphData` and what `FROM`
       names the named graphs - and the answer held to the suite's, as RDF terms, blank nodes up to
-      their labels. 1,051 pass, 35 by value: the store keeps four numeric types by value (SPEC §9.3),
+      their labels. 1,055 pass, 35 by value: the store keeps four numeric types by value (SPEC §9.3),
       and a number computed is written as Jena writes it, `6.0`, `3.0e0`. Each other test has a line in
-      `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 5
-      collections, which the store holds as RDF-array sequences; 27 spareval's or spargebra's, the
+      `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 1 a
+      collection, a sequence in rdf-array, as a template's subject; 27 spareval's or spargebra's, the
       same answer spareval gives over its own in-memory dataset; 21 Jena's ways where ours are the
       suites'. Computed numbers are now written as Jena writes them, and a double as the stored term
       of its value; a query's absolute IRI with dot segments is looked up as a parser stores it)
@@ -496,11 +530,12 @@ cannot be found.
       tags in mixed case, triple terms, graphs named by blank nodes, relative IRIs - 115 answered as
       the reference does, the 6 others `#known`, and a `#known` query that answers as the reference
       fails the test. `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each
-      of the 602 W3C queries, over its own store of the same dataset - 554 the same, and each of the
-      other 48 a line of `expected.txt`: 39 answered otherwise (19 where ours is the suites' answer and
+      of the 602 W3C queries, over its own store of the same dataset - 553 the same, and each of the
+      other 49 a line of `expected.txt`: 40 answered otherwise (19 where ours is the suites' answer and
       the reference's is not, or is written otherwise; 20 of spareval's ways, where the reference's is
-      the suites' in 19), 6 the reference fails, 3 spargebra refuses. Of the suites' queries the
-      reference answers 576 of 598 as they say, ours 567 of 602. With the v6 reference: the v7 build
+      the suites' in 19; a collection as a template's subject), 6 the reference fails (4 of them over
+      data with sequences, which the v6 build cannot read), 3 spargebra refuses. Of the suites' queries
+      the reference answers 576 of 598 as they say, ours 571 of 602. With the v6 reference: the v7 build
       needs a Jena fork not at hand)
 
 ## Phase 14 - Statistics and spatial (SPEC §10)

@@ -237,17 +237,40 @@ fn triple_terms_give_back_their_stored_parts() {
 }
 
 #[test]
-fn sequences_have_no_sparql_form_yet() {
+fn sequences_go_out_as_sequences() {
     let bg = BeakGraph::open(testdata("rich/rich.h5")).unwrap();
     // Counting them reads ids, not terms.
     assert_eq!(
         rows(&bg, "SELECT (COUNT(*) AS ?n) WHERE { <http://ex/q> <http://ex/seq> ?o }"),
         [[r#""5"^^http://www.w3.org/2001/XMLSchema#integer@--"#]]
     );
+    // Each one a sequence of SPARQL-array's JSON results, as the store holds it.
     let mut out = Vec::new();
     let results = bg.query("SELECT ?o WHERE { <http://ex/q> <http://ex/seq> ?o }").unwrap();
-    let e = write_results(results, QueryResultsFormat::Json, &mut out).unwrap_err();
-    assert!(e.to_string().contains("sequences"), "{e}");
+    assert_eq!(write_results(results, QueryResultsFormat::Json, &mut out).unwrap(), 5);
+    let json: Value = serde_json::from_slice(&out).unwrap();
+    let bindings = json["results"]["bindings"].as_array().unwrap();
+    assert!(bindings.iter().all(|b| b["o"]["type"] == "seq"), "{json}");
+    let d = bg.dictionary();
+    let stored: std::collections::BTreeSet<String> = (d.first_sequence_id()..=d.num_objects())
+        .filter(|&id| {
+            bg.quads_matching(None, Some(&Term::iri("http://ex/q")), Some(&Term::iri("http://ex/seq")), Some(&d.object(id).unwrap()))
+                .unwrap()
+                .next()
+                .is_some()
+        })
+        .map(|id| d.object(id).unwrap().to_string())
+        .collect();
+    let given: std::collections::BTreeSet<String> = bg
+        .query("SELECT ?o WHERE { <http://ex/q> <http://ex/seq> ?o }")
+        .map(|r| match r {
+            QueryResults::Solutions(s) => {
+                s.map(|s| beakgraph::sparql::sequence_of(s.unwrap().get("o").unwrap()).unwrap().to_string()).collect()
+            }
+            _ => unreachable!(),
+        })
+        .unwrap();
+    assert_eq!(given, stored);
 }
 
 #[test]
@@ -332,4 +355,36 @@ fn count_of_quads_by_graph_agrees_with_the_index() {
         by_graph["<http://ex/g1>"],
         format!("{:?}^^http://www.w3.org/2001/XMLSchema#integer@--", bg.count(Some(&g1), None, None, None).unwrap().to_string())
     );
+}
+
+/// The results writers, which add sequences to what `sparesults` writes, write
+/// every other answer as it does, byte for byte: each query of both sets, in
+/// each format.
+#[test]
+fn the_writers_write_what_sparesults_writes() {
+    let mut compared = 0;
+    for (set, store) in [("sparql/sq.rq", "sparql/sq.h5"), ("sparql/relative.rq", "export/quads.h5")] {
+        let (cases, base) = cases(set);
+        let mut bg = BeakGraph::open(testdata(store)).unwrap();
+        bg.set_base(base.as_deref()).unwrap();
+        for case in &cases {
+            let Ok(query) = bg.parse_query(&case.text) else { continue };
+            for format in [QueryResultsFormat::Json, QueryResultsFormat::Xml, QueryResultsFormat::Csv, QueryResultsFormat::Tsv] {
+                let Ok(QueryResults::Solutions(solutions)) = bg.evaluate(&query, &case.options) else { continue };
+                let mut theirs = Vec::new();
+                let mut writer = sparesults::QueryResultsSerializer::from_format(format)
+                    .serialize_solutions_to_writer(&mut theirs, solutions.variables().to_vec())
+                    .unwrap();
+                for solution in solutions {
+                    writer.serialize(&solution.unwrap()).unwrap();
+                }
+                writer.finish().unwrap();
+                let mut ours = Vec::new();
+                write_results(bg.evaluate(&query, &case.options).unwrap(), format, &mut ours).unwrap();
+                assert_eq!(String::from_utf8_lossy(&ours), String::from_utf8_lossy(&theirs), "{format:?}\n{}", case.text);
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 300, "only {compared} answers were compared");
 }

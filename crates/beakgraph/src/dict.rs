@@ -176,6 +176,9 @@ pub struct Section {
     triple_terms: Option<BitPacked>,
     sequence_starts: Option<IdSeq>,
     sequence_elements: Option<IdSeq>,
+    /// The element index (`-seqindex`, SPEC §7.6d): the distinct element ids,
+    /// where each one's sequences start, and the sequences' ordinals.
+    sequence_index: Option<[IdSeq; 3]>,
 }
 
 impl Section {
@@ -228,6 +231,19 @@ impl Section {
             triple_terms: bit_packed(group, "tripleTerms")?,
             sequence_starts: id_seq(group, "sequenceStarts")?,
             sequence_elements: id_seq(group, "sequenceElements")?,
+            sequence_index: match (
+                id_seq(group, "sequenceIndexElements")?,
+                id_seq(group, "sequenceIndexStarts")?,
+                id_seq(group, "sequenceIndexSequences")?,
+            ) {
+                (Some(e), Some(st), Some(q)) => Some([e, st, q]),
+                (None, None, None) => None,
+                _ => {
+                    return Err(Error::format(format!(
+                        "'{path}' has some of the element index's three datasets and not the others (SPECIFICATIONS.md §7.6d)"
+                    )));
+                }
+            },
             path,
         })
     }
@@ -413,6 +429,13 @@ impl Dictionary {
         if space != IdSpace::Object && !in_entities {
             return Ok(None);
         }
+        // A sequence by its elements' ids, without extracting a candidate (SPEC §7.6b).
+        if let Term::Sequence(elements) = term {
+            return match self.element_ids(elements)? {
+                Some(ids) => self.locate_sequence_ids(&ids),
+                None => Ok(None),
+            };
+        }
         let Some(section) = section else {
             return Ok(None);
         };
@@ -427,6 +450,153 @@ impl Dictionary {
             }
         }
         Ok(None)
+    }
+
+    /// How many RDF-array sequences the store holds (format v7, SPEC §7.6b):
+    /// the last rows of the literals section, after the triple terms.
+    pub fn num_sequences(&self) -> u64 {
+        self.literals.as_ref().and_then(|s| s.sequence_starts.as_ref()).map_or(0, |starts| starts.len().saturating_sub(1))
+    }
+
+    /// The object id of the first sequence, ordinal 0; the others follow it
+    /// to the last object id. Past the last object id when there is none.
+    pub fn first_sequence_id(&self) -> u64 {
+        self.num_objects() - self.num_sequences() + 1
+    }
+
+    /// Whether the object id `id` names a sequence.
+    pub fn is_sequence(&self, id: u64) -> bool {
+        id >= self.first_sequence_id() && id <= self.num_objects()
+    }
+
+    fn sequence_store(&self) -> Option<(&Section, &IdSeq)> {
+        let section = self.literals.as_ref()?;
+        Some((section, section.sequence_starts.as_ref()?))
+    }
+
+    /// The positions in `sequenceElements` of the elements of the sequence
+    /// with object id `id`, `None` when `id` names no sequence.
+    pub fn sequence_bounds(&self, id: u64) -> Result<Option<Range<u64>>> {
+        if !self.is_sequence(id) {
+            return Ok(None);
+        }
+        let section = self.literals.as_ref().expect("a sequence is a literal");
+        let (first, end) = section.sequence_range(id, id - self.first_sequence_id())?;
+        Ok(Some(first..end))
+    }
+
+    /// The element at position `at` of `sequenceElements`: an object id, or 0
+    /// for an empty slot (SPEC §7.6b).
+    pub fn sequence_element_at(&self, at: u64) -> u64 {
+        self.literals.as_ref().and_then(|s| s.sequence_elements.as_ref()).map_or(0, |e| e.get(at))
+    }
+
+    /// The element ids of the sequence with object id `id`, 0 for a slot;
+    /// `None` when `id` names no sequence.
+    pub fn sequence_ids(&self, id: u64) -> Result<Option<Vec<u64>>> {
+        Ok(self.sequence_bounds(id)?.map(|range| range.map(|at| self.sequence_element_at(at)).collect()))
+    }
+
+    /// The order of the sequence with ordinal `k` against the element ids
+    /// `ids`, looking at its first `ids.len()` elements only when `prefix`:
+    /// element by element, a proper prefix first, a slot (0) first of all
+    /// (SPEC §7.6b), which is the order of their ids.
+    fn compare_sequence(&self, k: u64, ids: &[u64], prefix: bool) -> Result<Ordering> {
+        let (_, starts) = self.sequence_store().expect("a sequence ordinal was given");
+        let (first, end) = (starts.get(k), starts.get(k + 1));
+        let len = end.saturating_sub(first);
+        for (i, &id) in ids.iter().enumerate() {
+            if i as u64 >= len {
+                return Ok(Ordering::Less);
+            }
+            match self.sequence_element_at(first + i as u64).cmp(&id) {
+                Ordering::Equal => {}
+                other => return Ok(other),
+            }
+        }
+        Ok(if prefix || len == ids.len() as u64 { Ordering::Equal } else { Ordering::Greater })
+    }
+
+    /// The first sequence ordinal at or after which `after` holds of the
+    /// comparison with `ids` (`num_sequences` when none): a binary search.
+    fn first_sequence_where(&self, ids: &[u64], prefix: bool, after: impl Fn(Ordering) -> bool) -> Result<u64> {
+        let (mut low, mut high) = (0, self.num_sequences());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if after(self.compare_sequence(mid, ids, prefix)?) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        Ok(low)
+    }
+
+    /// The object id of the sequence whose elements are the object ids `ids`
+    /// (0 an empty slot), found on ids: the sequences are ordered as their id
+    /// arrays are (SPEC §7.6b), so no element is extracted.
+    pub fn locate_sequence_ids(&self, ids: &[u64]) -> Result<Option<u64>> {
+        if self.num_sequences() == 0 {
+            return Ok(None);
+        }
+        let k = self.first_sequence_where(ids, false, |o| o != Ordering::Less)?;
+        Ok((k < self.num_sequences() && self.compare_sequence(k, ids, false)? == Ordering::Equal).then(|| self.first_sequence_id() + k))
+    }
+
+    /// The object ids of the sequences whose first elements are `prefix`:
+    /// they are contiguous (SPEC §7.6b). Every sequence for an empty prefix.
+    pub fn sequences_with_prefix(&self, prefix: &[u64]) -> Result<Range<u64>> {
+        let start = self.first_sequence_where(prefix, true, |o| o != Ordering::Less)?;
+        let end = self.first_sequence_where(prefix, true, |o| o == Ordering::Greater)?;
+        let first = self.first_sequence_id();
+        Ok(first + start..first + end.max(start))
+    }
+
+    /// The element ids of `elements` - each located, a nested sequence by its
+    /// own elements - or `None` when the store lacks one, and so every
+    /// sequence that holds it.
+    pub fn element_ids(&self, elements: &[Option<Term>]) -> Result<Option<Vec<u64>>> {
+        let mut ids = Vec::with_capacity(elements.len());
+        for element in elements {
+            match element {
+                None => ids.push(0),
+                Some(term) => match self.locate(IdSpace::Object, term)? {
+                    Some(id) => ids.push(id),
+                    None => return Ok(None),
+                },
+            }
+        }
+        Ok(Some(ids))
+    }
+
+    /// Whether the store has the element index (`-seqindex`, SPEC §7.6d).
+    pub fn has_sequence_index(&self) -> bool {
+        self.literals.as_ref().is_some_and(|s| s.sequence_index.is_some())
+    }
+
+    /// The ordinals of the sequences that hold the element id `element` (0, a
+    /// slot), ascending, from the element index; `None` without the index.
+    pub fn sequences_holding(&self, element: u64) -> Option<Vec<u64>> {
+        let [elements, starts, sequences] = self.literals.as_ref()?.sequence_index.as_ref()?;
+        let (mut low, mut high) = (0, elements.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if elements.get(mid) < element {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if low == elements.len() || elements.get(low) != element {
+            return Some(Vec::new());
+        }
+        Some((starts.get(low)..starts.get(low + 1)).map(|i| sequences.get(i)).collect())
+    }
+
+    /// The element index's three datasets as they are stored, for `-verify`.
+    pub(crate) fn sequence_index_columns(&self) -> Option<[Vec<u64>; 3]> {
+        let index = self.literals.as_ref()?.sequence_index.as_ref()?;
+        Some(index.each_ref().map(|c| (0..c.len()).map(|i| c.get(i)).collect()))
     }
 
     /// The object-space ids of the numbers whose values lie from `low` to
