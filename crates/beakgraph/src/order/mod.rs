@@ -250,6 +250,22 @@ pub fn compare_literals(a: &Literal, b: &Literal) -> Ordering {
     compare_valued(a, &value_of(a), b, &value_of(b))
 }
 
+/// Where `term` lies against the numbers of value `value` in the order:
+/// `Less` before them, `Equal` a number of that value, `Greater` after.
+/// Numbers are one block of the literals, by exact value (SPEC §6.2 rule 4),
+/// so the numbers from one value to another are one range of ids: what a
+/// range filter reads.
+pub fn against_number(term: &Term, value: &Number) -> Ordering {
+    match term {
+        Term::Literal(l) => match value_of(l) {
+            Value::Number(n) => n.exact_cmp(value),
+            other => other.rank().cmp(&Value::Number(Number::NaN).rank()),
+        },
+        Term::Triple(_) | Term::Sequence(_) => Ordering::Greater,
+        Term::Iri(_) | Term::Blank(_) => Ordering::Less,
+    }
+}
+
 fn is_sentinel(t: &Term) -> bool {
     matches!(t, Term::Iri(i) if &**i == DEFAULT_GRAPH || &**i == DEFAULT_GRAPH_NODE)
 }

@@ -48,6 +48,10 @@ Usage: beakgraph [options]
                        The results format (default TSV); CONSTRUCT and DESCRIBE
                        give N-Triples
     -dest <file>       Write the results there instead of to standard output
+    -explain           Run the query and print its plan, each step with its rows and time,
+                       instead of the results
+    -plain             Plan as spareval alone does: no count or DISTINCT off the index,
+                       no range filter read as a range, no join order from the counts
     -base <url>        Resolve the store's relative IRIs, and the query's, against this URL
 
   Verify stores:
@@ -66,6 +70,8 @@ struct Options {
     export: Option<String>,
     query: Option<String>,
     results: Option<String>,
+    explain: bool,
+    plain: bool,
     verify: Option<PathBuf>,
     base: Option<String>,
     merge: bool,
@@ -96,6 +102,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-verify" => o.verify = Some(value(&mut i, arg)?.into()),
             "-base" => o.base = Some(value(&mut i, arg)?),
             "-merge" => o.merge = true,
+            "-explain" => o.explain = true,
+            "-plain" => o.plain = true,
             "-force" => o.force = true,
             "-zarr" => o.zarr = true,
             "-zip" => o.zip = true,
@@ -211,7 +219,14 @@ fn run_query(options: &Options, query: &str) -> u8 {
     let result = (|| -> beakgraph::Result<u64> {
         let mut bg = BeakGraph::open(src)?;
         bg.set_base(options.base.as_deref())?;
-        let results = bg.query(&text)?;
+        let query_options = beakgraph::sparql::QueryOptions { plain: options.plain, ..Default::default() };
+        if options.explain {
+            let started = std::time::Instant::now();
+            let plan = bg.explain(&bg.parse_query(&text)?, &query_options)?;
+            eprintln!("{plan}\n{:?} in all", started.elapsed());
+            return Ok(0);
+        }
+        let results = bg.evaluate(&bg.parse_query(&text)?, &query_options)?;
         match &options.dest {
             Some(dest) => {
                 let mut file = std::io::BufWriter::new(std::fs::File::create(dest)?);

@@ -54,11 +54,16 @@ use spargebra::algebra::GraphPattern;
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use crate::dict::IdSpace;
+use crate::index::Bound;
 use crate::interop::Mode;
 use crate::rdf::format_language_tag;
 use crate::store::{BeakGraph, QuadIds};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
 use crate::{Error, Result};
+
+mod fast;
+mod range;
+mod reorder;
 
 /// What a query reads besides its text: the SPARQL protocol's dataset
 /// parameters, which replace the query's `FROM` and `FROM NAMED` when either
@@ -71,6 +76,10 @@ pub struct QueryOptions {
     pub named_graphs: Vec<String>,
     /// The default graph is the union of the named graphs (Jena's `unionDefaultGraph`).
     pub union_default_graph: bool,
+    /// Evaluate as `spareval` plans a query alone: no aggregate or `DISTINCT`
+    /// read off the index, no range filter read as a range of ids, no join
+    /// order from the store's counts. The same answers, for comparison.
+    pub plain: bool,
 }
 
 impl BeakGraph {
@@ -112,18 +121,67 @@ impl BeakGraph {
             let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
             return self.describe(&select, options);
         }
-        let mut query = query.clone();
-        let reads = rewrite::query(&mut query);
-        let dataset = Dataset::new(self, &query, options, reads)?;
-        let mut evaluator = QueryEvaluator::new();
-        if let Some(slot) = &dataset.state.exact {
-            evaluator = with_exact_functions(evaluator, slot);
-        }
+        let (query, dataset, evaluator) = self.plan(query, options)?;
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
         prepared.execute(dataset).map_err(query_error)
+    }
+
+    /// Evaluates a parsed query to its end and describes how: the plan
+    /// `spareval` ran, each step with the rows it gave and the time it took.
+    /// For a `DESCRIBE`, the plan of its pattern.
+    pub fn explain(&self, query: &Query, options: &QueryOptions) -> Result<String> {
+        let query = match query {
+            Query::Describe { dataset, pattern, base_iri } => {
+                Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() }
+            }
+            other => other.clone(),
+        };
+        let (query, dataset, evaluator) = self.plan(&query, options)?;
+        let evaluator = evaluator.compute_statistics();
+        let mut prepared = evaluator.prepare(&query);
+        *prepared.dataset_mut() = QueryDatasetSpecification::new();
+        let (results, explanation) = prepared.explain(dataset);
+        match results.map_err(query_error)? {
+            QueryResults::Solutions(solutions) => {
+                for solution in solutions {
+                    solution.map_err(query_error)?;
+                }
+            }
+            QueryResults::Graph(triples) => {
+                for triple in triples {
+                    triple.map_err(query_error)?;
+                }
+            }
+            QueryResults::Boolean(_) => {}
+        }
+        Ok(format!("{explanation:?}"))
+    }
+
+    /// The query as it is evaluated, the dataset it reads, and the evaluator.
+    fn plan(&self, query: &Query, options: &QueryOptions) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
+        let mut query = query.clone();
+        let reads = rewrite::query(&mut query);
+        let dataset = Dataset::new(self, &query, options, reads)?;
+        if !options.plain {
+            // Fast paths first: a pattern they answer is no other's.
+            *dataset.state.fast.borrow_mut() = fast::query(&mut query, &dataset)?;
+            for (predicate, values) in range::ranges(&query) {
+                let numbers = self.dictionary().numbers_within(values.low.as_ref(), values.high.as_ref())?;
+                let node = node_of(self, predicate.into())?;
+                // The ids from the first number to the last; none when the range is empty.
+                let bound = if numbers.is_empty() { Bound::Within(1, 0) } else { Bound::Within(numbers.start, numbers.end - 1) };
+                dataset.state.ranges.borrow_mut().insert(node, bound);
+            }
+            reorder::query(&mut query, &dataset)?;
+        }
+        let mut evaluator = QueryEvaluator::new();
+        if let Some(slot) = &dataset.state.exact {
+            evaluator = with_exact_functions(evaluator, slot);
+        }
+        Ok((query, dataset, evaluator))
     }
 }
 
@@ -298,7 +356,10 @@ fn jena_order(pattern: &GraphPattern, f: &mut dyn FnMut(&Variable)) {
             term(subject, f);
             term(object, f);
         }
-        GraphPattern::Join { left, right } | GraphPattern::LeftJoin { left, right, .. } | GraphPattern::Union { left, right } => {
+        GraphPattern::Join { left, right }
+        | GraphPattern::LeftJoin { left, right, .. }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Lateral { left, right } => {
             jena_order(left, f);
             jena_order(right, f);
         }
@@ -428,6 +489,11 @@ struct State {
     /// The last literal given to an expression, as stored, when the query
     /// reads one with `DATATYPE(?v)` or `STR(?v)`.
     exact: Option<ExactSlot>,
+    /// The objects a range filter narrows a predicate's to, by the
+    /// predicate's node (see `range`).
+    ranges: RefCell<HashMap<Node, Bound>>,
+    /// The fast paths, by the index their reserved predicate names (see `fast`).
+    fast: RefCell<Vec<fast::Fast>>,
 }
 
 impl<'a> Dataset<'a> {
@@ -502,6 +568,8 @@ impl<'a> Dataset<'a> {
             parts: RefCell::default(),
             recent: reads.triple_terms.then(RefCell::default),
             exact: reads.exact.then(ExactSlot::default),
+            ranges: RefCell::default(),
+            fast: RefCell::default(),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -566,14 +634,14 @@ impl<'a> Dataset<'a> {
     fn scan(
         &self,
         graphs: Vec<u64>,
-        [s, p, o]: [Option<u64>; 3],
+        (s, p, o): (Option<u64>, Option<u64>, Bound),
         predicate: Option<Node>,
         name: Option<Node>,
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
         let ids: Box<dyn Iterator<Item = QuadIds> + 'a> = match graphs.as_slice() {
             [] => return Box::new(std::iter::empty()),
-            [g] => Box::new(self.bg.quad_ids(*g, s, p, o)),
-            _ => Box::new(self.bg.union_quad_ids(graphs, s, p, o)),
+            [g] => Box::new(self.bg.quad_ids_within(*g, s, p, o)),
+            _ => Box::new(self.bg.union_quad_ids_within(graphs, s, p, o)),
         };
         let this = self.clone();
         Box::new(ids.map(move |q| {
@@ -596,8 +664,17 @@ impl<'a> Dataset<'a> {
         object: Option<&Node>,
         graph: Option<Option<&Node>>,
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        if let Some(n) = predicate.and_then(fast::index_of) {
+            return self.fast(n, subject, predicate, object, graph);
+        }
         let pattern = match self.pattern(subject, predicate, object) {
-            Ok(Some(pattern)) => pattern,
+            Ok(Some([s, p, o])) => {
+                let o = match (o, predicate.and_then(|p| self.state.ranges.borrow().get(p).copied())) {
+                    (None, Some(range)) => range,
+                    (o, _) => o.into(),
+                };
+                (s, p, o)
+            }
             Ok(None) => return Box::new(std::iter::empty()),
             Err(e) => return Box::new(std::iter::once(Err(e))),
         };
@@ -625,6 +702,34 @@ impl<'a> Dataset<'a> {
                 }))
             }
         }
+    }
+
+    /// The rows of fast path `n`, in the default graph, that match the bound
+    /// subject and object.
+    fn fast(
+        &self,
+        n: usize,
+        subject: Option<&Node>,
+        predicate: Option<&Node>,
+        object: Option<&Node>,
+        graph: Option<Option<&Node>>,
+    ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        let Some(fast) = self.state.fast.borrow().get(n).cloned() else {
+            return Box::new(std::iter::empty());
+        };
+        if graph != Some(None) {
+            return Box::new(std::iter::empty());
+        }
+        let rows = match fast.rows(self) {
+            Ok(rows) => rows,
+            Err(e) => return Box::new(std::iter::once(Err(e))),
+        };
+        let (subject, predicate, object) = (subject.cloned(), predicate.cloned().expect("a fast path's predicate"), object.cloned());
+        Box::new(
+            rows.into_iter()
+                .filter(move |(s, o)| subject.as_ref().is_none_or(|x| x == s) && object.as_ref().is_none_or(|x| x == o))
+                .map(move |(s, o)| Ok(InternalQuad { subject: s, predicate: predicate.clone(), object: o, graph_name: None })),
+        )
     }
 
     /// Adds to `triples` the blank-node closure of `subject` in `graph`: its
@@ -971,7 +1076,10 @@ mod rewrite {
                     self.term(subject);
                     self.term(object);
                 }
-                GraphPattern::Join { left, right } | GraphPattern::Union { left, right } | GraphPattern::Minus { left, right } => {
+                GraphPattern::Join { left, right }
+                | GraphPattern::Union { left, right }
+                | GraphPattern::Minus { left, right }
+                | GraphPattern::Lateral { left, right } => {
                     self.pattern(left);
                     self.pattern(right);
                 }
@@ -1018,8 +1126,6 @@ mod rewrite {
                 | GraphPattern::Reduced { inner }
                 | GraphPattern::Slice { inner, .. }
                 | GraphPattern::Service { inner, .. } => self.pattern(inner),
-                #[allow(unreachable_patterns)]
-                _ => {}
             }
         }
     }

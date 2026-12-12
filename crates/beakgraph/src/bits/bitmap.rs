@@ -90,11 +90,19 @@ impl Bitmap {
     /// The smallest position at or after `from` whose bit is set, or `len()`
     /// when there is none. The end of the run that starts at `p` is
     /// `next_one(p + 1)`.
+    ///
+    /// A few words are scanned, which finds the end of a short run at once;
+    /// past them the rank directory answers (`rank1`, then `select1`), so a
+    /// run of a million rows - a large graph's subjects - costs no more than a
+    /// short one (the reference's `RangeSelect.blockEnd`).
     pub fn next_one(&self, from: u64) -> u64 {
+        /// Words scanned before the directory is asked.
+        const SCAN_WORDS: u64 = 16;
         if from >= self.len {
             return self.len;
         }
-        let mut w = from / BLOCK_BITS;
+        let first = from / BLOCK_BITS;
+        let mut w = first;
         let mut word = self.word(w) & (u64::MAX >> (from % BLOCK_BITS));
         loop {
             if word != 0 {
@@ -103,6 +111,10 @@ impl Bitmap {
             w += 1;
             if w * BLOCK_BITS >= self.len {
                 return self.len;
+            }
+            if w - first == SCAN_WORDS {
+                // No bit set in from..w * 64: the next is the one after those before.
+                return self.select1(self.rank1(w * BLOCK_BITS) + 1).unwrap_or(self.len);
             }
             word = self.word(w);
         }
@@ -295,6 +307,25 @@ mod tests {
             )
         });
         Bitmap::new(packed, directory, "B").unwrap()
+    }
+
+    #[test]
+    fn long_runs_are_ended_by_the_directory() {
+        // Gaps far longer than the words next_one scans, ending on every bit of a word.
+        let mut bits = vec![false; 40_000];
+        for p in [0usize, 1, 5_000, 5_063, 5_064, 20_000, 20_001, 39_999] {
+            bits[p] = true;
+        }
+        check(&bits);
+        for with_directory in [true, false] {
+            let bm = bitmap(&bits, with_directory);
+            for from in [2u64, 1_000, 4_999, 5_001, 5_065, 6_000, 19_999, 20_002, 39_000] {
+                let next = (from as usize..bits.len()).find(|&p| bits[p]).map_or(bits.len() as u64, |p| p as u64);
+                assert_eq!(bm.next_one(from), next, "next_one({from}) with directory: {with_directory}");
+            }
+        }
+        let empty_tail = [vec![true], vec![false; 3_000]].concat();
+        check(&empty_tail);
     }
 
     fn check(bits: &[bool]) {

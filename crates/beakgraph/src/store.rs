@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::bits::IdSeq;
 use crate::container::{Container, Group, Store};
 use crate::dict::{Dictionary, IdSpace, id_seq};
-use crate::index::{Index, Position, Scan};
+use crate::index::{Bound, Index, Position, Scan};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Quad, Term, UNION_GRAPH, has_scheme};
 use crate::{Error, Result, iri};
 
@@ -202,6 +202,11 @@ impl BeakGraph {
         self.subjects.iter().flat_map(IdSeq::iter)
     }
 
+    /// How many distinct terms the store uses as an object, in any graph.
+    pub fn distinct_objects(&self) -> u64 {
+        self.objects.as_ref().map_or(0, IdSeq::len)
+    }
+
     /// The object-space ids used as an object, ascending.
     pub fn object_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.objects.iter().flat_map(IdSeq::iter)
@@ -222,11 +227,18 @@ impl BeakGraph {
     /// predicate of the graph; one that binds nothing scans the graph in
     /// `GSPO` order.
     pub fn quad_ids(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> QuadIdIter<'_> {
-        let through_gpos = subject.is_none() && (predicate.is_some() || object.is_some());
+        self.quad_ids_within(graph, subject, predicate, object.into())
+    }
+
+    /// [`BeakGraph::quad_ids`] with the object an id, a range of ids or a
+    /// variable: a range of ids is a range of rows under the subject or the
+    /// predicate, so `?s <p> ?o` with `?o` in a range reads only those rows.
+    pub fn quad_ids_within(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> QuadIdIter<'_> {
+        let through_gpos = subject.is_none() && (predicate.is_some() || object != Bound::Any);
         let scan = if through_gpos {
-            self.gpos.scan(graph, [predicate, object, subject])
+            self.gpos.scan_within(graph, [predicate.into(), object, Bound::Any])
         } else {
-            self.gspo.scan(graph, [subject, predicate, object])
+            self.gspo.scan_within(graph, [subject.into(), predicate.into(), object])
         };
         QuadIdIter { graph, through_gpos, scan }
     }
@@ -249,13 +261,18 @@ impl BeakGraph {
     /// holds its triple. Graph after graph, so a triple seen is remembered
     /// until the scan ends.
     pub fn union_quad_ids(&self, graphs: Vec<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> UnionQuadIds<'_> {
+        self.union_quad_ids_within(graphs, subject, predicate, object.into())
+    }
+
+    /// [`BeakGraph::union_quad_ids`] with the object as [`BeakGraph::quad_ids_within`] takes it.
+    pub fn union_quad_ids_within(&self, graphs: Vec<u64>, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> UnionQuadIds<'_> {
         // One graph has nothing to remove.
         let dedupe = graphs.len() > 1;
         UnionQuadIds {
             bg: self,
             graphs: graphs.into_iter(),
             current: None,
-            pattern: [subject, predicate, object],
+            pattern: (subject, predicate, object),
             dedupe,
             seen: HashSet::new(),
         }
@@ -282,7 +299,7 @@ pub struct UnionQuadIds<'a> {
     bg: &'a BeakGraph,
     graphs: std::vec::IntoIter<u64>,
     current: Option<QuadIdIter<'a>>,
-    pattern: [Option<u64>; 3],
+    pattern: (Option<u64>, Option<u64>, Bound),
     dedupe: bool,
     seen: HashSet<(u64, u64, u64)>,
 }
@@ -299,8 +316,8 @@ impl Iterator for UnionQuadIds<'_> {
                 continue;
             }
             let graph = self.graphs.next()?;
-            let [s, p, o] = self.pattern;
-            self.current = Some(self.bg.quad_ids(graph, s, p, o));
+            let (s, p, o) = self.pattern;
+            self.current = Some(self.bg.quad_ids_within(graph, s, p, o));
         }
     }
 }

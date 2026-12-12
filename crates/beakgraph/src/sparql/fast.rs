@@ -1,0 +1,445 @@
+//! Aggregates and `DISTINCT` read off the index, where its shape has the
+//! answer: the reference's `AggregateCountFastPath` and `DistinctTermFastPath`.
+//!
+//! - `COUNT(*)`, or `COUNT(?x)` of a variable the pattern binds, of one
+//!   triple pattern: its rows, counted as [`BeakGraph::count_ids`] counts
+//!   them - a few binary searches and `select1`, no row read;
+//! - the same grouped by the graph (`GRAPH ?g`), by the predicate of
+//!   `?s ?p ?o`, by the subject of `?s ?p ?o`, by the object of `?s <p> ?o`
+//!   (`?class` of `?s a ?class`): the runs of one level of an index;
+//! - `DISTINCT ?x`, and `COUNT(DISTINCT ?x)`, of a level of an index: the
+//!   graphs, the subjects or predicates of `?s ?p ?o`, the objects of
+//!   `?s <p> ?o`, the predicates of `<s> ?p ?o`.
+//!
+//! The aggregate, or the projection under `DISTINCT`, is replaced by one
+//! triple pattern on a reserved predicate, which the dataset answers from the
+//! index ([`Fast::rows`]); what the query does with the rows - `HAVING`,
+//! `ORDER BY`, `LIMIT`, a join - the evaluator does as before. A count over a
+//! default graph that merges several graphs, where a triple two of them hold
+//! counts once, is not read off the index.
+//!
+//! [`BeakGraph::count_ids`]: crate::BeakGraph::count_ids
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use oxrdf::{Literal, NamedNode, Variable};
+use spargebra::Query;
+use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, GraphPattern};
+use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
+
+use super::{Dataset, Node, node_of};
+
+/// The reserved predicate of a fast path: `FAST_PREDICATE` and its index.
+pub(super) const FAST_PREDICATE: &str = "urn:x-beakgraph:fast#";
+/// The term a fast path's pattern has where it has no variable.
+pub(super) const FAST_UNIT: &str = "urn:x-beakgraph:fast";
+
+/// What a fast path's pattern gives: rows of (subject, object).
+#[derive(Clone, Debug)]
+pub(super) enum Fast {
+    /// One row: (unit, the rows of the pattern).
+    Count { graphs: Vec<u64>, pattern: [Option<u64>; 3] },
+    /// A row a key: (key, its rows).
+    CountBy { graphs: Vec<Named>, by: Key },
+    /// A row a distinct value: (value, unit).
+    Distinct { graphs: Vec<Named>, of: Key },
+    /// One row: (unit, how many distinct values).
+    CountDistinct { graphs: Vec<Named>, of: Key },
+}
+
+/// A graph read, by id, with the node it is named by in solutions.
+pub(super) type Named = (u64, Node);
+
+/// A level of an index whose runs a fast path reads.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Key {
+    /// The graphs that hold rows of `pattern`.
+    Graph { pattern: [Option<u64>; 3] },
+    /// The subjects of `?s ?p ?o`: `GSPO`'s first level.
+    Subject,
+    /// The predicates of `?s ?p ?o`: `GPOS`'s first level.
+    Predicate,
+    /// The objects of `?s <p> ?o`: `GPOS`'s second level under `p`.
+    ObjectOf(u64),
+    /// The predicates of `<s> ?p ?o`: `GSPO`'s second level under `s`.
+    PredicateOf(u64),
+}
+
+/// Rewrites the shapes a fast path answers; the fast paths, by index.
+pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<Vec<Fast>> {
+    let mut found = Vec::new();
+    let pattern = match query {
+        Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => {
+            pattern
+        }
+    };
+    rewrite(pattern, dataset, &mut found)?;
+    Ok(found)
+}
+
+/// Looks for the shapes in the default graph's part of `pattern`: not under
+/// a `GRAPH` of its own, where the reserved pattern would be asked in a graph.
+fn rewrite(pattern: &mut GraphPattern, dataset: &Dataset<'_>, found: &mut Vec<Fast>) -> crate::Result<()> {
+    match pattern {
+        GraphPattern::Group { inner, variables, aggregates } if aggregates.len() == 1 => {
+            if let Some(fast) = group(inner, variables, &aggregates[0], dataset)? {
+                let (aggregate, _) = &aggregates[0];
+                let subject = match variables.first() {
+                    Some(k) => TermPattern::Variable(k.clone()),
+                    None => TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT)),
+                };
+                *pattern = reserved(subject, found.len(), TermPattern::Variable(aggregate.clone()));
+                found.push(fast);
+                return Ok(());
+            }
+            rewrite(inner, dataset, found)
+        }
+        GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => {
+            if let GraphPattern::Project { inner: projected, variables } = inner.as_mut() {
+                if let [x] = variables.as_slice() {
+                    if let Some(of) = distinct(projected, x, dataset)? {
+                        let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
+                        **projected = reserved(TermPattern::Variable(x.clone()), found.len(), unit);
+                        found.push(Fast::Distinct { graphs: of.0, of: of.1 });
+                        return Ok(());
+                    }
+                }
+            }
+            rewrite(inner, dataset, found)
+        }
+        // A GRAPH of its own: its inside is not the default graph's.
+        GraphPattern::Graph { .. } | GraphPattern::Service { .. } => Ok(()),
+        GraphPattern::Join { left, right }
+        | GraphPattern::LeftJoin { left, right, .. }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right } => {
+            rewrite(left, dataset, found)?;
+            rewrite(right, dataset, found)
+        }
+        GraphPattern::Filter { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::OrderBy { inner, .. }
+        | GraphPattern::Project { inner, .. }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::Group { inner, .. } => rewrite(inner, dataset, found),
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => Ok(()),
+    }
+}
+
+/// The reserved pattern `subject <FAST_PREDICATE n> object`.
+fn reserved(subject: TermPattern, n: usize, object: TermPattern) -> GraphPattern {
+    let predicate = NamedNodePattern::NamedNode(NamedNode::new_unchecked(format!("{FAST_PREDICATE}{n}")));
+    GraphPattern::Bgp { patterns: vec![TriplePattern { subject, predicate, object }] }
+}
+
+/// The graphs a pattern reads, and how.
+struct Scope {
+    /// The graphs, with the nodes they are named by.
+    graphs: Vec<Named>,
+    /// `GRAPH ?g`: its variable; a row is a quad, graph by graph.
+    variable: Option<Variable>,
+    /// A merge of several graphs, where a triple two of them hold is one row.
+    merged: bool,
+}
+
+/// One triple pattern, alone or under a `GRAPH`, with its scope.
+fn single(pattern: &GraphPattern, dataset: &Dataset<'_>) -> crate::Result<Option<(Scope, TriplePattern)>> {
+    let state = &dataset.state;
+    let named = || state.named.iter().map(|(n, g)| (*g, n.clone())).collect::<Vec<_>>();
+    let default = || state.default.iter().map(|g| (*g, Node::Object(*g))).collect::<Vec<_>>();
+    let (scope, inner) = match pattern {
+        GraphPattern::Bgp { .. } => (Scope { graphs: default(), variable: None, merged: state.default.len() > 1 }, pattern),
+        GraphPattern::Graph { name, inner } => {
+            let scope = match name {
+                NamedNodePattern::Variable(v) => Scope { graphs: named(), variable: Some(v.clone()), merged: false },
+                NamedNodePattern::NamedNode(n) => {
+                    let node = node_of(dataset.bg, n.clone().into())?;
+                    if node == state.union_name {
+                        Scope { graphs: named(), variable: None, merged: true }
+                    } else if state.default_names.contains(&node) {
+                        Scope { graphs: default(), variable: None, merged: state.default.len() > 1 }
+                    } else {
+                        let graphs = state.named_ids.get(&node).map(|g| vec![(*g, node.clone())]).unwrap_or_default();
+                        Scope { graphs, variable: None, merged: false }
+                    }
+                }
+            };
+            (scope, inner.as_ref())
+        }
+        _ => return Ok(None),
+    };
+    let GraphPattern::Bgp { patterns } = inner else { return Ok(None) };
+    let [t] = patterns.as_slice() else { return Ok(None) };
+    // Each variable once, the graph's too, and no triple term.
+    let mut seen = HashSet::new();
+    if let Some(v) = &scope.variable {
+        seen.insert(v.as_str().to_owned());
+    }
+    for name in [term_name(&t.subject), predicate_name(&t.predicate), term_name(&t.object)].into_iter().flatten().flatten() {
+        if !seen.insert(name) {
+            return Ok(None);
+        }
+    }
+    if matches!(t.subject, TermPattern::Triple(_)) || matches!(t.object, TermPattern::Triple(_)) {
+        return Ok(None);
+    }
+    Ok(Some((scope, t.clone())))
+}
+
+/// `Some(Some(name))` for a variable or a blank node, `Some(None)` for a term.
+fn term_name(t: &TermPattern) -> Option<Option<String>> {
+    Some(match t {
+        TermPattern::Variable(v) => Some(v.as_str().to_owned()),
+        TermPattern::BlankNode(b) => Some(format!("_:{}", b.as_str())),
+        _ => None,
+    })
+}
+
+fn predicate_name(p: &NamedNodePattern) -> Option<Option<String>> {
+    Some(match p {
+        NamedNodePattern::Variable(v) => Some(v.as_str().to_owned()),
+        NamedNodePattern::NamedNode(_) => None,
+    })
+}
+
+fn is_variable(t: &TermPattern, v: &Variable) -> bool {
+    matches!(t, TermPattern::Variable(x) if x == v)
+}
+
+fn is_free(t: &TermPattern) -> bool {
+    matches!(t, TermPattern::Variable(_) | TermPattern::BlankNode(_))
+}
+
+/// The ids of the pattern's terms; `None` for a variable. The outer `None`:
+/// a term the store lacks, so no row.
+fn ids(t: &TriplePattern, dataset: &Dataset<'_>) -> crate::Result<Option<[Option<u64>; 3]>> {
+    let entity = |t: &TermPattern| -> crate::Result<Option<Option<u64>>> {
+        Ok(match t {
+            TermPattern::NamedNode(n) => match node_of(dataset.bg, n.clone().into())? {
+                Node::Object(id) => Some(Some(id)),
+                _ => None,
+            },
+            TermPattern::Literal(l) => match node_of(dataset.bg, l.clone().into())? {
+                Node::Object(id) => Some(Some(id)),
+                _ => None,
+            },
+            _ => Some(None),
+        })
+    };
+    let Some(s) = entity(&t.subject)? else { return Ok(None) };
+    let p = match &t.predicate {
+        NamedNodePattern::Variable(_) => None,
+        NamedNodePattern::NamedNode(n) => match super::reorder::predicate_id(dataset, n)? {
+            Some(id) => Some(id),
+            None => return Ok(None),
+        },
+    };
+    let Some(o) = entity(&t.object)? else { return Ok(None) };
+    Ok(Some([s, p, o]))
+}
+
+/// The fast path of `GROUP BY variables` with one aggregate over `inner`, if there is one.
+fn group(
+    inner: &GraphPattern,
+    variables: &[Variable],
+    aggregate: &(Variable, AggregateExpression),
+    dataset: &Dataset<'_>,
+) -> crate::Result<Option<Fast>> {
+    let Some((scope, t)) = single(inner, dataset)? else { return Ok(None) };
+    let binds = |v: &Variable| {
+        is_variable(&t.subject, v)
+            || matches!(&t.predicate, NamedNodePattern::Variable(x) if x == v)
+            || is_variable(&t.object, v)
+            || scope.variable.as_ref() == Some(v)
+    };
+    let (count_rows, distinct) = match &aggregate.1 {
+        AggregateExpression::CountSolutions { distinct: false } => (true, None),
+        AggregateExpression::FunctionCall { name: AggregateFunction::Count, expr: Expression::Variable(x), distinct } if binds(x) => {
+            if *distinct {
+                (false, Some(x.clone()))
+            } else {
+                (true, None)
+            }
+        }
+        _ => return Ok(None),
+    };
+    let Some(pattern) = ids(&t, dataset)? else {
+        // A term the store lacks: no row, which counts as a pattern of graphs without rows.
+        return Ok((variables.is_empty() && count_rows).then(|| Fast::Count { graphs: Vec::new(), pattern: [None; 3] }));
+    };
+    if count_rows {
+        if scope.merged {
+            return Ok(None);
+        }
+        return Ok(match variables {
+            [] => Some(Fast::Count { graphs: scope.graphs.iter().map(|(g, _)| *g).collect(), pattern }),
+            [k] => key(&scope, &t, pattern, k).map(|by| Fast::CountBy { graphs: scope.graphs, by }),
+            _ => None,
+        });
+    }
+    match (variables, distinct) {
+        ([], Some(x)) => Ok(enumerable(&scope, &t, pattern, &x).map(|of| Fast::CountDistinct { graphs: scope.graphs, of })),
+        _ => Ok(None),
+    }
+}
+
+/// The level whose runs group the rows of `t` by `k`.
+fn key(scope: &Scope, t: &TriplePattern, pattern: [Option<u64>; 3], k: &Variable) -> Option<Key> {
+    if scope.variable.as_ref() == Some(k) {
+        return Some(Key::Graph { pattern });
+    }
+    match (&t.subject, &t.predicate, &t.object, pattern) {
+        (s, NamedNodePattern::Variable(p), o, _) if p == k && is_free(s) && is_free(o) => Some(Key::Predicate),
+        (s, NamedNodePattern::Variable(_), o, _) if is_variable(s, k) && is_free(o) => Some(Key::Subject),
+        (s, NamedNodePattern::NamedNode(_), o, [None, Some(p), None]) if is_free(s) && is_variable(o, k) => Some(Key::ObjectOf(p)),
+        _ => None,
+    }
+}
+
+/// The level whose ids are the distinct values of `x` in `t`.
+fn enumerable(scope: &Scope, t: &TriplePattern, pattern: [Option<u64>; 3], x: &Variable) -> Option<Key> {
+    if scope.variable.as_ref() == Some(x) {
+        return Some(Key::Graph { pattern });
+    }
+    match (&t.subject, &t.predicate, &t.object, pattern) {
+        (s, NamedNodePattern::Variable(p), o, _) if p == x && is_free(s) && is_free(o) => Some(Key::Predicate),
+        (s, NamedNodePattern::Variable(_), o, _) if is_variable(s, x) && is_free(o) => Some(Key::Subject),
+        (s, NamedNodePattern::NamedNode(_), o, [None, Some(p), None]) if is_free(s) && is_variable(o, x) => Some(Key::ObjectOf(p)),
+        (_, NamedNodePattern::Variable(p), o, [Some(s), None, None]) if p == x && is_free(o) => Some(Key::PredicateOf(s)),
+        _ => None,
+    }
+}
+
+/// `DISTINCT ?x` of `pattern`: its graphs and level, if there is a fast path.
+fn distinct(pattern: &GraphPattern, x: &Variable, dataset: &Dataset<'_>) -> crate::Result<Option<(Vec<Named>, Key)>> {
+    let Some((scope, t)) = single(pattern, dataset)? else { return Ok(None) };
+    let Some(ids) = ids(&t, dataset)? else { return Ok(None) };
+    Ok(enumerable(&scope, &t, ids, x).map(|key| (scope.graphs, key)))
+}
+
+impl Fast {
+    /// The rows of the fast path, as (subject, object) nodes.
+    pub(super) fn rows(&self, dataset: &Dataset<'_>) -> crate::Result<Vec<(Node, Node)>> {
+        let bg = dataset.bg;
+        let unit = node_of(bg, NamedNode::new_unchecked(FAST_UNIT).into())?;
+        let mut numbers = Numbers { dataset, nodes: HashMap::new() };
+        Ok(match self {
+            Fast::Count { graphs, pattern: [s, p, o] } => {
+                let n: u64 = graphs.iter().map(|&g| bg.count_ids(Some(g), *s, *p, *o)).sum();
+                vec![(unit, numbers.node(n)?)]
+            }
+            Fast::CountBy { graphs, by } => {
+                let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
+                let mut names: HashMap<u64, Node> = HashMap::new();
+                for (g, name) in graphs {
+                    match *by {
+                        Key::Graph { pattern: [s, p, o] } => {
+                            let n = bg.count_ids(Some(*g), s, p, o);
+                            if n > 0 {
+                                *counts.entry(*g).or_default() += n;
+                                names.insert(*g, name.clone());
+                            }
+                        }
+                        Key::Predicate => bg.gpos().first_level_counts(*g).for_each(|(p, n)| *counts.entry(p).or_default() += n),
+                        Key::Subject => bg.gspo().first_level_counts(*g).for_each(|(s, n)| *counts.entry(s).or_default() += n),
+                        Key::ObjectOf(p) => {
+                            let gpos = bg.gpos();
+                            for row in gpos.second_level_under(*g, p) {
+                                let leaves = gpos.under(1, row..row + 1);
+                                *counts.entry(gpos.id_at(1, row)).or_default() += leaves.end - leaves.start;
+                            }
+                        }
+                        Key::PredicateOf(_) => {}
+                    }
+                }
+                let mut rows = Vec::with_capacity(counts.len());
+                for (id, n) in counts {
+                    let key = match by {
+                        Key::Graph { .. } => names.remove(&id).expect("named"),
+                        Key::Predicate => dataset.predicate_node(id)?,
+                        _ => Node::Object(id),
+                    };
+                    rows.push((key, numbers.node(n)?));
+                }
+                rows
+            }
+            Fast::Distinct { graphs, of } => {
+                let values = distinct_values(dataset, graphs, *of)?;
+                values.into_iter().map(|v| (v, unit.clone())).collect()
+            }
+            Fast::CountDistinct { graphs, of } => {
+                let n = match (graphs.as_slice(), of) {
+                    // One graph: the length of a run.
+                    ([(g, _)], Key::Subject) => bg.distinct_subjects(*g),
+                    ([(g, _)], Key::Predicate) => bg.distinct_predicates(*g),
+                    ([(g, _)], Key::ObjectOf(p)) => {
+                        let r = bg.gpos().second_level_under(*g, *p);
+                        r.end - r.start
+                    }
+                    _ => distinct_values(dataset, graphs, *of)?.len() as u64,
+                };
+                vec![(unit, numbers.node(n)?)]
+            }
+        })
+    }
+}
+
+/// The distinct values of a level over `graphs`, in the first-seen order.
+fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::Result<Vec<Node>> {
+    let bg = dataset.bg;
+    let mut seen = HashSet::new();
+    let mut values = Vec::new();
+    for (g, name) in graphs {
+        let (index, depth, rows) = match of {
+            Key::Graph { pattern: [s, p, o] } => {
+                if bg.count_ids(Some(*g), s, p, o) > 0 && seen.insert(*g) {
+                    values.push(name.clone());
+                }
+                continue;
+            }
+            Key::Subject => (bg.gspo(), 0, bg.gspo().graph_level(*g, 0)),
+            Key::Predicate => (bg.gpos(), 0, bg.gpos().graph_level(*g, 0)),
+            Key::ObjectOf(p) => (bg.gpos(), 1, bg.gpos().second_level_under(*g, p)),
+            Key::PredicateOf(s) => (bg.gspo(), 1, bg.gspo().second_level_under(*g, s)),
+        };
+        for row in rows {
+            let id = index.id_at(depth, row);
+            if seen.insert(id) {
+                values.push(match of {
+                    Key::Predicate | Key::PredicateOf(_) => dataset.predicate_node(id)?,
+                    _ => Node::Object(id),
+                });
+            }
+        }
+    }
+    Ok(values)
+}
+
+/// Counts as nodes: the stored `xsd:integer` when the store holds it.
+struct Numbers<'d, 'a> {
+    dataset: &'d Dataset<'a>,
+    nodes: HashMap<u64, Node>,
+}
+
+impl Numbers<'_, '_> {
+    fn node(&mut self, n: u64) -> crate::Result<Node> {
+        if let Some(node) = self.nodes.get(&n) {
+            return Ok(node.clone());
+        }
+        let node = node_of(self.dataset.bg, Literal::from(i64::try_from(n).unwrap_or(i64::MAX)).into())?;
+        self.nodes.insert(n, node.clone());
+        Ok(node)
+    }
+}
+
+/// The fast path a reserved predicate names, by its node.
+pub(super) fn index_of(predicate: &Node) -> Option<usize> {
+    match predicate {
+        Node::Other(t) => match t.as_ref() {
+            oxrdf::Term::NamedNode(n) => n.as_str().strip_prefix(FAST_PREDICATE)?.parse().ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}

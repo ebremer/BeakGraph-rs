@@ -169,13 +169,18 @@ impl Index {
     /// level, in the index's own order; `None` is a variable), each as the
     /// three ids of its levels.
     pub fn scan(&self, graph: u64, bound: [Option<u64>; 3]) -> Scan<'_> {
+        self.scan_within(graph, bound.map(Bound::from))
+    }
+
+    /// [`Index::scan`], a level bound to an id, to a range of ids, or to none.
+    pub fn scan_within(&self, graph: u64, bound: [Bound; 3]) -> Scan<'_> {
         let Some(levels) = &self.levels else {
             return Scan::empty();
         };
         if graph == 0 {
             return Scan::empty();
         }
-        let run = restrict(&levels[0], levels[0].run(graph), bound[0]);
+        let run = restrict_within(&levels[0], levels[0].run(graph), bound[0]);
         Scan { levels: Some(levels), bound, rows: [run, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
     }
 
@@ -222,6 +227,59 @@ impl Index {
     }
 }
 
+impl Index {
+    /// The second level's rows under the first-level row of `first` in graph
+    /// `graph`: for `GPOS`, the distinct objects of predicate `first` - their
+    /// number is the length. Empty when the graph lacks `first`.
+    pub fn second_level_under(&self, graph: u64, first: u64) -> Range<u64> {
+        let Some((levels, run)) = self.graph_rows(graph) else {
+            return 0..0;
+        };
+        let row = restrict(&levels[0], run, Some(first));
+        levels[1].under(row)
+    }
+
+    /// The third level's rows under the first-level row of `first` in graph
+    /// `graph`: for `GPOS`, the subjects of predicate `first`, object by object.
+    pub fn third_level_under(&self, graph: u64, first: u64) -> Range<u64> {
+        let Some((levels, run)) = self.graph_rows(graph) else {
+            return 0..0;
+        };
+        levels[2].under(levels[1].under(restrict(&levels[0], run, Some(first))))
+    }
+
+    /// The rows of level `depth` (0, 1 or 2) that belong to graph `graph`.
+    pub fn graph_level(&self, graph: u64, depth: usize) -> Range<u64> {
+        let Some((levels, run)) = self.graph_rows(graph) else {
+            return 0..0;
+        };
+        levels[1..=depth].iter().fold(run, |rows, level| level.under(rows))
+    }
+
+    /// The id of row `row` of level `depth`.
+    pub fn id_at(&self, depth: usize, row: u64) -> u64 {
+        self.levels.as_ref().map_or(0, |levels| levels[depth].ids.get(row))
+    }
+
+    /// The rows of level `depth + 1` under the rows `rows` of level `depth`.
+    pub fn under(&self, depth: usize, rows: Range<u64>) -> Range<u64> {
+        self.levels.as_ref().map_or(0..0, |levels| levels[depth + 1].under(rows))
+    }
+
+    /// Under the first-level row of `first` in graph `graph`, the second-level
+    /// rows `second` takes, and the third-level rows under them: for `GPOS`, a
+    /// predicate's objects in a range and its rows with those objects.
+    pub fn under_first(&self, graph: u64, first: u64, second: Bound) -> (Range<u64>, Range<u64>) {
+        let Some((levels, run)) = self.graph_rows(graph) else {
+            return (0..0, 0..0);
+        };
+        let rows = levels[1].under(restrict(&levels[0], run, Some(first)));
+        let seconds = restrict_within(&levels[1], rows, second);
+        let thirds = levels[2].under(seconds.clone());
+        (seconds, thirds)
+    }
+}
+
 /// How many rows of the last level lie under `rows` of level `k` and match
 /// the bound ids of the levels below it.
 fn count_under(levels: &[Level; 3], k: usize, rows: Range<u64>, bound: &[Option<u64>; 3]) -> u64 {
@@ -252,6 +310,41 @@ fn count_under(levels: &[Level; 3], k: usize, rows: Range<u64>, bound: &[Option<
     }
 }
 
+/// What a scan takes at one level of an index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bound {
+    /// Every id: a variable.
+    Any,
+    /// One id.
+    Is(u64),
+    /// The ids from the first to the second, both included.
+    Within(u64, u64),
+}
+
+impl From<Option<u64>> for Bound {
+    fn from(id: Option<u64>) -> Self {
+        id.map_or(Bound::Any, Bound::Is)
+    }
+}
+
+/// `run` cut down to the rows `bound` takes: a run's ids ascend, so a range
+/// of ids is one range of rows, found by two binary searches.
+#[inline]
+fn restrict_within(level: &Level, run: Range<u64>, bound: Bound) -> Range<u64> {
+    match bound {
+        Bound::Any => run,
+        Bound::Is(id) => restrict(level, run, Some(id)),
+        Bound::Within(first, last) => {
+            if first > last {
+                return 0..0;
+            }
+            let start = level.ids.lower_bound(run.start, run.end, first);
+            let end = level.ids.upper_bound(start, run.end, last);
+            start..end
+        }
+    }
+}
+
 /// `run` cut down to the row that holds `id`, or to nothing; all of it for a variable.
 #[inline]
 fn restrict(level: &Level, run: Range<u64>, id: Option<u64>) -> Range<u64> {
@@ -268,7 +361,7 @@ fn restrict(level: &Level, run: Range<u64>, id: Option<u64>) -> Range<u64> {
 #[derive(Debug)]
 pub struct Scan<'a> {
     levels: Option<&'a [Level; 3]>,
-    bound: [Option<u64>; 3],
+    bound: [Bound; 3],
     /// The rows still to visit at each level.
     rows: [Range<u64>; 3],
     /// The ids of the rows the scan stands on at levels 1 and 2.
@@ -281,7 +374,7 @@ pub struct Scan<'a> {
 
 impl<'a> Scan<'a> {
     fn empty() -> Self {
-        Scan { levels: None, bound: [None; 3], rows: [0..0, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
+        Scan { levels: None, bound: [Bound::Any; 3], rows: [0..0, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
     }
 
     /// The run of the children of `parent_row`, a row of level `child - 1`, at level `child` (1 or 2).
@@ -291,7 +384,7 @@ impl<'a> Scan<'a> {
         let hint = &mut self.next_run[child - 1];
         let run = if hint.0 == parent_row { level.run_from(hint.1) } else { level.run(parent_row + 1) };
         *hint = (parent_row + 1, run.end);
-        restrict(level, run, self.bound[child])
+        restrict_within(level, run, self.bound[child])
     }
 }
 

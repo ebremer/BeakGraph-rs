@@ -2,10 +2,14 @@
 //! set of parallel per-node columns and type-specific value stores, and the
 //! ids that are ranks in them.
 
+use std::cmp::Ordering;
+use std::ops::Range;
+
 use crate::bits::{BitPacked, Blocked, Fcd, IdSeq};
 use crate::container::{Array, Group};
 use crate::io::Data;
 use crate::javafmt;
+use crate::order::number::Number;
 use crate::term::{Direction, Literal, Term, XSD};
 use crate::{Error, Result};
 
@@ -423,6 +427,37 @@ impl Dictionary {
             }
         }
         Ok(None)
+    }
+
+    /// The object-space ids of the numbers whose values lie from `low` to
+    /// `high` (each included; `None` is no bound), whatever their datatypes:
+    /// two binary searches of the literals, numbers being one block of them
+    /// ordered by exact value. NaN is the greatest number, after `+INF`.
+    pub fn numbers_within(&self, low: Option<&Number>, high: Option<&Number>) -> Result<Range<u64>> {
+        let Some(literals) = &self.literals else {
+            return Ok(0..0);
+        };
+        let base = self.num_entities();
+        // The first literal row (1-based) for which `after` holds, `len + 1` when none.
+        let first = |after: &dyn Fn(Ordering) -> bool, bound: &Number| -> Result<u64> {
+            let (mut low, mut high) = (1u64, literals.len() + 1);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if after(crate::order::against_number(&self.extract(IdSpace::Object, base + mid, 0)?, bound)) {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            Ok(low)
+        };
+        let start = first(&|o| o != Ordering::Less, low.unwrap_or(&Number::NegInf))?;
+        let end = match high {
+            Some(high) => first(&|o| o == Ordering::Greater, high)?,
+            // Past NaN, the greatest: the end of the numbers.
+            None => first(&|o| o == Ordering::Greater, &Number::NaN)?,
+        };
+        Ok(base + start..base + end.max(start))
     }
 
     /// The ids of the subject (an entity), predicate and object (object

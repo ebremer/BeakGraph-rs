@@ -18,14 +18,22 @@ its `-verify -deep`.
   patterns of terms, counts off the index, a base for relative IRIs, `oxrdf` terms, and SPARQL 1.1 and
   1.2 through `spareval` on ids, over the reference's dataset (default graph, union graph, `FROM`,
   `FROM NAMED`, Jena's `DESCRIBE`), `-query` on the command line: 121 queries checked against the
-  reference's endpoint. Next: the fast paths, then the W3C SPARQL suites.
+  reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
+  off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
+  lookups in the order its counts favour. Next: the W3C SPARQL suites.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
 - Measured on 1,000,000 quads in 14 graphs (`make_gen.py` scaled up; one machine, one run, process
   start and store opening included here, HTTP there): `SELECT * WHERE { ?s ?p ?o }`, 214,368 rows as
-  CSV, 0.9 s (reference endpoint: 3.6 s); `COUNT(*)` over every graph 0.12 s by a scan (reference:
-  0.01 s, off the index - the fast paths are open); answers the same for ten queries.
+  CSV, 0.9 s (reference endpoint: 3.6 s); `COUNT(*)` over every graph 0.01 s, off the index
+  (reference: 0.01 s; 0.12 s by a scan before the fast paths); answers the same for ten queries.
+- Measured on 5,375,008 triples of a social graph (a million people, types, names, ages, cities,
+  links piling onto a few people; one machine, best of two runs, process start included), planned
+  against `-plain`: `COUNT(*)`, `DISTINCT ?p`, `GROUP BY ?p`, `COUNT(DISTINCT ?s)` 0.01 s (0.54-0.77 s);
+  `FILTER(?age > 97)` 0.02 s (0.32 s); `?p ex:knows ex:p0 . ?p a ex:Admin` 0.01 s (0.13 s); no query
+  slower. A lookup by subject in a graph of a million subjects took 16 µs, a word-by-word walk of the
+  bitmap to the end of the graph's run; with the rank directory past 16 words, 0.29 µs.
 - Measured on 1,200,000 statements about 200,000 nodes, the same data in two syntaxes (one machine, one
   run): from JSON-LD 16 s (reference: 18 s), the reference's store blank node for blank node; from
   RDF/XML 5.8 s (the reference, on Java 25, refuses the document: it has 200,000 entity references).
@@ -74,6 +82,7 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 | D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
 | D9 | **SPARQL through `spargebra` + `spareval`**, evaluating on ids over our indexes. BeakGraph's own fast paths (range pushdown, spatial seeding, grouping on ids) are added on top, measured. | Phase 13 |
 | D10 | **Rust 1.87 at least** (was 1.85): every stable `oxrdf` 0.3 and `spareval` 0.2, which D9 builds on, asks for it. | Phase 13 |
+| D11 | **BeakGraph plans before spareval does**: fast paths, range narrowing and the join order are rewrites of the query and of what the dataset answers, not a planner of our own. spareval runs with SEP-0006 (`LATERAL`), which is what lets it join by index lookups, and gets each pattern of several triples as a `LATERAL` chain in the order chosen. `QueryOptions::plain` (`-plain`) turns the three off, for comparison: the same answers, which `tests/sparql_plans.rs` checks. | Phase 13 |
 
 ---
 
@@ -428,11 +437,39 @@ cannot be found.
   (`xsd:int`); `GROUP_CONCAT` keeps a language tag its values share; literals of mixed types order
   differently; a computed double is `3` here and `3.0e0` in Jena, a computed decimal `123` and
   `123.0`, and a decimal division has 18 digits here and 24 there; `STR` of a triple term is an
-  error here and a string in Jena. Counting is a scan here and off the index there (the fast paths).
-- [ ] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
-- [ ] Join reordering from VoID statistics when present, a fixed heuristic otherwise
-- [ ] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
+  error here and a string in Jena.
+- [x] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
+      (`sparql/range.rs`: `?v > c`, `>=`, `<`, `<=` of a filter over `?s <p> ?v` - through joins,
+      `OPTIONAL`, `UNION`, `GRAPH`, `BIND`, the left of `MINUS`, not a subquery, `LIMIT` or aggregate -
+      read as the ids of the numbers from one value to another (`Dictionary::numbers_within`, two
+      binary searches by exact value), a range of rows under the predicate (`Bound::Within`). Each
+      bound widened by two units in the last place of the float and the double nearest it, both
+      ways, which covers spareval's promotions (an integer against a double as doubles); only
+      numbers, since strings are ordered by UTF-16 unit in the store and by code point in spareval.
+      Kept only where `<p>` is no other pattern's or path's predicate and no pattern has a variable
+      predicate: the store is asked for a pattern by its predicate. `tests/sparql_plans.rs`: 278
+      filters, constants of every numeric datatype on the edges promotion rounds across, the same
+      rows as spareval's own plan)
+- [x] Join reordering from VoID statistics when present, a fixed heuristic otherwise
+      (`sparql/reorder.rs`, the reference's `BGReorderTransform` on figures read from the index - a
+      predicate's rows and distinct objects from `GPOS`, its distinct subjects counted up to 65,536
+      rows and sampled from the (subject, predicate) pairs past that, a predicate and object's exact
+      count - which the reference prefers to VoID statistics wherever it can count, as here it always
+      can. A pattern of several triples goes to spareval as a chain of `LATERAL` joins in that order:
+      an index lookup a row, as the reference evaluates a pattern (D11). Orders within 1% of each
+      other keep the order as written, where the reference's margin is 1e-9: a sampled count is
+      that far off, and broke ties against the order whose lookups ran in subject order)
+- [~] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
       ids, parallel scans, the graph-variable walk
+      (`sparql/fast.rs`: `COUNT(*)` and `COUNT(?x)` of one pattern; grouped by the graph, by the
+      subject or predicate of `?s ?p ?o`, by the object of `?s <p> ?o`; `DISTINCT` and
+      `COUNT(DISTINCT)` of the graphs, those subjects and predicates, those objects, the predicates
+      of `<s> ?p ?o` - each the runs of one level of an index, put to spareval as one pattern on a
+      reserved predicate the dataset answers, so `HAVING`, `ORDER BY`, `LIMIT` and joins around it
+      run as before. 0.54-0.77 s to 0.01 s on 5.4 M triples. The graph-variable walk is ids already:
+      `GRAPH ?g` reads graph by graph, and a lookup in a graph without the predicate is one search.
+      Open: grouping on ids over more than one pattern, and parallel scans - spareval evaluates on
+      one thread; neither has a measured need yet)
 - [ ] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
 - [ ] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
 - [ ] **Gate:** a query corpus answered identically by the reference endpoint and ours

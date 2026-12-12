@@ -21,8 +21,9 @@ indexmap = "2"
 # Conversion of terms and quads to and from oxrdf's (feature "oxrdf").
 oxrdf = { version = "0.3", optional = true, features = ["rdf-12"] }
 # SPARQL 1.1 and 1.2 (feature "sparql"): parsing, evaluation on ids, results formats.
-spargebra = { version = "0.4.9", optional = true, features = ["sparql-12"] }
-spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-0002"] }
+# sep-0006 (LATERAL) is what lets the evaluator join by index lookups, row by row.
+spargebra = { version = "0.4.9", optional = true, features = ["sparql-12", "sep-0006"] }
+spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-0002", "sep-0006"] }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 
 [features]

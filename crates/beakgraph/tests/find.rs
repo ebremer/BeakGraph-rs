@@ -214,3 +214,63 @@ fn quads_to_oxrdf_and_back() {
     let plain = open("rich/rich.h5");
     assert!(all_quads(&plain).iter().any(|q| q.to_oxrdf().is_err() && !matches!(q.object, Term::Sequence(_))));
 }
+
+/// The numbers from one value to another are one range of ids, every number
+/// of a value within it and none outside, whatever their datatypes.
+#[test]
+fn numbers_within_a_range_of_values() {
+    use beakgraph::dict::IdSpace;
+    use beakgraph::index::Bound;
+    use beakgraph::order::number::Number;
+    use beakgraph::order::{Value, value_of};
+    use num_bigint::BigInt;
+
+    for store in ["gen/gen.h5", "rich/rich.h5", "sparql/sq.h5"] {
+        let bg = open(store);
+        let d = bg.dictionary();
+        let number = |id: u64| match d.term(IdSpace::Object, id).unwrap() {
+            Term::Literal(l) => match value_of(&l) {
+                Value::Number(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        };
+        let all: Vec<(u64, Number)> = (d.num_entities() + 1..=d.num_objects()).filter_map(|id| number(id).map(|n| (id, n))).collect();
+        let edges = [
+            None,
+            Some(Number::NegInf),
+            Some(Number::Int(BigInt::from(0))),
+            Some(Number::Int(BigInt::from(42))),
+            Some(Number::Bin(-0.5)),
+            Some(Number::Bin(1.5)),
+            Some(Number::Dec { unscaled: BigInt::from(12345), scale: 2 }),
+            Some(Number::Bin(1e300)),
+            Some(Number::PosInf),
+        ];
+        for low in &edges {
+            for high in &edges {
+                let range = d.numbers_within(low.as_ref(), high.as_ref()).unwrap();
+                let inside = |n: &Number| {
+                    low.as_ref().is_none_or(|l| n.exact_cmp(l) != std::cmp::Ordering::Less)
+                        && high.as_ref().is_none_or(|h| n.exact_cmp(h) != std::cmp::Ordering::Greater)
+                };
+                let want: Vec<u64> = all.iter().filter(|(_, n)| inside(n)).map(|(id, _)| *id).collect();
+                let got: Vec<u64> = range.clone().collect();
+                assert_eq!(got, want, "{store}: numbers from {low:?} to {high:?}");
+            }
+        }
+        // As a range of objects under a predicate: the rows whose objects are those numbers.
+        let ids: Vec<u64> = all.iter().map(|(id, _)| *id).collect();
+        if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
+            for g in bg.graph_ids() {
+                let within: Vec<_> = bg.quad_ids_within(g, None, None, Bound::Within(first, last)).collect();
+                let filtered: Vec<_> = bg.quad_ids(g, None, None, None).filter(|q| ids.contains(&q.object)).collect();
+                let mut a = within.clone();
+                let mut b = filtered.clone();
+                a.sort();
+                b.sort();
+                assert_eq!(a, b, "{store}: graph {g}");
+            }
+        }
+    }
+}

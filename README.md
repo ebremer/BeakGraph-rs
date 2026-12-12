@@ -26,7 +26,7 @@ the state of it, step by step.
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
 | Writing | the in-memory engine: the reference's datasets, to the byte |
 | Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
-| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV |
+| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour |
 | Commands | convert (per file, `-merge`), `-export NT|NQ|TTL|TRIG`, `-query`, `-verify` and `-verify -deep` |
 
 ## Building
@@ -60,6 +60,8 @@ beakgraph -verify stores/ -deep                 # OK / FAIL a store; exit code 2
 
 beakgraph -src data.h5 -query 'SELECT * WHERE { ?s ?p ?o } LIMIT 10'   # TSV on standard output
 beakgraph -src data.h5 -query q.rq -results JSON -dest out.srj          # JSON, XML, CSV or TSV
+beakgraph -src data.h5 -query q.rq -explain     # the plan, each step with its rows and time
+beakgraph -src data.h5 -query q.rq -plain       # spareval's plan alone, for comparison
 ```
 
 `-query` is this tool's own (the reference answers SPARQL only from its endpoint, `-endpoint`).
@@ -129,7 +131,8 @@ fed with quads normalized by `beakgraph::ingest::Normalizer`.
   (`TODO.md`, the defects);
 - of 121 SPARQL queries (`testdata/sparql`), 111 get the reference endpoint's answers, one is refused
   by both, two fail in the reference and are answered here, and seven differ where Jena's evaluator
-  and spareval part ways, each named there;
+  and spareval part ways, each named there; and on 384 more, the store's own planning - counts off
+  the index, range filters as ranges of ids, its join order - gives what spareval's plan alone gives;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 
