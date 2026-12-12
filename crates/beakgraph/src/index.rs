@@ -63,6 +63,18 @@ impl Level {
         start..self.starts.next_one(start + 1)
     }
 
+    /// The rows of this level under the rows `parents` of the level above:
+    /// one range, since runs lie in their parents' order. Two `select1`.
+    #[inline]
+    pub fn under(&self, parents: Range<u64>) -> Range<u64> {
+        if parents.is_empty() {
+            return 0..0;
+        }
+        let start = self.starts.select1(parents.start + 1).unwrap_or(self.len());
+        let end = self.starts.select1(parents.end + 1).unwrap_or(self.len());
+        start..end.max(start)
+    }
+
     /// How many rows the level has, padding rows included.
     pub fn len(&self) -> u64 {
         self.ids.len()
@@ -165,6 +177,78 @@ impl Index {
         }
         let run = restrict(&levels[0], levels[0].run(graph), bound[0]);
         Scan { levels: Some(levels), bound, rows: [run, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
+    }
+
+    /// The first level's rows of graph `graph`: none for an entity that names
+    /// no graph, whose run is the one dummy row (SPEC §8.2).
+    fn graph_rows(&self, graph: u64) -> Option<(&[Level; 3], Range<u64>)> {
+        let levels = self.levels.as_ref()?;
+        if graph == 0 {
+            return None;
+        }
+        let run = levels[0].run(graph);
+        (!run.is_empty() && levels[0].ids.get(run.start) != 0).then_some((levels, run))
+    }
+
+    /// How many rows [`Index::scan`] would return, read off the index: the
+    /// rows under a run are one range at every level below it, so a pattern
+    /// whose bound positions lead the index's order costs a binary search a
+    /// bound position and two `select1` a level. A bound position after a
+    /// variable is searched for once a row of the level above.
+    pub fn count(&self, graph: u64, bound: [Option<u64>; 3]) -> u64 {
+        let Some((levels, run)) = self.graph_rows(graph) else {
+            return 0;
+        };
+        count_under(levels, 0, restrict(&levels[0], run, bound[0]), &bound)
+    }
+
+    /// How many distinct ids the first level holds in graph `graph`: subjects
+    /// for `GSPO`, predicates for `GPOS`.
+    pub fn first_level_len(&self, graph: u64) -> u64 {
+        self.graph_rows(graph).map_or(0, |(_, run)| run.end - run.start)
+    }
+
+    /// Each first-level id of graph `graph` - a subject for `GSPO`, a
+    /// predicate for `GPOS` - with how many rows it has, ascending; four
+    /// `select1` an id, no row of the lower levels read.
+    pub fn first_level_counts(&self, graph: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+        let rows = self.graph_rows(graph);
+        let run = rows.as_ref().map_or(0..0, |(_, run)| run.clone());
+        run.map(move |row| {
+            let levels = rows.as_ref().expect("a row implies the levels").0;
+            let leaves = levels[2].under(levels[1].under(row..row + 1));
+            (levels[0].ids.get(row), leaves.end - leaves.start)
+        })
+    }
+}
+
+/// How many rows of the last level lie under `rows` of level `k` and match
+/// the bound ids of the levels below it.
+fn count_under(levels: &[Level; 3], k: usize, rows: Range<u64>, bound: &[Option<u64>; 3]) -> u64 {
+    if rows.is_empty() {
+        return 0;
+    }
+    if k == 2 {
+        return rows.end - rows.start;
+    }
+    if bound[k + 1..].iter().all(Option::is_none) {
+        let leaves = levels[k + 1..].iter().fold(rows, |r, level| level.under(r));
+        return leaves.end - leaves.start;
+    }
+    let level = &levels[k + 1];
+    match bound[k + 1] {
+        None => count_under(levels, k + 1, level.under(rows), bound),
+        Some(id) => {
+            // The runs of consecutive parents follow one another.
+            let mut start = level.starts.select1(rows.start + 1).unwrap_or(level.len());
+            let mut total = 0;
+            for _ in rows {
+                let run = level.run_from(start);
+                start = run.end;
+                total += count_under(levels, k + 1, restrict(level, run, Some(id)), bound);
+            }
+            total
+        }
     }
 }
 

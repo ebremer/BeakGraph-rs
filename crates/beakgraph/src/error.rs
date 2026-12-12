@@ -15,6 +15,8 @@ pub enum Error {
     Unsupported(String),
     /// The caller's input is not acceptable: a malformed term, a bad option.
     Invalid(String),
+    /// A SPARQL query that does not parse, or whose evaluation failed.
+    Query(String),
 }
 
 /// `Result` with this crate's [`Error`].
@@ -41,7 +43,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "{e}"),
-            Error::Format(m) | Error::Unsupported(m) | Error::Invalid(m) => f.write_str(m),
+            Error::Format(m) | Error::Unsupported(m) | Error::Invalid(m) | Error::Query(m) => f.write_str(m),
         }
     }
 }

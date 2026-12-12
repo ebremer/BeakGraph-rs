@@ -94,7 +94,7 @@ fn java_digits(fmt: impl Fn(Option<usize>) -> String, round_trips: impl Fn(&str,
         return shortest;
     }
     // Halfway between `head` and the decimal above it, which is what Rust printed.
-    let even = (head.as_bytes()[n - 1] - b'0') % 2 == 0;
+    let even = (head.as_bytes()[n - 1] - b'0').is_multiple_of(2);
     if even && head != shortest.0 && round_trips(head, e) {
         return (head.to_owned(), e);
     }

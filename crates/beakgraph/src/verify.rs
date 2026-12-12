@@ -152,7 +152,7 @@ fn deep_scan(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
             // Every term must come out of the dictionary.
             bg.quad(ids).map_err(|e| Error::format(format!("graph {graph}: {e}")))?;
             *by_predicate.entry(ids.predicate).or_default() += 1;
-            if sample.len() < PROBE_SAMPLE && rows % 97 == 0 {
+            if sample.len() < PROBE_SAMPLE && rows.is_multiple_of(97) {
                 sample.push(ids);
             }
             rows += 1;

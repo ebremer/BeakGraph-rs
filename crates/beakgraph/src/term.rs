@@ -305,6 +305,18 @@ pub struct Quad {
     pub object: Term,
 }
 
+/// The quad as an N-Quads line without its line end: no graph name for the
+/// default graph, IRIs as stored.
+impl fmt::Display for Quad {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {} {}", self.subject, self.predicate, self.object)?;
+        if !self.graph.is_default_graph() {
+            write!(f, " {}", self.graph)?;
+        }
+        f.write_str(" .")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

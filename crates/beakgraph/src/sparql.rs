@@ -1,0 +1,1026 @@
+//! SPARQL 1.1 and 1.2 queries over a store (feature `sparql`).
+//!
+//! `spargebra` parses a query, `spareval` evaluates it and `sparesults` writes
+//! its results. The evaluation runs on the store's ids: a term the query
+//! names is looked up once, the indexes are scanned on ids, joins compare
+//! ids, and a term is extracted from the dictionary only when an expression
+//! or the results need it. A triple term's parts are read as ids from the
+//! store's `tripleTerms`, so a pattern such as `<<( ?s ?p ?o )>>` binds the
+//! terms the store holds, not copies of them rebuilt from their values.
+//!
+//! The dataset is the reference's (`BGDatasetGraph`, `QueryEngineBG.dynamicDataset`):
+//!
+//! - the default graph is the store's default graph, not the union of its graphs;
+//! - `GRAPH ?g` ranges over the named graphs;
+//! - [`UNION_GRAPH`] names the union of the named graphs, each triple once, in
+//!   `GRAPH` and in `FROM`; [`DEFAULT_GRAPH`] names the default graph;
+//! - `FROM` makes the default graph the merge of the graphs it lists, each
+//!   triple once; `FROM NAMED` alone leaves it empty; with either clause the
+//!   named graphs are the ones `FROM NAMED` lists and the store holds;
+//! - the protocol's `default-graph-uri` and `named-graph-uri` ([`QueryOptions`])
+//!   replace the query's clauses.
+//!
+//! Terms go out as the reference gives them: document-relative IRIs resolved
+//! against the base if the store has one ([`BeakGraph::set_base`]) and as
+//! stored if not, language tags in the case Jena gives them (`en-US`), in
+//! results and in expressions alike - `LANG` is `"en-US"` - and a query's own
+//! tags are given that case too, as Jena's parser does. A query's relative
+//! IRIs are resolved against the base. Where they differ:
+//!
+//! - a value computed from a stored term takes the datatype SPARQL gives it,
+//!   where Jena keeps the stored term: `MAX` of `xsd:int` values is an
+//!   `xsd:integer` here, and so is `OBJECT` of a triple term whose object is
+//!   an `xsd:int`;
+//! - an RDF-array sequence has no SPARQL form yet: a query that has to give
+//!   one out fails.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use oxrdf as ox;
+use oxrdf::Variable;
+pub use sparesults::QueryResultsFormat;
+use sparesults::QueryResultsSerializer;
+use spareval::{
+    ExpressionTerm, InternalQuad, QueryDatasetSpecification, QueryEvaluationError, QueryEvaluator, QueryTripleIter, QueryableDataset,
+};
+pub use spareval::{QueryResults, QuerySolution};
+pub use spargebra::Query;
+use spargebra::SparqlParser;
+use spargebra::algebra::GraphPattern;
+use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
+
+use crate::dict::IdSpace;
+use crate::interop::Mode;
+use crate::rdf::format_language_tag;
+use crate::store::{BeakGraph, QuadIds};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
+use crate::{Error, Result};
+
+/// What a query reads besides its text: the SPARQL protocol's dataset
+/// parameters, which replace the query's `FROM` and `FROM NAMED` when either
+/// is given, and Jena's union default graph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryOptions {
+    /// `default-graph-uri`: the graphs whose merge is the default graph.
+    pub default_graphs: Vec<String>,
+    /// `named-graph-uri`: the named graphs.
+    pub named_graphs: Vec<String>,
+    /// The default graph is the union of the named graphs (Jena's `unionDefaultGraph`).
+    pub union_default_graph: bool,
+}
+
+impl BeakGraph {
+    /// Parses a SPARQL 1.1 or 1.2 query, its relative IRIs resolved against
+    /// the store's base if it has one. `SELECT *` lists its variables in the
+    /// order Jena does, where they first bind, not sorted by name.
+    pub fn parse_query(&self, query: &str) -> Result<Query> {
+        let mut parser = SparqlParser::new();
+        if let Some(base) = self.base() {
+            parser = parser.with_base_iri(base).map_err(|e| Error::invalid(format!("base <{base}>: {e}")))?;
+        }
+        let mut parsed = parser.parse_query(query).map_err(|e| Error::Query(e.to_string()))?;
+        if selects_star(query) {
+            if let Query::Select { pattern, .. } = &mut parsed {
+                order_star(pattern);
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// Parses and evaluates a SPARQL query over the store.
+    ///
+    /// ```no_run
+    /// use beakgraph::BeakGraph;
+    /// use beakgraph::sparql::{QueryResults, QueryResultsFormat, write_results};
+    ///
+    /// let bg = BeakGraph::open("data.h5")?;
+    /// let results = bg.query("SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?s")?;
+    /// write_results(results, QueryResultsFormat::Json, std::io::stdout().lock())?;
+    /// # Ok::<_, beakgraph::Error>(())
+    /// ```
+    pub fn query(&self, query: &str) -> Result<QueryResults<'_>> {
+        self.evaluate(&self.parse_query(query)?, &QueryOptions::default())
+    }
+
+    /// Evaluates a parsed query, over the dataset its clauses and `options` make.
+    pub fn evaluate(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
+        if let Query::Describe { dataset, pattern, base_iri } = query {
+            let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
+            return self.describe(&select, options);
+        }
+        let mut query = query.clone();
+        let reads = rewrite::query(&mut query);
+        let dataset = Dataset::new(self, &query, options, reads)?;
+        let mut evaluator = QueryEvaluator::new();
+        if let Some(slot) = &dataset.state.exact {
+            evaluator = with_exact_functions(evaluator, slot);
+        }
+        let mut prepared = evaluator.prepare(&query);
+        // The dataset applies the clauses, by the reference's rules; spareval
+        // would read a FROM list without removing what its graphs share.
+        *prepared.dataset_mut() = QueryDatasetSpecification::new();
+        prepared.execute(dataset).map_err(query_error)
+    }
+}
+
+impl BeakGraph {
+    /// `DESCRIBE`, as Jena's default handler (`DescribeBNodeClosure`) answers
+    /// it: every IRI and blank node the query's pattern gives (`select`) is
+    /// described by its blank-node closure - the triples it is the subject
+    /// of, and those of each blank node they lead to, on and on - in the
+    /// store's default graph and in each of its named graphs; the dataset
+    /// clauses choose what is described, not where (Jena's handler reads the
+    /// whole dataset).
+    fn describe(&self, select: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
+        let QueryResults::Solutions(solutions) = self.evaluate(select, options)? else {
+            return Err(Error::Query("DESCRIBE's pattern gave no solutions".into()));
+        };
+        let mut described: Vec<ox::Term> = Vec::new();
+        for solution in solutions {
+            for (_, term) in &solution.map_err(query_error)? {
+                if matches!(term, ox::Term::NamedNode(_) | ox::Term::BlankNode(_)) && !described.contains(term) {
+                    described.push(term.clone());
+                }
+            }
+        }
+        let dataset = Dataset::new(self, select, &QueryOptions::default(), rewrite::Reads::default())?;
+        let mut graphs: Vec<u64> = self.default_graph_id()?.into_iter().collect();
+        graphs.extend(self.named_graph_ids()?);
+        let mut triples = indexmap::IndexSet::new();
+        for term in described {
+            if let Node::Object(id) = node_of(self, term)? {
+                if id <= dataset.state.num_entities {
+                    for &graph in &graphs {
+                        dataset.closure(graph, id, &mut triples)?;
+                    }
+                }
+            }
+        }
+        let triples = triples
+            .into_iter()
+            .map(|(s, p, o)| dataset.triple(s, p, o).map_err(|e| QueryEvaluationError::Dataset(Box::new(e))))
+            .collect::<Vec<_>>();
+        Ok(QueryResults::Graph(QueryTripleIter::new(triples.into_iter())))
+    }
+}
+
+/// Writes query results to `out`: solutions and booleans in `format`, the
+/// triples of a `CONSTRUCT` or `DESCRIBE` as N-Triples whatever `format` is.
+/// Returns how many solutions or triples there were (1 for a boolean).
+pub fn write_results(results: QueryResults<'_>, format: QueryResultsFormat, mut out: impl Write) -> Result<u64> {
+    use std::fmt::Write as _;
+    let serializer = QueryResultsSerializer::from_format(format);
+    match results {
+        QueryResults::Boolean(value) => {
+            serializer.serialize_boolean_to_writer(out, value)?.flush()?;
+            Ok(1)
+        }
+        QueryResults::Solutions(solutions) => {
+            let mut writer = serializer.serialize_solutions_to_writer(out, solutions.variables().to_vec())?;
+            let mut n = 0;
+            for solution in solutions {
+                writer.serialize(&solution.map_err(query_error)?)?;
+                n += 1;
+            }
+            writer.finish()?.flush()?;
+            Ok(n)
+        }
+        QueryResults::Graph(triples) => {
+            let mut n = 0;
+            let mut line = String::new();
+            for triple in triples {
+                let triple = triple.map_err(query_error)?;
+                line.clear();
+                let subject = Term::from_oxrdf(&triple.subject.into());
+                let object = Term::from_oxrdf(&triple.object);
+                writeln!(line, "{subject} {} {object} .", Term::iri(triple.predicate.as_str())).expect("a String takes any text");
+                out.write_all(line.as_bytes())?;
+                n += 1;
+            }
+            out.flush()?;
+            Ok(n)
+        }
+    }
+}
+
+/// Whether the outer query of `text` is a `SELECT *`: its first keyword past
+/// the prologue, comments and IRIs skipped.
+fn selects_star(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut select = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'<' => {
+                while i < bytes.len() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            b'*' => return select,
+            b if b.is_ascii_alphabetic() || b == b'_' => {
+                let start = i;
+                while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-' | b':' | b'.')) {
+                    i += 1;
+                }
+                let word = &text[start..i];
+                let is = |keyword: &str| word.eq_ignore_ascii_case(keyword);
+                if is("SELECT") {
+                    select = true;
+                } else if select {
+                    if !is("DISTINCT") && !is("REDUCED") {
+                        return false;
+                    }
+                } else if is("ASK") || is("CONSTRUCT") || is("DESCRIBE") {
+                    return false;
+                }
+            }
+            b if b.is_ascii_whitespace() => i += 1,
+            _ if select => return false,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// Lists the variables of a `SELECT *` in Jena's order (`Query.findAndAddNamedVars`):
+/// a walk of the pattern that takes each element's variables after those of
+/// what it contains - a triple pattern's subject, predicate, object, `GRAPH ?g`
+/// after its group, a `BIND` after what precedes it.
+fn order_star(pattern: &mut GraphPattern) {
+    match pattern {
+        GraphPattern::Slice { inner, .. } | GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => order_star(inner),
+        GraphPattern::Project { inner, variables } => {
+            let mut order: Vec<Variable> = Vec::with_capacity(variables.len());
+            jena_order(inner, &mut |v| {
+                if variables.contains(v) && !order.contains(v) {
+                    order.push(v.clone());
+                }
+            });
+            for v in variables.iter() {
+                if !order.contains(v) {
+                    order.push(v.clone());
+                }
+            }
+            *variables = order;
+        }
+        _ => {}
+    }
+}
+
+fn jena_order(pattern: &GraphPattern, f: &mut dyn FnMut(&Variable)) {
+    fn term(t: &TermPattern, f: &mut dyn FnMut(&Variable)) {
+        match t {
+            TermPattern::Variable(v) => f(v),
+            TermPattern::Triple(t) => triple(t, f),
+            _ => {}
+        }
+    }
+    fn triple(t: &TriplePattern, f: &mut dyn FnMut(&Variable)) {
+        term(&t.subject, f);
+        if let NamedNodePattern::Variable(v) = &t.predicate {
+            f(v);
+        }
+        term(&t.object, f);
+    }
+    match pattern {
+        GraphPattern::Bgp { patterns } => patterns.iter().for_each(|t| triple(t, f)),
+        GraphPattern::Path { subject, object, .. } => {
+            term(subject, f);
+            term(object, f);
+        }
+        GraphPattern::Join { left, right } | GraphPattern::LeftJoin { left, right, .. } | GraphPattern::Union { left, right } => {
+            jena_order(left, f);
+            jena_order(right, f);
+        }
+        GraphPattern::Graph { name, inner } => {
+            jena_order(inner, f);
+            if let NamedNodePattern::Variable(v) = name {
+                f(v);
+            }
+        }
+        GraphPattern::Extend { inner, variable, .. } => {
+            jena_order(inner, f);
+            f(variable);
+        }
+        GraphPattern::Minus { left, .. } => jena_order(left, f),
+        GraphPattern::Values { variables, .. } | GraphPattern::Project { variables, .. } => variables.iter().for_each(&mut *f),
+        GraphPattern::Filter { inner, .. }
+        | GraphPattern::OrderBy { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::Service { inner, .. } => jena_order(inner, f),
+        other => other.on_in_scope_variable(f),
+    }
+}
+
+/// The function `DATATYPE(?v)` is made into: the datatype of the stored
+/// literal `?v` was read from, which `spareval` has as a value (`"1"^^xsd:int`
+/// is the integer 1 there, and `DATATYPE` would be `xsd:integer`).
+const EXACT_DATATYPE: &str = "urn:x-beakgraph:datatype";
+
+/// The function `STR(?v)` is made into: the lexical form of the stored
+/// literal `?v` was read from, not that of its value (`"1.5"^^xsd:double`
+/// is `"1.5"`, as in Jena, not `"1.5E0"`).
+const EXACT_STR: &str = "urn:x-beakgraph:str";
+
+/// The last literal an expression was given, by the value it was given as
+/// and as stored. `DATATYPE(?v)` and `STR(?v)` read their argument right after
+/// it was given.
+type ExactSlot = Arc<Mutex<Option<(ExpressionTerm, ox::Literal)>>>;
+
+/// The stored literal behind `arg`, when `arg` is the value the last literal
+/// given to an expression was given as.
+fn exact_literal(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
+    let last = slot.lock().ok()?;
+    let (value, literal) = last.as_ref()?;
+    (*value == ExpressionTerm::from(arg.clone())).then(|| literal.clone())
+}
+
+/// `evaluator` with [`EXACT_DATATYPE`] and [`EXACT_STR`], reading the stored
+/// literal from `slot`; a value an expression computed has the datatype and
+/// lexical form of its own.
+fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEvaluator {
+    let last = Arc::clone(slot);
+    let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_DATATYPE), move |args| {
+        let [arg] = args else { return None };
+        match (exact_literal(&last, arg), arg) {
+            (Some(stored), _) => Some(stored.datatype().into_owned().into()),
+            (None, ox::Term::Literal(l)) => Some(l.datatype().into_owned().into()),
+            (None, _) => None,
+        }
+    });
+    let last = Arc::clone(slot);
+    evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_STR), move |args| {
+        let [arg] = args else { return None };
+        let lexical = match (exact_literal(&last, arg), arg) {
+            (Some(stored), _) => stored.value().to_owned(),
+            (None, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
+            (None, ox::Term::Literal(l)) => l.value().to_owned(),
+            (None, _) => return None,
+        };
+        Some(ox::Literal::new_simple_literal(lexical).into())
+    })
+}
+
+fn query_error(e: QueryEvaluationError) -> Error {
+    Error::Query(e.to_string())
+}
+
+/// A term as the evaluator holds it: by id when the store holds it, else the
+/// term itself. One RDF term has one node - a term the store holds outside
+/// the predicates section is its object-space id in a predicate position too -
+/// so that equal terms are equal nodes, which is what joins compare.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Node {
+    /// An object-space id: an entity (an IRI, a blank node), a literal, a
+    /// triple term or a sequence.
+    Object(u64),
+    /// The id of an IRI the store holds as a predicate only.
+    Predicate(u64),
+    /// A term the store does not hold, its language tags in Jena's case.
+    Other(Rc<ox::Term>),
+}
+
+/// How many of the terms expressions were last given are remembered, to
+/// rebuild exactly a triple term made of them.
+const RECENT: usize = 4;
+
+/// The store as `spareval` sees it, for one query.
+#[derive(Clone)]
+struct Dataset<'a> {
+    bg: &'a BeakGraph,
+    state: Rc<State>,
+}
+
+struct State {
+    num_entities: u64,
+    /// The stored graphs whose merge is the default graph.
+    default: Vec<u64>,
+    /// The named graphs: the node each is named by, and its id.
+    named: Rc<[(Node, u64)]>,
+    named_ids: HashMap<Node, u64>,
+    union_name: Node,
+    default_names: [Node; 2],
+    /// Entity id to predicate id, for an IRI in a predicate position.
+    predicate_ids: RefCell<HashMap<u64, Option<u64>>>,
+    /// Predicate id to node.
+    predicate_nodes: RefCell<HashMap<u64, Node>>,
+    /// The parts of the triple term an expression was last given, with their
+    /// ids: `spareval` matches a triple-term pattern by taking a term apart
+    /// and handing its parts back, subject first, and gets them back exact.
+    parts: RefCell<VecDeque<(ExpressionTerm, Node)>>,
+    /// The terms expressions were last given, when the query has triple
+    /// terms: `spareval` builds a triple term out of bound variables from
+    /// their values, which can lose a datatype (`"1"^^xsd:int` is the integer
+    /// 1); the store's term is found again here.
+    recent: Option<RefCell<VecDeque<(ExpressionTerm, Node)>>>,
+    /// The last literal given to an expression, as stored, when the query
+    /// reads one with `DATATYPE(?v)` or `STR(?v)`.
+    exact: Option<ExactSlot>,
+}
+
+impl<'a> Dataset<'a> {
+    fn new(bg: &'a BeakGraph, query: &Query, options: &QueryOptions, reads: rewrite::Reads) -> Result<Self> {
+        let iris = |names: &mut dyn Iterator<Item = &str>| names.map(Term::iri).collect::<Vec<_>>();
+        let (from, from_named) = if !options.default_graphs.is_empty() || !options.named_graphs.is_empty() {
+            (iris(&mut options.default_graphs.iter().map(String::as_str)), Some(iris(&mut options.named_graphs.iter().map(String::as_str))))
+        } else if let Some(clauses) = query.dataset() {
+            (iris(&mut clauses.default.iter().map(|g| g.as_str())), Some(iris(&mut clauses.named.iter().flatten().map(|g| g.as_str()))))
+        } else {
+            (Vec::new(), None)
+        };
+        let is = |t: &Term, name: &str| t.as_iri() == Some(name);
+        let is_default = |t: &Term| is(t, DEFAULT_GRAPH) || is(t, DEFAULT_GRAPH_NODE);
+        let default_id = bg.default_graph_id()?;
+        let all_named = bg.named_graph_ids()?;
+        let graphs: HashSet<u64> = bg.graph_ids().collect();
+        // A graph the dataset names, by its stored id: an absent one adds nothing.
+        let graph_id = |t: &Term| -> Result<Option<u64>> {
+            if is_default(t) {
+                return Ok(default_id);
+            }
+            Ok(bg.dictionary().locate(IdSpace::Entity, &bg.to_storage(t)?)?.filter(|g| graphs.contains(g)))
+        };
+
+        // QueryEngineBG.defaultGraphFor.
+        let default: Vec<u64> = if options.union_default_graph || from.iter().any(|t| is(t, UNION_GRAPH)) {
+            if from.iter().any(|t| is(t, DEFAULT_GRAPH)) {
+                default_id.into_iter().chain(all_named.iter().copied()).collect()
+            } else {
+                all_named.clone()
+            }
+        } else if from_named.is_none() {
+            default_id.into_iter().collect()
+        } else {
+            let mut ids = Vec::new();
+            for t in &from {
+                if let Some(id) = graph_id(t)? {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            ids
+        };
+        let named: Vec<(Node, u64)> = match from_named {
+            None => all_named.iter().map(|&g| (Node::Object(g), g)).collect(),
+            Some(list) => {
+                let mut named: Vec<(Node, u64)> = Vec::new();
+                // Neither the union graph's name nor the default graph's makes a
+                // named graph (the reference's GRAPH ?g does not see them).
+                for t in list.iter().filter(|t| !is(t, UNION_GRAPH) && !is_default(t)) {
+                    if let Some(id) = graph_id(t)? {
+                        let name = node_of_term(bg, t)?;
+                        if !named.iter().any(|(n, _)| *n == name) {
+                            named.push((name, id));
+                        }
+                    }
+                }
+                named
+            }
+        };
+        let state = State {
+            num_entities: bg.dictionary().num_entities(),
+            default,
+            named_ids: named.iter().cloned().collect(),
+            named: named.into(),
+            union_name: node_of_term(bg, &Term::iri(UNION_GRAPH))?,
+            default_names: [node_of_term(bg, &Term::iri(DEFAULT_GRAPH))?, node_of_term(bg, &Term::iri(DEFAULT_GRAPH_NODE))?],
+            predicate_ids: RefCell::default(),
+            predicate_nodes: RefCell::default(),
+            parts: RefCell::default(),
+            recent: reads.triple_terms.then(RefCell::default),
+            exact: reads.exact.then(ExactSlot::default),
+        };
+        Ok(Dataset { bg, state: Rc::new(state) })
+    }
+
+    /// The ids of a pattern's subject, predicate and object; `None` when one
+    /// of them cannot be in that position, so that nothing matches.
+    fn pattern(&self, subject: Option<&Node>, predicate: Option<&Node>, object: Option<&Node>) -> Result<Option<[Option<u64>; 3]>> {
+        let entities = self.state.num_entities;
+        let subject = match subject {
+            None => None,
+            Some(Node::Object(id)) if *id <= entities => Some(*id),
+            Some(_) => return Ok(None),
+        };
+        let predicate = match predicate {
+            None => None,
+            Some(Node::Predicate(id)) => Some(*id),
+            Some(Node::Object(id)) if *id <= entities => match self.predicate_id(*id)? {
+                Some(id) => Some(id),
+                None => return Ok(None),
+            },
+            Some(_) => return Ok(None),
+        };
+        let object = match object {
+            None => None,
+            Some(Node::Object(id)) => Some(*id),
+            Some(_) => return Ok(None),
+        };
+        Ok(Some([subject, predicate, object]))
+    }
+
+    /// The predicate id of the IRI with entity id `entity`, if it is a predicate too.
+    fn predicate_id(&self, entity: u64) -> Result<Option<u64>> {
+        if let Some(id) = self.state.predicate_ids.borrow().get(&entity) {
+            return Ok(*id);
+        }
+        let dictionary = self.bg.dictionary();
+        let term = dictionary.entity(entity)?;
+        let id = match term {
+            Term::Iri(_) => dictionary.locate(IdSpace::Predicate, &term)?,
+            _ => None,
+        };
+        self.state.predicate_ids.borrow_mut().insert(entity, id);
+        Ok(id)
+    }
+
+    /// The node of the predicate with id `id`.
+    fn predicate_node(&self, id: u64) -> Result<Node> {
+        if let Some(node) = self.state.predicate_nodes.borrow().get(&id) {
+            return Ok(node.clone());
+        }
+        let dictionary = self.bg.dictionary();
+        let node = match dictionary.locate(IdSpace::Entity, &dictionary.predicate(id)?)? {
+            Some(entity) => Node::Object(entity),
+            None => Node::Predicate(id),
+        };
+        self.state.predicate_nodes.borrow_mut().insert(id, node.clone());
+        Ok(node)
+    }
+
+    /// The quads a pattern matches in `graphs` - their merge when there are
+    /// several - each given the graph name `name`.
+    fn scan(
+        &self,
+        graphs: Vec<u64>,
+        [s, p, o]: [Option<u64>; 3],
+        predicate: Option<Node>,
+        name: Option<Node>,
+    ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        let ids: Box<dyn Iterator<Item = QuadIds> + 'a> = match graphs.as_slice() {
+            [] => return Box::new(std::iter::empty()),
+            [g] => Box::new(self.bg.quad_ids(*g, s, p, o)),
+            _ => Box::new(self.bg.union_quad_ids(graphs, s, p, o)),
+        };
+        let this = self.clone();
+        Box::new(ids.map(move |q| {
+            Ok(InternalQuad {
+                subject: Node::Object(q.subject),
+                predicate: match &predicate {
+                    Some(node) => node.clone(),
+                    None => this.predicate_node(q.predicate)?,
+                },
+                object: Node::Object(q.object),
+                graph_name: name.clone(),
+            })
+        }))
+    }
+
+    fn quads(
+        &self,
+        subject: Option<&Node>,
+        predicate: Option<&Node>,
+        object: Option<&Node>,
+        graph: Option<Option<&Node>>,
+    ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        let pattern = match self.pattern(subject, predicate, object) {
+            Ok(Some(pattern)) => pattern,
+            Ok(None) => return Box::new(std::iter::empty()),
+            Err(e) => return Box::new(std::iter::once(Err(e))),
+        };
+        // A bound predicate's node is the one asked with.
+        let predicate = predicate.cloned();
+        let state = &self.state;
+        match graph {
+            Some(None) => self.scan(state.default.clone(), pattern, predicate, None),
+            Some(Some(name)) if *name == state.union_name => {
+                self.scan(state.named.iter().map(|(_, g)| *g).collect(), pattern, predicate, Some(name.clone()))
+            }
+            Some(Some(name)) if state.default_names.contains(name) => {
+                self.scan(state.default.clone(), pattern, predicate, Some(name.clone()))
+            }
+            Some(Some(name)) => match state.named_ids.get(name) {
+                Some(&g) => self.scan(vec![g], pattern, predicate, Some(name.clone())),
+                None => Box::new(std::iter::empty()),
+            },
+            None => {
+                let this = self.clone();
+                let named = Rc::clone(&state.named);
+                Box::new((0..named.len()).flat_map(move |i| {
+                    let (name, g) = &named[i];
+                    this.scan(vec![*g], pattern, predicate.clone(), Some(name.clone()))
+                }))
+            }
+        }
+    }
+
+    /// Adds to `triples` the blank-node closure of `subject` in `graph`: its
+    /// triples, and those of the blank nodes they lead to (Jena's `Closure`).
+    fn closure(&self, graph: u64, subject: u64, triples: &mut indexmap::IndexSet<(u64, u64, u64)>) -> Result<()> {
+        let entities = self.bg.dictionary().entities();
+        let mut visited = HashSet::from([subject]);
+        let mut todo = vec![subject];
+        while let Some(s) = todo.pop() {
+            for q in self.bg.quad_ids(graph, Some(s), None, None) {
+                triples.insert((q.subject, q.predicate, q.object));
+                let blank = q.object <= self.state.num_entities
+                    && entities.map(|e| e.data_type(q.object)).transpose()? == Some(crate::dict::DataType::Bnode);
+                if blank && visited.insert(q.object) {
+                    todo.push(q.object);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The triple of ids `s`, `p`, `o`, as it goes out.
+    fn triple(&self, s: u64, p: u64, o: u64) -> Result<ox::Triple> {
+        let subject = match self.ox_term(&Node::Object(s))? {
+            ox::Term::NamedNode(n) => ox::NamedOrBlankNode::from(n),
+            ox::Term::BlankNode(b) => b.into(),
+            other => return Err(Error::format(format!("a subject is an IRI or a blank node: {other}"))),
+        };
+        let predicate = match self.ox_term(&Node::Predicate(p))? {
+            ox::Term::NamedNode(n) => n,
+            other => return Err(Error::format(format!("a predicate is an IRI: {other}"))),
+        };
+        Ok(ox::Triple::new(subject, predicate, self.ox_term(&Node::Object(o))?))
+    }
+
+    /// The term with id `id`, as it goes out: resolved against the base.
+    fn term(&self, space: IdSpace, id: u64) -> Result<Term> {
+        Ok(self.bg.to_absolute(self.bg.dictionary().term(space, id)?))
+    }
+
+    /// The term of `node` as it goes out: resolved against the base, its
+    /// language tag in Jena's case.
+    fn ox_term(&self, node: &Node) -> Result<ox::Term> {
+        let term = match node {
+            Node::Object(id) => self.term(IdSpace::Object, *id)?,
+            Node::Predicate(id) => self.term(IdSpace::Predicate, *id)?,
+            Node::Other(t) => return Ok((**t).clone()),
+        };
+        term.to_oxrdf_with(Mode::AsJena).map_err(|e| {
+            if matches!(term, Term::Sequence(_)) {
+                Error::unsupported(format!("SPARQL over RDF-array sequences is not implemented yet: {e}"))
+            } else {
+                e
+            }
+        })
+    }
+
+    /// The `oxrdf` term of an expression value, exact where the value is one
+    /// expressions were given lately, a triple term rebuilt part by part.
+    fn exact(&self, term: ExpressionTerm) -> Result<ox::Term> {
+        let known = self
+            .state
+            .recent
+            .as_ref()
+            .and_then(|recent| recent.borrow().iter().rev().find(|(e, _)| *e == term).map(|(_, node)| node.clone()));
+        if let Some(node) = known {
+            return self.ox_term(&node);
+        }
+        Ok(match term {
+            ExpressionTerm::Triple(t) => {
+                let t = *t;
+                let subject = match self.exact(t.subject.into())? {
+                    ox::Term::NamedNode(n) => ox::NamedOrBlankNode::from(n),
+                    ox::Term::BlankNode(b) => b.into(),
+                    other => return Err(Error::Query(format!("a triple term's subject is an IRI or a blank node: {other}"))),
+                };
+                let predicate = match self.exact(ExpressionTerm::NamedNode(t.predicate))? {
+                    ox::Term::NamedNode(n) => n,
+                    other => return Err(Error::Query(format!("a triple term's predicate is an IRI: {other}"))),
+                };
+                ox::Triple::new(subject, predicate, self.exact(t.object)?).into()
+            }
+            other => other.into(),
+        })
+    }
+}
+
+impl<'a> QueryableDataset<'a> for Dataset<'a> {
+    type InternalTerm = Node;
+    type Error = Error;
+
+    fn internal_quads_for_pattern(
+        &self,
+        subject: Option<&Node>,
+        predicate: Option<&Node>,
+        object: Option<&Node>,
+        graph_name: Option<Option<&Node>>,
+    ) -> impl Iterator<Item = Result<InternalQuad<Node>>> + use<'a> {
+        self.quads(subject, predicate, object, graph_name)
+    }
+
+    fn internal_named_graphs(&self) -> impl Iterator<Item = Result<Node>> + use<'a> {
+        let named = Rc::clone(&self.state.named);
+        (0..named.len()).map(move |i| Ok(named[i].0.clone()))
+    }
+
+    fn contains_internal_graph_name(&self, graph_name: &Node) -> Result<bool> {
+        let state = &self.state;
+        Ok(*graph_name == state.union_name || state.default_names.contains(graph_name) || state.named_ids.contains_key(graph_name))
+    }
+
+    fn internalize_term(&self, term: ox::Term) -> Result<Node> {
+        node_of(self.bg, term)
+    }
+
+    fn externalize_term(&self, node: Node) -> Result<ox::Term> {
+        self.ox_term(&node)
+    }
+
+    fn externalize_expression_term(&self, node: Node) -> Result<ExpressionTerm> {
+        let term = self.ox_term(&node)?;
+        let stored = match (&self.state.exact, &term) {
+            (Some(_), ox::Term::Literal(l)) => Some(l.clone()),
+            _ => None,
+        };
+        let expression = ExpressionTerm::from(term);
+        if let Some(slot) = &self.state.exact {
+            if let Ok(mut last) = slot.lock() {
+                *last = stored.map(|l| (expression.clone(), l));
+            }
+        }
+        {
+            let mut parts = self.state.parts.borrow_mut();
+            parts.clear();
+            if let (ExpressionTerm::Triple(t), Node::Object(id)) = (&expression, &node) {
+                if let Some([s, p, o]) = self.bg.dictionary().triple_term_ids(*id)? {
+                    parts.push_back((t.subject.clone().into(), Node::Object(s)));
+                    parts.push_back((ExpressionTerm::NamedNode(t.predicate.clone()), self.predicate_node(p)?));
+                    parts.push_back((t.object.clone(), Node::Object(o)));
+                }
+            }
+        }
+        if let Some(recent) = &self.state.recent {
+            let mut recent = recent.borrow_mut();
+            if recent.len() == RECENT {
+                recent.pop_front();
+            }
+            recent.push_back((expression.clone(), node));
+        }
+        Ok(expression)
+    }
+
+    fn internalize_expression_term(&self, term: ExpressionTerm) -> Result<Node> {
+        {
+            let mut parts = self.state.parts.borrow_mut();
+            if parts.front().is_some_and(|(part, _)| *part == term) {
+                return Ok(parts.pop_front().expect("a front was found").1);
+            }
+            parts.clear();
+        }
+        let term = match term {
+            ExpressionTerm::Triple(_) => self.exact(term)?,
+            other => other.into(),
+        };
+        node_of(self.bg, term)
+    }
+}
+
+/// The node of `term`: its id if the store holds it.
+fn node_of(bg: &BeakGraph, term: ox::Term) -> Result<Node> {
+    Ok(match stored(bg, &Term::from_oxrdf(&term))? {
+        Some(node) => node,
+        None => Node::Other(Rc::new(jena_case(term))),
+    })
+}
+
+fn node_of_term(bg: &BeakGraph, term: &Term) -> Result<Node> {
+    Ok(match stored(bg, term)? {
+        Some(node) => node,
+        None => Node::Other(Rc::new(term.to_oxrdf_with(Mode::AsJena)?)),
+    })
+}
+
+/// The node of `term` if the store holds it, as the store would hold it
+/// (see [`BeakGraph::set_base`]).
+fn stored(bg: &BeakGraph, term: &Term) -> Result<Option<Node>> {
+    let term = bg.to_storage(term)?;
+    let dictionary = bg.dictionary();
+    Ok(match term {
+        Term::Iri(_) | Term::Blank(_) => match dictionary.locate(IdSpace::Entity, &term)? {
+            Some(id) => Some(Node::Object(id)),
+            None => dictionary.locate(IdSpace::Predicate, &term)?.map(Node::Predicate),
+        },
+        _ => dictionary.locate(IdSpace::Object, &term)?.map(Node::Object),
+    })
+}
+
+/// `term` with its language tags in the case Jena gives them.
+fn jena_case(term: ox::Term) -> ox::Term {
+    match term {
+        ox::Term::Literal(l) => jena_literal(l).into(),
+        ox::Term::Triple(t) => {
+            let t = *t;
+            ox::Triple::new(t.subject, t.predicate, jena_case(t.object)).into()
+        }
+        other => other,
+    }
+}
+
+/// `literal` with its language tag in the case Jena gives it (`en-US`).
+fn jena_literal(literal: ox::Literal) -> ox::Literal {
+    let Some(tag) = literal.language() else {
+        return literal;
+    };
+    let formatted = format_language_tag(tag);
+    if formatted == tag {
+        return literal;
+    }
+    let (value, _, _, direction) = literal.destruct();
+    match direction {
+        Some(d) => ox::Literal::new_directional_language_tagged_literal_unchecked(value, formatted, d),
+        None => ox::Literal::new_language_tagged_literal_unchecked(value, formatted),
+    }
+}
+
+/// What a query is made into before it is evaluated: its language tags given
+/// the case Jena's parser gives them, which `spargebra` lowers - what
+/// expressions compare them with is in that case, and `LANG("x"@en-us)` is
+/// `"en-US"` - and `DATATYPE(?v)` and `STR(?v)` made into [`EXACT_DATATYPE`]
+/// and [`EXACT_STR`].
+mod rewrite {
+    use spargebra::Query;
+    use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern, OrderExpression};
+    use spargebra::term::{GroundTerm, TermPattern, TriplePattern};
+
+    /// What a rewritten query reads.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub(super) struct Reads {
+        /// A stored literal, with [`super::EXACT_DATATYPE`] or [`super::EXACT_STR`].
+        pub exact: bool,
+        /// Triple terms: it has a triple-term pattern or builds one with `TRIPLE`.
+        pub triple_terms: bool,
+    }
+
+    /// Rewrites `query`, and says what it reads.
+    pub(super) fn query(query: &mut Query) -> Reads {
+        let mut rewriter = Rewriter::default();
+        match query {
+            Query::Select { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => rewriter.pattern(pattern),
+            Query::Construct { template, pattern, .. } => {
+                template.iter_mut().for_each(|t| rewriter.triple(t));
+                rewriter.pattern(pattern);
+            }
+        }
+        rewriter.reads
+    }
+
+    fn literal(l: &mut oxrdf::Literal) {
+        if l.language().is_some() {
+            let taken = std::mem::replace(l, oxrdf::Literal::new_simple_literal(""));
+            *l = super::jena_literal(taken);
+        }
+    }
+
+    fn ground(t: &mut GroundTerm) {
+        match t {
+            GroundTerm::Literal(l) => literal(l),
+            GroundTerm::Triple(t) => ground(&mut t.object),
+            GroundTerm::NamedNode(_) => {}
+        }
+    }
+
+    #[derive(Default)]
+    struct Rewriter {
+        reads: Reads,
+    }
+
+    impl Rewriter {
+        fn term(&mut self, t: &mut TermPattern) {
+            match t {
+                TermPattern::Literal(l) => literal(l),
+                TermPattern::Triple(t) => {
+                    self.reads.triple_terms = true;
+                    self.triple(t);
+                }
+                _ => {}
+            }
+        }
+
+        fn triple(&mut self, t: &mut TriplePattern) {
+            self.term(&mut t.subject);
+            self.term(&mut t.object);
+        }
+
+        fn expression(&mut self, e: &mut Expression) {
+            match e {
+                Expression::Literal(l) => literal(l),
+                Expression::Or(a, b)
+                | Expression::And(a, b)
+                | Expression::Equal(a, b)
+                | Expression::SameTerm(a, b)
+                | Expression::Greater(a, b)
+                | Expression::GreaterOrEqual(a, b)
+                | Expression::Less(a, b)
+                | Expression::LessOrEqual(a, b)
+                | Expression::Add(a, b)
+                | Expression::Subtract(a, b)
+                | Expression::Multiply(a, b)
+                | Expression::Divide(a, b) => {
+                    self.expression(a);
+                    self.expression(b);
+                }
+                Expression::In(a, list) => {
+                    self.expression(a);
+                    list.iter_mut().for_each(|e| self.expression(e));
+                }
+                Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => self.expression(a),
+                Expression::If(a, b, c) => {
+                    self.expression(a);
+                    self.expression(b);
+                    self.expression(c);
+                }
+                Expression::FunctionCall(f @ (Function::Datatype | Function::Str), args)
+                    if matches!(args.as_slice(), [Expression::Variable(_)]) =>
+                {
+                    let name = if matches!(f, Function::Datatype) { super::EXACT_DATATYPE } else { super::EXACT_STR };
+                    *f = Function::Custom(oxrdf::NamedNode::new_unchecked(name));
+                    self.reads.exact = true;
+                }
+                Expression::FunctionCall(Function::Triple, list) => {
+                    self.reads.triple_terms = true;
+                    list.iter_mut().for_each(|e| self.expression(e));
+                }
+                Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter_mut().for_each(|e| self.expression(e)),
+                Expression::Exists(p) => self.pattern(p),
+                Expression::NamedNode(_) | Expression::Variable(_) | Expression::Bound(_) => {}
+            }
+        }
+
+        fn pattern(&mut self, p: &mut GraphPattern) {
+            match p {
+                GraphPattern::Bgp { patterns } => patterns.iter_mut().for_each(|t| self.triple(t)),
+                GraphPattern::Path { subject, object, .. } => {
+                    self.term(subject);
+                    self.term(object);
+                }
+                GraphPattern::Join { left, right } | GraphPattern::Union { left, right } | GraphPattern::Minus { left, right } => {
+                    self.pattern(left);
+                    self.pattern(right);
+                }
+                GraphPattern::LeftJoin { left, right, expression } => {
+                    self.pattern(left);
+                    self.pattern(right);
+                    if let Some(e) = expression {
+                        self.expression(e);
+                    }
+                }
+                GraphPattern::Filter { expr, inner } => {
+                    self.expression(expr);
+                    self.pattern(inner);
+                }
+                GraphPattern::Extend { inner, expression, .. } => {
+                    self.pattern(inner);
+                    self.expression(expression);
+                }
+                GraphPattern::Values { bindings, .. } => {
+                    for value in bindings.iter_mut().flatten().flatten() {
+                        self.reads.triple_terms |= matches!(value, GroundTerm::Triple(_));
+                        ground(value);
+                    }
+                }
+                GraphPattern::OrderBy { inner, expression } => {
+                    self.pattern(inner);
+                    for o in expression {
+                        match o {
+                            OrderExpression::Asc(e) | OrderExpression::Desc(e) => self.expression(e),
+                        }
+                    }
+                }
+                GraphPattern::Group { inner, aggregates, .. } => {
+                    self.pattern(inner);
+                    for (_, a) in aggregates {
+                        if let AggregateExpression::FunctionCall { expr, .. } = a {
+                            self.expression(expr);
+                        }
+                    }
+                }
+                GraphPattern::Graph { inner, .. }
+                | GraphPattern::Project { inner, .. }
+                | GraphPattern::Distinct { inner }
+                | GraphPattern::Reduced { inner }
+                | GraphPattern::Slice { inner, .. }
+                | GraphPattern::Service { inner, .. } => self.pattern(inner),
+                #[allow(unreachable_patterns)]
+                _ => {}
+            }
+        }
+    }
+}

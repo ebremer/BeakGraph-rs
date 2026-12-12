@@ -84,7 +84,7 @@ pub enum Event {
 /// ends normalized to a line feed, as XML has a parser hand them on.
 pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let utf16 = |bytes: &[u8], big: bool| -> Result<String> {
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return Err(Error::invalid("XML: a UTF-16 document of an odd number of bytes"));
         }
         let units = bytes.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) });

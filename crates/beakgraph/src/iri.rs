@@ -661,9 +661,139 @@ pub fn relativize(base: &str, iri: &str) -> Option<String> {
     Some(format!("{out}{rest}{t_query}{t_fragment}"))
 }
 
+/// The path-absolute reference (`/a/b?q#f`) for `iri` when it shares
+/// `base`'s scheme and authority: the form a source's `</a/b>` is stored in.
+pub fn path_absolute_form(base: &str, iri: &str) -> Option<String> {
+    let (b_end, t_end) = (authority_end(base)?, authority_end(iri)?);
+    if b_end != t_end || base[..b_end] != iri[..t_end] {
+        return None;
+    }
+    let rest = &iri[t_end..];
+    Some(if rest.starts_with('/') { rest.to_owned() } else { format!("/{rest}") })
+}
+
+/// Jena's own relativization (`IRIx.relativize`, `AlgResolveIRI.relativize`):
+/// a child path, one level up (`../x`), or else the path-absolute form; none
+/// for a base with a query. Older writers stored relative references in this
+/// form, so a lookup tries it too.
+pub fn jena_relativize(base: &str, iri: &str) -> Option<String> {
+    let (b, t) = (parts(base), parts(iri));
+    b.scheme?;
+    if b.query.is_some() || t.scheme.is_none() || t.authority.is_none() || t.scheme != b.scheme || t.authority != b.authority {
+        return None;
+    }
+    let mut out = jena_relative_path(b.path, t.path).unwrap_or_else(|| t.path.to_owned());
+    if let Some(q) = t.query {
+        out.push('?');
+        out.push_str(q);
+    }
+    if let Some(f) = t.fragment {
+        out.push('#');
+        out.push_str(f);
+    }
+    Some(out)
+}
+
+/// `AlgResolveIRI.relativePath` with parent paths: `""` for the same path, a
+/// child path, `../x` or `..`-led paths one level up; `None` otherwise.
+fn jena_relative_path(base: &str, target: &str) -> Option<String> {
+    if base == target {
+        return Some(String::new());
+    }
+    let prefix = &base[..=base.rfind('/')?];
+    let ends_in_slash = target.ends_with('/');
+    if let Some(child) = target.strip_prefix(prefix) {
+        if ends_in_slash && child.is_empty() {
+            return Some(".".to_owned());
+        }
+        // A first segment with a ':' would read as a scheme.
+        return Some(match (child.find(':'), child.find('/')) {
+            (Some(colon), slash) if slash.is_none_or(|s| colon < s) => format!("./{child}"),
+            _ => child.to_owned(),
+        });
+    }
+    // Java's String.split: trailing empty strings are dropped.
+    let split = |s: &'_ str| -> Vec<String> {
+        let mut v: Vec<String> = s.split('/').map(str::to_owned).collect();
+        while v.last().is_some_and(String::is_empty) {
+            v.pop();
+        }
+        v
+    };
+    let (base_segs, target_segs) = (split(prefix), split(target));
+    if base_segs.len() == 2 {
+        // The base is one segment deep: ".." would be "/".
+        return None;
+    }
+    let n = base_segs.len().min(target_segs.len());
+    let j = (0..n).take_while(|&i| base_segs[i] == target_segs[i]).count();
+    if j == target_segs.len() && j == base_segs.len() && !ends_in_slash {
+        return Some(format!("../{}", target_segs[target_segs.len() - 1]));
+    }
+    if j + 1 == base_segs.len() {
+        if j == target_segs.len() {
+            return ends_in_slash.then(|| "..".to_owned());
+        }
+        let mut out = String::from("..");
+        for segment in &target_segs[j..] {
+            out.push('/');
+            out.push_str(segment);
+        }
+        if ends_in_slash {
+            out.push('/');
+        }
+        return Some(out);
+    }
+    None
+}
+
+/// The relative references a store may hold for `absolute` when it is served
+/// from `base`, most likely first: the textual form ([`relativize`], what this
+/// writer and the reference's store), Jena's form ([`jena_relativize`], what
+/// older writers stored), and the path-absolute form ([`path_absolute_form`],
+/// what a source's `</x>` is stored as). Each at most once.
+pub fn storage_candidates(base: &str, absolute: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(3);
+    for candidate in [relativize(base, absolute), jena_relativize(base, absolute), path_absolute_form(base, absolute)].into_iter().flatten()
+    {
+        if !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storage_candidates_of_a_served_store() {
+        let base = "http://example.org/base/doc";
+        let c = |iri: &str| storage_candidates(base, iri);
+        assert_eq!(c("http://example.org/base/doc"), ["", "/base/doc"]);
+        assert_eq!(c("http://example.org/base/doc#f"), ["#f", "/base/doc#f"]);
+        assert_eq!(c("http://example.org/base/sib.png"), ["sib.png", "/base/sib.png"]);
+        assert_eq!(c("http://example.org/up"), ["../up", "/up"]);
+        assert_eq!(c("http://example.org/base/a:b"), ["./a:b", "/base/a:b"]);
+        // A directory: Jena writes "." and "..", the textual form "./" and "../".
+        assert_eq!(c("http://example.org/base/"), ["./", ".", "/base/"]);
+        assert_eq!(c("http://example.org/"), ["../", "/"]);
+        assert!(c("http://other.org/base/doc").is_empty());
+        assert!(c("urn:x:y").is_empty());
+        // Two levels up: Jena gives up and writes the path-absolute form.
+        let deep = "http://example.org/a/b/doc";
+        assert_eq!(storage_candidates(deep, "http://example.org/x"), ["../../x", "/x"]);
+        assert_eq!(jena_relativize(deep, "http://example.org/a/x"), Some("../x".to_owned()));
+        assert_eq!(jena_relativize(deep, "http://example.org/x"), Some("/x".to_owned()));
+        assert_eq!(jena_relativize("http://example.org/a?q", "http://example.org/x"), None);
+        // Each resolves back to the IRI it was made from.
+        for iri in ["http://example.org/base/doc", "http://example.org/base/sib.png", "http://example.org/up", "http://example.org/base/"] {
+            for candidate in c(iri) {
+                assert_eq!(resolve_jena(base, &candidate), iri, "{candidate}");
+            }
+        }
+    }
 
     #[test]
     fn rfc_3986_normal_examples() {

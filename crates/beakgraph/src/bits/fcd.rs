@@ -280,7 +280,7 @@ impl FcdWriter {
 
     /// Appends `s`.
     pub fn push(&mut self, s: &str) {
-        let fragment = if self.len % BLOCK_SIZE as u64 == 0 {
+        let fragment = if self.len.is_multiple_of(BLOCK_SIZE as u64) {
             self.offsets.extend_from_slice(&(self.buffer.len() as u64).to_be_bytes());
             s.as_bytes()
         } else {

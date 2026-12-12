@@ -1,9 +1,9 @@
-//! `beakgraph`: convert RDF to BeakGraph stores, export them back, verify them.
+//! `beakgraph`: convert RDF to BeakGraph stores, export them back, query and verify them.
 //!
 //! The options are the reference tool's (`java -jar BeakGraph.jar -help`), so
 //! that a script written for one runs with the other. Exit codes: 0 success,
-//! 1 bad arguments or missing paths, 2 at least one conversion, export or
-//! store failed.
+//! 1 bad arguments or missing paths, 2 at least one conversion, export,
+//! query or store failed.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -15,6 +15,7 @@ use beakgraph::container::Container;
 use beakgraph::convert::convert;
 use beakgraph::export::{Exported, has_named_graphs, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
+use beakgraph::sparql::{QueryResultsFormat, write_results};
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
 
 const USAGE: &str = "\
@@ -40,6 +41,15 @@ Usage: beakgraph [options]
                        (NT and NQ need it for a store that holds any)
     -compress          gzip the output (adds .gz)
 
+  Query a store with SPARQL 1.1 / 1.2:
+    -src <store> -query <file|text>
+                       The query, read from the file if one has that name
+    -results JSON|XML|CSV|TSV
+                       The results format (default TSV); CONSTRUCT and DESCRIBE
+                       give N-Triples
+    -dest <file>       Write the results there instead of to standard output
+    -base <url>        Resolve the store's relative IRIs, and the query's, against this URL
+
   Verify stores:
     -verify <store|dir>  One OK/FAIL line a store; exit code 2 if any is damaged
     -deep                Also check the whole dictionary and read every quad through both indexes
@@ -54,6 +64,8 @@ struct Options {
     src: Option<PathBuf>,
     dest: Option<PathBuf>,
     export: Option<String>,
+    query: Option<String>,
+    results: Option<String>,
     verify: Option<PathBuf>,
     base: Option<String>,
     merge: bool,
@@ -79,6 +91,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-src" => o.src = Some(value(&mut i, arg)?.into()),
             "-dest" => o.dest = Some(value(&mut i, arg)?.into()),
             "-export" => o.export = Some(value(&mut i, arg)?.to_ascii_uppercase()),
+            "-query" => o.query = Some(value(&mut i, arg)?),
+            "-results" => o.results = Some(value(&mut i, arg)?.to_ascii_uppercase()),
             "-verify" => o.verify = Some(value(&mut i, arg)?.into()),
             "-base" => o.base = Some(value(&mut i, arg)?),
             "-merge" => o.merge = true,
@@ -127,6 +141,8 @@ fn main() -> ExitCode {
         run_verify(path, options.deep)
     } else if let Some(format) = &options.export {
         run_export(&options, format)
+    } else if let Some(query) = &options.query {
+        run_query(&options, query)
     } else {
         run_convert(&options)
     };
@@ -168,6 +184,53 @@ fn run_verify(root: &Path, deep: bool) -> u8 {
 }
 
 /// A store's path without the suffix that says its container: where an export of it is written.
+fn run_query(options: &Options, query: &str) -> u8 {
+    let Some(src) = &options.src else {
+        eprintln!("Error: -query needs -src <store>");
+        return 1;
+    };
+    let format = match options.results.as_deref().unwrap_or("TSV") {
+        "JSON" => QueryResultsFormat::Json,
+        "XML" => QueryResultsFormat::Xml,
+        "CSV" => QueryResultsFormat::Csv,
+        "TSV" => QueryResultsFormat::Tsv,
+        other => {
+            eprintln!("Error: -results {other}: JSON, XML, CSV or TSV");
+            return 1;
+        }
+    };
+    // A value that names a file is the file's text.
+    let text = match std::fs::read_to_string(query) {
+        Ok(text) => text,
+        Err(_) if !Path::new(query).is_file() => query.to_owned(),
+        Err(e) => {
+            eprintln!("Error reading the query {query}: {e}");
+            return 1;
+        }
+    };
+    let result = (|| -> beakgraph::Result<u64> {
+        let mut bg = BeakGraph::open(src)?;
+        bg.set_base(options.base.as_deref())?;
+        let results = bg.query(&text)?;
+        match &options.dest {
+            Some(dest) => {
+                let mut file = std::io::BufWriter::new(std::fs::File::create(dest)?);
+                let n = write_results(results, format, &mut file)?;
+                file.flush()?;
+                Ok(n)
+            }
+            None => write_results(results, format, std::io::BufWriter::new(std::io::stdout().lock())),
+        }
+    })();
+    match result {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("Query failed on {}: {e}", src.display());
+            2
+        }
+    }
+}
+
 fn store_stem(store: &Path) -> PathBuf {
     let name = store.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lower = name.to_ascii_lowercase();

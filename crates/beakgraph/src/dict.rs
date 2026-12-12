@@ -425,6 +425,28 @@ impl Dictionary {
         Ok(None)
     }
 
+    /// The ids of the subject (an entity), predicate and object (object
+    /// space) of the triple term with object-space id `id`, read from
+    /// `tripleTerms` without extracting a term; `None` when the node is not a
+    /// triple term (SPEC §7.6a).
+    pub fn triple_term_ids(&self, id: u64) -> Result<Option<[u64; 3]>> {
+        if id <= self.num_entities() {
+            return Ok(None);
+        }
+        let (section, local) = self.section(IdSpace::Object, id)?;
+        if section.data_type(local)? != DataType::TripleTerm {
+            return Ok(None);
+        }
+        let offset = section.offsets.get(local - 1);
+        let store =
+            section.triple_terms.as_ref().ok_or_else(|| section.corrupt(local, "a triple term in a section without 'tripleTerms'"))?;
+        let at = offset
+            .checked_mul(3)
+            .filter(|at| at + 2 < store.len())
+            .ok_or_else(|| section.corrupt(local, format!("triple term {offset} is past the {} of 'tripleTerms'", store.len() / 3)))?;
+        Ok(Some([store.get(at), store.get(at + 1), store.get(at + 2)]))
+    }
+
     fn section(&self, space: IdSpace, id: u64) -> Result<(&Section, u64)> {
         let (section, name, local) = match space {
             IdSpace::Entity => (&self.entities, "entities", id),

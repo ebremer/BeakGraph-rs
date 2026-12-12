@@ -1,0 +1,20 @@
+VERSION "1.2"
+PREFIX ex:  <http://ex/>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+ex:alice a ex:Person ; ex:name "Alice"@en-US , "Alicia"@es ; ex:age "42"^^xsd:int ; ex:knows ex:bob , ex:carol .
+ex:bob a ex:Person ; ex:name "Bob" ; ex:age 37 ; ex:knows ex:carol ; ex:score 1.5e0 .
+ex:carol a ex:Person ; ex:name "Carol"@EN-gb ; ex:age "29"^^xsd:long ; ex:weight 61.5 .
+ex:dave a ex:Robot ; ex:name "Dave" ; ex:knows _:anon .
+_:anon ex:name "Nobody" ; ex:age "007"^^xsd:int .
+ex:knows a rdf:Property ; ex:label "knows" .
+ex:r1 ex:says <<( ex:alice ex:knows ex:bob )>> .
+ex:r2 ex:says <<( ex:bob ex:age "42"^^xsd:int )>> .
+ex:r3 ex:says <<( ex:carol ex:says <<( ex:x ex:y "z"@en-US )>> )>> .
+<< ex:alice ex:age "42"^^xsd:int >> ex:certainty 0.9e0 .
+
+ex:g1 { ex:alice ex:knows ex:bob . ex:bob ex:knows ex:alice . ex:s ex:p ex:o . }
+ex:g2 { ex:alice ex:knows ex:bob . ex:carol ex:knows ex:dave . ex:s ex:p "o"@en-US . }
+ex:g3 { ex:s ex:p ex:o . ex:g1 ex:about "graph one" . }
+_:bg  { ex:s ex:p ex:o . ex:z ex:p "in a blank graph" . }

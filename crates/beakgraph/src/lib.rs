@@ -13,18 +13,24 @@ pub mod convert;
 pub mod dict;
 pub mod error;
 pub mod export;
+pub mod find;
 pub mod index;
 pub mod ingest;
+#[cfg(feature = "oxrdf")]
+pub mod interop;
 pub mod io;
 pub mod iri;
 pub mod javafmt;
 pub mod order;
 pub mod rdf;
+#[cfg(feature = "sparql")]
+pub mod sparql;
 pub mod store;
 pub mod term;
 pub mod verify;
 pub mod writer;
 
 pub use error::{Error, Result};
+pub use find::QuadsMatching;
 pub use store::{BeakGraph, QuadIds};
 pub use term::{Direction, Literal, Quad, Term, TripleTerm};

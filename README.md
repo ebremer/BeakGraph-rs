@@ -11,8 +11,9 @@ Java reference are read here, and stores written here are read by the Java refer
 underneath: HDF5, Zarr, ZIP and zstd are all Rust.
 
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
-reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL, the endpoint and the
-optional features (statistics, spatial index, native arrays) are not written yet. [`TODO.md`](TODO.md) is the plan and
+reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries run
+on the store's ids; the endpoint, SPARQL over RDF-array sequences and the optional features
+(statistics, spatial index, native arrays) are not written yet. [`TODO.md`](TODO.md) is the plan and
 the state of it, step by step.
 
 ## What works
@@ -20,12 +21,13 @@ the state of it, step by step.
 | | |
 |---|---|
 | Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
-| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids |
+| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from |
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
 | Writing | the in-memory engine: the reference's datasets, to the byte |
 | Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
-| Commands | convert (per file, `-merge`), `-export NT|NQ|TTL|TRIG`, `-verify` and `-verify -deep` |
+| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV |
+| Commands | convert (per file, `-merge`), `-export NT|NQ|TTL|TRIG`, `-query`, `-verify` and `-verify -deep` |
 
 ## Building
 
@@ -34,7 +36,7 @@ cargo build --release          # target/release/beakgraph
 cargo test                     # reads the reference-built stores under testdata/
 ```
 
-Rust 1.85 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
+Rust 1.87 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
 tests also run the reference over every store they write:
 
 ```
@@ -55,7 +57,12 @@ beakgraph -src tree/ -dest all.h5 -merge        # one store from all of them
 beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
 beakgraph -src data.h5 -export TTL              # -> data.ttl, or data.trig if it has named graphs
 beakgraph -verify stores/ -deep                 # OK / FAIL a store; exit code 2 if any is damaged
+
+beakgraph -src data.h5 -query 'SELECT * WHERE { ?s ?p ?o } LIMIT 10'   # TSV on standard output
+beakgraph -src data.h5 -query q.rq -results JSON -dest out.srj          # JSON, XML, CSV or TSV
 ```
+
+`-query` is this tool's own (the reference answers SPARQL only from its endpoint, `-endpoint`).
 
 ## In your code
 
@@ -73,6 +80,34 @@ for graph in bg.graph_ids() {
 
 // a term's id is its rank in the format's term order: found by binary search
 let id = bg.dictionary().locate(beakgraph::dict::IdSpace::Entity, &beakgraph::Term::iri("http://example.org/s"))?;
+
+// by terms: None is a variable; counts come off the index without a scan
+let s = beakgraph::Term::iri("http://example.org/s");
+for quad in bg.quads_matching(None, Some(&s), None, None)? {
+    println!("{}", quad?);                      // an N-Quads line
+}
+let n = bg.count(None, Some(&s), None, None)?;
+
+// served from a URL: relative IRIs go out resolved, and are found by their absolute form
+let bg = BeakGraph::open("data.h5")?.with_base("https://example.org/data/data.h5")?;
+```
+
+With the `oxrdf` feature, `Term::to_oxrdf` / `Term::from_oxrdf` and `Quad::to_oxrdf` / `Quad::from_oxrdf`
+convert to and from [oxrdf](https://crates.io/crates/oxrdf)'s model (which has no RDF-array sequences
+and no relative IRIs: give the store a base).
+
+With the `sparql` feature (the command line has it):
+
+```rust
+use beakgraph::sparql::{QueryOptions, QueryResultsFormat, write_results};
+
+let results = bg.query("SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g")?;
+write_results(results, QueryResultsFormat::Json, std::io::stdout().lock())?;
+
+// the protocol's default-graph-uri and named-graph-uri replace the query's FROM and FROM NAMED
+let query = bg.parse_query("SELECT * WHERE { ?s ?p ?o }")?;
+let options = QueryOptions { default_graphs: vec!["http://example.org/g1".into()], ..Default::default() };
+let results = bg.evaluate(&query, &options)?;
 ```
 
 Writing: `beakgraph::convert::convert(&[source], None, dest, None)`, or a `beakgraph::writer::StoreBuilder`
@@ -92,6 +127,9 @@ fed with quads normalized by `beakgraph::ingest::Normalizer`.
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
+- of 121 SPARQL queries (`testdata/sparql`), 111 get the reference endpoint's answers, one is refused
+  by both, two fail in the reference and are answered here, and seven differ where Jena's evaluator
+  and spareval part ways, each named there;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 

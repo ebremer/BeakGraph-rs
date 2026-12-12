@@ -13,5 +13,5 @@ name = "beakgraph"
 path = "src/main.rs"
 
 [dependencies]
-beakgraph.workspace = true
+beakgraph = { workspace = true, features = ["sparql"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

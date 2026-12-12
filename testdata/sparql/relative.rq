@@ -1,0 +1,35 @@
+# Queries over ../export/quads.h5, a store with document-relative IRIs, served
+# by the reference's endpoint as http://localhost:18432/rdf: the base, which
+# the test gives the store. Answers in relative.expected.json; see sq.rq.
+#base: http://localhost:18432/rdf
+SELECT * WHERE { ?s <http://ex/rel> ?o }
+----
+SELECT * WHERE { GRAPH ?g { ?s ?p ?o } FILTER(isIRI(?g)) }
+----
+SELECT * WHERE { <sib.png> ?p ?o }
+----
+SELECT * WHERE { ?s ?p <sib.png> }
+----
+SELECT * WHERE { GRAPH <g> { ?s ?p ?o } }
+----
+BASE <http://other/> SELECT * WHERE { ?s ?p <sib.png> }
+----
+SELECT * WHERE { ?s ?p ?o }
+----
+SELECT * WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+SELECT * WHERE { ?s <http://ex/p> <<( ?a ?b ?c )>> }
+----
+SELECT * WHERE { GRAPH ?g { ?s <http://ex/p> <<( ?a ?b ?c )>> } }
+----
+SELECT * WHERE { GRAPH <http://localhost:18432/g> { ?s ?p ?o } }
+----
+SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g
+----
+SELECT * WHERE { GRAPH <urn:x-arq:UnionGraph> { ?s ?p ?o } }
+----
+CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }
+----
+CONSTRUCT { ?s ?p ?o } WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:s1

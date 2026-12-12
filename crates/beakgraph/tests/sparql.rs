@@ -1,0 +1,331 @@
+//! SPARQL over stores (feature `sparql`): our answers against the reference
+//! endpoint's, recorded in `testdata/sparql` (see `make_expected.py` there),
+//! and what the reference cannot be asked.
+
+#![cfg(feature = "sparql")]
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, write_results};
+use beakgraph::term::UNION_GRAPH;
+use beakgraph::{BeakGraph, Term};
+use serde_json::Value;
+
+fn testdata(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(path)
+}
+
+/// A query of a set, with what opens its block.
+struct Case {
+    text: String,
+    known: Option<String>,
+    reference_fails: bool,
+    options: QueryOptions,
+}
+
+fn cases(set: &str) -> (Vec<Case>, Option<String>) {
+    let text = std::fs::read_to_string(testdata(set)).unwrap().replace("\r\n", "\n");
+    let mut base = None;
+    let mut cases = Vec::new();
+    for block in text.split("\n----\n").filter(|b| !b.trim().is_empty()) {
+        let mut case = Case { text: block.to_owned(), known: None, reference_fails: false, options: QueryOptions::default() };
+        for line in block.lines().map(str::trim) {
+            let Some((key, value)) = line.strip_prefix('#').and_then(|l| l.split_once(':')) else { continue };
+            let value = value.trim().to_owned();
+            match key {
+                "known" => case.known = Some(value),
+                "reference-fails" => case.reference_fails = true,
+                "default-graph-uri" => case.options.default_graphs.push(value),
+                "named-graph-uri" => case.options.named_graphs.push(value),
+                "base" => base = Some(value),
+                _ => {}
+            }
+        }
+        cases.push(case);
+    }
+    (cases, base)
+}
+
+/// A term of SPARQL JSON results, blank nodes all alike (their labels are the
+/// engine's), `xsd:string` written as the plain literal it is.
+fn term(v: &Value) -> String {
+    let s = |key: &str| v.get(key).and_then(Value::as_str).unwrap_or("");
+    match s("type") {
+        "uri" => format!("<{}>", s("value")),
+        "bnode" => "_:".to_owned(),
+        "triple" => {
+            let t = &v["value"];
+            format!("<<( {} {} {} )>>", term(&t["subject"]), term(&t["predicate"]), term(&t["object"]))
+        }
+        _ => {
+            let datatype = match s("datatype") {
+                "http://www.w3.org/2001/XMLSchema#string" => "",
+                d => d,
+            };
+            format!("{:?}^^{datatype}@{}--{}", s("value"), s("xml:lang"), s("its:dir"))
+        }
+    }
+}
+
+/// What a query answered: a boolean, or variables and rows - rows sorted
+/// unless the query orders them.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Boolean(bool),
+    Rows(Vec<String>, Vec<Vec<String>>),
+    Triples(Vec<String>),
+}
+
+fn from_srj(srj: &Value, ordered: bool) -> Answer {
+    if let Some(b) = srj.get("boolean").and_then(Value::as_bool) {
+        return Answer::Boolean(b);
+    }
+    let vars: Vec<String> =
+        srj["head"]["vars"].as_array().map(|a| a.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
+    let mut rows: Vec<Vec<String>> = srj["results"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| vars.iter().map(|v| b.get(v).map(term).unwrap_or_default()).collect())
+        .collect();
+    if !ordered {
+        rows.sort();
+    }
+    Answer::Rows(vars, rows)
+}
+
+fn from_nt(nt: &str) -> Answer {
+    let mut lines: Vec<String> = nt
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            // Blank node labels are the engine's.
+            let mut out = String::new();
+            let mut rest = l;
+            while let Some(at) = rest.find("_:") {
+                out.push_str(&rest[..at + 2]);
+                rest = &rest[at + 2..];
+                rest = &rest[rest.find(' ').unwrap_or(rest.len())..];
+            }
+            out.push_str(rest);
+            out
+        })
+        .collect();
+    lines.sort();
+    Answer::Triples(lines)
+}
+
+fn ours(bg: &BeakGraph, case: &Case) -> beakgraph::Result<Answer> {
+    let query = bg.parse_query(&case.text)?;
+    let results = bg.evaluate(&query, &case.options)?;
+    let graph = matches!(results, QueryResults::Graph(_));
+    let mut out = Vec::new();
+    write_results(results, QueryResultsFormat::Json, &mut out)?;
+    let text = String::from_utf8(out).unwrap();
+    Ok(if graph { from_nt(&text) } else { from_srj(&serde_json::from_str(&text).unwrap(), ordered(&case.text)) })
+}
+
+fn ordered(query: &str) -> bool {
+    query.to_ascii_uppercase().contains("ORDER BY")
+}
+
+/// Runs a query set over `store` and compares each answer with the reference's.
+fn against_reference(set: &str, store: &str) {
+    let (cases, base) = cases(&format!("sparql/{set}.rq"));
+    let expected: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(testdata(&format!("sparql/{set}.expected.json"))).unwrap()).unwrap();
+    assert_eq!(cases.len(), expected.len(), "{set}: one recorded answer a query");
+    let mut bg = BeakGraph::open(testdata(store)).unwrap();
+    bg.set_base(base.as_deref()).unwrap();
+    let (mut same, mut known) = (0, 0);
+    let mut failures = Vec::new();
+    for (i, (case, expected)) in cases.iter().zip(&expected).enumerate() {
+        let n = i + 1;
+        let got = ours(&bg, case);
+        if let Some(error) = expected.get("error") {
+            match (case.reference_fails, &got) {
+                (true, Ok(_)) | (false, Err(_)) => same += 1,
+                (true, Err(e)) => failures.push(format!("{set} #{n}: the reference fails ({error}), and so do we: {e}")),
+                (false, Ok(a)) => failures.push(format!("{set} #{n}: the reference refuses it ({error}), we answer {a:?}")),
+            }
+            continue;
+        }
+        let got = match got {
+            Ok(a) => a,
+            Err(e) => {
+                failures.push(format!("{set} #{n}: {e}\n{}", case.text));
+                continue;
+            }
+        };
+        if case.known.is_some() {
+            known += 1;
+            continue;
+        }
+        let want = match (expected.get("srj"), expected.get("nt")) {
+            (Some(srj), _) => from_srj(srj, ordered(&case.text)),
+            (_, Some(nt)) => from_nt(nt.as_str().unwrap()),
+            _ => panic!("{set} #{n}: an entry is srj, nt or error"),
+        };
+        if got == want {
+            same += 1;
+        } else {
+            failures.push(format!("{set} #{n}:\n{}\nreference: {want:?}\nours:      {got:?}", case.text));
+        }
+    }
+    eprintln!("{set}: {same} as the reference, {known} known to differ, {} not", failures.len());
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn answers_as_the_reference_gives_them() {
+    against_reference("sq", "sparql/sq.h5");
+}
+
+#[test]
+fn relative_iris_as_the_reference_serves_them() {
+    against_reference("relative", "export/quads.h5");
+}
+
+fn rows(bg: &BeakGraph, query: &str) -> Vec<Vec<String>> {
+    match ours(bg, &Case { text: query.to_owned(), known: None, reference_fails: false, options: QueryOptions::default() }).unwrap() {
+        Answer::Rows(_, rows) => rows,
+        other => panic!("rows expected: {other:?}"),
+    }
+}
+
+#[test]
+fn select_star_lists_variables_as_jena_does() {
+    let bg = BeakGraph::open(testdata("sparql/sq.h5")).unwrap();
+    let vars = |q: &str| match bg.query(q).unwrap() {
+        QueryResults::Solutions(s) => s.variables().iter().map(|v| v.as_str().to_owned()).collect::<Vec<_>>(),
+        _ => panic!("solutions expected"),
+    };
+    assert_eq!(vars("SELECT * WHERE { GRAPH ?g { ?s ?p ?o } }"), ["s", "p", "o", "g"]);
+    assert_eq!(
+        vars("# SELECT ?x\nPREFIX e: <http://ex/select*> SELECT DISTINCT * { ?s ?p ?o BIND(1 AS ?x) ?s a ?t }"),
+        ["s", "p", "o", "x", "t"]
+    );
+    assert_eq!(vars("SELECT * { ?r <http://ex/says> <<( ?a ?b ?c )>> }"), ["r", "a", "b", "c"]);
+    // Listed, they stay as listed.
+    assert_eq!(vars("SELECT ?o ?g ?s { GRAPH ?g { ?s ?p ?o } }"), ["o", "g", "s"]);
+    assert_eq!(vars("SELECT * { { SELECT ?z ?y { ?y ?p ?z } } }"), ["z", "y"]);
+}
+
+#[test]
+fn triple_terms_give_back_their_stored_parts() {
+    let bg = BeakGraph::open(testdata("rich/rich.h5")).unwrap();
+    // The parts of `<<( _:bn ex:b "007"^^xsd:int )>>` are its own: the object
+    // keeps its datatype, which a value would not.
+    let found = rows(&bg, "SELECT ?o (DATATYPE(?o) AS ?d) WHERE { ?r <http://ex/says> <<( ?s <http://ex/b> ?o )>> FILTER(isLiteral(?o)) }");
+    assert_eq!(
+        found,
+        [
+            vec![r#""7"^^http://www.w3.org/2001/XMLSchema#int@--"#, "<http://www.w3.org/2001/XMLSchema#int>"],
+            vec![r#""lit"^^@en--rtl"#, "<http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString>"],
+        ]
+    );
+    // Taken apart and joined again, a triple term finds itself.
+    let again =
+        rows(&bg, "SELECT ?t WHERE { ?r <http://ex/says> ?t . ?r <http://ex/says> <<( ?s ?p ?o )>> FILTER(?t = <<( ?s ?p ?o )>>) }");
+    assert_eq!(again.len(), 4);
+}
+
+#[test]
+fn sequences_have_no_sparql_form_yet() {
+    let bg = BeakGraph::open(testdata("rich/rich.h5")).unwrap();
+    // Counting them reads ids, not terms.
+    assert_eq!(
+        rows(&bg, "SELECT (COUNT(*) AS ?n) WHERE { <http://ex/q> <http://ex/seq> ?o }"),
+        [[r#""5"^^http://www.w3.org/2001/XMLSchema#integer@--"#]]
+    );
+    let mut out = Vec::new();
+    let results = bg.query("SELECT ?o WHERE { <http://ex/q> <http://ex/seq> ?o }").unwrap();
+    let e = write_results(results, QueryResultsFormat::Json, &mut out).unwrap_err();
+    assert!(e.to_string().contains("sequences"), "{e}");
+}
+
+#[test]
+fn relative_iris_without_a_base_go_out_as_stored() {
+    let bg = BeakGraph::open(testdata("export/quads.h5")).unwrap();
+    assert_eq!(rows(&bg, "SELECT ?s ?o WHERE { ?s <http://ex/rel> ?o }"), [["<>", "<sib.png>"]]);
+}
+
+#[test]
+fn the_union_graph_through_find() {
+    let bg = BeakGraph::open(testdata("export/named.h5")).unwrap();
+    let union = Term::iri(UNION_GRAPH);
+    let quads: Vec<String> = bg.quads_matching(Some(&union), None, None, None).unwrap().map(|q| q.unwrap().to_string()).collect();
+    assert_eq!(
+        quads,
+        [
+            "<http://ex/s> <http://ex/p> <http://ex/o> <urn:x-arq:UnionGraph> .",
+            "<http://ex/s> <http://ex/q> <http://ex/o> <urn:x-arq:UnionGraph> .",
+        ]
+    );
+    assert_eq!(bg.count(Some(&union), None, None, None).unwrap(), 2);
+    // Every graph, each quad in its own: three.
+    assert_eq!(bg.count(None, None, None, None).unwrap(), 3);
+    let p = Term::iri("http://ex/p");
+    assert_eq!(bg.count(Some(&union), None, Some(&p), None).unwrap(), 1);
+}
+
+#[test]
+fn query_options_replace_the_dataset_clauses() {
+    let bg = BeakGraph::open(testdata("sparql/sq.h5")).unwrap();
+    let query = bg.parse_query("SELECT ?o FROM <http://ex/g1> WHERE { <http://ex/s> <http://ex/p> ?o }").unwrap();
+    let count = |options: &QueryOptions| match bg.evaluate(&query, options).unwrap() {
+        QueryResults::Solutions(s) => s.count(),
+        _ => panic!(),
+    };
+    assert_eq!(count(&QueryOptions::default()), 1);
+    let g2 = QueryOptions { default_graphs: vec!["http://ex/g2".into()], ..Default::default() };
+    assert_eq!(count(&g2), 1);
+    let both = QueryOptions { default_graphs: vec!["http://ex/g1".into(), "http://ex/g3".into()], ..Default::default() };
+    // The same triple in two graphs of the merge: once.
+    assert_eq!(count(&both), 1);
+    let named_only = QueryOptions { named_graphs: vec!["http://ex/g1".into()], ..Default::default() };
+    assert_eq!(count(&named_only), 0);
+    let union = bg.parse_query("SELECT ?o WHERE { <http://ex/s> <http://ex/p> ?o }").unwrap();
+    let options = QueryOptions { union_default_graph: true, ..Default::default() };
+    let QueryResults::Solutions(s) = bg.evaluate(&union, &options).unwrap() else { panic!() };
+    // ex:o in g1, g3 and the blank graph, "o"@en-US in g2: two values.
+    assert_eq!(s.count(), 2);
+}
+
+#[test]
+fn results_formats() {
+    let bg = BeakGraph::open(testdata("sparql/sq.h5")).unwrap();
+    let write = |q: &str, format| {
+        let mut out = Vec::new();
+        let n = write_results(bg.query(q).unwrap(), format, &mut out).unwrap();
+        (n, String::from_utf8(out).unwrap())
+    };
+    let q = "SELECT ?n WHERE { <http://ex/carol> <http://ex/name> ?n }";
+    assert_eq!(write(q, QueryResultsFormat::Tsv), (1, "?n\n\"Carol\"@en-GB\n".to_owned()));
+    assert_eq!(write(q, QueryResultsFormat::Csv), (1, "n\r\nCarol\r\n".to_owned()));
+    let (_, xml) = write(q, QueryResultsFormat::Xml);
+    assert!(xml.contains(r#"<literal xml:lang="en-GB">Carol</literal>"#), "{xml}");
+    assert_eq!(write("ASK { ?s ?p ?o }", QueryResultsFormat::Json), (1, r#"{"head":{},"boolean":true}"#.to_owned()));
+    let (n, nt) = write(
+        "CONSTRUCT { ?s <http://ex/n> ?n } WHERE { <http://ex/carol> <http://ex/name> ?n . BIND(<http://ex/carol> AS ?s) }",
+        QueryResultsFormat::Json,
+    );
+    assert_eq!((n, nt.as_str()), (1, "<http://ex/carol> <http://ex/n> \"Carol\"@en-GB .\n"));
+}
+
+#[test]
+fn count_of_quads_by_graph_agrees_with_the_index() {
+    let bg = BeakGraph::open(testdata("sparql/sq.h5")).unwrap();
+    let mut by_graph = BTreeMap::new();
+    for row in rows(&bg, "SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g") {
+        by_graph.insert(row[0].clone(), row[1].clone());
+    }
+    assert_eq!(by_graph.len(), 4);
+    let g1 = Term::iri("http://ex/g1");
+    assert_eq!(
+        by_graph["<http://ex/g1>"],
+        format!("{:?}^^http://www.w3.org/2001/XMLSchema#integer@--", bg.count(Some(&g1), None, None, None).unwrap().to_string())
+    );
+}

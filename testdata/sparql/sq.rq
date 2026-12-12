@@ -1,0 +1,231 @@
+# Queries over sq.h5 (built from src.trig by the reference), answered by the
+# reference's endpoint in sq.expected.json. A query is a block between lines
+# '----'. Lines that open a block:
+#   #known: <why>              our answer is known to differ; it is run, not compared
+#   #reference-fails: <how>    the reference fails on it; ours must answer
+#   #default-graph-uri: <iri>  #named-graph-uri: <iri>   the protocol's dataset
+SELECT * WHERE { ?s ?p ?o }
+----
+SELECT * WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+SELECT * WHERE { GRAPH <urn:x-arq:UnionGraph> { ?s ?p ?o } }
+----
+SELECT * FROM <http://ex/g1> FROM <http://ex/g2> WHERE { ?s ?p ?o }
+----
+SELECT * FROM NAMED <http://ex/g1> FROM NAMED <http://ex/g3> WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+SELECT * FROM NAMED <http://ex/g1> WHERE { ?s ?p ?o }
+----
+SELECT * FROM <urn:x-arq:UnionGraph> WHERE { ?s ?p ?o }
+----
+SELECT * FROM <urn:x-arq:UnionGraph> FROM <urn:x-arq:DefaultGraph> WHERE { ?s ?p ?o }
+----
+SELECT * WHERE { GRAPH <urn:x-arq:DefaultGraph> { ?s ?p ?o } }
+----
+SELECT ?g WHERE { GRAPH ?g { } }
+----
+SELECT * FROM <http://ex/g1> FROM NAMED <http://ex/g2> WHERE { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } }
+----
+PREFIX ex: <http://ex/> SELECT ?s ?o WHERE { ?s ex:age ?o }
+----
+#known: Jena keeps the stored term for MAX ("42"^^xsd:int); spareval compares values and gives xsd:integer
+PREFIX ex: <http://ex/> SELECT ?s (MAX(?a) AS ?m) WHERE { ?s ex:age ?a } GROUP BY ?s
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says <<( ?s ?p ?o )>> }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT * WHERE { ?r ex:says <<( ?s ?p "42"^^xsd:int )>> }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a . ?r ex:says <<( ?s ex:age ?a )>> }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { << ?s ?p ?o >> ex:certainty ?c }
+----
+#known: Jena keeps the stored term for OBJECT() ("42"^^xsd:int); spareval gives the value, xsd:integer
+PREFIX ex: <http://ex/> SELECT ?t (isTRIPLE(?t) AS ?b) (SUBJECT(?t) AS ?ts) (OBJECT(?t) AS ?to) WHERE { ?r ex:says ?t }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(lang(?n) = "en-us") }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(langMatches(lang(?n), "en")) }
+----
+SELECT (COUNT(*) AS ?c) WHERE { ?s ?p ?o }
+----
+SELECT ?p (COUNT(*) AS ?c) WHERE { ?s ?p ?o } GROUP BY ?p ORDER BY ?p
+----
+PREFIX ex: <http://ex/> ASK { ex:alice ex:knows ex:carol }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a FILTER(?a > 30) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?x ex:knows+ ?y }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ?t OPTIONAL { ?s ex:score ?sc } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ?p ?o . ?p ex:label ?l }
+----
+SELECT DISTINCT ?p WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { VALUES ?s { ex:alice ex:nobody } ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { BIND(ex:alice AS ?s) ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a BIND(?a + 1 AS ?b) }
+----
+PREFIX ex: <http://ex/> SELECT * FROM NAMED <urn:x-arq:DefaultGraph> WHERE { GRAPH ?g { ?s ex:knows ?o } }
+----
+SELECT * WHERE { GRAPH <http://ex/nonexist> { ?s ?p ?o } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a } ORDER BY ?a
+----
+PREFIX ex: <http://ex/> SELECT ?n (STR(?n) AS ?str) (LANG(?n) AS ?l) WHERE { ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:p ?o }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ex:s ex:p ?o } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH <urn:x-arq:UnionGraph> { ex:s ex:p ?o } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ex:knows ?p ?o }
+----
+PREFIX ex: <http://ex/> SELECT ?s ?w WHERE { ?s ex:weight ?w FILTER(?w = 61.5) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(?n = "Alice"@en-us) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name "Alice"@en-us }
+----
+SELECT (LANG("x"@en-us) AS ?l) WHERE {}
+----
+SELECT (STRLANG("x", "EN-us") AS ?l) WHERE {}
+----
+SELECT ("x"@en-us AS ?l) WHERE {}
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(sameTerm(?n, "Alice"@en-us)) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(?n IN ("Carol"@en-gb)) }
+----
+SELECT * WHERE { VALUES ?x { "a"@en-us } }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:dave
+----
+PREFIX ex: <http://ex/> DESCRIBE ?x WHERE { ?x a ex:Person }
+----
+#reference-fails: HTTP 500
+PREFIX ex: <http://ex/> DESCRIBE ex:s
+----
+PREFIX ex: <http://ex/> DESCRIBE ?x FROM <http://ex/g3> WHERE { ?x ex:about ?a }
+----
+PREFIX ex: <http://ex/> SELECT ?s ?n WHERE { { SELECT ?s WHERE { ?s a ex:Person } } ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ex:Person MINUS { ?s ex:knows ex:carol } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ?t FILTER NOT EXISTS { ?s ex:age ?a } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ?t FILTER EXISTS { GRAPH ?g { ?s ex:knows ?o } } }
+----
+#known: GROUP_CONCAT keeps a language tag all its values share in spareval, not in Jena
+PREFIX ex: <http://ex/> SELECT ?s (GROUP_CONCAT(?n; separator="|") AS ?names) (COUNT(DISTINCT ?n) AS ?c) WHERE { ?s ex:name ?n } GROUP BY ?s
+----
+PREFIX ex: <http://ex/> SELECT (SUM(?a) AS ?sum) (AVG(?a) AS ?avg) WHERE { ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?x ex:knows+ ?y } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH <urn:x-arq:UnionGraph> { ?x ex:knows/ex:knows ?y } }
+----
+#known: Jena and spareval order literals of mixed types differently
+PREFIX ex: <http://ex/> SELECT ?o WHERE { ?s ?p ?o FILTER(isLiteral(?o)) } ORDER BY ?o
+----
+#known: Jena and spareval order terms of mixed kinds differently
+PREFIX ex: <http://ex/> SELECT ?o WHERE { ?s ?p ?o } ORDER BY DESC(?o) LIMIT 5 OFFSET 2
+----
+PREFIX ex: <http://ex/> SELECT ?s (STRLEN(?n) AS ?l) (UCASE(?n) AS ?u) (CONCAT(?n, "!") AS ?c) WHERE { ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> SELECT ?s ?a (DATATYPE(?a) AS ?dt) (STR(?a) AS ?str) WHERE { ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:knows ?o OPTIONAL { ?o ex:name ?n FILTER(lang(?n) = "") } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { { ?s ex:age ?v } UNION { ?s ex:score ?v } UNION { ?s ex:weight ?v } }
+----
+PREFIX ex: <http://ex/> SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g ORDER BY ?n ?g
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?s ex:p ?o } GRAPH ?g { ?s2 ex:knows ?o2 } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says ?t . BIND(SUBJECT(?t) AS ?sub) ?sub a ?type }
+----
+#reference-fails: HTTP 500
+PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>> }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says ?t FILTER(?t = <<( ex:alice ex:knows ex:bob )>>) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { BIND(<<( ex:alice ex:knows ex:bob )>> AS ?t) ?r ex:says ?t }
+----
+PREFIX ex: <http://ex/> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT * WHERE { ?r rdf:reifies ?t . ?t ?x ?y }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a FILTER(datatype(?a) = <http://www.w3.org/2001/XMLSchema#int>) }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age 42 }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT * WHERE { ?s ex:age "42"^^xsd:int }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT * WHERE { ?s ex:age "007"^^xsd:int }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name "Bob" }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name "Bob"^^<http://www.w3.org/2001/XMLSchema#string> }
+----
+PREFIX ex: <http://ex/> SELECT (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { VALUES (?s ?o) { (ex:alice ex:bob) (ex:bob ex:alice) } GRAPH ?g { ?s ex:knows ?o } }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:knows ?o } VALUES ?o { ex:carol }
+----
+PREFIX ex: <http://ex/> ASK { GRAPH <http://ex/g9> { ?s ?p ?o } }
+----
+PREFIX ex: <http://ex/> SELECT ?s WHERE { ?s ex:knows ?o } GROUP BY ?s HAVING (COUNT(?o) > 1)
+----
+PREFIX ex: <http://ex/> SELECT DISTINCT ?s WHERE { GRAPH ?g { ?s ?p ?o } } ORDER BY ?s
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ?p ?o FILTER(isBlank(?s)) }
+----
+PREFIX ex: <http://ex/> SELECT * FROM <http://ex/g1> FROM <http://ex/g2> WHERE { ?s ex:knows ?o }
+----
+PREFIX ex: <http://ex/> SELECT ?g WHERE { GRAPH ?g { ex:s ex:p ex:o } }
+----
+PREFIX ex: <http://ex/> SELECT ?x (STR(?v) AS ?s) (DATATYPE(?v) AS ?d) WHERE { ?x ?p ?v FILTER(isLiteral(?v)) }
+----
+PREFIX ex: <http://ex/> SELECT (DATATYPE(?v) AS ?d) (COUNT(*) AS ?n) WHERE { ?x ?p ?v FILTER(isLiteral(?v)) } GROUP BY (DATATYPE(?v))
+----
+PREFIX ex: <http://ex/> SELECT ?x (STR(?x) AS ?s) WHERE { ?x a ?t }
+----
+PREFIX ex: <http://ex/> SELECT ?v (STR(?v + 0) AS ?s) (DATATYPE(?v + 0) AS ?d) WHERE { ?x ex:age ?v }
+----
+#known: a computed double is written 3.0e0 by Jena, 3 by spareval
+PREFIX ex: <http://ex/> SELECT * WHERE { ?x ex:score ?v BIND(STR(?v) AS ?s) BIND(?v * 2 AS ?d) }
+----
+#default-graph-uri: http://ex/g1
+#default-graph-uri: http://ex/g2
+SELECT * WHERE { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } }
+----
+#named-graph-uri: http://ex/g1
+SELECT * WHERE { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } }
+----
+#default-graph-uri: http://ex/g3
+#named-graph-uri: http://ex/g2
+SELECT * WHERE { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } }
+----
+#default-graph-uri: http://ex/g3
+SELECT * FROM <http://ex/g1> WHERE { ?s ?p ?o }
+----
+#default-graph-uri: urn:x-arq:UnionGraph
+SELECT * WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a . ?r ex:says <<( ?x ex:age ?a )>> }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT * WHERE { VALUES (?x ?a) { (ex:bob "42"^^xsd:int) } ?r ex:says <<( ?x ex:age ?a )>> }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { VALUES (?x ?a) { (ex:bob 42) } ?r ex:says <<( ?x ex:age ?a )>> }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { ex:alice ex:age ?a . ?r ex:says ?t FILTER(?t = <<( ex:bob ex:age ?a )>>) }
+----
+#known: Jena gives STR of a triple term a string; SPARQL 1.2 and spareval make it an error
+PREFIX ex: <http://ex/> SELECT ?t (STR(?a) AS ?sa) (DATATYPE(?a) AS ?da) WHERE { ?r ex:says <<( ?s ?p ?a )>> . BIND(<<( ?s ?p ?a )>> AS ?t) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:aged ?a } WHERE { ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?s ex:knows ?o } } ORDER BY ?g ?s ?o

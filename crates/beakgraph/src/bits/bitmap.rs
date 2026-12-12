@@ -242,8 +242,8 @@ impl RankDirectoryWriter {
         self.ones += bit as u64;
         self.within += bit as u64;
         self.bits += 1;
-        if self.bits % BLOCK_BITS == 0 {
-            if self.bits % SUPERBLOCK_BITS == 0 {
+        if self.bits.is_multiple_of(BLOCK_BITS) {
+            if self.bits.is_multiple_of(SUPERBLOCK_BITS) {
                 self.sb.push(self.ones);
                 self.within = 0;
             }

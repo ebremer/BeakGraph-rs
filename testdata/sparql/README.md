@@ -1,0 +1,40 @@
+# SPARQL
+
+The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
+
+| File | What it is |
+|---|---|
+| `src.trig` | people with `xsd:int`, `xsd:long`, `xsd:integer`, `xsd:double` and `xsd:decimal` values, language tags in mixed case, a blank node, an IRI both subject and predicate, triple terms (nested, with `xsd:int` objects), a reified triple, and four named graphs - one named by a blank node - that share triples |
+| `sq.h5` | the reference's store from `src.trig` |
+| `sq.rq` | 105 queries over `sq.h5`: patterns of every shape, `GRAPH`, the union and default graph names, `FROM`, `FROM NAMED`, the protocol's `default-graph-uri` and `named-graph-uri`, triple-term patterns, the SPARQL 1.2 functions, `DESCRIBE`, `CONSTRUCT`, aggregates, paths, `MINUS`, `EXISTS`, `VALUES`, `DATATYPE` and `STR` of stored literals |
+| `sq.expected.json` | the endpoint's answer to each, in order |
+| `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
+| `relative.expected.json` | the endpoint's answers |
+| `make_expected.py` | writes `<set>.expected.json` from a running endpoint |
+
+A block of a query set may open with lines that say how it is checked:
+
+- `#known: <why>` - our answer differs from the reference's for a reason given there (Jena keeps the
+  stored term for `MAX`, orders literals of mixed types its own way, writes computed doubles as
+  `3.0e0`, ...). The query is run, not compared.
+- `#reference-fails: <how>` - the reference answers with an error (`HTTP 500`); ours must answer.
+- `#default-graph-uri: <iri>`, `#named-graph-uri: <iri>` - the protocol's dataset.
+- `#base: <url>` (once, in `relative.rq`) - the base the test gives the store.
+
+An answer the reference refused and no line explains (a query that is not SPARQL) must be refused here too.
+Blank nodes are compared without their labels, rows as a multiset unless the query orders them.
+
+**Which reference.** As for `../export`: the main line of BeakGraph 0.20.0 (`6d58aa2`, Jena 6.2.0,
+format v6), since the v7 build needs a Jena snapshot not at hand. Nothing here has a sequence.
+
+To rebuild (with that jar as `$JAR`):
+
+```
+java -jar $JAR -src src.trig -dest sq.h5
+java -jar $JAR -endpoint sq.h5 -port 18431 &
+python make_expected.py sq.rq http://localhost:18431/rdf/query
+java -jar $JAR -endpoint ../export/quads.h5 -port 18432 &
+python make_expected.py relative.rq http://localhost:18432/rdf/query
+```
+
+The endpoint writes a `logs/` directory where it is started: start it somewhere else, or remove it.

@@ -23,6 +23,8 @@ fn check(bg: &BeakGraph, all: &[QuadIds], g: u64, s: Option<u64>, p: Option<u64>
     expected.sort();
     found.sort();
     assert_eq!(found, expected, "pattern g={g} s={s:?} p={p:?} o={o:?}");
+    // The same rows, counted off the index.
+    assert_eq!(bg.count_ids(Some(g), s, p, o), found.len() as u64, "count g={g} s={s:?} p={p:?} o={o:?}");
     found.len()
 }
 

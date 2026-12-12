@@ -1,13 +1,14 @@
 //! An open store: the dictionary, the two indexes and the role lists (SPEC §4).
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::bits::IdSeq;
 use crate::container::{Container, Group, Store};
 use crate::dict::{Dictionary, IdSpace, id_seq};
 use crate::index::{Index, Position, Scan};
-use crate::term::{Quad, Term};
-use crate::{Error, Result};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Quad, Term, UNION_GRAPH, has_scheme};
+use crate::{Error, Result, iri};
 
 /// The newest format version this build reads (SPEC §4.1).
 pub const FORMAT_VERSION: u32 = 7;
@@ -41,6 +42,9 @@ pub struct BeakGraph {
     graphs: Option<IdSeq>,
     subjects: Option<IdSeq>,
     objects: Option<IdSeq>,
+    /// The URL the store is served from, against which its document-relative
+    /// IRIs are resolved on the way out (and named on the way in).
+    base: Option<Box<str>>,
 }
 
 impl BeakGraph {
@@ -96,7 +100,41 @@ impl BeakGraph {
             dictionary,
             gspo,
             gpos,
+            base: None,
         })
+    }
+
+    /// Sets the URL the store is served from, or none. With a base, every
+    /// term this API gives out has its document-relative IRIs resolved
+    /// against it - as a term, inside triple terms and sequences, and as a
+    /// literal's datatype - and a term given to it that names a stored
+    /// relative IRI by its absolute form finds it, as the reference's
+    /// dataset does. The id-level API ([`BeakGraph::dictionary`],
+    /// [`BeakGraph::quad_ids`]) is the store's own form, always.
+    ///
+    /// A base must be an absolute IRI.
+    pub fn set_base(&mut self, base: Option<&str>) -> Result<()> {
+        if let Some(base) = base {
+            if !has_scheme(base) {
+                return Err(Error::invalid(format!("a base must be an absolute IRI: <{base}>")));
+            }
+            if let Some(why) = iri::jena_syntax_error(base) {
+                return Err(Error::invalid(format!("not a usable base IRI: <{base}>: {why}")));
+            }
+        }
+        self.base = base.map(Into::into);
+        Ok(())
+    }
+
+    /// The store with `base` as its base: see [`BeakGraph::set_base`].
+    pub fn with_base(mut self, base: &str) -> Result<Self> {
+        self.set_base(Some(base))?;
+        Ok(self)
+    }
+
+    /// The URL the store is served from, if it was given one.
+    pub fn base(&self) -> Option<&str> {
+        self.base.as_deref()
     }
 
     /// The container the store was opened from.
@@ -141,6 +179,24 @@ impl BeakGraph {
         self.graphs.iter().flat_map(IdSeq::iter)
     }
 
+    /// The entity id of the default graph's name, [`DEFAULT_GRAPH`], if the
+    /// store holds that name.
+    pub fn default_graph_id(&self) -> Result<Option<u64>> {
+        self.dictionary.locate(IdSpace::Entity, &Term::iri(DEFAULT_GRAPH))
+    }
+
+    /// The ids of the named graphs, ascending: every graph but the default
+    /// graph, under either of its names, and a graph named
+    /// [`UNION_GRAPH`], a name that stands for the union of the others (the
+    /// reference's `BGDatasetGraph.listGraphNodes`).
+    pub fn named_graph_ids(&self) -> Result<Vec<u64>> {
+        let mut sentinels = Vec::with_capacity(3);
+        for name in [DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, UNION_GRAPH] {
+            sentinels.extend(self.dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
+        }
+        Ok(self.graph_ids().filter(|g| !sentinels.contains(g)).collect())
+    }
+
     /// The entity ids used as a subject, ascending.
     pub fn subject_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.subjects.iter().flat_map(IdSeq::iter)
@@ -151,9 +207,9 @@ impl BeakGraph {
         self.objects.iter().flat_map(IdSeq::iter)
     }
 
-    /// The graph names, in id order.
+    /// The graph names, in id order, resolved against the base if there is one.
     pub fn graphs(&self) -> impl Iterator<Item = Result<Term>> + '_ {
-        self.graph_ids().map(|id| self.dictionary.entity(id))
+        self.graph_ids().map(|id| self.dictionary.entity(id).map(|t| self.to_absolute(t)))
     }
 
     /// The quads of graph `graph` whose subject, predicate and object are the
@@ -175,14 +231,34 @@ impl BeakGraph {
         QuadIdIter { graph, through_gpos, scan }
     }
 
-    /// The terms of a quad of ids.
+    /// The terms of a quad of ids, resolved against the base if there is one.
     pub fn quad(&self, ids: QuadIds) -> Result<Quad> {
+        let term = |space, id| self.dictionary.term(space, id).map(|t| self.to_absolute(t));
         Ok(Quad {
-            graph: self.dictionary.term(IdSpace::Entity, ids.graph)?,
-            subject: self.dictionary.term(IdSpace::Entity, ids.subject)?,
-            predicate: self.dictionary.term(IdSpace::Predicate, ids.predicate)?,
-            object: self.dictionary.term(IdSpace::Object, ids.object)?,
+            graph: term(IdSpace::Entity, ids.graph)?,
+            subject: term(IdSpace::Entity, ids.subject)?,
+            predicate: term(IdSpace::Predicate, ids.predicate)?,
+            object: term(IdSpace::Object, ids.object)?,
         })
+    }
+
+    /// The triples a pattern matches in the graphs `graphs`, each once though
+    /// several of the graphs hold it: their RDF merge, the set the SPARQL
+    /// union graph and a `FROM` list read (the reference's
+    /// `HDF5Reader.readUnion`). A quad's graph is the first of `graphs` that
+    /// holds its triple. Graph after graph, so a triple seen is remembered
+    /// until the scan ends.
+    pub fn union_quad_ids(&self, graphs: Vec<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> UnionQuadIds<'_> {
+        // One graph has nothing to remove.
+        let dedupe = graphs.len() > 1;
+        UnionQuadIds {
+            bg: self,
+            graphs: graphs.into_iter(),
+            current: None,
+            pattern: [subject, predicate, object],
+            dedupe,
+            seen: HashSet::new(),
+        }
     }
 
     /// Every quad of the store as ids: graph after graph in id order, each in `GSPO` order.
@@ -196,6 +272,36 @@ fn annotate(e: Error, path: &str) -> Error {
         Error::Format(m) => Error::Format(format!("{path}: {m}")),
         Error::Unsupported(m) => Error::Unsupported(format!("{path}: {m}")),
         other => other,
+    }
+}
+
+/// The distinct triples a pattern matches in several graphs. See
+/// [`BeakGraph::union_quad_ids`].
+#[derive(Debug)]
+pub struct UnionQuadIds<'a> {
+    bg: &'a BeakGraph,
+    graphs: std::vec::IntoIter<u64>,
+    current: Option<QuadIdIter<'a>>,
+    pattern: [Option<u64>; 3],
+    dedupe: bool,
+    seen: HashSet<(u64, u64, u64)>,
+}
+
+impl Iterator for UnionQuadIds<'_> {
+    type Item = QuadIds;
+
+    fn next(&mut self) -> Option<QuadIds> {
+        loop {
+            if let Some(q) = self.current.as_mut().and_then(Iterator::next) {
+                if !self.dedupe || self.seen.insert((q.subject, q.predicate, q.object)) {
+                    return Some(q);
+                }
+                continue;
+            }
+            let graph = self.graphs.next()?;
+            let [s, p, o] = self.pattern;
+            self.current = Some(self.bg.quad_ids(graph, s, p, o));
+        }
     }
 }
 

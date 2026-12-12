@@ -14,10 +14,18 @@ its `-verify -deep`.
   Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD, plain, gzipped or zipped. Milestones **M1**
   ("we read theirs") and **M2** ("they read ours") hold on the fixtures, on 3,628 documents of the W3C
   and rdf-array suites, on 489 probes, and on a store of 1,000,000 quads. Export writes NT, NQ, TTL and
-  TRIG as the reference does, byte for byte (Phase 5; JSON-LD is open). Next: Phase 13, querying.
+  TRIG as the reference does, byte for byte (Phase 5; JSON-LD is open). Phase 13, querying, has begun:
+  patterns of terms, counts off the index, a base for relative IRIs, `oxrdf` terms, and SPARQL 1.1 and
+  1.2 through `spareval` on ids, over the reference's dataset (default graph, union graph, `FROM`,
+  `FROM NAMED`, Jena's `DESCRIBE`), `-query` on the command line: 121 queries checked against the
+  reference's endpoint. Next: the fast paths, then the W3C SPARQL suites.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
+- Measured on 1,000,000 quads in 14 graphs (`make_gen.py` scaled up; one machine, one run, process
+  start and store opening included here, HTTP there): `SELECT * WHERE { ?s ?p ?o }`, 214,368 rows as
+  CSV, 0.9 s (reference endpoint: 3.6 s); `COUNT(*)` over every graph 0.12 s by a scan (reference:
+  0.01 s, off the index - the fast paths are open); answers the same for ten queries.
 - Measured on 1,200,000 statements about 200,000 nodes, the same data in two syntaxes (one machine, one
   run): from JSON-LD 16 s (reference: 18 s), the reference's store blank node for blank node; from
   RDF/XML 5.8 s (the reference, on Java 25, refuses the document: it has 200,000 entity references).
@@ -65,6 +73,7 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 | D7 | **Two writer engines, six method numbers.** An in-memory engine (parallel) and an external-memory engine (spill and merge). `-method 0/2/3` select the first, `1/4/5` the second, so scripts written for the Java CLI keep working. | Phases 8, 12 |
 | D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
 | D9 | **SPARQL through `spargebra` + `spareval`**, evaluating on ids over our indexes. BeakGraph's own fast paths (range pushdown, spatial seeding, grouping on ids) are added on top, measured. | Phase 13 |
+| D10 | **Rust 1.87 at least** (was 1.85): every stable `oxrdf` 0.3 and `spareval` 0.2, which D9 builds on, asks for it. | Phase 13 |
 
 ---
 
@@ -186,8 +195,10 @@ Writer:
       padding rows skipped (§8)
 - [x] Traversal on ids for every access path of SPEC §8.5: (G,S,P,?), (G,S,?,?), (G,?,P,O), (G,?,P,?),
       (G,?,?,O) by one probe per predicate, (G,?,?,?), and each with every position bound
-- [~] Graph variable: fan out over `graphs`; union graph with duplicates removed
-      (the graph list and a scan a graph are there; the union graph with duplicates removed is not)
+- [x] Graph variable: fan out over `graphs`; union graph with duplicates removed
+      (`BeakGraph::named_graph_ids`, `union_quad_ids`: the triples of several graphs, each once, as
+      the reference's `readUnion`; `quads_matching` on `urn:x-arq:UnionGraph` gives them in quads of
+      that name, as its `find` does)
 - [x] Triple terms (v5): `tripleTerms`, recursive extract, the band's range test (§7.6a)
 - [x] Sequences (v7): `sequenceStarts`, `sequenceElements`, slots, recursive extract (§7.6b)
 - [x] **Gate:** N-Quads written from our reader equal the reference's `-export NQ` of the same store,
@@ -377,12 +388,47 @@ cannot be found.
 
 ## Phase 13 - Querying
 
-- [ ] Library API: `BeakGraph::open(path)`, `quads_matching(g, s, p, o)`, graph listing, counts read
+- [x] Library API: `BeakGraph::open(path)`, `quads_matching(g, s, p, o)`, graph listing, counts read
       off the index, conversion to `oxrdf`
-- [ ] Resolution of relative IRIs against a base at query time
-- [ ] SPARQL 1.1 queries through `spareval` on ids (`QueryableDataset`), results in JSON, XML, CSV, TSV
-- [ ] SPARQL 1.2 triple-term patterns answered from the index
-- [ ] Dataset clauses: `FROM`, `FROM NAMED`, the union graph
+      (`find.rs`: a pattern of terms, looked up exactly as stored, as the reference does; `count` and
+      `count_ids` off the index - a bound position that leads `GSPO` or `GPOS` costs a binary search and
+      two `select1` a level, one after a variable a search a row above; `distinct_subjects`,
+      `distinct_predicates`, `quads_by_predicate`. `interop.rs`, feature `oxrdf` (oxrdf 0.3, `rdf-12`):
+      terms and quads both ways, sequences and relative IRIs refused, language tags lowered and given
+      Jena's case back. `tests/find.rs`: all 16 shapes against a filter of every quad, on four fixtures)
+- [x] Resolution of relative IRIs against a base at query time
+      (`BeakGraph::set_base`, the reference's `RelativeIRIResolver`: what goes out is resolved - terms,
+      datatypes, inside triple terms and sequences; a term coming in is rewritten only when the store
+      lacks it and holds one of its relative forms - textual, Jena's, path-absolute - in that order.
+      Checked against the reference's `-export -base` of `rich`, and every quad given out finds itself)
+- [x] SPARQL 1.1 queries through `spareval` on ids (`QueryableDataset`), results in JSON, XML, CSV, TSV
+      (`sparql.rs`, feature `sparql`: spargebra 0.4.9, spareval 0.2.10 with `sparql-12` and
+      `sep-0002`, sparesults 0.3.6 - pure Rust. A node is an object-space id, a predicate id for an IRI
+      that is a predicate only, or a term the store lacks: one node a term, so joins compare ids.
+      Terms go out as Jena's do - resolved against the base, tags in Jena's case, in expressions too,
+      and a query's own tags given that case. `SELECT *` lists variables in Jena's order. `DATATYPE(?v)`
+      and `STR(?v)` read the stored literal, not its value (`"42"^^xsd:int` stays `xsd:int`). `DESCRIBE`
+      is Jena's `DescribeBNodeClosure` on ids. `-query <file|text> -results JSON|XML|CSV|TSV`.
+      `tests/sparql.rs`: 121 queries against the reference endpoint's recorded answers,
+      `testdata/sparql`)
+- [x] SPARQL 1.2 triple-term patterns answered from the index
+      (spareval takes a triple term apart and hands its parts back; they come back as the ids of
+      `tripleTerms`, and a triple term built from bound variables is found as the stored one, not as
+      one rebuilt from values - `<<( ?s ?p ?o )>>` binds `"7"^^xsd:int`, not the integer 7)
+- [x] Dataset clauses: `FROM`, `FROM NAMED`, the union graph
+      (the reference's rules, `QueryEngineBG.dynamicDataset`: the default graph is the stored one;
+      `FROM` merges, a triple two graphs hold once; `FROM NAMED` alone leaves the default graph
+      empty; `urn:x-arq:UnionGraph` in `GRAPH` or `FROM` is the named graphs' merge, with
+      `urn:x-arq:DefaultGraph` too in `FROM` also the default graph; `QueryOptions` carries the
+      protocol's `default-graph-uri` and `named-graph-uri`, which replace the clauses, and Jena's
+      union default graph)
+- Where our answers differ from the reference's - spareval is not ARQ - each a `#known` query in
+  `testdata/sparql/sq.rq`, for the corpus gate below to settle:
+  `MIN`/`MAX` and `OBJECT()` give a value (`xsd:integer`) where Jena keeps the stored term
+  (`xsd:int`); `GROUP_CONCAT` keeps a language tag its values share; literals of mixed types order
+  differently; a computed double is `3` here and `3.0e0` in Jena, a computed decimal `123` and
+  `123.0`, and a decimal division has 18 digits here and 24 there; `STR` of a triple term is an
+  error here and a string in Jena. Counting is a scan here and off the index there (the fast paths).
 - [ ] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
 - [ ] Join reordering from VoID statistics when present, a fixed heuristic otherwise
 - [ ] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
@@ -447,7 +493,7 @@ cannot be found.
 ## Defects found in the reference
 
 Found while testing against BeakGraph 0.20.0 (2026-12-11): the first two with the term order, the
-others with the parsers - of Turtle, RDF/XML and JSON-LD in turn. The first two make "the same as the reference" undefined for some inputs, so
+others with the parsers - of Turtle, RDF/XML and JSON-LD in turn - and with SPARQL. The first two make "the same as the reference" undefined for some inputs, so
 each needs a decision in the format, not only here; the others are the reference's, or its Jena's, to fix.
 
 - [ ] **The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`.**
@@ -546,6 +592,14 @@ each needs a decision in the format, not only here; the others are the reference
       one that is not: a document nested deeper than a few thousand arrays overflows the stack of the
       thread Jena parses on (`StackOverflowError` at 5,000, not at 1,100); here the processor runs on
       a stack of its own and takes 20,000.
+- [ ] **SPARQL: `DESCRIBE` fails on a resource with statements in a graph named by a blank node.**
+      Jena's `DescribeBNodeClosure` takes each graph's name as a URI (`getURI()`), which is null for a
+      blank node, and asks the dataset for the graph named null: `ARQException: null for graph name`,
+      HTTP 500. *Here:* the resource is described in that graph too. *For Jena:* the handler would
+      take the graph by its node.
+- [ ] **SPARQL: a triple pattern with more than four variables fails.** A nested triple-term pattern,
+      `?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>>`, binds five in one pattern; the reference's
+      `BindingNodeId` holds four (`IllegalStateException`, HTTP 500). *Here:* answered.
 - [ ] **Not a defect, but a trap:** Jena does not use the JDK's `XMLGregorianCalendar`. It has its own
       older copy of Xerces' JAXP classes, in which hour 24 stays 24 (so `24:00:00` sorts after
       `23:59:59` in its own timezone), year 0000 is a year, and `--MM--` is a gMonth. SPEC §6.2 says
@@ -566,6 +620,11 @@ java -jar BeakGraph-0.20.0.jar -src ours.h5 -export NQ
 ```
 
 `BEAKGRAPH_REF_JAR` names the jar for the tests that run it; without it they are skipped and say so.
+
+SPARQL answers come from the reference's endpoint, `java -jar BeakGraph-0.20.0.jar -endpoint data.h5
+-port 18431`, at `http://localhost:18431/rdf/query`: JSON, XML or CSV results (no TSV), N-Triples for a
+graph. It caches answers by the parsed query, so a timing must change the query (a `LIMIT` that cuts
+nothing), not only a comment. `testdata/sparql/make_expected.py` records a query set's answers.
 
 Building the reference: BeakGraph 0.20.0 with format v7 is the `rdfarray` branch of
 `github.com/ebremer/BeakGraph`. It needs Falcon 0.3.0 (`github.com/ebremer/falcon`, tag `0.3.0`:

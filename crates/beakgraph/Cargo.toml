@@ -18,5 +18,15 @@ serde_json = { version = "1", features = ["preserve_order"] }
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 indexmap = "2"
+# Conversion of terms and quads to and from oxrdf's (feature "oxrdf").
+oxrdf = { version = "0.3", optional = true, features = ["rdf-12"] }
+# SPARQL 1.1 and 1.2 (feature "sparql"): parsing, evaluation on ids, results formats.
+spargebra = { version = "0.4.9", optional = true, features = ["sparql-12"] }
+spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-0002"] }
+sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
+
+[features]
+oxrdf = ["dep:oxrdf"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:sparesults"]
 
 [dev-dependencies]
