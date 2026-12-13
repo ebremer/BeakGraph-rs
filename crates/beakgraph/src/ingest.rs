@@ -9,8 +9,6 @@
 //! type's space are replaced by the term of their value. What the data model
 //! does not allow is refused, loudly (§9.5).
 
-use std::collections::HashMap;
-
 use crate::dict::MAX_NESTING;
 use crate::iri::storage_form;
 use crate::javafmt;
@@ -41,8 +39,8 @@ pub fn canonical_numeric(literal: &Literal) -> Option<Literal> {
 /// that blank nodes of different documents stay different nodes.
 #[derive(Debug, Default)]
 pub struct Normalizer {
-    /// The labels given to the blank nodes of the document being read.
-    labels: HashMap<Box<str>, Box<str>>,
+    /// The numbers given to the blank nodes of the document being read.
+    labels: crate::labels::Labels,
     /// Blank nodes relabelled so far, in every document.
     next: u64,
 }
@@ -51,6 +49,13 @@ impl Normalizer {
     /// A normalizer that has seen nothing.
     pub fn new() -> Self {
         Normalizer::default()
+    }
+
+    /// A normalizer whose table of a document's blank nodes moves into a
+    /// file of `dir`, mapped, once it takes more than `budget` bytes: the
+    /// same labels, with memory bounded.
+    pub fn spilling(dir: &std::path::Path, budget: u64) -> Self {
+        Normalizer { labels: crate::labels::Labels::spilling(dir, budget), next: 0 }
     }
 
     /// Starts a new document: its blank node labels are its own (SPEC §9.4).
@@ -76,25 +81,17 @@ impl Normalizer {
             return Err(Error::invalid(format!("a predicate must be an IRI (SPECIFICATIONS.md §9.5): {predicate}")));
         }
         // Blank nodes in the order the reference meets them: graph, subject, object.
-        let graph = self.relabel(stored(graph));
-        let subject = self.relabel(stored(subject));
+        let graph = self.relabel(stored(graph))?;
+        let subject = self.relabel(stored(subject))?;
         let object = self.object(object, 0)?;
         Ok(Quad { graph, subject, predicate: stored(predicate), object })
     }
 
-    fn relabel(&mut self, term: Term) -> Term {
-        match term {
-            Term::Blank(label) => {
-                let next = &mut self.next;
-                let new = self.labels.entry(label).or_insert_with(|| {
-                    let label = crate::dict::blank_node_label(*next);
-                    *next += 1;
-                    label.into()
-                });
-                Term::Blank(new.clone())
-            }
+    fn relabel(&mut self, term: Term) -> Result<Term> {
+        Ok(match term {
+            Term::Blank(label) => Term::Blank(crate::dict::blank_node_label(self.labels.number(&label, &mut self.next)?).into()),
             other => other,
-        }
+        })
     }
 
     /// An object, or a term inside one: relabelled, canonical, and checked.
@@ -103,7 +100,7 @@ impl Normalizer {
             return Err(Error::invalid(format!("terms nested deeper than {MAX_NESTING} levels (SPECIFICATIONS.md §9.5)")));
         }
         Ok(match term {
-            Term::Blank(_) => self.relabel(term),
+            Term::Blank(_) => self.relabel(term)?,
             Term::Iri(_) => stored(term),
             Term::Literal(l) => {
                 // A datatype written as a relative reference is stored as one too.
@@ -149,7 +146,7 @@ impl Normalizer {
                 if matches!(t.object, Term::Sequence(_)) {
                     return Err(Error::invalid("a sequence inside a triple term cannot be stored (SPECIFICATIONS.md §9.5)"));
                 }
-                let subject = self.relabel(stored(t.subject));
+                let subject = self.relabel(stored(t.subject))?;
                 Term::triple(subject, stored(t.predicate), self.object(t.object, depth + 1)?)
             }
             Term::Sequence(elements) => {

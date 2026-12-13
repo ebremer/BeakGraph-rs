@@ -425,11 +425,34 @@ pub(crate) struct Sorter<R: Record, F: Fn(&R, &R) -> Ordering + Sync> {
     held_bytes: usize,
     runs: Vec<PathBuf>,
     count: u64,
+    /// The run being sorted and written on another thread while records
+    /// come in: at most one, so a sorter holds at most twice its budget.
+    writing: Option<std::thread::JoinHandle<Result<PathBuf>>>,
 }
 
-impl<R: Record, F: Fn(&R, &R) -> Ordering + Sync> Sorter<R, F> {
+impl<R: Record + 'static, F: Fn(&R, &R) -> Ordering + Sync + Send + Clone + 'static> Sorter<R, F> {
     pub(crate) fn new(ws: &Arc<Workspace>, what: &'static str, budget: Budget, threads: usize, order: F) -> Self {
-        Sorter { ws: Arc::clone(ws), what, order, budget, threads, held: Vec::new(), held_bytes: 0, runs: Vec::new(), count: 0 }
+        Sorter {
+            ws: Arc::clone(ws),
+            what,
+            order,
+            budget,
+            threads,
+            held: Vec::new(),
+            held_bytes: 0,
+            runs: Vec::new(),
+            count: 0,
+            writing: None,
+        }
+    }
+
+    /// Waits for the run being written, and keeps it.
+    fn written(&mut self) -> Result<()> {
+        if let Some(writing) = self.writing.take() {
+            let path = writing.join().unwrap_or_else(|e| std::panic::resume_unwind(e))?;
+            self.runs.push(path);
+        }
+        Ok(())
     }
 
     pub(crate) fn push(&mut self, r: R) -> Result<()> {
@@ -446,35 +469,38 @@ impl<R: Record, F: Fn(&R, &R) -> Ordering + Sync> Sorter<R, F> {
     fn sorted_held(&mut self) -> Vec<R> {
         let held = std::mem::take(&mut self.held);
         self.held_bytes = 0;
-        let order = &self.order;
-        let mut index: Vec<u32> = (0..held.len() as u32).collect();
-        crate::par::merge_sort(&mut index, self.threads, &|a: &u32, b: &u32| order(&held[*a as usize], &held[*b as usize]).is_lt());
-        let mut slots: Vec<Option<R>> = held.into_iter().map(Some).collect();
-        index.into_iter().map(|i| slots[i as usize].take().expect("each once")).collect()
+        sorted(held, &self.order, self.threads)
     }
 
-    /// Sorts what is held and writes it out as a run.
+    /// Sorts what is held and writes it out as a run, on another thread,
+    /// once the run before is written: the records go on coming meanwhile.
     fn spill(&mut self) -> Result<()> {
         if self.held.is_empty() {
             return Ok(());
         }
-        let held = self.sorted_held();
-        let path = self.ws.file(self.what);
-        let mut out = create(&path)?;
-        let mut buf = Vec::new();
-        for r in &held {
-            buf.clear();
-            r.write(&mut buf);
-            put_len_prefixed(&mut out, &buf)?;
-        }
-        out.flush()?;
-        self.runs.push(path);
+        self.written()?;
+        let held = std::mem::take(&mut self.held);
+        self.held_bytes = 0;
+        let (path, order, threads) = (self.ws.file(self.what), self.order.clone(), self.threads);
+        self.writing = Some(std::thread::spawn(move || {
+            let held = sorted(held, &order, threads);
+            let mut out = create(&path)?;
+            let mut buf = Vec::new();
+            for r in &held {
+                buf.clear();
+                r.write(&mut buf);
+                put_len_prefixed(&mut out, &buf)?;
+            }
+            out.flush()?;
+            Ok(path)
+        }));
         Ok(())
     }
 
     /// The records in order: what is held, and the runs, merged; runs past
     /// `fan_in` are merged in passes first, the oldest first.
     pub(crate) fn finish(mut self) -> Result<Merge<R, F>> {
+        self.written()?;
         let held = self.sorted_held();
         let fan_in = self.budget.fan_in.max(2);
         while self.runs.len() + usize::from(!held.is_empty()) > fan_in {
@@ -504,6 +530,14 @@ impl<R: Record, F: Fn(&R, &R) -> Ordering + Sync> Sorter<R, F> {
         merge.order = Some(self.order);
         Ok(merge)
     }
+}
+
+/// `held`, sorted stably by `order` on `threads` threads.
+fn sorted<R: Record>(held: Vec<R>, order: &(impl Fn(&R, &R) -> Ordering + Sync), threads: usize) -> Vec<R> {
+    let mut index: Vec<u32> = (0..held.len() as u32).collect();
+    crate::par::merge_sort(&mut index, threads, &|a: &u32, b: &u32| order(&held[*a as usize], &held[*b as usize]).is_lt());
+    let mut slots: Vec<Option<R>> = held.into_iter().map(Some).collect();
+    index.into_iter().map(|i| slots[i as usize].take().expect("each once")).collect()
 }
 
 fn put_len_prefixed(out: &mut impl Write, record: &[u8]) -> Result<()> {

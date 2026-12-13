@@ -1368,7 +1368,8 @@ impl<'a> Dataset<'a> {
 
     /// The term with id `id`, as it goes out: resolved against the base.
     fn term(&self, space: IdSpace, id: u64) -> Result<Term> {
-        Ok(self.bg.to_absolute(self.bg.dictionary().term(space, id)?))
+        // Within the evaluation's guard of remote reads (`guarded`).
+        Ok(self.bg.to_absolute(self.bg.dictionary().term_raw(space, id)?))
     }
 
     /// The term of `node` as it goes out: resolved against the base, its

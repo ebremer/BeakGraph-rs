@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::emit::{Composites, IndexBuilder, Resolve, SectionBuilder, Smalls};
-use super::rank_error;
 use super::spill::{Budget, Bytes, Column, Record, Sorter, Workspace, put_term, term_bytes};
+use super::{Plan, rank_error};
 use crate::container::{Container, StoreWriter};
 use crate::order::{self, Value};
 use crate::store::{DICTIONARY, FORMAT_VERSION};
@@ -286,94 +286,113 @@ impl DiskStoreBuilder {
         let dictionary = format!("{bg}/{DICTIONARY}");
         w.group(&dictionary)?;
         let wsr = Some(&*ws);
+        let (entity_terms, predicate_terms, literal_terms) =
+            (ws.file("entity-terms"), ws.file("predicate-terms"), ws.file("literal-terms"));
+        let placed = || -> IdSorter<2> { Sorter::new(&ws, "placed", id_budget, threads, by_ids::<2>) };
+        let section = |literal: bool, smalls: Smalls| SectionBuilder::new(Some(Arc::clone(&ws)), literal, smalls, sequence_index, threads);
 
-        // Each place of each row, with the id there.
-        let mut placed: IdSorter<2> = Sorter::new(&ws, "placed", id_budget, threads, by_ids::<2>);
-        let (mut graphs, mut subjects, mut objects) =
-            (Column::new(wsr, "graphs")?, Column::new(wsr, "subjects")?, Column::new(wsr, "objects")?);
-        let lookups = || -> LookupSorter { Sorter::new(&ws, "lookups", term_budget, threads, lookup_order) };
-        let (mut entity_lookups, mut predicate_lookups, mut literal_lookups) = (lookups(), lookups(), lookups());
-        // The ids found: each triple term's three, each sequence's elements, by ordinal and place.
-        let mut triple_ids: IdSorter<3> = Sorter::new(&ws, "triple-ids", id_budget, threads, by_ids::<3>);
-        let mut element_ids: IdSorter<3> = Sorter::new(&ws, "element-ids", id_budget, threads, by_ids::<3>);
-
-        // The entities, in id order.
-        let entity_terms = ws.file("entity-terms");
-        let mut section = SectionBuilder::new(Some(Arc::clone(&ws)), false, Smalls::default(), sequence_index, threads)?;
-        let num_entities = merge_section("entities", entities, &entity_terms, &mut section, &mut placed, 0, |_, id, places| {
-            if places & 1 << GRAPH != 0 {
-                graphs.push(id)?;
-            }
-            if places & 1 << SUBJECT != 0 {
-                subjects.push(id)?;
-            }
-            if places & 1 << OBJECT != 0 {
-                objects.push(id)?;
-            }
-            Ok(())
-        })?;
-        section.finish(w, &format!("{dictionary}/entities"), num_entities, None)?;
-
-        // The predicates.
-        let predicate_terms = ws.file("predicate-terms");
-        let mut section = SectionBuilder::new(Some(Arc::clone(&ws)), false, Smalls::default(), sequence_index, threads)?;
-        merge_section("predicates", predicates, &predicate_terms, &mut section, &mut placed, 0, |_, _, _| Ok(()))?;
-        section.finish(w, &format!("{dictionary}/predicates"), num_entities, None)?;
-
-        // The literals; the ids of the terms inside composites are looked up after.
-        let literal_terms = ws.file("literal-terms");
-        let mut section = SectionBuilder::new(Some(Arc::clone(&ws)), true, smalls, sequence_index, threads)?;
-        let (mut triples, mut sequences) = (0u64, 0u64);
-        merge_section("literals", literals, &literal_terms, &mut section, &mut placed, num_entities, |term, id, places| {
-            if places & 1 << OBJECT != 0 {
-                objects.push(num_entities + id)?;
-            }
-            let object_lookups = |t: &Term| match t {
-                Term::Iri(_) | Term::Blank(_) => 0,
-                _ => 2,
-            };
-            match term {
-                Term::Triple(t) => {
-                    let lookup = |term: &Term, slot| Lookup {
-                        value: term.as_literal().map(order::value_of),
-                        term: term.clone(),
-                        kind: 0,
-                        ordinal: triples,
-                        slot,
-                    };
-                    entity_lookups.push(lookup(&t.subject, 0))?;
-                    predicate_lookups.push(lookup(&t.predicate, 1))?;
-                    let object = lookup(&t.object, 2);
-                    if object_lookups(&t.object) == 0 {
-                        entity_lookups.push(object)?
-                    } else {
-                        literal_lookups.push(object)?
+        // The three sections at once, each merged into its terms in id order:
+        // its section built (into a plan of the workspace's files, written
+        // in order below), and each of its terms' places in the quads, its id
+        // in its section (a literal's made an object's below).
+        let (merged_entities, merged_predicates, merged_literals) = std::thread::scope(|scope| {
+            let entities_job = scope.spawn(|| -> Result<_> {
+                let (mut graphs, mut subjects, mut objects) =
+                    (Column::new(wsr, "graphs")?, Column::new(wsr, "subjects")?, Column::new(wsr, "objects")?);
+                let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
+                let count = merge_section("entities", entities, &entity_terms, &mut builder, &mut placed, |_, id, places| {
+                    if places & 1 << GRAPH != 0 {
+                        graphs.push(id)?;
                     }
-                    triples += 1;
-                }
-                Term::Sequence(elements) => {
-                    for (slot, e) in elements.iter().enumerate() {
-                        match e {
-                            // 0 is an empty slot (SPEC §7.6b).
-                            None => element_ids.push(Ids([sequences, slot as u64, 0]))?,
-                            Some(t) => {
-                                let lookup = Lookup {
-                                    value: t.as_literal().map(order::value_of),
-                                    term: t.clone(),
-                                    kind: 1,
-                                    ordinal: sequences,
-                                    slot: slot as u64,
-                                };
-                                if object_lookups(t) == 0 { entity_lookups.push(lookup)? } else { literal_lookups.push(lookup)? }
+                    if places & 1 << SUBJECT != 0 {
+                        subjects.push(id)?;
+                    }
+                    if places & 1 << OBJECT != 0 {
+                        objects.push(id)?;
+                    }
+                    Ok(())
+                })?;
+                let mut plan = Plan::default();
+                builder.finish(&mut plan, &format!("{dictionary}/entities"), count, None)?;
+                Ok((plan, count, placed, [graphs, subjects, objects]))
+            });
+            let predicates_job = scope.spawn(|| -> Result<_> {
+                let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
+                merge_section("predicates", predicates, &predicate_terms, &mut builder, &mut placed, |_, _, _| Ok(()))?;
+                Ok((builder, placed))
+            });
+            // The literals, here; the ids of the terms inside composites are looked up after.
+            let literals_job = || -> Result<_> {
+                let lookups = || -> LookupSorter { Sorter::new(&ws, "lookups", term_budget, threads, lookup_order) };
+                let (mut entity_lookups, mut predicate_lookups, mut literal_lookups) = (lookups(), lookups(), lookups());
+                let mut element_ids: IdSorter<3> = Sorter::new(&ws, "element-ids", id_budget, threads, by_ids::<3>);
+                let mut objects = Column::new(wsr, "literal-objects")?;
+                let (mut builder, mut placed) = (section(true, smalls)?, placed());
+                let (mut triples, mut sequences) = (0u64, 0u64);
+                merge_section("literals", literals, &literal_terms, &mut builder, &mut placed, |term, id, places| {
+                    if places & 1 << OBJECT != 0 {
+                        objects.push(id)?;
+                    }
+                    let to_entities = |t: &Term| matches!(t, Term::Iri(_) | Term::Blank(_));
+                    match term {
+                        Term::Triple(t) => {
+                            let lookup = |term: &Term, slot| Lookup {
+                                value: term.as_literal().map(order::value_of),
+                                term: term.clone(),
+                                kind: 0,
+                                ordinal: triples,
+                                slot,
+                            };
+                            entity_lookups.push(lookup(&t.subject, 0))?;
+                            predicate_lookups.push(lookup(&t.predicate, 1))?;
+                            let object = lookup(&t.object, 2);
+                            if to_entities(&t.object) {
+                                entity_lookups.push(object)?
+                            } else {
+                                literal_lookups.push(object)?
                             }
+                            triples += 1;
                         }
+                        Term::Sequence(elements) => {
+                            for (slot, e) in elements.iter().enumerate() {
+                                match e {
+                                    // 0 is an empty slot (SPEC §7.6b).
+                                    None => element_ids.push(Ids([sequences, slot as u64, 0]))?,
+                                    Some(t) => {
+                                        let lookup = Lookup {
+                                            value: t.as_literal().map(order::value_of),
+                                            term: t.clone(),
+                                            kind: 1,
+                                            ordinal: sequences,
+                                            slot: slot as u64,
+                                        };
+                                        if to_entities(t) { entity_lookups.push(lookup)? } else { literal_lookups.push(lookup)? }
+                                    }
+                                }
+                            }
+                            sequences += 1;
+                        }
+                        _ => {}
                     }
-                    sequences += 1;
-                }
-                _ => {}
+                    Ok(())
+                })?;
+                Ok((builder, placed, objects, [entity_lookups, predicate_lookups, literal_lookups], element_ids))
+            };
+            let literals = literals_job();
+            fn joined<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
+                h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
             }
-            Ok(())
-        })?;
+            (joined(entities_job), joined(predicates_job), literals)
+        });
+        let (entities_plan, num_entities, placed_entities, [mut graphs, mut subjects, mut objects]) = merged_entities?;
+        let (predicates_builder, placed_predicates) = merged_predicates?;
+        let (literals_builder, placed_literals, literal_objects, [entity_lookups, predicate_lookups, literal_lookups], mut element_ids) =
+            merged_literals?;
+        entities_plan.apply(w)?;
+        predicates_builder.finish(w, &format!("{dictionary}/predicates"), num_entities, None)?;
+
+        // The composites' terms looked up in each section.
+        let mut triple_ids: IdSorter<3> = Sorter::new(&ws, "triple-ids", id_budget, threads, by_ids::<3>);
         for (sorter, terms, base) in
             [(entity_lookups, &entity_terms, 0), (predicate_lookups, &predicate_terms, 0), (literal_lookups, &literal_terms, num_entities)]
         {
@@ -415,25 +434,31 @@ impl DiskStoreBuilder {
         } else {
             None
         };
-        section.finish(w, &format!("{dictionary}/literals"), num_entities, Some(Composites { triple_terms, elements, index }))?;
+        literals_builder.finish(w, &format!("{dictionary}/literals"), num_entities, Some(Composites { triple_terms, elements, index }))?;
 
-        // The role lists (SPEC §7.8).
+        // The role lists (SPEC §7.8): the literals' objects after the entities'.
+        let mut literal_objects = literal_objects;
+        literal_objects.for_each(|id| objects.push(num_entities + id))?;
         for (name, col) in [("graphs", &mut graphs), ("subjects", &mut subjects), ("objects", &mut objects)] {
             super::emit::put_blocked(w, wsr, &format!("{dictionary}/{name}"), col)?;
         }
 
-        // The quads as ids (SPEC §7.1), each row's four places in turn, into both indexes' orders.
+        // The quads as ids (SPEC §7.1), each row's four places in turn from
+        // the three sections' records, into both indexes' orders.
         let tuple_budget = Budget { records: options.id_batch, bytes: usize::MAX, fan_in: options.fan_in };
         let mut gspo: IdSorter<4> = Sorter::new(&ws, "gspo", tuple_budget, threads, by_ids::<4>);
         let mut gpos: IdSorter<4> = Sorter::new(&ws, "gpos", tuple_budget, threads, by_ids::<4>);
-        let mut merged = placed.finish()?;
-        let mut row = [0u64; 4];
-        let mut expected = 0u64;
-        while let Some(Ids([tag, id])) = merged.next()? {
+        let mut sources = [placed_entities.finish()?, placed_predicates.finish()?, placed_literals.finish()?];
+        let mut heads: [Option<Ids<2>>; 3] = [sources[0].next()?, sources[1].next()?, sources[2].next()?];
+        let (mut row, mut expected) = ([0u64; 4], 0u64);
+        while let Some(i) = (0..3).filter(|&i| heads[i].is_some()).min_by_key(|&i| heads[i].expect("some").0[0]) {
+            let Ids([tag, id]) = heads[i].take().expect("some");
+            heads[i] = sources[i].next()?;
             if tag != expected {
                 return Err(Error::invalid(format!("the disk engine lost a place of row {}: an internal error", expected / 4)));
             }
-            row[(tag & 3) as usize] = id;
+            // A literal's id in its section, made its id in the object space.
+            row[(tag & 3) as usize] = if i == 2 { num_entities + id } else { id };
             expected += 1;
             if tag & 3 == OBJECT {
                 let [g, s, p, o] = row;
@@ -445,16 +470,21 @@ impl DiskStoreBuilder {
             return Err(Error::invalid("the disk engine lost a row: an internal error"));
         }
 
-        // The two indexes (SPEC §8), sized as the in-memory engine sizes them.
+        // The two indexes (SPEC §8) at once, sized as the in-memory engine sizes them.
         let max_ones = rows + num_entities + 128;
-        for (name, sorter, letters) in [("GSPO", gspo, ['s', 'p', 'o']), ("GPOS", gpos, ['p', 'o', 's'])] {
+        let index = |name: &str, sorter: IdSorter<4>, letters: [char; 3]| -> Result<Plan> {
             let mut index = IndexBuilder::new(Some(Arc::clone(&ws)), letters, num_entities, max_ones)?;
             let mut merged = sorter.finish()?;
             while let Some(Ids(k)) = merged.next()? {
                 index.push(k)?;
             }
-            index.finish(w, &format!("{bg}/{name}"))?;
-        }
+            let mut plan = Plan::default();
+            index.finish(&mut plan, &format!("{bg}/{name}"))?;
+            Ok(plan)
+        };
+        let (gspo, gpos) = crate::par::join(threads, || index("GSPO", gspo, ['s', 'p', 'o']), || index("GPOS", gpos, ['p', 'o', 's']));
+        gspo?.apply(w)?;
+        gpos?.apply(w)?;
         Ok(())
     }
 }
@@ -477,7 +507,7 @@ impl Resolve for Later {
 
 /// Merges a section's runs: each new term, the next id, goes to `section`,
 /// to the file `terms` (for the lookups) and to `each` with the places of
-/// the quads it is in; each of its places, with its id plus `base`, to
+/// the quads it is in; each of its places, with its id in the section, to
 /// `placed`. The section's size.
 fn merge_section(
     name: &str,
@@ -485,7 +515,6 @@ fn merge_section(
     terms: &Path,
     section: &mut SectionBuilder,
     placed: &mut IdSorter<2>,
-    base: u64,
     mut each: impl FnMut(&Term, u64, u8) -> Result<()>,
 ) -> Result<u64> {
     let mut merged = sorter.finish()?;
@@ -523,7 +552,7 @@ fn merge_section(
         }
         if rec.tag != INSIDE {
             places |= 1 << (rec.tag & 3);
-            placed.push(Ids([rec.tag, base + id]))?;
+            placed.push(Ids([rec.tag, id]))?;
         }
         prev = Some(rec);
     }

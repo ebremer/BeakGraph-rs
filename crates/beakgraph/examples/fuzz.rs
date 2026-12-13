@@ -38,8 +38,8 @@ use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{Cancellation, QueryOptions, QueryResults};
 
 /// The targets, by name.
-const TARGETS: [&str; 12] =
-    ["store", "ntriples", "nquads", "turtle", "trig", "rdfxml", "jsonld", "sparql", "request", "response", "url", "wkt"];
+const TARGETS: [&str; 13] =
+    ["store", "ntriples", "nquads", "turtle", "trig", "rdfxml", "jsonld", "sparql", "request", "response", "url", "wkt", "zstd"];
 
 /// Allocations past this size are a reader trusting a length it read.
 const MAX_ALLOCATION: usize = 1 << 31;
@@ -183,6 +183,7 @@ fn seeds(target: &str, all: &[PathBuf]) -> Vec<Vec<u8>> {
         "rdfxml" => &[".rdf"],
         "jsonld" => &[".jsonld"],
         "sparql" => &[".rq"],
+        "zstd" => &[".nt", ".ttl", ".jsonld", ".rdf"],
         _ => &[],
     };
     let limit = if target == "store" { 1 << 19 } else { 1 << 15 };
@@ -559,10 +560,26 @@ fn run(target: &str, input: &[u8], store: Option<&BeakGraph>) {
         "request" => {
             let _ = beakgraph::endpoint::http::parse_request(input);
         }
+        "zstd" => {
+            // A writer's frame: what any decoder reads back is the input.
+            let mut frame = Vec::new();
+            beakgraph::bits::zstd::compress(input, &mut frame);
+            let mut back = Vec::new();
+            let decoded = ruzstd::decoding::StreamingDecoder::new(frame.as_slice())
+                .map_err(|e| e.to_string())
+                .and_then(|mut d| std::io::Read::read_to_end(&mut d, &mut back).map_err(|e| e.to_string()));
+            assert!(decoded.is_ok() && back == input, "a frame that does not decode to its input: {decoded:?}");
+        }
         "wkt" => {
             // The index's cells, and sfIntersects against the input itself and a square.
             let text = String::from_utf8_lossy(input);
-            let _ = beakgraph::spatial::cells(&text);
+            let quad = beakgraph::Quad {
+                graph: beakgraph::Term::iri("urn:x-arq:DefaultGraph"),
+                subject: beakgraph::Term::iri("http://ex/s"),
+                predicate: beakgraph::Term::iri("http://www.opengis.net/ont/geosparql#asWKT"),
+                object: beakgraph::Term::Literal(beakgraph::Literal::typed(&*text, beakgraph::spatial::WKT_LITERAL)),
+            };
+            let _ = beakgraph::spatial::index_quads(&quad);
             let _ = beakgraph::spatial::sf_intersects(&text, "POLYGON ((0 0, 100 0, 100 100, 0 100, 0 0))");
             let _ = beakgraph::spatial::sf_intersects(&text, &text);
         }

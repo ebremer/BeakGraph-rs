@@ -171,9 +171,9 @@ pub struct Section {
     floats: Option<Data>,
     doubles: Option<Data>,
     /// `typedLiteralsDictionary`, decoded once: the distinct datatype IRIs, sorted.
-    datatype_iris: Vec<Box<str>>,
+    datatype_iris: Vec<std::sync::Arc<str>>,
     /// `langs`, decoded once: the distinct language tags, sorted.
-    langs: Vec<Box<str>>,
+    langs: Vec<std::sync::Arc<str>>,
     triple_terms: Option<BitPacked>,
     sequence_starts: Option<IdSeq>,
     sequence_elements: Option<IdSeq>,
@@ -208,7 +208,7 @@ impl Section {
         parallel("typedLiterals", &typed_literals)?;
         parallel("langTags", &lang_tags)?;
         parallel("langDirs", &lang_dirs)?;
-        let all = |f: Option<Fcd>| -> Result<Vec<Box<str>>> {
+        let all = |f: Option<Fcd>| -> Result<Vec<std::sync::Arc<str>>> {
             match f {
                 Some(f) => (0..f.len()).map(|i| f.get(i)).collect(),
                 None => Ok(Vec::new()),
@@ -284,7 +284,7 @@ impl Section {
         Error::format(format!("node {id} of '{}': {what}", self.path))
     }
 
-    fn string(&self, store: &Option<Fcd>, name: &str, id: u64, offset: u64) -> Result<Box<str>> {
+    fn string(&self, store: &Option<Fcd>, name: &str, id: u64, offset: u64) -> Result<std::sync::Arc<str>> {
         let Some(f) = store else {
             return Err(self.corrupt(id, format!("its value is in '{name}', which the section does not have")));
         };
@@ -447,6 +447,12 @@ impl Dictionary {
     /// The object with object-space id `id`.
     pub fn object(&self, id: u64) -> Result<Term> {
         self.extract_kept(IdSpace::Object, id)
+    }
+
+    /// [`Dictionary::term`] for a caller already within a remote read's
+    /// guard (`remote::caught`): a scan, or a query's evaluation.
+    pub(crate) fn term_raw(&self, space: IdSpace, id: u64) -> Result<Term> {
+        self.extract_kept(space, id)
     }
 
     /// The term of an id, made once and kept for the next one that asks.

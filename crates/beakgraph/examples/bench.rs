@@ -271,6 +271,13 @@ fn queries(o: &Options, bg: &BeakGraph, subjects: usize) {
         });
     }
     let default = Term::iri(DEFAULT_GRAPH);
+    let gid = bg.dictionary().locate(IdSpace::Entity, &default).unwrap().unwrap();
+    time("scan.ids", o, || bg.quad_ids(gid, None, None, None).map(|q| q.unwrap().object).sum());
+    time("scan.terms", o, || bg.quads_matching(Some(&default), None, None, None).unwrap().count() as u64);
+    time("scan.objects", o, || {
+        let d = bg.dictionary();
+        bg.quad_ids(gid, None, None, None).map(|q| d.object(q.unwrap().object).map(|_| 1).unwrap()).sum()
+    });
     time("query.fullScanFind", o, || {
         let mut h = 0u64;
         for quad in bg.quads_matching(Some(&default), None, None, None).unwrap() {

@@ -10,6 +10,7 @@ pub mod bitpacked;
 pub mod blocked;
 pub mod fcd;
 pub mod vbyte;
+pub mod zstd;
 
 pub use bitmap::{Bitmap, RankDirectoryWriter};
 pub use bitpacked::{BitPacked, BitPackedWriter};

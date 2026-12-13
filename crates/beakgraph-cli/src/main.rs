@@ -10,12 +10,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Freed large blocks kept for reuse: a build's zstd frames allocate one
-/// each, which the Windows heap otherwise gives back and takes again at a
-/// cost that grows with the threads (see `beakgraph::alloc`).
-#[global_allocator]
-static GLOBAL: beakgraph::alloc::KeepLargeBlocks = beakgraph::alloc::KeepLargeBlocks;
-
 use beakgraph::BeakGraph;
 use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};

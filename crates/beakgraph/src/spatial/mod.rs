@@ -8,9 +8,9 @@
 //! scale `s` where the box spans at most 16 cells, each cell's index on the
 //! curve of 31 bits a dimension as `hal:hilbertCell{s} "<index>"^^xsd:long`:
 //! the reference's `SpatialAugmenter.addSpatialIndexCells`, cell for cell.
-//! A geometry JTS cannot read gets none. (The reference's `-spatial` also
-//! writes, for its slide viewer, each geometry's scaled pyramid and the grid
-//! tiles it falls in; those are not written here.)
+//! A geometry JTS cannot read gets none. For the reference's slide viewer
+//! each part's pyramid is written too, and the grid tiles each level falls
+//! in (`pyramid`).
 //!
 //! `geof:sfIntersects` answers whether two geometries share a point, in one
 //! plane: a `<crs>` prefix is read off and compared, never transformed, as
@@ -18,6 +18,7 @@
 
 pub mod geometry;
 pub mod hilbert;
+pub mod pyramid;
 pub mod wkt;
 
 use crate::term::{Literal, Quad, Term, XSD};
@@ -64,18 +65,27 @@ fn cell_count(min: [u64; 2], max: [u64; 2], s: u32) -> u64 {
     ((max[0] >> s) - (min[0] >> s) + 1).saturating_mul((max[1] >> s) - (min[1] >> s) + 1)
 }
 
+/// A WKT literal's parts (see [`geometry::parts`]); none for an empty
+/// geometry or one JTS cannot read.
+fn parts_of(lexical: &str) -> Vec<pyramid::Polygon> {
+    let mut parts = Vec::new();
+    if let Some(g) = wkt::read(strip_crs(lexical)).filter(|g| !g.is_empty()) {
+        geometry::parts(&g, &mut parts);
+    }
+    parts
+}
+
 /// The cells covering a WKT literal's parts: per part, its scale and the
 /// distinct cells (unsorted); empty for an empty geometry or one JTS cannot read.
 pub fn cells(lexical: &str) -> Vec<(u32, Vec<u64>)> {
-    let Some(g) = wkt::read(strip_crs(lexical)) else { return Vec::new() };
-    if g.is_empty() {
-        return Vec::new();
-    }
-    let mut parts = Vec::new();
-    geometry::part_envelopes(&g, &mut parts);
+    cells_of(&parts_of(lexical))
+}
+
+fn cells_of(parts: &[pyramid::Polygon]) -> Vec<(u32, Vec<u64>)> {
     let c = curve();
     parts
         .iter()
+        .filter_map(|p| geometry::Envelope::of(&p[0]))
         .map(|e| {
             let (min, max) = ([snap(e.min_x), snap(e.min_y)], [snap(e.max_x), snap(e.max_y)]);
             let mut s = 0;
@@ -103,8 +113,9 @@ pub fn index_quads(quad: &Quad) -> Vec<Quad> {
         return Vec::new();
     }
     let graph = Term::iri(SPATIAL_GRAPH);
+    let parts = parts_of(l.lexical());
     let mut out = Vec::new();
-    for (s, cells) in cells(l.lexical()) {
+    for (s, cells) in cells_of(&parts) {
         let predicate = Term::iri(format!("{HILBERT_CELL}{s}"));
         for cell in cells {
             out.push(Quad {
@@ -115,8 +126,29 @@ pub fn index_quads(quad: &Quad) -> Vec<Quad> {
             });
         }
     }
+    // The viewer's pyramid of each part, each level in the spatial graph and
+    // in each tile it meets (`addSpatialScales`).
+    for part in &parts {
+        let Some(levels) = pyramid::pyramid(part) else { continue };
+        for (s, level) in levels.iter().take(pyramid::WRITTEN_LEVELS).enumerate() {
+            let predicate = Term::iri(format!("{AS_WKT}{s}"));
+            let text = Term::Literal(Literal::typed(pyramid::polygon_wkt(level), WKT_LITERAL));
+            for (x, y) in pyramid::tiles(level).unwrap_or_default() {
+                out.push(Quad {
+                    graph: Term::iri(format!("urn:x-beakgraph:grid:{s}:{x}:{y}")),
+                    subject: quad.subject.clone(),
+                    predicate: predicate.clone(),
+                    object: text.clone(),
+                });
+            }
+            out.push(Quad { graph: graph.clone(), subject: quad.subject.clone(), predicate, object: text });
+        }
+    }
     out
 }
+
+/// The predicates of a pyramid's levels, `hal:asWKT0` to `hal:asWKT14`.
+pub const AS_WKT: &str = "https://halcyon.is/ns/asWKT";
 
 /// A WKT literal's CRS, if it names one, and its geometry.
 fn prepared(lexical: &str) -> Option<(Option<&str>, wkt::Geometry)> {

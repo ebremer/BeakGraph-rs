@@ -119,7 +119,7 @@ struct TurtleTerms<'a> {
     iris: Resolver<'a>,
     /// `NodeToLabel.createScopeByDocument()`: a blank node's number, in the
     /// order of first writing, over the whole document.
-    labels: HashMap<Box<str>, u64>,
+    labels: HashMap<std::sync::Arc<str>, u64>,
     prefixes: Option<&'a Prefixes>,
     /// Blank nodes by their own labels, not numbered.
     labelled: bool,

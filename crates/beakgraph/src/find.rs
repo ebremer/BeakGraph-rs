@@ -270,7 +270,8 @@ impl BeakGraph {
 /// `term` with its relative IRIs resolved against `base`, as a term, inside
 /// triple terms and sequences, and as a literal's datatype.
 fn absolute(base: &str, term: Term) -> Term {
-    let resolve = |reference: &str| -> Box<str> { iri::resolve_checked(base, reference).map_or_else(|_| reference.into(), Into::into) };
+    let resolve =
+        |reference: &str| -> std::sync::Arc<str> { iri::resolve_checked(base, reference).map_or_else(|_| reference.into(), Into::into) };
     match term {
         Term::Iri(i) if !has_scheme(&i) => Term::Iri(resolve(&i)),
         Term::Literal(l) if l.language().is_none() && !has_scheme(l.datatype()) => {
@@ -309,7 +310,7 @@ impl QuadsMatching<'_> {
                 return Ok(term.clone());
             }
         }
-        let term = self.bg.to_absolute(self.bg.dictionary().term(space, id)?);
+        let term = self.bg.to_absolute(self.bg.dictionary().term_raw(space, id)?);
         self.last[slot] = Some((id, term.clone()));
         Ok(term)
     }
@@ -322,7 +323,7 @@ impl QuadsMatching<'_> {
             },
             subject: self.term(1, IdSpace::Entity, ids.subject)?,
             predicate: self.term(2, IdSpace::Predicate, ids.predicate)?,
-            object: self.bg.to_absolute(self.bg.dictionary().term(IdSpace::Object, ids.object)?),
+            object: self.bg.to_absolute(self.bg.dictionary().term_raw(IdSpace::Object, ids.object)?),
         })
     }
 }

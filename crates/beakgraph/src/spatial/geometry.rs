@@ -70,26 +70,27 @@ pub fn envelope(g: &Geometry) -> Option<Envelope> {
     }
 }
 
-/// The envelopes the spatial index covers (`ImageTools.spatialParts`): each
-/// polygon's, at any depth, and each other leaf's grown by half a unit.
-pub fn part_envelopes(g: &Geometry, out: &mut Vec<Envelope>) {
+/// The parts the spatial index covers (`ImageTools.spatialParts`): each
+/// polygon, at any depth, and each other leaf's box grown by half a unit,
+/// as JTS's `toGeometry` makes a polygon of it.
+pub fn parts(g: &Geometry, out: &mut Vec<Vec<Vec<Coord>>>) {
     match g {
         Geometry::Polygon(rings) => {
-            if let Some(e) = rings.first().and_then(|shell| Envelope::of(shell)) {
-                out.push(e);
+            if rings.first().is_some_and(|shell| !shell.is_empty()) {
+                out.push(rings.clone());
             }
         }
-        Geometry::Collection(parts) => parts.iter().for_each(|p| part_envelopes(p, out)),
+        Geometry::Collection(members) => members.iter().for_each(|p| parts(p, out)),
         leaf => {
             if let Some(e) = envelope(leaf).and_then(|e| e.expanded(0.5)) {
-                out.push(e);
+                out.push(vec![vec![(e.min_x, e.min_y), (e.min_x, e.max_y), (e.max_x, e.max_y), (e.max_x, e.min_y), (e.min_x, e.min_y)]]);
             }
         }
     }
 }
 
 /// The sign of the turn from `a` to `b` to `c`: exact.
-fn orientation(a: Coord, b: Coord, c: Coord) -> Ordering {
+pub(crate) fn orientation(a: Coord, b: Coord, c: Coord) -> Ordering {
     let (l, r) = ((b.0 - a.0) * (c.1 - a.1), (b.1 - a.1) * (c.0 - a.0));
     let det = l - r;
     // Shewchuk's first error bound: past it the sign of the float is the sign.
@@ -135,7 +136,7 @@ fn on_segment(a: Coord, b: Coord, p: Coord) -> bool {
 }
 
 /// Whether the closed segments `p1 p2` and `q1 q2` share a point.
-fn segments_meet(p1: Coord, p2: Coord, q1: Coord, q2: Coord) -> bool {
+pub(crate) fn segments_meet(p1: Coord, p2: Coord, q1: Coord, q2: Coord) -> bool {
     let (d1, d2) = (orientation(q1, q2, p1), orientation(q1, q2, p2));
     let (d3, d4) = (orientation(p1, p2, q1), orientation(p1, p2, q2));
     let opposite =

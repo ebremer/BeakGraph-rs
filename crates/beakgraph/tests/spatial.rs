@@ -64,6 +64,27 @@ fn the_hilbert_cells_are_the_reference_s() {
 }
 
 #[test]
+fn the_viewer_pyramid_is_the_reference_s_but_where_it_repairs_a_level() {
+    let pyramid =
+        "SELECT ?g ?s ?p ?o WHERE { GRAPH ?g { ?s ?p ?o FILTER(STRSTARTS(STR(?p), 'https://halcyon.is/ns/asWKT')) } } ORDER BY ?g ?s ?p ?o";
+    let (_, theirs) = rows(&BeakGraph::open(testdata("geo.h5")).unwrap(), pyramid);
+    let (_, mine) = rows(&ours("pyramid", true), pyramid);
+    assert!(theirs.len() > 50_000, "the reference's levels and tiles: {}", theirs.len());
+    // Every one of ours is the reference's.
+    let theirs_set: std::collections::HashSet<&Vec<Option<String>>> = theirs.iter().collect();
+    assert!(mine.iter().all(|q| theirs_set.contains(q)), "ours are the reference's");
+    // What the reference has besides: the levels it repairs (JTS's buffer(0)), here the bow tie's
+    // two triangles and the holed square's fifth level, where hole and shell meet.
+    let mine_set: std::collections::HashSet<&Vec<Option<String>>> = mine.iter().collect();
+    let missing: Vec<&Vec<Option<String>>> = theirs.iter().filter(|q| !mine_set.contains(q)).collect();
+    assert!(
+        missing.iter().all(|q| q[1].as_deref().is_some_and(|s| s.ends_with("/bowtie>") || s.ends_with("/holed>"))),
+        "only repaired levels are missing: {missing:?}"
+    );
+    assert!(missing.len() <= 6, "{}", missing.len());
+}
+
+#[test]
 fn sf_intersects_answers_as_the_reference() {
     let expected: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(testdata("sf.expected.json")).unwrap()).unwrap();
     let entries = expected.as_array().unwrap();

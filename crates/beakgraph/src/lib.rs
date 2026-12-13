@@ -7,7 +7,6 @@
 //! implementation, <https://github.com/ebremer/BeakGraph>; its
 //! `SPECIFICATIONS.md` is cited throughout as "SPEC §n".
 
-pub mod alloc;
 pub mod bits;
 mod cache;
 pub mod cdt;
@@ -26,6 +25,7 @@ pub mod interop;
 pub mod io;
 pub mod iri;
 pub mod javafmt;
+mod labels;
 pub mod order;
 pub mod par;
 pub mod rdf;

@@ -145,7 +145,15 @@ pub fn convert_with(
     container: Option<Container>,
     options: &BuildOptions,
 ) -> Result<Converted> {
-    let mut normalizer = Normalizer::new();
+    // On disk, a document's table of blank nodes may go to disk too.
+    let mut normalizer = match &options.disk {
+        None => Normalizer::new(),
+        Some(disk) => {
+            let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            std::fs::create_dir_all(near)?;
+            Normalizer::spilling(disk.workdir.as_deref().unwrap_or(near), disk.spill_bytes as u64)
+        }
+    };
     let mut builder = match &options.disk {
         None => Builder::Memory(Box::new(StoreBuilder::new().sequence_index(options.sequence_index).threads(options.threads))),
         Some(disk) => {

@@ -15,8 +15,8 @@ reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1
 SPARQL-array among them, run on the store's ids, from the command line or the endpoint, which serves
 one store or a whole directory as Linked Web Storage; a store is read locally or in place over HTTP;
 builds write the VoID statistics and the spatial index on request, in memory on every processor or
-sorting on disk with bounded memory; export writes every syntax the reference does. The spatial
-index's viewer pyramid and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the
+sorting on disk with bounded memory; export writes every syntax the reference does. Native arrays are
+not written yet. [`TODO.md`](TODO.md) is the plan and the
 state of it, step by step.
 
 ## What works
@@ -31,7 +31,7 @@ state of it, step by step.
 | Export | N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export of the same store |
 | SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
-| Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell (not its viewer pyramid and tiles); `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
+| Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
 | Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; a query page at `/sparql/`. HTTP on the standard library |
 | Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-cores`, `-method`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 

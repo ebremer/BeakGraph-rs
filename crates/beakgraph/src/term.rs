@@ -4,6 +4,8 @@
 //! blank nodes, literals, RDF 1.2 triple terms, and RDF-array sequences, whose
 //! elements are terms or empty slots (format v7, SPEC §7.6b).
 
+use std::sync::Arc;
+
 use std::fmt::{self, Write};
 
 /// `http://www.w3.org/2001/XMLSchema#`
@@ -46,25 +48,25 @@ impl Direction {
 /// possibly a base direction.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Literal {
-    lexical: Box<str>,
-    datatype: Box<str>,
-    language: Option<Box<str>>,
+    lexical: Arc<str>,
+    datatype: Arc<str>,
+    language: Option<Arc<str>>,
     direction: Option<Direction>,
 }
 
 impl Literal {
     /// A literal of datatype `xsd:string`.
-    pub fn simple(lexical: impl Into<Box<str>>) -> Self {
+    pub fn simple(lexical: impl Into<Arc<str>>) -> Self {
         Literal { lexical: lexical.into(), datatype: XSD_STRING.into(), language: None, direction: None }
     }
 
     /// A literal with a datatype IRI. Use [`Literal::lang`] for language-tagged ones.
-    pub fn typed(lexical: impl Into<Box<str>>, datatype: impl Into<Box<str>>) -> Self {
+    pub fn typed(lexical: impl Into<Arc<str>>, datatype: impl Into<Arc<str>>) -> Self {
         Literal { lexical: lexical.into(), datatype: datatype.into(), language: None, direction: None }
     }
 
     /// A language-tagged literal, with a base direction or without.
-    pub fn lang(lexical: impl Into<Box<str>>, language: impl Into<Box<str>>, direction: Option<Direction>) -> Self {
+    pub fn lang(lexical: impl Into<Arc<str>>, language: impl Into<Arc<str>>, direction: Option<Direction>) -> Self {
         Literal {
             lexical: lexical.into(),
             datatype: if direction.is_some() { RDF_DIR_LANG_STRING } else { RDF_LANG_STRING }.into(),
@@ -109,9 +111,9 @@ pub struct TripleTerm {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Term {
     /// An IRI, absolute or - without a scheme - a document-relative reference kept as written.
-    Iri(Box<str>),
+    Iri(Arc<str>),
     /// A blank node, by label.
-    Blank(Box<str>),
+    Blank(Arc<str>),
     /// A literal.
     Literal(Literal),
     /// A triple term.
@@ -122,12 +124,12 @@ pub enum Term {
 
 impl Term {
     /// An IRI term.
-    pub fn iri(iri: impl Into<Box<str>>) -> Self {
+    pub fn iri(iri: impl Into<Arc<str>>) -> Self {
         Term::Iri(iri.into())
     }
 
     /// A blank node term.
-    pub fn blank(label: impl Into<Box<str>>) -> Self {
+    pub fn blank(label: impl Into<Arc<str>>) -> Self {
         Term::Blank(label.into())
     }
 

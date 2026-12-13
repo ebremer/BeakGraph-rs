@@ -410,10 +410,11 @@ cannot be found.
       statements normalized and interned in document order; the first error in that order is the one
       given. `tests/parallel.rs`: every fixture, a merge of the W3C N-Triples suite with fixtures of
       every syntax, and five failing builds, the same on 1, 4 and 7 threads. On 1,000,000 quads 4.1-4.3 s
-      to 1.8-2.1 s (24 threads), byte for byte the store of before. Found on the way: a fresh zstd frame
-      allocates ~260 KB, which the Windows heap gives back and takes again at once, a decommit that stops
-      every thread - ten times slower on eight threads than on one; the compressor is kept a thread, and
-      the command line installs `alloc::KeepLargeBlocks`, which keeps a few freed blocks of 64 KiB-1 MiB)
+      to 1.8-2.1 s (24 threads), byte for byte the store of before. Found on the way: ruzstd allocated
+      ~260 KB a frame, which the Windows heap gave back and took again at once, a decommit that stops
+      every thread - ten times slower on eight threads than on one; the encoder of our own (`bits/zstd.rs`,
+      below) allocates little, and no allocator of our own is needed. Terms hold their text as
+      `Arc<str>`: the writer's interner keeps one copy of a string where it kept two)
 - [x] Triple terms: the `tripleTerms` store and the band (§7.6a)
 - [~] `beakgraph -src <file|dir> -dest <path>`: per-file mode, `-merge`, `-force`, `-threads`,
       `-cores`, `-zarr`, `-zip`, destination naming and skipping rules, `-status`
@@ -522,9 +523,13 @@ cannot be found.
       alike. Blank nodes are relabelled before either engine sees them, so unlike the reference's disk
       engines this one makes the very store)
 - [x] **Gate:** a build larger than RAM completes with bounded memory (measured)
-      (peak working set: 1,000,000 quads 361 MB here, 482 MB in memory; 5,375,008 triples 386 MB here,
-      1,779 MB in memory, 36 s against 10 s; on one thread 298 MB and 293 MB - flat in the input. The
-      same stores. A document's blank nodes are relabelled in memory: one with millions of them grows)
+      (peak working set: 1,000,000 quads 630 MB here, 468 MB in memory, 3.3 s against 2.1 s;
+      5,375,008 triples 600 MB here, 1,732 MB in memory, 14 s against 7.9 s; on one thread about 300 MB
+      for either - flat in the input. The same stores. The three sections are merged at once, each run
+      sorted and written while records go on coming, and both indexes built at once - from 36 s to 14 s,
+      for a peak half again as high. A document's blank nodes are numbered in a table of 128-bit hashes,
+      24 bytes a label (`labels.rs`), which past the spill budget moves into a file of the workspace,
+      mapped: the labels the in-memory engine gives, with memory bounded)
 
 ## Phase 13 - Querying
 
@@ -740,8 +745,15 @@ cannot be found.
       at some scale (the reference's `coverRanges`, its perimeter budget and 256 ranges), read off
       `GPOS` as ranges of numbers; the filter stays and decides. Not under `GRAPH`. On 200,000 squares a
       small region took 58 ms seeded, 820 ms not, the same 16 rows)
-- [ ] The pyramid `hal:asWKT{s}` and the grid-tile graphs (viewer support; bit parity with JTS is not
+- [x] The pyramid `hal:asWKT{s}` and the grid-tile graphs (viewer support; bit parity with JTS is not
       promised and is measured instead)
+      (`spatial/pyramid.rs`, the reference's `PolygonScaler.toPolygons` for a valid polygon: on the
+      integer grid as Java rounds, repeated and collinear points dropped, halved while valid and of area
+      4 or more, at most 20 levels; the first 15 as JTS's `WKTWriter` writes them, in the spatial graph
+      and in each 512-unit tile they meet, no tiles for a level of more than 65,536. Measured on
+      `testdata/spatial/geo.trig`: 57,323 of the reference's 57,329 quads, and none it does not have; the
+      6 others are levels it repairs with `buffer(0)` - the bow tie, a hole meeting its shell once halved -
+      where the pyramid ends here (`tests/spatial.rs`))
 - [ ] `-features`: 2-D shape features (informational, as in the reference)
 - [x] **Gate:** the Hilbert cell quads of a geometry fixture equal the reference's
       (`tests/spatial.rs`: `testdata/spatial/geo.trig`, 35 geometries - every kind, nested collections,
@@ -874,8 +886,10 @@ cannot be found.
       12 µs / 50 ns / 8 ns; extract an entity 901 / 65 / 72 ns; point lookup 102 / 12 / 4 µs; star join
       2.7 ms / 20 µs / 5 µs; chain join 2.3 ms / 102 µs / 52 µs; range filter 562 / 171 / 41 µs; predicate
       scan 71 / 24 / 11 ms; `GRAPH ?g` scan 16 / 5.4 / 1.3 ms; `DISTINCT ?s` 33 / 27 / 2.1 ms; full scan
-      in SPARQL 242 / 145 / 50 ms, by `find` 110 / 91 / 9.8 ms. What is left is mostly in making terms for
-      the results - an allocation each, and spareval's own terms)
+      in SPARQL 242 / 145 / 50 ms, by `find` 110 / 91 / 9.8 ms. Then terms holding `Arc<str>`, the scans
+      inside one guard of remote reads: `find` 80 ms (49 ms without hashing the terms), building the store
+      of 5.4 M triples 10.1 s to 7.9 s. What is left is mostly spareval's: its terms hold `String`s, a copy
+      each, and its `DISTINCT` hashes them)
 - [x] Caches of the reference where they pay: decoded FCD blocks, located terms, id to term
       (`cache.rs`, a sharded CLOCK cache bounded by weight - a term 1, and 1 a 256 bytes of text, as the
       reference weighs: each dictionary keeps 65,536 located terms and 65,536 made terms an id space, each
@@ -896,8 +910,14 @@ cannot be found.
       below zero), an object header chunk size past what an address holds, a fractal heap row whose
       block size passes 64 bits; and by reading the parsers for the fuzzer, a request target cut inside
       a character, and a chunk size near 2^64 in the endpoint's and the client's chunked bodies)
-- [ ] A better zstd encoder if stores come out much larger than the reference's
-      (measured: 29 MB against the reference's 25 MB on 1,000,000 quads with long literals; `ruzstd` has only its fastest level)
+- [x] A better zstd encoder if stores come out much larger than the reference's
+      (measured: 29 MB against the reference's 25 MB on 1,000,000 quads with long literals; `ruzstd` has
+      only its fastest level. `bits/zstd.rs`, a compressor for small frames: the content size in the
+      header, raw, run or compressed blocks, literals raw, a run or Huffman-coded, sequences with the
+      predefined tables or a run - what costs no table to describe - hash chains and lazy matching. The
+      same store is 25.6 MB, as fast to build; every frame decodes with ruzstd, and the reference's own
+      decoder (aircompressor) read 3,000 frames of real strings back exactly; fuzzed, compressed and
+      decoded again)
 - [ ] JSON-LD: a property with very many values costs the square of their number (each new value is
       compared with those before it, as Titanium does: 30,000 values take 8 s here, 18 s there); and each
       IRI of each statement is parsed again as a `java.net.URI` and resolved again as Jena resolves

@@ -27,7 +27,7 @@ pub const MAX_FRAGMENT_BYTES: u32 = 256 << 20;
 const CACHED_WEIGHT: u64 = 4096 * 16;
 
 /// The strings of one block, decoded.
-type Block = Arc<[Box<str>]>;
+type Block = Arc<[Arc<str>]>;
 
 /// A front-coded dictionary, read where it lies.
 pub struct Fcd {
@@ -76,7 +76,7 @@ impl Fcd {
     }
 
     /// String `n` (0-based).
-    pub fn get(&self, n: u64) -> Result<Box<str>> {
+    pub fn get(&self, n: u64) -> Result<Arc<str>> {
         if n >= self.len {
             return Err(Error::format(format!("string {n} of '{}', which holds {}", self.name, self.len)));
         }
@@ -85,7 +85,7 @@ impl Fcd {
     }
 
     /// The strings of block `b`, decoded once and kept for the next calls.
-    pub fn block(&self, b: u64) -> Result<Arc<[Box<str>]>> {
+    pub fn block(&self, b: u64) -> Result<Arc<[Arc<str>]>> {
         self.cache.get_or_try(
             &b,
             |block: &Block| block.iter().map(|s| crate::cache::weight_of_text(s.len())).sum(),
@@ -93,7 +93,7 @@ impl Fcd {
         )
     }
 
-    fn decode_block(&self, b: u64) -> Result<Vec<Box<str>>> {
+    fn decode_block(&self, b: u64) -> Result<Vec<Arc<str>>> {
         let first = b * self.block_size;
         let count = self.block_size.min(self.len - first) as usize;
         let start = self.offsets.u64_be(b * 8);
@@ -110,7 +110,7 @@ impl Fcd {
         let bytes = self.buffer.bytes(start..end)?;
         let buf: &[u8] = &bytes;
         let mut pos = 0usize;
-        let mut out: Vec<Box<str>> = Vec::with_capacity(count);
+        let mut out: Vec<Arc<str>> = Vec::with_capacity(count);
         let mut prev: Vec<u8> = Vec::new();
         for j in 0..count {
             let prefix_units = if j == 0 { 0 } else { vbyte::decode(buf, &mut pos)? as usize };
@@ -198,31 +198,12 @@ pub fn decompress_fragment(payload: &[u8], out: &mut Vec<u8>) -> std::result::Re
     Ok(())
 }
 
-type Compressor = ruzstd::encoding::FrameCompressor<std::io::Cursor<Vec<u8>>, Vec<u8>, ruzstd::encoding::MatchGeneratorDriver>;
-
-thread_local! {
-    /// A compressor a thread, kept: a new one allocates and clears some
-    /// 260 KB of tables and buffers, which costs more than compressing a
-    /// fragment of a few hundred bytes, and on many threads at once is all
-    /// the heap does. Its frames are a new one's (`a_kept_compressor_is_a_new_one`).
-    static COMPRESSOR: std::cell::RefCell<Option<Compressor>> = const { std::cell::RefCell::new(None) };
-}
-
-/// A fragment as SPEC §5.4 stores it compressed.
+/// A fragment as SPEC §5.4 stores it compressed: its length, then one
+/// Zstandard frame (`zstd`, made for frames of so few bytes).
 pub fn compress_fragment(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() / 2 + 16);
     out.extend_from_slice(&(raw.len() as u32).to_be_bytes());
-    COMPRESSOR.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        let c = slot.get_or_insert_with(|| Compressor::new(ruzstd::encoding::CompressionLevel::Fastest));
-        let mut source = c.take_source().map(std::io::Cursor::into_inner).unwrap_or_default();
-        source.clear();
-        source.extend_from_slice(raw);
-        c.set_source(std::io::Cursor::new(source));
-        c.set_drain(std::mem::take(&mut out));
-        c.compress();
-        out = c.take_drain().expect("the drain was set");
-    });
+    super::zstd::compress(raw, &mut out);
     out
 }
 
@@ -436,21 +417,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_kept_compressor_is_a_new_one() {
-        // ruzstd 0.9 resets what a frame depends on at each compress; a later
-        // version that did not would make stores depend on what came before.
-        let mut seed = 7u64;
-        for n in 0..3000usize {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            let len = 64 + (seed >> 40) as usize % 900;
-            let raw: Vec<u8> = (0..len).map(|i| b"abcab, 123 456 http://x/"[(i * (n % 7 + 1) + (seed as usize >> 3)) % 24]).collect();
-            let mut fresh = (raw.len() as u32).to_be_bytes().to_vec();
-            ruzstd::encoding::compress(raw.as_slice(), &mut fresh, ruzstd::encoding::CompressionLevel::Fastest);
-            assert_eq!(compress_fragment(&raw), fresh, "fragment {n}");
-        }
-    }
-
-    #[test]
     fn encoded_in_parts_is_encoded_in_turn() {
         let owned: Vec<String> = (0..5000)
             .map(|i| {
@@ -478,7 +444,7 @@ mod tests {
 
     fn read_all(f: &FcdBytes) -> Vec<String> {
         let r = f.reader("test").unwrap();
-        (0..r.len()).map(|i| r.get(i).unwrap().into()).collect()
+        (0..r.len()).map(|i| r.get(i).unwrap().to_string()).collect()
     }
 
     #[test]
