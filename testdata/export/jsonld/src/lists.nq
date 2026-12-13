@@ -1,0 +1,24 @@
+<http://ex/s> <http://ex/list> _:l1 .
+_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l2 .
+_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://ex/two> .
+_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l3 .
+_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "three"@en .
+_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s> <http://ex/notlist> _:m1 .
+_:m1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "a" .
+_:m1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:m1 <http://ex/extra> "e" .
+<http://ex/s> <http://ex/shared> _:n1 .
+<http://ex/t> <http://ex/shared> _:n1 .
+_:n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "x" .
+_:n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/t> <http://ex/empty> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/u> <http://ex/nested> _:o1 .
+_:o1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> _:i1 .
+_:o1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:i1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "in" .
+_:i1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s> <http://ex/list> _:g1 <http://ex/g> .
+_:g1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "g" <http://ex/g> .
+_:g1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> <http://ex/g> .

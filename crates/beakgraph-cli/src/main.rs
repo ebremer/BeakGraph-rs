@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use beakgraph::BeakGraph;
 use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
-use beakgraph::export::{Exported, has_named_graphs, write_lines, write_turtle};
+use beakgraph::export::{Exported, has_named_graphs, write_jsonld, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{QueryResultsFormat, write_results};
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
@@ -43,15 +43,17 @@ Usage: beakgraph [options]
                        Accepted for compatibility
 
   Export stores back to RDF:
-    -src <store|dir> -export NT|NQ|TTL|TRIG
-                       NT and TTL become NQ and TRIG for a store with named graphs
+    -src <store|dir|url> -export NT|NQ|TTL|TRIG|JSON-LD
+                       NT and TTL become NQ and TRIG for a store with named graphs;
+                       JSON-LD refuses a store with triple terms or sequences
     -base <url>        Resolve the store's document-relative IRIs against this URL
                        (NT and NQ need it for a store that holds any)
     -compress          gzip the output (adds .gz)
 
   Query a store with SPARQL 1.1 / 1.2:
-    -src <store> -query <file|text>
-                       The query, read from the file if one has that name
+    -src <store|url> -query <file|text>
+                       The query, read from the file if one has that name; an http:// store
+                       is read in place by range requests
     -results JSON|XML|CSV|TSV
                        The results format (default TSV); CONSTRUCT and DESCRIBE
                        give N-Triples
@@ -313,7 +315,9 @@ fn run_query(options: &Options, query: &str) -> u8 {
     };
     let result = (|| -> beakgraph::Result<u64> {
         let mut bg = BeakGraph::open(src)?;
-        bg.set_base(options.base.as_deref())?;
+        if options.base.is_some() {
+            bg.set_base(options.base.as_deref())?;
+        }
         let query_options = beakgraph::sparql::QueryOptions { plain: options.plain, ..Default::default() };
         if options.explain {
             let started = std::time::Instant::now();
@@ -342,10 +346,21 @@ fn run_query(options: &Options, query: &str) -> u8 {
 }
 
 fn store_stem(store: &Path) -> PathBuf {
+    if let Some(url) = remote_url(store) {
+        // A store read over HTTP is exported here, under the last segment of its path.
+        let path = url.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+        let name = path.rsplit('/').next().unwrap_or("store");
+        return store_stem(Path::new(name));
+    }
     let name = store.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let lower = name.to_ascii_lowercase();
     let cut = [".zarr.zip", ".zarr", ".hdf5", ".h5"].iter().find(|s| lower.ends_with(**s)).map_or(name.len(), |s| name.len() - s.len());
     store.with_file_name(&name[..cut])
+}
+
+/// The URL a `-src` names, when it names one.
+fn remote_url(path: &Path) -> Option<&str> {
+    path.to_str().filter(|p| beakgraph::remote::is_url(p))
 }
 
 fn run_export(options: &Options, format: &str) -> u8 {
@@ -353,11 +368,12 @@ fn run_export(options: &Options, format: &str) -> u8 {
         eprintln!("Error: -export needs -src <store or directory>");
         return 1;
     };
-    if !matches!(format, "NT" | "NQ" | "TTL" | "TRIG") {
-        eprintln!("Error: -export {format} is not implemented yet in this build: NT, NQ, TTL and TRIG are (see TODO.md)");
+    let format = if format == "JSONLD" { "JSON-LD" } else { format };
+    if !matches!(format, "NT" | "NQ" | "TTL" | "TRIG" | "JSON-LD") {
+        eprintln!("Error: Parameter -export must be NT, NQ, JSON-LD, TTL, or TRIG; found \"{format}\"");
         return 1;
     }
-    let stores = match find_stores(src) {
+    let stores = match if remote_url(src).is_some() { Ok(vec![src.clone()]) } else { find_stores(src) } {
         Ok(s) if !s.is_empty() => s,
         Ok(_) => {
             eprintln!("Error: no BeakGraph stores found under {}", src.display());
@@ -373,14 +389,16 @@ fn run_export(options: &Options, format: &str) -> u8 {
         let result = (|| -> beakgraph::Result<PathBuf> {
             let bg = BeakGraph::open(store)?;
             // Triples become quads when the store holds named graphs of its own.
+            let jsonld = format == "JSON-LD";
             let turtle = matches!(format, "TTL" | "TRIG");
-            let quads = matches!(format, "NQ" | "TRIG") || has_named_graphs(&bg)?;
+            let quads = matches!(format, "NQ" | "TRIG") || (!jsonld && has_named_graphs(&bg)?);
             let mut out = store_stem(store).into_os_string();
-            out.push(match (turtle, quads) {
-                (false, false) => ".nt",
-                (false, true) => ".nq",
-                (true, false) => ".ttl",
-                (true, true) => ".trig",
+            out.push(match (jsonld, turtle, quads) {
+                (true, _, _) => ".jsonld",
+                (false, false, false) => ".nt",
+                (false, false, true) => ".nq",
+                (false, true, false) => ".ttl",
+                (false, true, true) => ".trig",
             });
             if options.compress {
                 out.push(".gz");
@@ -389,9 +407,16 @@ fn run_export(options: &Options, format: &str) -> u8 {
             let mut tmp = out.clone().into_os_string();
             tmp.push(".tmp");
             let tmp = PathBuf::from(tmp);
-            let base = options.base.as_deref();
+            // A store read over HTTP resolves against its URL unless -base says otherwise.
+            let base = options.base.as_deref().or(bg.base());
             let write = |w: &mut dyn Write| {
-                if turtle { write_turtle(&bg, w, quads, base) } else { write_lines(&bg, w, quads, base) }
+                if jsonld {
+                    write_jsonld(&bg, w, base)
+                } else if turtle {
+                    write_turtle(&bg, w, quads, base)
+                } else {
+                    write_lines(&bg, w, quads, base)
+                }
             };
             let written = (|| -> beakgraph::Result<Exported> {
                 let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);

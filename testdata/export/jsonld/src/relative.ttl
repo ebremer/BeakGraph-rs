@@ -1,0 +1,3 @@
+<> <http://ex/rel> <sib.png> .
+<a/b> <http://ex/p> <> .
+<x> <rp> "v"^^<dt> .

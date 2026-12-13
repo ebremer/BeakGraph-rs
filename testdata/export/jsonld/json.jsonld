@@ -1,0 +1,88 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/j7",
+            "http://ex/json": {
+                "@value": {
+                    "b": 2,
+                    "a": 1
+                },
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j6",
+            "http://ex/json": {
+                "@value": [
+                ],
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j5",
+            "http://ex/json": {
+                "@value": {
+                },
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j4",
+            "http://ex/json": {
+                "@value": {
+                    "nested": {
+                        "k": [
+                            {
+                                "z": 1
+                            }
+                        ]
+                    }
+                },
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j3",
+            "http://ex/json": {
+                "@value": 42,
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j2",
+            "http://ex/json": {
+                "@value": "str",
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j1",
+            "http://ex/json": {
+                "@value": [
+                    1,
+                    2.5,
+                    -3,
+                    1E+2,
+                    0.000001,
+                    12345678901234567890
+                ],
+                "@type": "@json"
+            }
+        },
+        {
+            "@id": "http://ex/j0",
+            "http://ex/json": {
+                "@value": {
+                    "a": 1,
+                    "b": [
+                        true,
+                        false,
+                        null
+                    ],
+                    "c": "x"
+                },
+                "@type": "@json"
+            }
+        }
+    ]
+}

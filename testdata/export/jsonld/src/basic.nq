@@ -1,0 +1,22 @@
+<http://ex/s1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/C> .
+<http://ex/s1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/D> .
+<http://ex/s1> <http://ex/name> "Ann" .
+<http://ex/s1> <http://ex/name> "Ann"@en .
+<http://ex/s1> <http://ex/name> "Ann"@en-US .
+<http://ex/s1> <http://ex/name> "Ann"@ar--rtl .
+<http://ex/s1> <http://ex/name> "Ann"@en--ltr .
+<http://ex/s1> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://ex/s1> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/s1> <http://ex/w> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/s1> <http://ex/w> "2.5"^^<http://www.w3.org/2001/XMLSchema#decimal> .
+<http://ex/s1> <http://ex/ok> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
+<http://ex/s1> <http://ex/when> "2024-01-02T03:04:05Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+<http://ex/s1> <http://ex/odd> "x"^^<http://ex/MyType> .
+<http://ex/s1> <http://ex/esc> "quote \" back \\ nl \n tab \t cr \r ctl \u0001 slash / eé 😀" .
+<http://ex/s1> <http://ex/knows> _:b1 .
+_:b1 <http://ex/name> "anon" .
+_:b1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> _:cls .
+<http://ex/s1> <http://ex/self> <http://ex/s1> .
+<http://ex/s2> <http://ex/p> <http://ex/s1> .
+<http://ex/s3> <http://ex/nil> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://ex/s3> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> "literal type" .

@@ -7,7 +7,7 @@ mod checksum;
 mod reader;
 mod writer;
 
-pub use reader::read_tree;
+pub use reader::{read_tree, read_tree_remote};
 pub(crate) use writer::Hdf5Sink;
 
 /// The eight bytes every HDF5 superblock starts with.

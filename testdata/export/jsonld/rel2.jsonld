@@ -1,0 +1,24 @@
+{
+    "@graph": [
+        {
+            "@id": "s",
+            "@type": "Cls",
+            "http://ex/r": {
+                "@id": "#frag"
+            },
+            "http://ex/q": {
+                "@id": null
+            },
+            "http://ex/p": {
+                "@value": "v",
+                "@type": "dt"
+            }
+        },
+        {
+            "@id": "http://ex/abs",
+            "http://ex/p": {
+                "@id": "../up"
+            }
+        }
+    ]
+}

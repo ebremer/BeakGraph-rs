@@ -1,0 +1,7 @@
+{
+    "@id": "http://ex/s",
+    "http://ex/p": [
+        "in sentinel",
+        "dflt"
+    ]
+}

@@ -1,0 +1,6 @@
+{
+    "@id": "http://ex/s",
+    "http://zzz/z": "z",
+    "@type": "http://ex/C",
+    "http://ex/a": "a"
+}

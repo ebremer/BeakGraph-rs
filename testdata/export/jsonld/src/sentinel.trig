@@ -1,0 +1,2 @@
+<urn:x-arq:DefaultGraphNode> { <http://ex/s> <http://ex/p> "in sentinel" . }
+<http://ex/s> <http://ex/p> "dflt" .

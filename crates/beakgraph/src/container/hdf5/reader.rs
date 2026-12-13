@@ -5,13 +5,60 @@
 //! 1 and 2; groups as link messages, as symbol tables (B-tree v1 and a local
 //! heap), and as dense link storage (a fractal heap indexed by a B-tree v2).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::checksum::lookup3;
 use super::{SIGNATURE, UNDEFINED};
 use crate::container::{Array, Attr, Attrs, Group, STORE_GROUP};
 use crate::io::{Data, Mapped};
+use crate::remote::RemoteFile;
 use crate::{Error, Result};
+
+/// Bytes read at an address of a remote file when the structure there does not say its length.
+const WINDOW: u64 = 64 * 1024;
+
+/// The bytes of a remote file read so far, for the metadata parsed out of
+/// them: pieces that stay where they are until the tree is read.
+struct Arena {
+    file: Arc<RemoteFile>,
+    pieces: RefCell<Vec<(u64, Box<[u8]>)>>,
+}
+
+impl Arena {
+    /// The bytes from `pos` on: at least `len` of them (or to the end), from a piece read before or one read now.
+    fn window(&self, pos: u64, len: u64) -> Result<&[u8]> {
+        let size = self.file.len();
+        if pos > size {
+            return Err(truncated());
+        }
+        let need = len.min(size - pos);
+        for (start, piece) in self.pieces.borrow().iter() {
+            if *start <= pos && pos + need <= *start + piece.len() as u64 {
+                let ptr: *const [u8] = &piece[(pos - start) as usize..];
+                // SAFETY: a piece is never removed nor changed while the arena
+                // lives, and a boxed slice does not move when the vector of
+                // pieces grows, so the bytes outlive the borrow of `self`.
+                return Ok(unsafe { &*ptr });
+            }
+        }
+        let end = pos.saturating_add(len.max(WINDOW)).min(size);
+        let piece = self.file.read(pos, end)?.into_boxed_slice();
+        let ptr: *const [u8] = &*piece;
+        self.pieces.borrow_mut().push((pos, piece));
+        // SAFETY: as above - the piece just pushed stays where it is.
+        Ok(unsafe { &*ptr })
+    }
+}
+
+/// Where a file's bytes come from.
+enum Src<'a> {
+    /// A file in memory (mapped).
+    Local { mapped: &'a Mapped, b: &'a [u8] },
+    /// A file read over HTTP, piece by piece.
+    Remote(&'a Arena),
+}
 
 // Header message types (HDF5 File Format Specification, §IV.A.2).
 const MSG_DATASPACE: u16 = 0x01;
@@ -191,20 +238,36 @@ fn parse_layout(d: &[u8]) -> Result<Layout> {
 
 /// An open HDF5 file.
 struct File<'a> {
-    mapped: &'a Mapped,
-    b: &'a [u8],
+    src: Src<'a>,
     base: u64,
     name: &'a str,
 }
 
 impl<'a> File<'a> {
+    /// The file's length.
+    fn len(&self) -> u64 {
+        match &self.src {
+            Src::Local { b, .. } => b.len() as u64,
+            Src::Remote(arena) => arena.file.len(),
+        }
+    }
+
     /// The bytes from file address `addr` (relative to the base address) on.
     fn at(&self, addr: u64) -> Result<&'a [u8]> {
+        self.at_len(addr, WINDOW)
+    }
+
+    /// The bytes from file address `addr` on, at least `len` of them when the
+    /// file has them (a remote file is read that far; a local one is all there).
+    fn at_len(&self, addr: u64, len: u64) -> Result<&'a [u8]> {
         if addr == UNDEFINED {
             return Err(Error::format(format!("{}: an undefined address where an object is needed", self.name)));
         }
-        let pos = self.base.checked_add(addr).filter(|&p| p <= self.b.len() as u64).ok_or_else(truncated)?;
-        Ok(&self.b[pos as usize..])
+        let pos = self.base.checked_add(addr).filter(|&p| p <= self.len()).ok_or_else(truncated)?;
+        match &self.src {
+            Src::Local { b, .. } => Ok(&b[pos as usize..]),
+            Src::Remote(arena) => arena.window(pos, len),
+        }
     }
 
     fn signed(&self, addr: u64, signature: &[u8; 4]) -> Result<Rd<'a>> {
@@ -238,6 +301,9 @@ impl<'a> File<'a> {
                 r.skip(4)?;
             }
             let chunk_size = r.uint(1 << (flags & 0x03))? as usize;
+            // The whole first chunk, now that its size is known.
+            let start = self.at_len(addr, (r.pos + chunk_size + 4) as u64)?;
+            let mut r = Rd { b: start, pos: r.pos };
             let body = r.bytes(chunk_size)?;
             let stored = r.u32()?;
             self.verify(&start[..r.pos - 4], stored, addr)?;
@@ -256,8 +322,8 @@ impl<'a> File<'a> {
                     if kind == MSG_CONTINUATION {
                         let mut c = Rd::new(data);
                         let (offset, length) = (c.u64()?, c.u64()? as usize);
+                        let whole = self.at_len(offset, length as u64)?;
                         let mut chunk = self.signed(offset, b"OCHK")?;
-                        let whole = self.at(offset)?;
                         let body = chunk.bytes(length.checked_sub(8).ok_or_else(truncated)?)?;
                         let stored = chunk.u32()?;
                         self.verify(&whole[..chunk.pos - 4], stored, offset)?;
@@ -278,6 +344,8 @@ impl<'a> File<'a> {
             let _references = r.u32()?;
             let size = r.u32()? as usize;
             r.skip(4)?;
+            let start = self.at_len(addr, (r.pos + size) as u64)?;
+            let mut r = Rd { b: start, pos: r.pos };
             let mut blocks = vec![r.bytes(size)?];
             let mut seen = 0usize;
             while let Some(block) = blocks.pop() {
@@ -292,7 +360,7 @@ impl<'a> File<'a> {
                     if kind == MSG_CONTINUATION {
                         let mut c = Rd::new(data);
                         let (offset, length) = (c.u64()?, c.u64()? as usize);
-                        blocks.push(Rd::new(self.at(offset)?).bytes(length)?);
+                        blocks.push(Rd::new(self.at_len(offset, length as u64)?).bytes(length)?);
                     } else if kind != 0 {
                         out.push(Message { kind, flags: msg_flags, data });
                     }
@@ -360,9 +428,9 @@ impl<'a> File<'a> {
         }
         let mut h = self.signed(heap, b"HEAP")?;
         h.skip(4)?;
-        let _segment_size = h.u64()?;
+        let segment_size = h.u64()?;
         let _free_list = h.u64()?;
-        let names = self.at(h.u64()?)?;
+        let names = self.at_len(h.u64()?, segment_size)?;
 
         let mut r = self.signed(node, b"TREE")?;
         let node_type = r.u8()?;
@@ -569,7 +637,7 @@ impl<'a> File<'a> {
         let mut r = self.signed(addr, b"GCOL")?;
         r.skip(4)?;
         let size = r.u64()? as usize;
-        let mut objects = Rd::new(self.at(addr)?.get(..size).ok_or_else(truncated)?);
+        let mut objects = Rd::new(self.at_len(addr, size as u64)?.get(..size).ok_or_else(truncated)?);
         objects.skip(16)?;
         while objects.rest().len() >= 16 {
             let id = objects.u16()?;
@@ -677,12 +745,16 @@ impl<'a> File<'a> {
         }
         let start = self.base.checked_add(address).ok_or_else(truncated)?;
         let end = start.checked_add(len).ok_or_else(truncated)?;
-        match self.mapped.slice(start..end) {
+        let data = match &self.src {
+            Src::Local { mapped, .. } => mapped.slice(start..end),
+            Src::Remote(arena) => Data::remote_range(arena.file.clone(), start..end),
+        };
+        match data {
             Ok(data) => Ok(Ok(data)),
             Err(_) => Err(Error::format(format!(
                 "{}: dataset '{path}' lies at bytes {start}..{end} of a file of {} bytes (truncated?)",
                 self.name,
-                self.b.len()
+                self.len()
             ))),
         }
     }
@@ -782,9 +854,9 @@ impl FractalHeap {
             return Err(Error::format(format!("{}: a heap object of {length} bytes", file.name)));
         }
         let block = if self.root_rows == 0 {
-            file.at(self.root)?.get(offset as usize..)
+            file.at_len(self.root, offset + length)?.get(offset as usize..)
         } else {
-            self.in_indirect(file, self.root, self.root_rows, offset, 0)?
+            self.in_indirect(file, self.root, self.root_rows, offset, length, 0)?
         };
         block.and_then(|b| b.get(..length as usize)).ok_or_else(truncated)
     }
@@ -795,7 +867,7 @@ impl FractalHeap {
 
     /// The bytes from heap offset `offset` (relative to the start of the
     /// indirect block at `addr`, which has `rows` rows) on.
-    fn in_indirect<'a>(&self, file: &File<'a>, addr: u64, rows: u64, offset: u64, depth: usize) -> Result<Option<&'a [u8]>> {
+    fn in_indirect<'a>(&self, file: &File<'a>, addr: u64, rows: u64, offset: u64, length: u64, depth: usize) -> Result<Option<&'a [u8]>> {
         if depth > 8 {
             return Err(Error::format(format!("{}: fractal heap blocks nested too deep (a cycle?)", file.name)));
         }
@@ -813,10 +885,10 @@ impl FractalHeap {
                     }
                     let within = offset - covered;
                     return if row < direct_rows {
-                        Ok(file.at(child)?.get(within as usize..))
+                        Ok(file.at_len(child, within + length)?.get(within as usize..))
                     } else {
                         let child_rows = (size.ilog2() - (self.start_block * self.width).ilog2()) as u64 + 1;
-                        self.in_indirect(file, child, child_rows, within, depth + 1)
+                        self.in_indirect(file, child, child_rows, within, length, depth + 1)
                     };
                 }
                 covered = covered.checked_add(size).ok_or_else(truncated)?;
@@ -830,18 +902,40 @@ impl FractalHeap {
 /// the `.BG` group with everything in it. `name` is the file's, for messages.
 pub fn read_tree(mapped: Mapped, name: &str) -> Result<Group> {
     let b = mapped.bytes();
+    read_from(Src::Local { mapped: &mapped, b }, name)
+}
+
+/// Reads the tree of the HDF5 file `file`, read over HTTP: its metadata by
+/// the ranges it lies in, each dataset a region read as it is used.
+pub fn read_tree_remote(file: Arc<RemoteFile>, name: &str) -> Result<Group> {
+    let arena = Arena { file, pieces: RefCell::new(Vec::new()) };
+    read_from(Src::Remote(&arena), name)
+}
+
+fn read_from(src: Src<'_>, name: &str) -> Result<Group> {
+    let len = match &src {
+        Src::Local { b, .. } => b.len() as u64,
+        Src::Remote(arena) => arena.file.len(),
+    };
+    let window = |pos: u64, n: u64| -> Result<&[u8]> {
+        match &src {
+            Src::Local { b, .. } => Ok(b.get(pos as usize..).unwrap_or(&[])),
+            Src::Remote(arena) => arena.window(pos, n),
+        }
+    };
     // The superblock is at byte 0, or at 512, 1024, 2048, ... behind a user block.
-    let mut at = 0usize;
+    let mut at = 0u64;
     let start = loop {
-        if b.get(at..at + 8) == Some(&SIGNATURE[..]) {
+        if at + 8 <= len && window(at, 8)?.get(..8) == Some(&SIGNATURE[..]) {
             break at;
         }
         at = if at == 0 { 512 } else { at * 2 };
-        if at >= b.len() {
+        if at >= len {
             return Err(Error::format(format!("{name}: not an HDF5 file (no superblock signature)")));
         }
     };
-    let mut r = Rd::new(&b[start..]);
+    let head = window(start, 256)?;
+    let mut r = Rd::new(head);
     r.skip(8)?;
     let version = r.u8()?;
     let (base, root) = match version {
@@ -866,7 +960,7 @@ pub fn read_tree(mapped: Mapped, name: &str) -> Result<Group> {
             r.skip(16)?; // superblock extension, end of file
             let root = r.u64()?;
             let stored = r.u32()?;
-            if lookup3(&b[start..start + r.pos - 4], 0) != stored {
+            if lookup3(&head[..r.pos - 4], 0) != stored {
                 return Err(Error::format(format!("{name}: the superblock's checksum does not match (damaged file)")));
             }
             (base, root)
@@ -874,8 +968,8 @@ pub fn read_tree(mapped: Mapped, name: &str) -> Result<Group> {
         v => return Err(Error::unsupported(format!("{name}: HDF5 superblock version {v}"))),
     };
     // A base address of 0 in a file with a user block means "relative to the superblock".
-    let base = if base == 0 { start as u64 } else { base };
-    let file = File { mapped: &mapped, b, base, name };
+    let base = if base == 0 { start } else { base };
+    let file = File { src, base, name };
     let messages = file.messages(root)?;
     let mut tree = Group { path: "/".into(), attrs: file.attributes(&messages)?, ..Group::default() };
     if let Some(&store) = file.links(&messages)?.get(STORE_GROUP) {

@@ -8,6 +8,7 @@
 //! `SPECIFICATIONS.md` is cited throughout as "SPEC §n".
 
 pub mod bits;
+pub mod cdt;
 pub mod container;
 pub mod convert;
 pub mod dict;
@@ -25,6 +26,7 @@ pub mod iri;
 pub mod javafmt;
 pub mod order;
 pub mod rdf;
+pub mod remote;
 #[cfg(feature = "sparql")]
 pub mod sparql;
 pub mod store;

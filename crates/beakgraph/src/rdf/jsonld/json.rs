@@ -125,6 +125,48 @@ impl Number {
         (digits.parse().unwrap_or_default(), fraction - exponent)
     }
 
+    /// The number as the reference's JSON library prints it after reading it:
+    /// an integer of up to nine digits (ten with its sign) as Java's `int`, of
+    /// up to eighteen as a `long`, anything else as Java's `BigDecimal.toString`
+    /// gives the decimal written - `1E+2` for `1e2`, `1E-7` for `0.0000001`.
+    pub fn parsson_text(&self) -> String {
+        let text = &*self.0;
+        let fraction_or_exponent = text.contains(['.', 'e', 'E']);
+        let negative = text.starts_with('-');
+        let len = text.len();
+        if !fraction_or_exponent && (len <= 9 || (negative && len <= 10) || len <= 18 || (negative && len <= 19)) {
+            return text.parse::<i64>().map(|v| v.to_string()).unwrap_or_else(|_| text.to_owned());
+        }
+        let (unscaled, scale) = self.decimal();
+        let sign = if unscaled.sign() == num_bigint::Sign::Minus { "-" } else { "" };
+        let coefficient = unscaled.magnitude().to_string();
+        let adjusted = -scale + (coefficient.len() as i64 - 1);
+        if scale == 0 {
+            return format!("{sign}{coefficient}");
+        }
+        if scale > 0 && adjusted >= -6 {
+            let point = coefficient.len() as i64 - scale;
+            return if point > 0 {
+                format!("{sign}{}.{}", &coefficient[..point as usize], &coefficient[point as usize..])
+            } else {
+                format!("{sign}0.{}{coefficient}", "0".repeat((-point) as usize))
+            };
+        }
+        let mut out = format!("{sign}{}", &coefficient[..1]);
+        if coefficient.len() > 1 {
+            out.push('.');
+            out.push_str(&coefficient[1..]);
+        }
+        if adjusted != 0 {
+            out.push('E');
+            if adjusted > 0 {
+                out.push('+');
+            }
+            out.push_str(&adjusted.to_string());
+        }
+        out
+    }
+
     /// Whether the number was written without a scale: no fraction that an
     /// exponent does not take away, no exponent that a fraction does not.
     /// `1.0` and `1e2` are not integral; `1.0e1` is.

@@ -1,0 +1,29 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/g2",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/q": {
+                        "@id": "http://ex/o"
+                    },
+                    "http://ex/p": {
+                        "@id": "http://ex/o"
+                    }
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/g1",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": {
+                        "@id": "http://ex/o"
+                    }
+                }
+            ]
+        }
+    ]
+}

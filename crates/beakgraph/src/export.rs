@@ -14,8 +14,10 @@ use crate::store::BeakGraph;
 use crate::term::{Term, has_scheme};
 use crate::{Error, Result, iri};
 
+mod jsonld;
 mod turtle;
 
+pub use jsonld::write_jsonld;
 pub use turtle::write_turtle;
 
 /// The graph the writers keep VoID statistics in (SPEC §10.1).

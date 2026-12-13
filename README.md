@@ -13,8 +13,9 @@ underneath: HDF5, Zarr, ZIP and zstd are all Rust.
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
 reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,
 SPARQL-array among them, run on the store's ids, from the command line or the endpoint, which serves
-one store or a whole directory as Linked Web Storage; builds write the VoID statistics on request. The
-spatial index and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the state
+one store or a whole directory as Linked Web Storage; a store is read locally or in place over HTTP;
+builds write the VoID statistics on request; export writes every syntax the reference does. The spatial
+index and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the state
 of it, step by step.
 
 ## What works
@@ -22,15 +23,15 @@ of it, step by step.
 | | |
 |---|---|
 | Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
-| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from |
+| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from; a store at an `http://` URL read in place by range requests, as the reference reads one (an HDF5 file by its ranges, a Zarr store by its keys; no TLS yet) |
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
 | Writing | the in-memory engine: the reference's datasets, to the byte |
-| Export | N-Triples, N-Quads, Turtle and TriG, each the bytes of the reference's export of the same store |
+| Export | N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export of the same store |
 | SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
 | Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers; a query page at `/sparql/`. HTTP on the standard library |
-| Commands | convert (per file, `-merge`, `-seqindex`, `-void`, `-voidsketch`), `-export NT|NQ|TTL|TRIG`, `-query`, `-endpoint`, `-verify` and `-verify -deep` |
+| Commands | convert (per file, `-merge`, `-seqindex`, `-void`, `-voidsketch`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
 
@@ -60,12 +61,14 @@ beakgraph -src data.ttl -dest data.h5 -void     # with the VoID statistics graph
 
 beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
 beakgraph -src data.h5 -export TTL              # -> data.ttl, or data.trig if it has named graphs
+beakgraph -src data.h5 -export JSON-LD          # -> data.jsonld
 beakgraph -verify stores/ -deep                 # OK / FAIL a store; exit code 2 if any is damaged
 
 beakgraph -src data.h5 -query 'SELECT * WHERE { ?s ?p ?o } LIMIT 10'   # TSV on standard output
 beakgraph -src data.h5 -query q.rq -results JSON -dest out.srj          # JSON, XML, CSV or TSV
 beakgraph -src data.h5 -query q.rq -explain     # the plan, each step with its rows and time
 beakgraph -src data.h5 -query q.rq -plain       # spareval's plan alone, for comparison
+beakgraph -src http://host/data.h5 -query q.rq  # a store read in place over HTTP
 
 beakgraph -endpoint data.h5 -port 8888          # SPARQL at http://localhost:8888/rdf
 beakgraph -endpoint stores/ -timeout 60         # the directory as storage: every store at its URL
@@ -99,6 +102,9 @@ let n = bg.count(None, Some(&s), None, None)?;
 
 // served from a URL: relative IRIs go out resolved, and are found by their absolute form
 let bg = BeakGraph::open("data.h5")?.with_base("https://example.org/data/data.h5")?;
+
+// or read from where it is served, by range requests (its URL is then its base)
+let bg = BeakGraph::open("http://example.org/data/data.h5")?;
 ```
 
 With the `oxrdf` feature, `Term::to_oxrdf` / `Term::from_oxrdf` and `Quad::to_oxrdf` / `Quad::from_oxrdf`
@@ -160,6 +166,13 @@ serves a store or a directory as `-endpoint` does.
   tags, `Link` headers and listings of a directory served by both, and the reference's reader opens
   stores over HTTP from ours, an HDF5 file by its ranges and a Zarr store by its keys
   (`tests/endpoint.rs`, with `BEAKGRAPH_REF_JAR`);
+- `-export JSON-LD` writes the reference's bytes: on its fixtures, and on the 2,969 stores the reference
+  builds from the suites - the same 2,789 files, the same 180 refused (`testdata/export/jsonld`);
+- 2,914 stores built here from the suites' documents are the reference's, dataset for dataset; the other
+  55 have a Turtle collection, a sequence in format 7 and a list in the format-6 jar at hand
+  (`tests/suite_stores.rs`); a composite literal is refused, or stored, as the reference has it;
+- our reader opens stores over HTTP from the reference's endpoint, and its reader opens them from ours,
+  and both read what the local copies hold;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 

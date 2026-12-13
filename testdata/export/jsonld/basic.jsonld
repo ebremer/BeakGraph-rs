@@ -1,0 +1,88 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/s3",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#type": "literal type",
+            "http://ex/nil": {
+                "@list": [
+                ]
+            }
+        },
+        {
+            "@id": "http://ex/s2",
+            "http://ex/p": {
+                "@id": "http://ex/s1"
+            }
+        },
+        {
+            "@id": "http://ex/s1",
+            "@type": [
+                "http://ex/D",
+                "http://ex/C"
+            ],
+            "http://ex/age": [
+                {
+                    "@value": "42",
+                    "@type": "http://www.w3.org/2001/XMLSchema#int"
+                },
+                {
+                    "@value": "42",
+                    "@type": "http://www.w3.org/2001/XMLSchema#integer"
+                }
+            ],
+            "http://ex/esc": "quote \" back \\ nl \n tab \t cr \r ctl \u0001 slash / eé 😀",
+            "http://ex/knows": {
+                "@id": "_:b00000000000000000002"
+            },
+            "http://ex/name": [
+                "Ann",
+                {
+                    "@value": "Ann",
+                    "@type": "https://www.w3.org/ns/i18n#ar_rtl"
+                },
+                {
+                    "@language": "en",
+                    "@value": "Ann"
+                },
+                {
+                    "@value": "Ann",
+                    "@type": "https://www.w3.org/ns/i18n#en_ltr"
+                },
+                {
+                    "@language": "en-us",
+                    "@value": "Ann"
+                }
+            ],
+            "http://ex/odd": {
+                "@value": "x",
+                "@type": "http://ex/MyType"
+            },
+            "http://ex/ok": {
+                "@value": "true",
+                "@type": "http://www.w3.org/2001/XMLSchema#boolean"
+            },
+            "http://ex/self": {
+                "@id": "http://ex/s1"
+            },
+            "http://ex/w": [
+                {
+                    "@value": "1.5",
+                    "@type": "http://www.w3.org/2001/XMLSchema#double"
+                },
+                {
+                    "@value": "2.5",
+                    "@type": "http://www.w3.org/2001/XMLSchema#decimal"
+                }
+            ],
+            "http://ex/when": {
+                "@value": "2024-01-02T03:04:05Z",
+                "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@type": "_:b00000000000000000003",
+            "http://ex/name": "anon"
+        }
+    ]
+}

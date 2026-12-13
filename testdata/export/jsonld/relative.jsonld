@@ -1,0 +1,16 @@
+{
+    "@graph": [
+        {
+            "@id": "a/b",
+            "http://ex/p": {
+                "@id": null
+            }
+        },
+        {
+            "@id": null,
+            "http://ex/rel": {
+                "@id": "sib.png"
+            }
+        }
+    ]
+}

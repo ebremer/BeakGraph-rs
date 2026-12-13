@@ -1,0 +1,21 @@
+<http://ex/s> <http://ex/p> "0" <http://ex/graph0> .
+<http://ex/s> <http://ex/p> "1" <http://ex/graph1> .
+<http://ex/s> <http://ex/p> "2" <http://ex/graph2> .
+<http://ex/s> <http://ex/p> "3" <http://ex/graph3> .
+<http://ex/s> <http://ex/p> "4" <http://ex/graph4> .
+<http://ex/s> <http://ex/p> "5" <http://ex/graph5> .
+<http://ex/s> <http://ex/p> "6" <http://ex/graph6> .
+<http://ex/s> <http://ex/p> "7" <http://ex/graph7> .
+<http://ex/s> <http://ex/p> "8" <http://ex/graph8> .
+<http://ex/s> <http://ex/p> "9" <http://ex/graph9> .
+<http://ex/s> <http://ex/p> "10" <http://ex/graph10> .
+<http://ex/s> <http://ex/p> "11" <http://ex/graph11> .
+<http://ex/s> <http://ex/p> "12" <http://ex/graph12> .
+<http://ex/s> <http://ex/p> "13" <http://ex/graph13> .
+<http://ex/s> <http://ex/p> "14" <http://ex/graph14> .
+<http://ex/s> <http://ex/p> "15" <http://ex/graph15> .
+<http://ex/s> <http://ex/p> "16" <http://ex/graph16> .
+<http://ex/s> <http://ex/p> "b1" _:bg1 .
+<http://ex/s> <http://ex/p> "b2" _:bg2 .
+<http://ex/graph3> <http://ex/about> "the graph" .
+<http://ex/s> <http://ex/p> "dflt" .

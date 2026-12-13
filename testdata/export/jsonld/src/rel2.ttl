@@ -1,0 +1,5 @@
+<s> a <Cls> .
+<s> <http://ex/p> "v"^^<dt> .
+<s> <http://ex/q> <> .
+<s> <http://ex/r> <#frag> .
+<http://ex/abs> <http://ex/p> <../up> .

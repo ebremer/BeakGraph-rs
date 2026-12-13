@@ -1,0 +1,9 @@
+{
+    "@id": "http://ex/g",
+    "@graph": [
+        {
+            "@id": "http://ex/s",
+            "http://ex/p": "1"
+        }
+    ]
+}

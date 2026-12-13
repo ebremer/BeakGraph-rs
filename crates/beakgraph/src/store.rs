@@ -49,11 +49,20 @@ pub struct BeakGraph {
 
 impl BeakGraph {
     /// Opens the store at `path`: an HDF5 file, a Zarr directory store or a
-    /// Zarr ZIP archive, told apart by what is there.
+    /// Zarr ZIP archive, told apart by what is there. An `http:` URL is a
+    /// store read in place by range requests ([`crate::remote`]), whose base
+    /// is the URL (without its query) unless one is set: its relative IRIs
+    /// resolve against where it is served from, as the reference resolves them.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let store = Store::open(path)?;
-        Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &path.display().to_string()))
+        let mut bg = Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &path.display().to_string()))?;
+        if let Some(url) = path.to_str().filter(|p| crate::remote::is_url(p)) {
+            if let Some(parsed) = crate::remote::http::Url::parse(url) {
+                bg.set_base(Some(&parsed.without_query()))?;
+            }
+        }
+        Ok(bg)
     }
 
     /// Opens the store in `bg`, the `.BG` group of an open container.

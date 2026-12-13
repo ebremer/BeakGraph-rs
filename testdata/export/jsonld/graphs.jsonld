@@ -1,0 +1,180 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/s",
+            "http://ex/p": "dflt"
+        },
+        {
+            "@id": "http://ex/graph3",
+            "http://ex/about": "the graph",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "3"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph1",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "1"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph0",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "0"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph2",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "2"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph5",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "5"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph4",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "4"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph12",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "12"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph7",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "7"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph11",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "11"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph6",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "6"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph10",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "10"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph9",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "9"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph8",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "8"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph16",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "16"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph15",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "15"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph14",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "14"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/graph13",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "13"
+                }
+            ]
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "b1"
+                }
+            ]
+        },
+        {
+            "@id": "_:b00000000000000000003",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/p": "b2"
+                }
+            ]
+        }
+    ]
+}

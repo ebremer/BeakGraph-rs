@@ -19,6 +19,13 @@ pub const ZARR_JSON: &str = "zarr.json";
 pub trait Keys {
     /// The value of `key`, or `None` when the store does not have it.
     fn get(&self, key: &str) -> Result<Option<Data>>;
+    /// The chunk `key` of an array whose chunks hold `len` bytes; a store that
+    /// reads chunks lazily (over HTTP) answers without asking. When
+    /// `fill_is_zero`, a chunk the store does not hold may read as zeros.
+    fn get_chunk(&self, key: &str, len: u64, fill_is_zero: bool) -> Result<Option<Data>> {
+        let _ = (len, fill_is_zero);
+        self.get(key)
+    }
     /// The names directly below the node at `prefix` (no trailing slash) that may be nodes.
     fn children(&self, prefix: &str) -> Result<Vec<String>>;
     /// What the store is, for messages.
@@ -271,7 +278,7 @@ fn read_chunks(keys: &dyn Keys, path: &str, shown: &str, layout: ByteLayout) -> 
     let mut chunks = Vec::with_capacity(count as usize);
     for i in 0..count {
         let key = if v2_keys { format!("{path}/{i}") } else { format!("{path}/c{separator}{i}") };
-        match keys.get(&key)? {
+        match keys.get_chunk(&key, chunk_len, fill_is_zero)? {
             Some(chunk) => {
                 // Zarr stores every chunk at its full declared length (SPEC §3a, item 3).
                 if chunk.len() != chunk_len {

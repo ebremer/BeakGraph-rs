@@ -28,8 +28,13 @@ its `-verify -deep`.
   format) passes the rdf-array contrib suite's 197 SPARQL tests. Builds write the VoID statistics
   (`-void`, `-voidsketch`) as the reference writes them, sketch estimates included, and `-endpoint`
   serves a store, or a directory as Linked Web Storage, answering as the reference's endpoint does -
-  the same entity tags for the same files - while the reference reads stores over HTTP from it. Next:
-  `-export JSON-LD`, base directions and `cdt:` literals, or remote stores (our reader over HTTP).
+  the same entity tags for the same files - while the reference reads stores over HTTP from it, and
+  this reader stores over HTTP from it and from the reference's endpoint, in place by range requests
+  (`http:` only: no TLS yet). `-export JSON-LD` writes the reference's bytes: 2,789 of the suites'
+  stores and every fixture the same, the same 180 refused. A composite literal is refused as the
+  reference refuses it (ill-formed, a blank node or a relative IRI inside), a base direction is matched
+  as part of its term, and 2,914 stores built from the suites' documents are the reference's, dataset for
+  dataset. Next: CI and `cargo deny`, the stored term out of SPARQL aggregates, or TLS.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -242,7 +247,18 @@ Writer:
       compound bands)
 - [x] Tree walks: `.h5`/`.hdf5`, `*.zarr.zip`, `*.zarr` directories; a store named outright opened by
       what it is
-- [ ] `-export JSON-LD` (refused for stores with triple terms or sequences, as the reference does)
+- [x] `-export JSON-LD` (refused for stores with triple terms or sequences, as the reference does)
+      (`export/jsonld.rs`, each step of the reference's followed: its dataset's order (the default graph,
+      then the named graphs in id order), Jena's `DatasetGraphMap` - named graphs in the bucket order of a
+      `java.util.HashMap` of Jena's node hashes - and `GraphMemFast` - subjects last in first out, a
+      subject's statements too, but past sixteen the sixteenth and earlier first in first out after the
+      rest; Titanium 1.7.0's `fromRdf` - lists, `@type`, `@json`, a base direction as an `i18n`
+      datatype, a list head changed in place wherever its object went - then expansion (our port) and
+      compaction against an empty context, and Parsson's pretty printer, numbers as Java's `int`,
+      `long` or `BigDecimal` print them. `tests/jsonld_export.rs`: 13 stores of `testdata/export/jsonld`
+      and `-base`, the reference's bytes; and a sweep of the 2,969 stores the reference builds from the
+      suites: the same 2,789 files, and the same 180 refused - 160 for triple terms and sequences, 20 where
+      Titanium fails (the defects))
 - [x] **Gate (milestone M1 - "we read theirs"):** export and verify agree with the reference on every
       fixture and on a store of some millions of quads
       (every fixture, and a store of 1,000,000 quads: exports identical, each tool's deep verify passes on the other's store)
@@ -311,9 +327,10 @@ cannot be found.
 - [x] Blank nodes scoped per document, relabelled in first-encounter order (§9.4, §7.6)
 - [x] Numeric canonicalization of `xsd:int`, `long`, `float`, `double` objects, inside triple terms
       too (§9.3)
-- [~] Term guards: positions, triple terms outside the object position, blank nodes inside `cdt:`
+- [x] Term guards: positions, triple terms outside the object position, blank nodes inside `cdt:`
       literals, nesting depth (§9.5)
-      (a blank node inside a `cdt:` literal is found by scanning its text, not by parsing the composite)
+      (a `cdt:` literal is parsed by `cdt.rs` on Jena's grammar: ill-formed, a blank node or a relative IRI
+      inside, each refused with the reference's message - `tests/composites.rs`)
 - [x] `numQuads` counts source quads before deduplication (§9.6)
 - [~] JSON-LD `@context` loading rules (local tree only unless `-jsonLdRemote`)
       (a context by reference is loaded from the tree of sources - next to the document, by a `file:` URL
@@ -358,10 +375,24 @@ cannot be found.
 - [x] W3C RDF 1.2 N-Triples, N-Quads, Turtle and TriG suites (syntax and evaluation) through ingest
       and export
       (and the RDF 1.1 suites, against the reference's own verdict on each file: `tests/syntax_suites.rs`)
-- [ ] Base-direction literals stored and matched term-exactly (`langDirs`)
-- [ ] `cdt:List` / `cdt:Map`: stored verbatim, ordered lexically, blank nodes inside refused; relative
+- [x] Base-direction literals stored and matched term-exactly (`langDirs`)
+      (stored as the reference stores them - the suites' stores below - and `tests/composites.rs`: a
+      literal and its base direction one term, located, counted and matched in SPARQL as written;
+      `LANGDIR` gives it back)
+- [x] `cdt:List` / `cdt:Map`: stored verbatim, ordered lexically, blank nodes inside refused; relative
       references inside refused
-- [ ] **Gate:** stores built here from the suites' documents equal the reference's, dataset for dataset
+      (`cdt.rs`, the grammar of Jena's `CDTLiteralParser`, applied to every composite a build reads, in
+      every syntax, as Jena's parser profile applies it: an ill-formed one refused, then one holding a
+      blank node or a relative IRI - a datatype inside not counted - as `CdtTerms.requireStorable`
+      refuses them; held to the reference's verdict on 20 literals and in five syntaxes. Two spellings
+      of one value stay two terms, ordered by their text)
+- [x] **Gate:** stores built here from the suites' documents equal the reference's, dataset for dataset
+      (`tests/suite_stores.rs`, opt-in: of the 2,969 stores the reference's main line builds from
+      `testdata/suites`, 2,914 are built here the same - groups, datasets, attributes but
+      `formatVersion`, bytes (zstd frames by what they decode to), quads - and 55 are left out, each a
+      document with a Turtle collection, which format 7 reads as one sequence term where the format-6
+      jar at hand reads `rdf:first` and `rdf:rest`. Found on the way, and fixed: a graph named
+      `urn:x-arq:DefaultGraphNode` is the default graph, as Jena's `Quad.isDefaultGraph` has it)
 
 ## Phase 10 - RDF-array sequences (format v7, SPEC §7.6b-§7.6d)
 
@@ -568,9 +599,21 @@ cannot be found.
 
 ## Phase 15 - Remote stores and the endpoint
 
-- [ ] Range reads over HTTP: block cache, read-ahead, retries, validators (`ETag`, `Last-Modified`),
+- [x] Range reads over HTTP: block cache, read-ahead, retries, validators (`ETag`, `Last-Modified`),
       for an `.h5` file and for a `.zarr` directory store
-- [ ] TLS without a C library, or behind a feature that is off by default if none is good enough
+      (`remote/`, the reference's `HTTPSeekableByteChannel` and `BG.getBeakGraph(URI)`: an HTTP/1.1
+      client on the standard library; 128 KiB blocks in an LRU cache of 256 a store shares; eight in one
+      request after two misses in a row; five attempts, backing off or as `Retry-After` asks; the size by
+      HEAD, else a one-byte range; the validator pinned and sent as `If-Range`, a changed size, ETag or
+      answer an error; redirects followed when an object is first asked, a 403 or 404 at their end sent
+      back to the original once; a Zarr chunk asked nothing until it is read, a 404 at it zeros when its
+      fill is. The HDF5 reader reads its metadata by ranges into pieces kept for the read, a dataset is a
+      region read as it is used; a Zarr store needs its consolidated metadata; a `.zip` is refused, as the
+      reference refuses it. The URL, without its query, is the store's base. A block that cannot be read
+      after every attempt panics the reading thread: the readers take values without a `Result`.
+      `-src http://...` for `-query` and `-export`. `tests/remote.rs`: every container from our
+      endpoint, the same exports as local; retries, redirects, a server without ranges, a store replaced
+      while it is read) without a C library, or behind a feature that is off by default if none is good enough
 - [x] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
       dataset parameters, a query page at `/sparql`
       (`endpoint/`, feature `endpoint`, on an HTTP/1.1 server of its own over the standard library: a
@@ -607,11 +650,12 @@ cannot be found.
       each reads the other's `beakgraph.ttl.gz` as current (by hand). Where it differs: `/rdf` withholds
       the `owl:sameAs` server paths (the defects); media types by extension are the reference's table,
       without the platform's own guesses past it)
-- [~] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
+- [x] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
       by the reference's
-      (the first half: `testdata/java/RemoteOpen.java`, the reference's `BG.getBeakGraph(URI)`, opens an
-      HDF5 file by ranges and a Zarr store by keys from our endpoint and counts what ours counts. The
-      second waits for our own reader over HTTP, the first line of this phase)
+      (`testdata/java/RemoteOpen.java`, the reference's `BG.getBeakGraph(URI)`, opens an HDF5 file by
+      ranges and a Zarr store by keys from our endpoint and counts what ours counts; and this reader opens
+      an HDF5 file and a Zarr store served by the reference's endpoint, and exports what their local
+      copies export, byte for byte: `tests/endpoint.rs` and `tests/remote.rs` with `BEAKGRAPH_REF_JAR`)
 
 ## Phase 16 - Performance and hardening
 
@@ -764,6 +808,12 @@ each needs a decision in the format, not only here; the others are the reference
       withholds those - "server-local URIs must never leave the server" - but `/rdf` serves the same model
       to SPARQL whole: `SELECT ?f { ?r owl:sameAs ?f }` lists the absolute paths. Ours leaves those
       statements out of `/rdf`. *For BeakGraph:* filter them there too.
+- [ ] **JSON-LD export fails on a list whose element is a list that ends at once.** Titanium's
+      `fromRdf` turns each `rdf:nil` it meets into the end of a list, one after the other; a list taken
+      into an outer list first has its nodes removed, and the next `rdf:nil` asks a removed node for its
+      `@id`: a `NullPointerException`, and `-export JSON-LD` fails (`( () )`, `( (1) () )`; 20 of the
+      suites' stores). *Here:* the same failure, so that what is exported is what the reference exports.
+      *For Titanium:* skip a usage whose subject is gone.
 - [ ] **Not a defect, but a trap:** Jena does not use the JDK's `XMLGregorianCalendar`. It has its own
       older copy of Xerces' JAXP classes, in which hour 24 stays 24 (so `24:00:00` sorts after
       `23:59:59` in its own timezone), year 0000 is a year, and `--MM--` is a gMonth. SPEC §6.2 says

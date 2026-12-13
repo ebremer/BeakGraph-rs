@@ -16,7 +16,7 @@ use crate::iri::storage_form;
 use crate::javafmt;
 use crate::order::number;
 use crate::order::{CDT_LIST, CDT_MAP};
-use crate::term::{DEFAULT_GRAPH, Literal, Quad, Term, XSD};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, Quad, Term, XSD};
 use crate::{Error, Result};
 
 /// The canonical term of a literal the format stores by value (SPEC §9.3):
@@ -62,6 +62,8 @@ impl Normalizer {
     pub fn quad(&mut self, graph: Option<Term>, subject: Term, predicate: Term, object: Term) -> Result<Quad> {
         let graph = match graph {
             None => Term::iri(DEFAULT_GRAPH),
+            // Jena's other name for the default graph is the default graph (`Quad.isDefaultGraph`).
+            Some(Term::Iri(g)) if &*g == DEFAULT_GRAPH_NODE => Term::iri(DEFAULT_GRAPH),
             Some(g @ (Term::Iri(_) | Term::Blank(_))) => g,
             Some(other) => {
                 return Err(Error::invalid(format!("a graph name must be an IRI or a blank node (SPECIFICATIONS.md §9.5): {other}")));
@@ -109,11 +111,31 @@ impl Normalizer {
                     Some(relative) => Literal::typed(l.lexical(), relative),
                     None => l,
                 };
-                if matches!(l.datatype(), CDT_LIST | CDT_MAP) && mentions_blank_node(l.lexical()) {
-                    return Err(Error::invalid(format!(
-                        "a composite literal that holds a blank node cannot be stored: the label would no longer name the graph's node (SPECIFICATIONS.md §9.5): {}",
-                        Term::Literal(l)
-                    )));
+                if matches!(l.datatype(), CDT_LIST | CDT_MAP) {
+                    // As Jena reads a composite (at parse, in every syntax), and as the reference keeps one.
+                    let map = l.datatype() == CDT_MAP;
+                    match crate::cdt::check(l.lexical(), map) {
+                        Err(why) => {
+                            return Err(Error::invalid(format!(
+                                "Lexical form '{}' is not a legal instance of {}: {why}",
+                                l.lexical(),
+                                if map { "cdt:Map" } else { "cdt:List" }
+                            )));
+                        }
+                        Ok(c) if c.blank_node => {
+                            return Err(Error::invalid(format!(
+                                "a composite literal that holds a blank node cannot be stored: the label would no longer name the graph's node (SPECIFICATIONS.md §9.5): {}",
+                                Term::Literal(l)
+                            )));
+                        }
+                        Ok(c) if c.relative_iri => {
+                            return Err(Error::invalid(format!(
+                                "a composite literal that holds a relative IRI cannot be stored: it is neither relativized nor resolved, so it would name another resource than the same reference outside the literal (SPECIFICATIONS.md §9.5): {}",
+                                Term::Literal(l)
+                            )));
+                        }
+                        Ok(_) => {}
+                    }
                 }
                 Term::Literal(canonical_numeric(&l).unwrap_or(l))
             }
@@ -147,27 +169,6 @@ fn stored(term: Term) -> Term {
         },
         _ => term,
     }
-}
-
-/// Whether the lexical form of a composite literal holds a blank node: `_:`
-/// outside of a quoted string. Composite values are not parsed otherwise.
-fn mentions_blank_node(lexical: &str) -> bool {
-    let bytes = lexical.as_bytes();
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(_) if b == b'\\' => i += 1,
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'_' && bytes.get(i + 1) == Some(&b':') => return true,
-            None => {}
-        }
-        i += 1;
-    }
-    false
 }
 
 #[cfg(test)]
@@ -225,6 +226,15 @@ mod tests {
         let q3 = n.quad(None, Term::blank("shared"), p(), Term::Sequence(vec![Some(Term::blank("shared")), None])).unwrap();
         assert_eq!(q3.subject, Term::blank("b00000000000000000003"));
         assert_eq!(q3.object, Term::Sequence(vec![Some(Term::blank("b00000000000000000003")), None]));
+    }
+
+    #[test]
+    fn jena_s_other_default_graph_name_is_the_default_graph() {
+        let mut n = Normalizer::new();
+        let q = n
+            .quad(Some(Term::iri(DEFAULT_GRAPH_NODE)), Term::iri("http://ex/s"), Term::iri("http://ex/p"), Term::iri("http://ex/o"))
+            .unwrap();
+        assert_eq!(q.graph, Term::iri(DEFAULT_GRAPH));
     }
 
     #[test]

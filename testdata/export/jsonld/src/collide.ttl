@@ -1,0 +1,2 @@
+<x> <http://ex/p> "1" .
+<http://base.example/x> <http://ex/p> "1" .

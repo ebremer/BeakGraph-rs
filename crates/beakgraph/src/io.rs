@@ -12,6 +12,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::remote::RemoteFile;
 use crate::{Error, Result};
 
 /// What keeps a contiguous region's memory alive.
@@ -123,9 +124,18 @@ impl Contiguous {
 
 /// Several equal chunks read as one region (a Zarr array of more than one chunk).
 struct Chunked {
-    chunks: Vec<Contiguous>,
+    /// Each chunk: in memory, or remote.
+    chunks: Vec<Data>,
     /// Bytes per chunk; every chunk but the last holds exactly this many bytes of the array.
     chunk_len: u64,
+    len: u64,
+}
+
+/// A region of an object read over HTTP, fetched block by block as it is read.
+#[derive(Clone)]
+struct Remote {
+    file: Arc<RemoteFile>,
+    start: u64,
     len: u64,
 }
 
@@ -133,6 +143,7 @@ struct Chunked {
 enum Repr {
     Contiguous(Contiguous),
     Chunked(Arc<Chunked>),
+    Remote(Remote),
 }
 
 /// The bytes of one dataset. Cheap to clone.
@@ -150,6 +161,26 @@ impl Data {
         Data::from_vec(Vec::new())
     }
 
+    /// The whole of an object read over HTTP.
+    pub fn remote(file: Arc<RemoteFile>) -> Self {
+        let len = file.len();
+        Data(Repr::Remote(Remote { file, start: 0, len }))
+    }
+
+    /// `range` of an object read over HTTP.
+    pub(crate) fn remote_range(file: Arc<RemoteFile>, range: Range<u64>) -> Result<Self> {
+        if range.start > range.end || range.end > file.len() {
+            return Err(Error::format(format!(
+                "bytes {}..{} lie outside {} of {} bytes (truncated?)",
+                range.start,
+                range.end,
+                file.display(),
+                file.len()
+            )));
+        }
+        Ok(Data(Repr::Remote(Remote { file, start: range.start, len: range.end - range.start })))
+    }
+
     /// One dataset out of `chunks`, each holding `chunk_len` bytes of it (the
     /// last possibly padded beyond the dataset's end, which is not read),
     /// `len` bytes in all.
@@ -164,23 +195,21 @@ impl Data {
         if chunk_len == 0 && len > 0 {
             return Err(Error::format("an array of chunks of 0 bytes"));
         }
-        let mut parts = Vec::with_capacity(chunks.len());
-        for (i, c) in chunks.into_iter().enumerate() {
-            let Repr::Contiguous(c) = c.0 else {
-                return Err(Error::format("a chunk must be one contiguous region"));
-            };
+        for (i, c) in chunks.iter().enumerate() {
+            if matches!(c.0, Repr::Chunked(_)) {
+                return Err(Error::format("a chunk must be one region"));
+            }
             let start = i as u64 * chunk_len;
             let need = chunk_len.min(len.saturating_sub(start));
-            if (c.len as u64) < need {
-                return Err(Error::format(format!("chunk {i} holds {} bytes where the array needs {need}", c.len)));
+            if c.len() < need {
+                return Err(Error::format(format!("chunk {i} holds {} bytes where the array needs {need}", c.len())));
             }
-            parts.push(c);
         }
-        let held = parts.len() as u64 * chunk_len;
+        let held = chunks.len() as u64 * chunk_len;
         if held < len {
-            return Err(Error::format(format!("{} chunks of {chunk_len} bytes cannot hold an array of {len}", parts.len())));
+            return Err(Error::format(format!("{} chunks of {chunk_len} bytes cannot hold an array of {len}", chunks.len())));
         }
-        Ok(Data(Repr::Chunked(Arc::new(Chunked { chunks: parts, chunk_len, len }))))
+        Ok(Data(Repr::Chunked(Arc::new(Chunked { chunks, chunk_len, len }))))
     }
 
     /// How many bytes the dataset holds.
@@ -189,6 +218,7 @@ impl Data {
         match &self.0 {
             Repr::Contiguous(c) => c.len as u64,
             Repr::Chunked(c) => c.len,
+            Repr::Remote(r) => r.len,
         }
     }
 
@@ -198,12 +228,12 @@ impl Data {
         self.len() == 0
     }
 
-    /// The dataset as one slice, when it lies in one piece.
+    /// The dataset as one slice, when it lies in one piece in memory.
     #[inline]
     pub fn as_slice(&self) -> Option<&[u8]> {
         match &self.0 {
             Repr::Contiguous(c) => Some(c.bytes()),
-            Repr::Chunked(_) => None,
+            Repr::Chunked(_) | Repr::Remote(_) => None,
         }
     }
 
@@ -223,10 +253,9 @@ impl Data {
             }
             Repr::Chunked(c) => {
                 let i = (at / c.chunk_len) as usize;
-                let off = (at % c.chunk_len) as usize;
-                if at + 8 <= c.len && off + 8 <= c.chunk_len as usize {
-                    let b = c.chunks[i].bytes();
-                    u64::from_be_bytes(b[off..off + 8].try_into().expect("8 bytes"))
+                let off = at % c.chunk_len;
+                if at + 8 <= c.len && off + 8 <= c.chunk_len {
+                    c.chunks[i].u64_be(off)
                 } else {
                     let mut w = [0u8; 8];
                     for (k, slot) in w.iter_mut().enumerate() {
@@ -238,6 +267,14 @@ impl Data {
                     u64::from_be_bytes(w)
                 }
             }
+            Repr::Remote(r) => {
+                let mut w = [0u8; 8];
+                if at < r.len {
+                    let n = (r.len - at).min(8) as usize;
+                    r.file.fill(r.start + at, &mut w[..n]);
+                }
+                u64::from_be_bytes(w)
+            }
         }
     }
 
@@ -248,12 +285,16 @@ impl Data {
             Repr::Contiguous(c) => c.bytes()[at as usize],
             Repr::Chunked(c) => {
                 assert!(at < c.len, "byte {at} of a dataset of {}", c.len);
-                c.chunks[(at / c.chunk_len) as usize].bytes()[(at % c.chunk_len) as usize]
+                c.chunks[(at / c.chunk_len) as usize].u8(at % c.chunk_len)
+            }
+            Repr::Remote(r) => {
+                assert!(at < r.len, "byte {at} of a dataset of {}", r.len);
+                r.file.byte(r.start + at)
             }
         }
     }
 
-    /// `range` of the dataset: borrowed when it lies in one piece, else copied.
+    /// `range` of the dataset: borrowed when it lies in one piece in memory, else copied.
     pub fn bytes(&self, range: Range<u64>) -> Result<Cow<'_, [u8]>> {
         self.check(&range)?;
         match &self.0 {
@@ -262,27 +303,31 @@ impl Data {
                 let first = (range.start / c.chunk_len) as usize;
                 let last = if range.end == range.start { first } else { ((range.end - 1) / c.chunk_len) as usize };
                 if first == last {
-                    let off = (range.start % c.chunk_len) as usize;
-                    let n = (range.end - range.start) as usize;
-                    return Ok(Cow::Borrowed(&c.chunks[first].bytes()[off..off + n]));
+                    let off = range.start % c.chunk_len;
+                    let n = range.end - range.start;
+                    return c.chunks[first].bytes(off..off + n);
                 }
                 let mut out = Vec::with_capacity((range.end - range.start) as usize);
                 let mut at = range.start;
                 while at < range.end {
                     let i = (at / c.chunk_len) as usize;
-                    let off = (at % c.chunk_len) as usize;
-                    let n = ((c.chunk_len - off as u64).min(range.end - at)) as usize;
-                    out.extend_from_slice(&c.chunks[i].bytes()[off..off + n]);
-                    at += n as u64;
+                    let off = at % c.chunk_len;
+                    let n = (c.chunk_len - off).min(range.end - at);
+                    out.extend_from_slice(&c.chunks[i].bytes(off..off + n)?);
+                    at += n;
                 }
                 Ok(Cow::Owned(out))
             }
+            Repr::Remote(r) => Ok(Cow::Owned(r.file.read(r.start + range.start, r.start + range.end)?)),
         }
     }
 
     /// A copy of the whole dataset.
     pub fn to_vec(&self) -> Vec<u8> {
-        self.bytes(0..self.len()).expect("the whole range is in range").into_owned()
+        match self.bytes(0..self.len()) {
+            Ok(b) => b.into_owned(),
+            Err(e) => panic!("reading a dataset: {e}"),
+        }
     }
 
     /// `range` of the dataset as a dataset of its own.
@@ -297,6 +342,9 @@ impl Data {
                 _owner: c._owner.clone(),
             }))),
             Repr::Chunked(_) => Ok(Data::from_vec(self.bytes(range)?.into_owned())),
+            Repr::Remote(r) => {
+                Ok(Data(Repr::Remote(Remote { file: r.file.clone(), start: r.start + range.start, len: range.end - range.start })))
+            }
         }
     }
 

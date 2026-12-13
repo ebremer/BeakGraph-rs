@@ -200,6 +200,9 @@ impl Store {
     /// directory is a Zarr store, a file that begins with a ZIP local file
     /// header a Zarr archive, any other file HDF5 (SPEC §3a, item 8).
     pub fn open(path: &Path) -> Result<Store> {
+        if let Some(url) = path.to_str().filter(|p| crate::remote::is_url(p)) {
+            return Store::open_url(url);
+        }
         let meta = std::fs::metadata(path)
             .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!("Cannot open {}: {e}", path.display()))))?;
         if meta.is_dir() {
@@ -213,6 +216,31 @@ impl Store {
             return Ok(Store { container: Container::ZarrZip, root });
         }
         let root = hdf5::read_tree(mapped, &path.display().to_string())?;
+        Ok(Store { container: Container::Hdf5, root })
+    }
+
+    /// Opens the store at an `http:` URL, read in place by range requests
+    /// (see [`crate::remote`]): a URL whose path ends in `.zarr` is a Zarr
+    /// directory store, one ending in `.zip` is refused (an archive is read
+    /// from a local file), any other an HDF5 file.
+    pub fn open_url(url: &str) -> Result<Store> {
+        use crate::remote::{RemoteFile, RemoteKeys, Session, http::Url};
+        let parsed = Url::parse(url).ok_or_else(|| Error::invalid(format!("not an http(s) URL: {url}")))?;
+        let display = parsed.without_query();
+        let path = parsed.target.split('?').next().unwrap_or("").to_ascii_lowercase();
+        let session = Session::new();
+        if path.ends_with(".zip") {
+            return Err(Error::unsupported(format!(
+                "A Zarr store in a ZIP archive is read from a local file, not over HTTP: serve the store as a directory (.zarr) or as an HDF5 file. Got: {display}"
+            )));
+        }
+        if path.trim_end_matches('/').ends_with(".zarr") {
+            let keys = RemoteKeys::new(&session, url)?;
+            let root = zarr::read_tree(&keys)?;
+            return Ok(Store { container: Container::Zarr, root });
+        }
+        let file = RemoteFile::open(&session, url)?;
+        let root = hdf5::read_tree_remote(file, &display)?;
         Ok(Store { container: Container::Hdf5, root })
     }
 

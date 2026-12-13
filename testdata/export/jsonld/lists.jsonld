@@ -1,0 +1,80 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/u",
+            "http://ex/nested": {
+                "@list": [
+                    {
+                        "@list": [
+                            "in"
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "@id": "http://ex/t",
+            "http://ex/shared": {
+                "@id": "_:b00000000000000000006"
+            },
+            "http://ex/empty": {
+                "@list": [
+                ]
+            }
+        },
+        {
+            "@id": "_:b00000000000000000006",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest": {
+                "@list": [
+                ]
+            },
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#first": "x"
+        },
+        {
+            "@id": "http://ex/s",
+            "http://ex/shared": {
+                "@id": "_:b00000000000000000006"
+            },
+            "http://ex/notlist": {
+                "@id": "_:b00000000000000000005"
+            },
+            "http://ex/list": {
+                "@list": [
+                    {
+                        "@value": "1",
+                        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+                    },
+                    {
+                        "@id": "http://ex/two"
+                    },
+                    {
+                        "@language": "en",
+                        "@value": "three"
+                    }
+                ]
+            }
+        },
+        {
+            "@id": "_:b00000000000000000005",
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest": {
+                "@list": [
+                ]
+            },
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#first": "a",
+            "http://ex/extra": "e"
+        },
+        {
+            "@id": "http://ex/g",
+            "@graph": [
+                {
+                    "@id": "http://ex/s",
+                    "http://ex/list": {
+                        "@list": [
+                            "g"
+                        ]
+                    }
+                }
+            ]
+        }
+    ]
+}
