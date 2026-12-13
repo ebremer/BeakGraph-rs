@@ -49,10 +49,32 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<()> {
     let mut planner = Planner { dataset, counts: HashMap::new(), fresh: 0 };
     let default = dataset.state.default.clone();
-    match query {
+    let planned = match query {
         Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => {
             planner.pattern(pattern, &default)
         }
+    };
+    let mut kept = dataset.bg.planning.0.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() < MEMO_GRAPH_SETS {
+        for (graphs, counts) in planner.counts {
+            kept.insert(graphs, counts);
+        }
+    }
+    planned
+}
+
+/// Sets of graphs whose counts a store keeps.
+const MEMO_GRAPH_SETS: usize = 256;
+
+/// What the planner read of a store's counts, by the set of graphs read:
+/// kept for the store's later queries, since a store does not change while
+/// it is open.
+#[derive(Default)]
+pub(crate) struct Planning(pub(super) std::sync::Mutex<HashMap<Vec<u64>, Counts>>);
+
+impl std::fmt::Debug for Planning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Planning")
     }
 }
 
@@ -207,7 +229,11 @@ impl Planner<'_, '_> {
     /// The cheapest order of `triples` found, as indexes into it.
     fn order(&mut self, triples: &[TriplePattern], graphs: &[u64]) -> crate::Result<Vec<usize>> {
         if !self.counts.contains_key(graphs) {
-            let counts = Counts::new(self.dataset, graphs)?;
+            let kept = self.dataset.bg.planning.0.lock().unwrap_or_else(|e| e.into_inner()).get(graphs).cloned();
+            let counts = match kept {
+                Some(counts) => counts,
+                None => Counts::new(self.dataset, graphs)?,
+            };
             self.counts.insert(graphs.to_vec(), counts);
         }
         let counts = self.counts.get_mut(graphs).expect("inserted");
@@ -381,7 +407,8 @@ fn bind(t: &TriplePattern, bound: &mut HashSet<Variable>) {
 }
 
 /// What a set of graphs holds, read from their indexes and kept for the query.
-struct Counts {
+#[derive(Clone)]
+pub(crate) struct Counts {
     graphs: Vec<u64>,
     totals: Totals,
     /// Predicate id: rows, distinct objects, distinct subjects.
@@ -391,6 +418,7 @@ struct Counts {
 }
 
 /// Some of a graph's (subject, predicate) pairs, evenly spread.
+#[derive(Clone)]
 struct PairSample {
     /// How many of the pairs read have each predicate.
     predicates: HashMap<u64, u64>,
@@ -412,11 +440,11 @@ impl Counts {
         let bg = dataset.bg;
         let (mut quads, mut subjects, mut predicates) = (0u64, 0u64, 0u64);
         for &g in graphs {
-            quads += bg.count_ids(Some(g), None, None, None);
-            subjects += bg.distinct_subjects(g);
-            predicates += bg.distinct_predicates(g);
+            quads += bg.count_ids_raw(Some(g), None, None, None);
+            subjects += bg.distinct_subjects_raw(g);
+            predicates += bg.distinct_predicates_raw(g);
         }
-        let stored: u64 = bg.graph_ids().map(|g| bg.count_ids(Some(g), None, None, None)).sum();
+        let stored: u64 = bg.graph_ids_raw().map(|g| bg.count_ids_raw(Some(g), None, None, None)).sum();
         // No index counts a graph's distinct objects: the store's, in proportion to the graphs' quads.
         let objects = bg.distinct_objects() as f64 * (quads as f64 / stored.max(1) as f64).min(1.0);
         Ok(Counts {
@@ -457,7 +485,7 @@ impl Counts {
         let Node::Object(oid) = node_of(dataset.bg, object)? else {
             return Ok(0.0);
         };
-        Ok(self.graphs.iter().map(|&g| dataset.bg.count_ids(Some(g), None, Some(pid), Some(oid))).sum::<u64>() as f64)
+        Ok(self.graphs.iter().map(|&g| dataset.bg.count_ids_raw(Some(g), None, Some(pid), Some(oid))).sum::<u64>() as f64)
     }
 
     /// Rows, distinct objects and distinct subjects of predicate `pid`, its objects within `range`.
@@ -477,7 +505,7 @@ impl Counts {
         }
         let subjects = if rows <= EXACT_SUBJECTS {
             for &g in &self.graphs {
-                let mut subjects: Vec<u64> = bg.quad_ids_within(g, None, Some(pid), range).map(|q| q.subject).collect();
+                let mut subjects: Vec<u64> = bg.quad_ids_within_raw(g, None, Some(pid), range).map(|q| q.subject).collect();
                 subjects.sort_unstable();
                 subjects.dedup();
                 exact_subjects += subjects.len() as u64;

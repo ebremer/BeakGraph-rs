@@ -10,8 +10,9 @@
 //! `CastXSD.castByLex`). [`query`] rewrites a query so that it gives those:
 //!
 //! - `MIN`, `MAX` and `SAMPLE` become aggregates of their own ([`MIN`],
-//!   [`MAX`], [`SAMPLE`]), which compare values as `spareval` orders them and
-//!   give the stored term of the one they choose;
+//!   [`MAX`], [`SAMPLE`]), which compare terms as Jena's `AccMin` and
+//!   `AccMax` do - by `ORDER BY`'s comparison, one value after the other, the
+//!   first of equals kept - and give the stored term of the one they choose;
 //! - `SUM` of one value is that value's term in Jena (`AccSum` adds from the
 //!   second on): `numeric.rs` makes `SUM` an aggregate of its own;
 //! - unary `+` of a variable or a constant becomes `IF(isNumeric(e), e, ?none)`,
@@ -39,8 +40,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
-use oxsdatatypes::{Decimal, Double};
-use spareval::{AggregateFunctionAccumulator, ExpressionTerm, ExpressionTriple, QueryEvaluator};
+use spareval::{AggregateFunctionAccumulator, QueryEvaluator};
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, Function, GraphPattern};
 use spargebra::term::Variable;
@@ -71,9 +71,34 @@ const NONE: &str = "urn:x-beakgraph:none";
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
-/// The casts rewritten, by their local names: those `spareval` has whose
-/// lexical forms Jena may keep.
-const CASTS: [&str; 5] = ["integer", "decimal", "float", "double", "boolean"];
+/// The casts rewritten, by their local names: those whose lexical forms
+/// Jena may keep - numbers, booleans, dates, times and durations.
+const CASTS: [&str; 16] = [
+    "integer",
+    "decimal",
+    "float",
+    "double",
+    "boolean",
+    "dateTime",
+    "date",
+    "time",
+    "gYear",
+    "gYearMonth",
+    "gMonth",
+    "gMonthDay",
+    "gDay",
+    "duration",
+    "dayTimeDuration",
+    "yearMonthDuration",
+];
+
+/// The temporal ones among [`CASTS`].
+fn temporal(local: &str) -> bool {
+    !matches!(local, "integer" | "decimal" | "float" | "double" | "boolean")
+}
+
+/// `STRING(e)`: Jena's cast of `e` to `xsd:string` (`CastXSD.castToString`).
+pub(super) const STRING: &str = "urn:x-beakgraph:string";
 
 /// Rewrites `query` (see the module's documentation); says whether it now
 /// reads stored literals, with [`MIN`], [`MAX`], [`SAMPLE`] or [`CAST`].
@@ -83,7 +108,7 @@ pub(super) fn query(query: &mut Query) -> bool {
         walk::own_expressions(p, &mut |e| {
             walk::expressions(e, &mut |e| {
                 unary_plus(e);
-                exact |= str_of_cast(e) | seq_arguments(e);
+                exact |= lexical_reads(e) | seq_arguments(e);
             })
         });
         match p {
@@ -125,13 +150,24 @@ fn call(name: &str, args: Vec<Expression>) -> Expression {
 }
 
 /// The casts whose values are the result `e` gives - `e`, or an `IF` or
-/// `COALESCE` branch that leads to it - made into `IF(KEEPS, CAST, T(e))`;
-/// says whether there was one.
+/// `COALESCE` branch or a unary `+` that leads to it - made into
+/// `IF(KEEPS, CAST, T(e))`; says whether there was one.
 fn result_casts(e: &mut Expression) -> bool {
     match e {
         // The condition's value is no result.
         Expression::If(_, then, otherwise) => result_casts(then) | result_casts(otherwise),
         Expression::Coalesce(list) => list.iter_mut().fold(false, |any, e| result_casts(e) | any),
+        // +T(e): T(e)'s term where it is a number (Jena keeps it), an error where not.
+        Expression::UnaryPlus(inner) => {
+            let numeric = Expression::FunctionCall(Function::IsNumeric, vec![(**inner).clone()]);
+            let mut kept = (**inner).clone();
+            if !result_casts(&mut kept) {
+                return false;
+            }
+            let none = Expression::Variable(Variable::new_unchecked(format!("{}none", super::array::INTERNAL)));
+            *e = Expression::If(Box::new(numeric), Box::new(kept), Box::new(none));
+            true
+        }
         _ => {
             let Some((arg, t)) = as_cast(e) else { return false };
             let target = Expression::NamedNode(t);
@@ -146,20 +182,31 @@ fn result_casts(e: &mut Expression) -> bool {
     }
 }
 
-/// `STR(T(e))` made into `IF(KEEPS(e, T), LEXICAL(e, T), STR(T(e)))`; says
-/// whether it was one.
-fn str_of_cast(e: &mut Expression) -> bool {
-    let Expression::FunctionCall(Function::Str, args) = e else { return false };
-    let Some((arg, t)) = (match args.as_slice() {
-        [inner] => as_cast(inner),
-        _ => None,
-    }) else {
-        return false;
+/// What reads the lexical form of a term: `STR(x)` of a cast where Jena
+/// keeps one - `x` the cast, or an `IF`, a `COALESCE` or a unary `+` that
+/// leads to it - made `STR'(x')` (`super::EXACT_STR` of `x` with its result
+/// casts kept, [`result_casts`]), and any `xsd:string(x)` made
+/// [`STRING`]`(x')`; says whether there was one.
+fn lexical_reads(e: &mut Expression) -> bool {
+    let name = match e {
+        Expression::FunctionCall(Function::Str, args)
+            if args.len() == 1 && !matches!(args[0], Expression::Variable(_) | Expression::Literal(_)) =>
+        {
+            super::EXACT_STR
+        }
+        Expression::FunctionCall(Function::Custom(f), args)
+            if args.len() == 1 && f.as_str() == "http://www.w3.org/2001/XMLSchema#string" =>
+        {
+            STRING
+        }
+        _ => return false,
     };
-    let target = Expression::NamedNode(t);
-    let str = std::mem::replace(e, Expression::Bound(Variable::new_unchecked("_")));
-    *e =
-        Expression::If(Box::new(call(KEEPS, vec![arg.clone(), target.clone()])), Box::new(call(LEXICAL, vec![arg, target])), Box::new(str));
+    let (Expression::FunctionCall(_, args) | Expression::Coalesce(args)) = e else { unreachable!("a call") };
+    let mut arg = args[0].clone();
+    if !result_casts(&mut arg) && name == super::EXACT_STR {
+        return false;
+    }
+    *e = call(name, vec![arg]);
     true
 }
 
@@ -273,6 +320,15 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
         let literal = given(&last, arg)?;
         Some(ox::Literal::new_simple_literal(cast(&literal, target.as_str())?.value()).into())
     });
+    let (last, keeper) = (Arc::clone(slot), kept.clone());
+    let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(STRING), move |args| {
+        let [arg] = args else { return None };
+        let term = match keeper.unkept(arg) {
+            t if t != *arg => t,
+            _ => exact_term(&last, arg).unwrap_or_else(|| arg.clone()),
+        };
+        Some(ox::Literal::new_simple_literal(cast_to_string(&term)?).into())
+    });
     let (last, kept) = (Arc::clone(slot), kept.clone());
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(KEEP), move |args| {
         let [arg] = args else { return None };
@@ -305,6 +361,13 @@ fn keeps(literal: &ox::Literal, target: &str) -> bool {
     if source == Some(target) {
         return true;
     }
+    if temporal(target) {
+        // A string by its lexical form (`dateTimeCast`, `castByLex`), and a
+        // duration made an `xsd:duration`; the rest Jena computes.
+        let string = source == Some("string");
+        let duration = target == "duration" && matches!(source, Some("dayTimeDuration" | "yearMonthDuration"));
+        return string || duration;
+    }
     let computed = match target {
         "boolean" => true,
         "decimal" => matches!(source, Some("double" | "float" | "boolean")),
@@ -327,11 +390,87 @@ fn cast(literal: &ox::Literal, target: &str) -> Option<ox::Literal> {
         let one = number::parse_boolean(lexical)?;
         return Some(ox::Literal::new_typed_literal(if one { "1.0E0" } else { "0.0E0" }, datatype));
     }
-    // castByLex: a lexical form valid for the target, without spaces around it.
-    if !valid(local, lexical) || lexical.starts_with(' ') || lexical.ends_with(' ') {
+    // castByLex: a lexical form valid for the target, without spaces around it
+    // (dateTimeCast, a string made a date or a time, does not ask).
+    let spaced = lexical.starts_with(' ') || lexical.ends_with(' ');
+    if !valid(local, lexical) || (spaced && !(temporal(local) && !local.ends_with("uration"))) {
         return None;
     }
     Some(ox::Literal::new_typed_literal(lexical, datatype))
+}
+
+/// `evaluator` with the casts to the five `g*` types, which `spareval` does
+/// not have, as Jena casts (`XSDFuncOp.dateTimeCast`): a string valid for
+/// the type, or a literal of the type, as it is; a date-time or a date to
+/// its fields, without its timezone.
+pub(super) fn with_gregorian_casts(evaluator: QueryEvaluator) -> QueryEvaluator {
+    let mut evaluator = evaluator;
+    for local in ["gYear", "gYearMonth", "gMonth", "gMonthDay", "gDay"] {
+        let target = format!("{XSD}{local}");
+        evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(target.clone()), move |args| {
+            let [ox::Term::Literal(l)] = args else { return None };
+            let datatype = ox::NamedNode::new_unchecked(target.clone());
+            let source = xsd(l);
+            if matches!(source, Some("string")) || source == Some(local) {
+                return valid(local, l.value()).then(|| ox::Literal::new_typed_literal(l.value(), datatype).into());
+            }
+            let calendar = match crate::order::typed_value_of(l.datatype().as_str(), l.value()) {
+                crate::order::Value::Instant(crate::order::temporal::CalendarKind::DateTime, c) | crate::order::Value::Date(c) => c,
+                _ => return None,
+            };
+            let (Some(year), Some(month), Some(day)) = calendar.date_fields() else { return None };
+            let year = if year.sign() == num_bigint::Sign::Minus { format!("-{:03}", -year) } else { format!("{year:04}") };
+            let lexical = match local {
+                "gYear" => year,
+                "gYearMonth" => format!("{year}-{month:02}"),
+                "gMonth" => format!("--{month:02}"),
+                "gMonthDay" => format!("--{month:02}-{day:02}"),
+                _ => format!("---{day:02}"),
+            };
+            Some(ox::Literal::new_typed_literal(lexical, datatype).into())
+        });
+    }
+    evaluator
+}
+
+/// Jena's cast of `term` to `xsd:string` (`CastXSD.castToString`): an IRI
+/// as itself; a decimal, a double or a float near 1 by its value, as a
+/// decimal without a point when it is whole; a boolean by its value; any
+/// other literal by its lexical form. `None` for a blank node or a triple
+/// term.
+fn cast_to_string(term: &ox::Term) -> Option<String> {
+    let l = match term {
+        ox::Term::NamedNode(n) => return Some(n.as_str().to_owned()),
+        ox::Term::Literal(l) => l,
+        _ => return None,
+    };
+    let lexical = l.value();
+    Some(match xsd(l) {
+        Some("decimal") => match super::numeric::Decimal::parse(lexical) {
+            Some(d) => d.canonical().strip_suffix(".0").map(str::to_owned).unwrap_or_else(|| d.canonical()),
+            None => lexical.to_owned(),
+        },
+        Some("boolean") => match number::parse_boolean(lexical) {
+            Some(b) => b.to_string(),
+            None => lexical.to_owned(),
+        },
+        Some(dt @ ("double" | "float")) => {
+            let v = if dt == "double" { number::parse_double(lexical) } else { number::parse_float(lexical).map(f64::from) };
+            match v {
+                None => lexical.to_owned(),
+                Some(v) if v == 0.0 => if v.is_sign_negative() { "-0" } else { "0" }.to_owned(),
+                Some(v) if v.is_nan() => "NaN".to_owned(),
+                Some(v) if v.is_infinite() => if v > 0.0 { "INF" } else { "-INF" }.to_owned(),
+                Some(v) if (0.000001..1_000_000.0).contains(&v.abs()) => {
+                    // BigDecimal.valueOf(d): the shortest decimal that reads back as d.
+                    let d = super::numeric::Decimal::parse(&format!("{v}"))?;
+                    d.canonical().strip_suffix(".0").map(str::to_owned).unwrap_or_else(|| d.canonical())
+                }
+                Some(_) => lexical.to_owned(),
+            }
+        }
+        _ => lexical.to_owned(),
+    })
 }
 
 /// Whether `lexical` is in the lexical space of the XSD type `local`.
@@ -341,6 +480,9 @@ fn valid(local: &str, lexical: &str) -> bool {
         "float" => number::parse_float(lexical).is_some(),
         "double" => number::parse_double(lexical).is_some(),
         "boolean" => number::parse_boolean(lexical).is_some(),
+        local if temporal(local) => {
+            !matches!(crate::order::typed_value_of(&format!("{XSD}{local}"), lexical), crate::order::Value::Unknown)
+        }
         integer => number::parse_integer_of(integer, lexical).is_some(),
     }
 }
@@ -352,13 +494,13 @@ enum Choose {
     First,
 }
 
-/// [`MIN`], [`MAX`] or [`SAMPLE`]: the value chosen, and the term it was
-/// given as.
+/// [`MIN`], [`MAX`] or [`SAMPLE`]: the term chosen, as it was given, and
+/// its key in Jena's order.
 struct Chooser {
     slot: ExactSlot,
     kept: Kept,
     choose: Choose,
-    chosen: Option<(ExpressionTerm, ox::Term)>,
+    chosen: Option<(super::order::Key, ox::Term)>,
 }
 
 impl AggregateFunctionAccumulator for Chooser {
@@ -366,138 +508,27 @@ impl AggregateFunctionAccumulator for Chooser {
         if matches!(&element, ox::Term::Literal(l) if l.datatype().as_str() == NONE) {
             return;
         }
-        let value = ExpressionTerm::from(element.clone());
+        // Jena's AccMin and AccMax: `compareAlways(best, value)`, the order of
+        // ORDER BY's conditions, the first of equals kept.
+        if matches!((&self.chosen, self.choose), (Some(_), Choose::First)) {
+            return;
+        }
+        let term = exact_term(&self.slot, &element).unwrap_or(element);
+        let key = super::order::Key::of(&term);
         let better = match (&self.chosen, self.choose) {
             (None, _) => true,
             (Some(_), Choose::First) => false,
-            (Some((best, _)), Choose::Least) => order(&value, best) == Ordering::Less,
-            (Some((best, _)), Choose::Greatest) => order(&value, best) == Ordering::Greater,
+            (Some((best, _)), Choose::Least) => best.compare(&key) == Ordering::Greater,
+            (Some((best, _)), Choose::Greatest) => best.compare(&key) == Ordering::Less,
         };
         if better {
-            let term = exact_term(&self.slot, &element).unwrap_or(element);
-            self.chosen = Some((value, term));
+            self.chosen = Some((key, term));
         }
     }
 
     fn finish(&mut self) -> Option<ox::Term> {
         let (_, term) = self.chosen.take()?;
         Some(self.kept.keep(term))
-    }
-}
-
-/// The order `spareval` sorts terms in (its `cmp_terms`), which its `MIN`
-/// and `MAX` choose by: blank nodes, IRIs, literals, triple terms; literals
-/// numbers first, then dates and times, durations, the rest by lexical form,
-/// datatype, language tag and direction.
-fn order(a: &ExpressionTerm, b: &ExpressionTerm) -> Ordering {
-    use ExpressionTerm as E;
-    match (a, b) {
-        (E::BlankNode(a), E::BlankNode(b)) => a.as_str().cmp(b.as_str()),
-        (E::BlankNode(_), _) => Ordering::Less,
-        (_, E::BlankNode(_)) => Ordering::Greater,
-        (E::NamedNode(a), E::NamedNode(b)) => a.as_str().cmp(b.as_str()),
-        (E::NamedNode(_), _) => Ordering::Less,
-        (_, E::NamedNode(_)) => Ordering::Greater,
-        (E::Triple(a), E::Triple(b)) => triple_order(a, b),
-        (E::Triple(_), _) => Ordering::Greater,
-        (_, E::Triple(_)) => Ordering::Less,
-        _ => Key::of(a).cmp(&Key::of(b)),
-    }
-}
-
-fn triple_order(a: &ExpressionTriple, b: &ExpressionTriple) -> Ordering {
-    order(&a.subject.clone().into(), &b.subject.clone().into())
-        .then_with(|| a.predicate.as_str().cmp(b.predicate.as_str()))
-        .then_with(|| order(&a.object, &b.object))
-}
-
-/// A literal's place in [`order`].
-enum Key<'a> {
-    Number(Number),
-    Calendar(&'static str, i128, bool),
-    Duration(oxsdatatypes::Duration),
-    Lexical(&'a str, &'a str, Option<&'a str>, Option<&'static str>),
-}
-
-#[derive(Clone, Copy)]
-enum Number {
-    Decimal(Decimal),
-    Double(Double),
-}
-
-impl Key<'_> {
-    fn of(term: &ExpressionTerm) -> Key<'_> {
-        use ExpressionTerm as E;
-        let calendar = |datatype: &'static str, bytes: [u8; 18]| {
-            let (timestamp, zone) = bytes.split_first_chunk::<16>().expect("18 bytes");
-            Key::Calendar(datatype, i128::from_be_bytes(*timestamp), *zone != i16::MIN.to_be_bytes())
-        };
-        match term {
-            E::IntegerLiteral(v) => Key::Number(Number::Decimal((*v).into())),
-            E::DecimalLiteral(v) => Key::Number(Number::Decimal(*v)),
-            E::FloatLiteral(v) => Key::Number(Number::Double((*v).into())),
-            E::DoubleLiteral(v) => Key::Number(Number::Double(*v)),
-            E::BooleanLiteral(v) => Key::Number(Number::Decimal((*v).into())),
-            E::DateTimeLiteral(v) => calendar("http://www.w3.org/2001/XMLSchema#dateTime", v.to_be_bytes()),
-            E::DateLiteral(v) => calendar("http://www.w3.org/2001/XMLSchema#date", v.to_be_bytes()),
-            E::TimeLiteral(v) => calendar("http://www.w3.org/2001/XMLSchema#time", v.to_be_bytes()),
-            E::DurationLiteral(v) => Key::Duration(*v),
-            E::YearMonthDurationLiteral(v) => Key::Duration((*v).into()),
-            E::DayTimeDurationLiteral(v) => Key::Duration((*v).into()),
-            E::StringLiteral(v) => Key::Lexical(v, "http://www.w3.org/2001/XMLSchema#string", None, None),
-            E::LangStringLiteral { value, language } => {
-                Key::Lexical(value, "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString", Some(language), None)
-            }
-            E::DirLangStringLiteral { value, language, direction } => Key::Lexical(
-                value,
-                "http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString",
-                Some(language),
-                Some(match direction {
-                    ox::BaseDirection::Ltr => "ltr",
-                    ox::BaseDirection::Rtl => "rtl",
-                }),
-            ),
-            E::OtherTypedLiteral { value, datatype } => Key::Lexical(value, datatype.as_str(), None, None),
-            #[allow(unreachable_patterns)]
-            _ => Key::Lexical("", "", None, None),
-        }
-    }
-
-    fn rank(&self) -> u8 {
-        match self {
-            Key::Number(_) => 0,
-            Key::Calendar(..) => 1,
-            Key::Duration(_) => 2,
-            Key::Lexical(..) => 3,
-        }
-    }
-
-    fn cmp(&self, other: &Key<'_>) -> Ordering {
-        match (self, other) {
-            (Key::Number(a), Key::Number(b)) => a.cmp(b),
-            (Key::Calendar(a, b, c), Key::Calendar(d, e, f)) => (a, b, c).cmp(&(d, e, f)),
-            (Key::Duration(a), Key::Duration(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
-            (Key::Lexical(a, b, c, d), Key::Lexical(e, f, g, h)) => (a, b, c, d).cmp(&(e, f, g, h)),
-            _ => self.rank().cmp(&other.rank()),
-        }
-    }
-}
-
-impl Number {
-    fn cmp(&self, other: &Number) -> Ordering {
-        let double = |d: Double| f64::from(d);
-        match (self, other) {
-            (Number::Decimal(a), Number::Decimal(b)) => a.cmp(b),
-            (Number::Double(a), Number::Double(b)) => {
-                let (a, b) = (double(*a), double(*b));
-                a.partial_cmp(&b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan()))
-            }
-            (Number::Decimal(a), Number::Double(b)) => {
-                let (a, b) = (double(Double::from(*a)), double(*b));
-                a.partial_cmp(&b).unwrap_or(if b.is_nan() { Ordering::Less } else { Ordering::Equal })
-            }
-            (Number::Double(_), Number::Decimal(_)) => other.cmp(self).reverse(),
-        }
     }
 }
 
@@ -522,15 +553,5 @@ mod tests {
         assert!(!keeps(&lit("1", "integer"), "boolean"));
         assert_eq!(cast(&ox::Literal::new_simple_literal(" 1"), &format!("{XSD}integer")), None);
         assert_eq!(cast(&lit("300", "integer"), &format!("{XSD}integer")), Some(lit("300", "integer")));
-    }
-
-    #[test]
-    fn values_order_as_spareval_orders_them() {
-        let v = |l: ox::Literal| ExpressionTerm::from(ox::Term::from(l));
-        assert_eq!(order(&v(lit("42", "int")), &v(lit("7", "integer"))), Ordering::Greater);
-        assert_eq!(order(&v(lit("1.5", "decimal")), &v(lit("2", "double"))), Ordering::Less);
-        assert_eq!(order(&v(lit("1", "integer")), &v(ox::Literal::new_simple_literal("0"))), Ordering::Less);
-        let iri = ExpressionTerm::from(ox::Term::from(ox::NamedNode::new_unchecked("http://ex/a")));
-        assert_eq!(order(&iri, &v(lit("1", "integer"))), Ordering::Less);
     }
 }

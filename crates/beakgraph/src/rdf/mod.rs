@@ -457,7 +457,7 @@ const READ_BUFFER: usize = 1 << 20;
 
 /// A source opened for parsing: its bytes, unpacked, and its syntax.
 struct Opened {
-    reader: Box<dyn std::io::BufRead>,
+    reader: Box<dyn std::io::BufRead + Send>,
     syntax: Syntax,
 }
 
@@ -502,7 +502,7 @@ fn open(path: &std::path::Path) -> crate::Result<Opened> {
             let mut file = file;
             file.seek(SeekFrom::Start(start)).map_err(io)?;
             let packed = BufReader::with_capacity(READ_BUFFER, file.take(entry.compressed_len));
-            let reader: Box<dyn std::io::BufRead> = match entry.method {
+            let reader: Box<dyn std::io::BufRead + Send> = match entry.method {
                 0 => Box::new(packed),
                 8 => Box::new(BufReader::with_capacity(READ_BUFFER, flate2::bufread::DeflateDecoder::new(packed))),
                 other => {
@@ -566,6 +566,19 @@ pub fn read_file_with_base(
     base: &str,
     sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
 ) -> crate::Result<()> {
+    read_file_parallel(path, base, 1, sink)
+}
+
+/// As [`read_file_with_base`], an N-Triples or N-Quads document parsed on up
+/// to `threads` threads ([`ntriples::parse_parallel`]); `sink` is called on
+/// this thread, with the statements in the document's order. The other
+/// syntaxes are read on one thread.
+pub fn read_file_parallel(
+    path: &std::path::Path,
+    base: &str,
+    threads: usize,
+    sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
+) -> crate::Result<()> {
     use crate::Error;
     use std::io::Read;
     let Opened { mut reader, syntax } = open(path)?;
@@ -575,24 +588,34 @@ pub fn read_file_with_base(
     };
     let unreadable = |e: std::io::Error| Error::invalid(format!("{}: {e}", path.display()));
     match syntax {
+        Syntax::NTriples | Syntax::NQuads if threads > 1 => ntriples::parse_parallel(reader, threads, sink).map_err(located),
         Syntax::NTriples | Syntax::NQuads => ntriples::parse(reader, sink).map_err(located),
-        Syntax::Turtle | Syntax::TriG => {
-            // The whole document: a Turtle parser looks ahead, and this one does so in a string.
-            let mut text = String::new();
-            reader.read_to_string(&mut text).map_err(|e| Error::invalid(format!("{}: not UTF-8 text: {e}", path.display())))?;
-            turtle::parse_str(&text, syntax == Syntax::TriG, base, sink).map_err(located)
-        }
-        Syntax::RdfXml => {
-            // The whole document here too: its encoding is told by its first bytes.
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).map_err(unreadable)?;
-            rdfxml::parse(&bytes, base, sink).map_err(located)
-        }
+        // Read as the parser goes, through a window of the text.
+        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(reader, syntax == Syntax::TriG, base, sink).map_err(located),
+        Syntax::RdfXml => rdfxml::parse_reader(reader, base, sink).map_err(located),
         Syntax::JsonLd => {
             let mut bytes = Vec::new();
             reader.read_to_end(&mut bytes).map_err(unreadable)?;
             jsonld::parse(&bytes, base, path, sink).map_err(located)
         }
+    }
+}
+
+/// Reads an RDF document held in memory, of the syntax `syntax`, and hands
+/// each statement to `sink`, as [`read_file_with_base`] does a file's.
+/// `source` names it, for a JSON-LD document's local contexts and for messages.
+pub fn read_bytes(
+    syntax: Syntax,
+    bytes: &[u8],
+    base: &str,
+    source: &std::path::Path,
+    sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
+) -> crate::Result<()> {
+    match syntax {
+        Syntax::NTriples | Syntax::NQuads => ntriples::parse(bytes, sink),
+        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(bytes, syntax == Syntax::TriG, base, sink),
+        Syntax::RdfXml => rdfxml::parse_reader(bytes, base, sink),
+        Syntax::JsonLd => jsonld::parse(bytes, base, source, sink),
     }
 }
 

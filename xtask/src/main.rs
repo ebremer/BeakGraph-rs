@@ -4,7 +4,7 @@
 //! cargo ci [STEP...] [--fetch] [--ref JAR] [--linux]
 //! ```
 //!
-//! The steps, in their order, are `lines`, `fmt`, `clippy`, `doc`, `test` and `deny`. Name some to
+//! The steps, in their order, are `lines`, `fmt`, `clippy`, `doc`, `test`, `fuzz` and `deny`. Name some to
 //! run only those; name none to run them all. Every step runs even after one fails, and the run
 //! ends with a summary. It fails if any step failed.
 //!
@@ -15,6 +15,9 @@
 //! - `doc`: rustdoc with `-D warnings`, private items included.
 //! - `test`: the workspace's tests, and the library's own without features. With `--ref` (or
 //!   `BEAKGRAPH_REF_JAR` set) the tests also run the reference jar, with `java` from the path.
+//! - `fuzz`: the fuzzer (`crates/beakgraph/examples/fuzz.rs`) over every target, a few hundred
+//!   inputs each from a fixed seed, the same each run: a reader that panics fails it. A longer run,
+//!   or another seed, is `cargo run -p beakgraph --features endpoint --example fuzz -- --help`.
 //! - `deny`: `cargo deny` for bans (no native code: see `deny.toml`), licenses and sources. The
 //!   advisories are checked against the local copy of their database, and left out, with a
 //!   warning, when that copy is older than `deny.toml` allows.
@@ -29,16 +32,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant, SystemTime};
 
-const STEPS: [&str; 6] = ["lines", "fmt", "clippy", "doc", "test", "deny"];
+const STEPS: [&str; 7] = ["lines", "fmt", "clippy", "doc", "test", "fuzz", "deny"];
 
 /// The library's feature sets, each checked on its own.
-const FEATURES: [&str; 4] = ["", "oxrdf", "sparql", "endpoint"];
+const FEATURES: [&str; 5] = ["", "oxrdf", "sparql", "endpoint", "https"];
+
+/// How many inputs `fuzz` gives each target, and from which seed.
+const FUZZ_INPUTS: &str = "400";
+const FUZZ_SEED: &str = "1";
 
 /// How long the advisory database may go unfetched: `maximum-db-staleness` in `deny.toml`.
 const STALE_DAYS: u64 = 90;
 
 const USAGE: &str = "usage: cargo ci [STEP...] [--fetch] [--ref JAR] [--linux]
-steps: lines fmt clippy doc test deny (default: all)
+steps: lines fmt clippy doc test fuzz deny (default: all)
   --fetch     fetch the locked crates and the advisory database first (needs the network)
   --ref JAR   run the tests against the reference jar too (default: $BEAKGRAPH_REF_JAR)
   --linux     then run the same steps in WSL's Linux, in target/linux";
@@ -108,6 +115,7 @@ fn main() -> ExitCode {
             "clippy" => ci.clippy(),
             "doc" => ci.doc(),
             "test" => ci.test(),
+            "fuzz" => ci.fuzz(),
             "deny" => ci.deny(),
             _ => unreachable!("steps are checked when read"),
         };
@@ -266,6 +274,27 @@ impl Ci {
         }
         let library = self.cargo(&["test", "--locked", "--offline", "-p", "beakgraph", "--no-default-features", "--lib"]);
         self.all(vec![workspace, library])
+    }
+
+    fn fuzz(&self) -> Outcome {
+        let fuzz = self.cargo(&[
+            "run",
+            "--locked",
+            "--offline",
+            "-q",
+            "-p",
+            "beakgraph",
+            "--features",
+            "endpoint",
+            "--example",
+            "fuzz",
+            "--",
+            "--iterations",
+            FUZZ_INPUTS,
+            "--seed",
+            FUZZ_SEED,
+        ]);
+        self.all(vec![fuzz])
     }
 
     fn has_deny(&self) -> bool {

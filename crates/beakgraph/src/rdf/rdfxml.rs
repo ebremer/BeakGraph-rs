@@ -843,8 +843,18 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
 /// the order the reference's parser states them.
 pub fn parse(bytes: &[u8], base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let text = xml::decode(bytes)?;
+    parse_with(Reader::new(&text)?, base, sink)
+}
+
+/// [`parse`] over the bytes `reader` gives, read as the parser goes: the
+/// document is never held whole.
+pub fn parse_reader(reader: impl std::io::Read, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+    parse_with(Reader::from_reader(reader)?, base, sink)
+}
+
+fn parse_with(reader: Reader<'_>, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let mut parser = Parser {
-        reader: Reader::new(&text)?,
+        reader,
         document_base: base.to_owned(),
         base: base.into(),
         language: "".into(),

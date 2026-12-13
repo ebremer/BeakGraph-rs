@@ -1,0 +1,8 @@
+# prefix ex: <http://ex.org/>
+_:free <http://ex.org/p> "free" .
+_:free <http://ex.org/p> <http://ex.org/o> .
+_:free <http://ex.org/r> _:n .
+_:n <http://ex.org/q> "nested" .
+<http://ex.org/t> <http://ex.org/p> _:shared .
+<http://ex.org/u> <http://ex.org/p> _:shared .
+_:shared <http://ex.org/q> "two in" .

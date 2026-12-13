@@ -1,0 +1,7 @@
+PREFIX ex:  <http://ex.org/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+
+ex:s    ex:empty  ();
+        ex:list   ( "a" ex:b
+                    [ ex:q    "in a list" ]
+                  ) .

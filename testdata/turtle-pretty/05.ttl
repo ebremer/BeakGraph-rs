@@ -1,0 +1,10 @@
+PREFIX ex: <http://ex.org/>
+
+ex:a-very-long-subject-name
+        ex:p    "w" .
+
+ex:s    ex:a-very-long-predicate-name-past-thirty
+                "x";
+        ex:p    "z" , "y" .
+
+_:b0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "free"; <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> ( "list" ) .

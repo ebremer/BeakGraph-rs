@@ -1,0 +1,20 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <rdf:Description rdf:about="http://ex/shared">
+    <ex:p>
+      <rdf:Description rdf:nodeID="A0">
+        <ex:name>shared</ex:name>
+      </rdf:Description>
+    </ex:p>
+    <ex:q rdf:nodeID="A0"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/typed">
+    <ex:has>
+      <ex:Widget>
+        <ex:size rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+        >3</ex:size>
+      </ex:Widget>
+    </ex:has>
+  </rdf:Description>
+</rdf:RDF>

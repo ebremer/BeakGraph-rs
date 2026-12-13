@@ -24,7 +24,7 @@
 //!   test, which is looser than Turtle's grammar: `"+"^^xsd:integer` is
 //!   written `+`, `"e5"^^xsd:double` is written `e5`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -79,14 +79,14 @@ fn turtle(bg: &BeakGraph, out: impl Write, quads: bool, base: Option<&str>) -> R
     };
     let mut exported = Exported::default();
     let mut batch: Vec<(u64, u64)> = Vec::new();
-    for g in bg.graph_ids() {
+    for g in bg.graph_ids_raw() {
         let graph = dictionary.entity(g)?;
         if is_metadata_graph(&graph) || (!quads && !graph.is_default_graph()) {
             continue;
         }
         let mut subject = None;
         let mut any = false;
-        for ids in bg.quad_ids(g, None, None, None) {
+        for ids in bg.quad_ids_raw(g, None, None, None) {
             if subject != Some(ids.subject) {
                 if let Some(s) = subject {
                     blocks.batch(bg, quads.then_some((g, &graph)), s, &batch)?;
@@ -800,6 +800,479 @@ impl<W: Write> Indented<W> {
             return Err(e);
         }
         self.out.flush()
+    }
+}
+
+/// The columns of Jena's pretty writer (`WriterConst`) where they are not the stream writer's.
+const PRETTY_MIN_PREDICATE: usize = 4;
+const INDENT_OBJECT: usize = 8;
+const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+
+/// Writes a graph as Jena's pretty Turtle writer writes it (`RDFFormat.TURTLE`:
+/// `TurtleWriter` on `TurtleShell`, its wide style), the graph held as Jena's
+/// default model holds it (`GraphMemValue`, the triples added in this order).
+///
+/// The prefixes come first, sorted by name, as `PREFIX p: <iri>` lines aligned
+/// on the longest name, then a blank line. Subjects come in the order the
+/// graph's `find` gives them, a blank line between; each subject's statements
+/// grouped by predicate - `rdf:type` first (`a` unless a prefix names the RDF
+/// namespace), then the RDF and RDFS namespaces', then the rest, by IRI - the
+/// literals of one predicate, then its other simple objects, each group one
+/// `,` list, then each blank node or list written in place. A blank node that
+/// is one statement's object is written inside it, `[ ... ]`, one that is no
+/// statement's object in place of a subject; a well-formed `rdf:first`/
+/// `rdf:rest` list as `( ... )`. Columns are Jena's (a subject past 20 or a
+/// predicate past 30 is followed by a new line; objects 16 in), counted in
+/// UTF-16 units. Lines end with a line feed.
+///
+/// A list head with two or more links in leaves Jena's indent short of zero;
+/// here it stops at zero.
+pub fn write_turtle_pretty(out: impl Write, prefixes: &[(String, String)], triples: &[(Term, Term, Term)]) -> io::Result<()> {
+    let given = super::java::prefix_map(prefixes);
+    let map = Prefixes::new(&given);
+    let mut graph = super::jsonld::ValueGraph::default();
+    for (s, p, o) in triples {
+        graph.add(s, p, o);
+    }
+    let mut w = Indented::new(out);
+    if !given.is_empty() {
+        let longest = given.iter().map(|(p, _)| utf16_len(p)).max().unwrap_or(0);
+        let mut sorted = given.clone();
+        sorted.sort_by(|a, b| crate::order::utf16::cmp(&a.0, &b.0));
+        for (prefix, iri) in &sorted {
+            w.print("PREFIX ");
+            w.print(prefix);
+            w.print(": ");
+            w.pad_to(9 + longest);
+            w.print("<");
+            w.print(iri);
+            w.print(">");
+            w.newline();
+        }
+        if !triples.is_empty() {
+            w.newline();
+        }
+    }
+    let terms = TurtleTerms { iris: Resolver::new(None), labels: HashMap::new(), prefixes: Some(&map), labelled: false };
+    let mut shell = Shell::new(&graph, terms, w, &given);
+    shell.write_graph();
+    shell.w.finish()
+}
+
+/// `TurtleShell.ShellGraph` and `ShellGraphWide`, over one graph.
+struct Shell<'a, W: Write> {
+    graph: &'a super::jsonld::ValueGraph,
+    terms: TurtleTerms<'a>,
+    w: Indented<W>,
+    nested: HashSet<Term>,
+    nested_written: HashSet<Term>,
+    free_bnodes: HashSet<Term>,
+    lists: HashMap<Term, Vec<Term>>,
+    free_lists: Vec<(Term, Vec<Term>)>,
+    n_linked_lists: Vec<(Term, Vec<Term>)>,
+    list_elts: HashSet<Term>,
+    deep: bool,
+    type_keyword: bool,
+}
+
+impl<'a, W: Write> Shell<'a, W> {
+    fn new(graph: &'a super::jsonld::ValueGraph, terms: TurtleTerms<'a>, w: Indented<W>, given: &[(String, String)]) -> Self {
+        let mut shell = Shell {
+            graph,
+            terms,
+            w,
+            nested: HashSet::new(),
+            nested_written: HashSet::new(),
+            free_bnodes: HashSet::new(),
+            lists: HashMap::new(),
+            free_lists: Vec::new(),
+            n_linked_lists: Vec::new(),
+            list_elts: HashSet::new(),
+            deep: true,
+            type_keyword: !given.iter().any(|(_, iri)| iri == crate::term::RDF),
+        };
+        shell.find_lists();
+        shell.find_bnodes();
+        let elts = shell.list_elts.clone();
+        shell.nested.retain(|n| !elts.contains(n));
+        shell
+    }
+
+    /// The statements whose object is `o`.
+    fn in_links(&self, o: &Term) -> Vec<(&'a Term, &'a Term, &'a Term)> {
+        self.graph.triples().into_iter().filter(|t| t.2 == o).collect()
+    }
+
+    /// `G.getOneOrNull` of `(s, p, ?)`: the statement if there is just one.
+    fn one(&self, s: &Term, p: &str) -> Option<Term> {
+        let mut found = self.graph.of(s).into_iter().filter(|(q, _)| q.as_iri() == Some(p)).map(|(_, o)| o.clone());
+        let first = found.next()?;
+        found.next().is_none().then_some(first)
+    }
+
+    fn find_lists(&mut self) {
+        let tails: Vec<Term> = self
+            .graph
+            .triples()
+            .into_iter()
+            .filter(|(_, p, o)| p.as_iri() == Some(RDF_REST) && o.as_iri() == Some(RDF_NIL))
+            .map(|(s, _, _)| s.clone())
+            .collect();
+        for tail in tails {
+            let mut elts_of = HashSet::new();
+            if let Some((head, elts)) = self.follow_tail_to_head(&tail, &mut elts_of) {
+                match self.in_links(&head).len() {
+                    1 => {
+                        self.lists.insert(head, elts);
+                    }
+                    0 => self.free_lists.push((head, elts)),
+                    _ => self.n_linked_lists.push((head, elts)),
+                }
+                self.list_elts.extend(elts_of);
+            }
+        }
+        // Java HashMaps of nodes, given back in their order.
+        let order = |v: &mut Vec<(Term, Vec<Term>)>| {
+            let nodes: Vec<Term> = v.iter().map(|(n, _)| n.clone()).collect();
+            let at = super::jsonld::java_hash_order(&nodes);
+            let taken = std::mem::take(v);
+            let mut slots: Vec<Option<(Term, Vec<Term>)>> = taken.into_iter().map(Some).collect();
+            *v = at.into_iter().map(|i| slots[i].take().expect("each once")).collect();
+        };
+        order(&mut self.free_lists);
+        order(&mut self.n_linked_lists);
+    }
+
+    fn valid_list_element(&self, x: &Term) -> bool {
+        matches!(x, Term::Blank(_)) && self.one(x, RDF_REST).is_some() && self.one(x, RDF_FIRST).is_some() && self.graph.of(x).len() == 2
+    }
+
+    fn follow_tail_to_head(&self, last: &Term, elts_of: &mut HashSet<Term>) -> Option<(Term, Vec<Term>)> {
+        let mut cells: Vec<Term> = Vec::new();
+        let mut reversed: Vec<Term> = Vec::new();
+        let mut x = last.clone();
+        loop {
+            if !self.valid_list_element(&x) {
+                x = cells.pop()?;
+                break;
+            }
+            reversed.push(self.one(&x, RDF_FIRST)?);
+            cells.push(x.clone());
+            let links = self.in_links(&x);
+            let rests = links.iter().filter(|t| t.1.as_iri() == Some(RDF_REST)).count();
+            if rests != 1 {
+                cells.push(x.clone());
+                break;
+            }
+            if links.len() > 1 {
+                break;
+            }
+            x = links[0].0.clone();
+        }
+        elts_of.extend(cells);
+        reversed.reverse();
+        Some((x, reversed))
+    }
+
+    /// `findBNodesSyntax1`: blank nodes no statement points at, and those just one does.
+    fn find_bnodes(&mut self) {
+        let mut rejects: HashSet<Term> = HashSet::new();
+        for (s, _, o) in self.graph.triples() {
+            if matches!(s, Term::Blank(_)) && self.in_links(s).is_empty() {
+                self.free_bnodes.insert(s.clone());
+            }
+            if !matches!(o, Term::Blank(_)) || rejects.contains(o) {
+                continue;
+            }
+            if self.in_links(o).len() == 1 {
+                self.nested.insert(o.clone());
+            } else {
+                rejects.insert(o.clone());
+            }
+        }
+    }
+
+    fn node(&mut self, t: &Term) {
+        let mut text = String::new();
+        self.terms.write(t, &mut text);
+        self.w.print(&text);
+    }
+
+    fn write_graph(&mut self) {
+        let mut subjects: Vec<Term> = Vec::new();
+        let mut seen: HashSet<Term> = HashSet::new();
+        for (s, _, _) in self.graph.triples() {
+            if seen.insert(s.clone()) {
+                subjects.push(s.clone());
+            }
+        }
+        let mut written = false;
+        for s in &subjects {
+            if self.nested.contains(s) || self.list_elts.contains(s) {
+                continue;
+            }
+            if written {
+                self.w.newline();
+            }
+            written = true;
+            if self.free_bnodes.contains(s) {
+                self.nested_object(s);
+                self.w.println(" .");
+                continue;
+            }
+            let cluster = self.cluster(s);
+            self.write_cluster(s, &cluster);
+        }
+        for (n, x) in self.n_linked_lists.clone() {
+            if written {
+                self.w.newline();
+            }
+            written = true;
+            self.node(&n);
+            self.s_p_gap();
+            self.w.pad();
+            self.node(&Term::iri(RDF_FIRST));
+            self.w.print(" ");
+            self.node(&x[0]);
+            self.w.print(";");
+            self.w.newline();
+            self.node(&Term::iri(RDF_REST));
+            self.w.print("  ");
+            self.list(&x[1..]);
+            self.w.print(" .");
+            self.w.indent = self.w.indent.saturating_sub(INDENT_PREDICATE);
+            self.w.newline();
+        }
+        for (n, x) in self.free_lists.clone() {
+            if written {
+                self.w.newline();
+            }
+            written = true;
+            self.node(&n);
+            self.w.print(" ");
+            self.node(&Term::iri(RDF_FIRST));
+            self.w.print(" ");
+            self.node(&x[0]);
+            self.w.print("; ");
+            self.node(&Term::iri(RDF_REST));
+            self.w.print(" ");
+            self.list(&x[1..]);
+            self.w.println(" .");
+        }
+        let left: Vec<Term> = self.nested.difference(&self.nested_written).cloned().collect();
+        let left: Vec<Term> = super::jsonld::java_hash_order(&left).into_iter().map(|i| left[i].clone()).collect();
+        for n in left {
+            if written {
+                self.w.newline();
+            }
+            written = true;
+            let Some((s, _, _)) = self.in_links(&n).first().map(|t| (t.0.clone(), (), ())) else { continue };
+            let deep = self.deep;
+            self.deep = false;
+            let cluster = self.cluster(&s);
+            self.write_cluster(&s, &cluster);
+            self.deep = deep;
+        }
+    }
+
+    /// The statements of `s`, predicate and object, as `find(s, ANY, ANY)` gives them.
+    fn cluster(&self, s: &Term) -> Vec<(Term, Term)> {
+        self.graph.of(s).into_iter().map(|(p, o)| (p.clone(), o.clone())).collect()
+    }
+
+    fn write_cluster(&mut self, s: &Term, cluster: &[(Term, Term)]) {
+        if cluster.is_empty() {
+            return;
+        }
+        self.node(s);
+        self.s_p_gap();
+        self.w.indent += INDENT_PREDICATE;
+        self.w.pad();
+        self.predicate_object_list(cluster);
+        self.w.indent -= INDENT_PREDICATE;
+        self.w.print(" .");
+        self.w.newline();
+    }
+
+    fn s_p_gap(&mut self) {
+        if self.w.col() > LONG_SUBJECT {
+            self.w.newline();
+        } else {
+            self.w.print_spaces(GAP_S_P);
+        }
+    }
+
+    fn is_pretty(&self, n: &Term) -> bool {
+        (self.deep && (self.lists.contains_key(n) || self.nested.contains(n))) || n.as_iri() == Some(RDF_NIL)
+    }
+
+    /// `compPredicates`: `rdf:type`, then the RDF and RDFS namespaces', then the rest, each by IRI.
+    fn predicate_order(a: &Term, b: &Term) -> std::cmp::Ordering {
+        let class = |t: &Term| {
+            let iri = t.as_iri().unwrap_or_default();
+            if iri == RDF_TYPE {
+                0
+            } else if iri.starts_with(crate::term::RDF) || iri.starts_with("http://www.w3.org/2000/01/rdf-schema#") {
+                1
+            } else {
+                2
+            }
+        };
+        class(a).cmp(&class(b)).then_with(|| crate::order::utf16::cmp(a.as_iri().unwrap_or_default(), b.as_iri().unwrap_or_default()))
+    }
+
+    fn predicate_object_list(&mut self, cluster: &[(Term, Term)]) {
+        let mut groups: Vec<(Term, Vec<Term>)> = Vec::new();
+        for (p, o) in cluster {
+            match groups.iter_mut().find(|(q, _)| q == p) {
+                Some((_, v)) => v.push(o.clone()),
+                None => groups.push((p.clone(), vec![o.clone()])),
+            }
+        }
+        groups.sort_by(|a, b| Self::predicate_order(&a.0, &b.0));
+        let prefixes = self.terms.prefixes.expect("a pretty writer has a prefix map");
+        let mut width = PRETTY_MIN_PREDICATE;
+        for (p, _) in &groups {
+            let w = if self.type_keyword && p.as_iri() == Some(RDF_TYPE) { 1 } else { prefixes.width(p) };
+            if w <= LONG_PREDICATE {
+                width = width.max(w);
+            }
+        }
+        let mut first = true;
+        for (p, objects) in &groups {
+            let (mut literals, mut simple, mut complex) = (Vec::new(), Vec::new(), Vec::new());
+            for o in objects {
+                if matches!(o, Term::Literal(_)) {
+                    literals.push(o.clone());
+                } else if self.is_pretty(o) {
+                    complex.push(o.clone());
+                } else {
+                    simple.push(o.clone());
+                }
+            }
+            for group in [literals, simple] {
+                if group.is_empty() {
+                    continue;
+                }
+                self.predicate(p, width, first);
+                first = false;
+                self.w.indent += INDENT_OBJECT;
+                for (i, o) in group.iter().enumerate() {
+                    if i > 0 {
+                        let offset = self.w.col().saturating_sub(self.w.indent);
+                        self.w.print(if offset > 0 { " , " } else { ", " });
+                    }
+                    self.node(o);
+                }
+                self.w.indent -= INDENT_OBJECT;
+            }
+            for o in complex {
+                self.predicate(p, width, first);
+                first = false;
+                self.w.indent += INDENT_OBJECT;
+                self.node_pretty(&o);
+                self.w.indent -= INDENT_OBJECT;
+            }
+        }
+    }
+
+    fn predicate(&mut self, p: &Term, width: usize, first: bool) {
+        if !first {
+            self.w.print(";");
+            self.w.newline();
+        }
+        let start = self.w.indent;
+        if self.type_keyword && p.as_iri() == Some(RDF_TYPE) {
+            self.w.print("a");
+        } else {
+            self.node(p);
+        }
+        if self.w.col() - start > LONG_PREDICATE {
+            self.w.newline();
+        } else {
+            self.w.pad_to(width);
+            self.w.print_spaces(GAP_P_O);
+        }
+    }
+
+    fn node_pretty(&mut self, o: &Term) {
+        if let Some(list) = self.lists.get(o).cloned() {
+            self.list(&list);
+        } else if self.nested.contains(o) {
+            self.nested_object(o);
+        } else if o.as_iri() == Some(RDF_NIL) {
+            self.w.print("()");
+        } else {
+            self.node(o);
+        }
+        if self.nested.contains(o) {
+            self.nested_written.insert(o.clone());
+        }
+    }
+
+    fn nested_object(&mut self, n: &Term) {
+        let x = self.cluster(n);
+        if x.is_empty() {
+            self.w.print("[] ");
+            return;
+        }
+        let compact = x.iter().all(|(_, o)| !self.is_pretty(o)) && x.iter().all(|(p, _)| *p == x[0].0);
+        if compact {
+            self.w.print("[ ");
+            self.w.indent += 2;
+            self.predicate_object_list(&x);
+            self.w.indent -= 2;
+            self.w.print(" ]");
+            return;
+        }
+        let indent0 = self.w.indent;
+        self.w.indent = self.w.col();
+        self.w.print("[ ");
+        self.w.indent += 2;
+        self.predicate_object_list(&x);
+        self.w.indent -= 2;
+        self.w.newline();
+        self.w.print("]");
+        self.w.indent = indent0;
+    }
+
+    fn list(&mut self, elts: &[Term]) {
+        if elts.is_empty() {
+            self.w.print("()");
+            return;
+        }
+        let original = self.w.indent;
+        let x = self.w.col();
+        self.w.indent = x;
+        self.w.print("(");
+        self.w.indent += 2;
+        let (mut last_fresh, mut any_fresh) = (false, false);
+        for (i, n) in elts.iter().enumerate() {
+            let mut fresh = matches!(n, Term::Blank(_));
+            if self.lists.contains_key(n) {
+                fresh = last_fresh;
+            }
+            if i > 0 {
+                if last_fresh || fresh {
+                    self.w.newline();
+                } else {
+                    self.w.print(" ");
+                }
+            }
+            self.node_pretty(n);
+            last_fresh = fresh;
+            any_fresh |= fresh;
+        }
+        if any_fresh {
+            self.w.newline();
+        } else {
+            self.w.print(" ");
+        }
+        self.w.indent = x;
+        self.w.print(")");
+        self.w.indent = original;
     }
 }
 

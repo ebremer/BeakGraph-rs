@@ -1,0 +1,36 @@
+VERSION "1.2"
+PREFIX ex:   <http://ex/>
+PREFIX rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX owl:  <http://www.w3.org/2002/07/owl#>
+PREFIX xsd:  <http://www.w3.org/2001/XMLSchema#>
+
+ex:Animal a owl:Class ; rdfs:label "Animal" ; rdfs:subClassOf ex:Thing .
+ex:Thing a rdfs:Class .
+ex:name a owl:DatatypeProperty ; rdfs:domain ex:Animal .
+ex:onto a owl:Ontology ; rdfs:comment "an ontology" .
+ex:rex a ex:Animal ; ex:name "Rex" ; ex:owner _:o1 ; ex:friend _:f1 , _:f2 .
+_:o1 a ex:Person ; ex:name "Owner" ; ex:address _:addr .
+_:addr ex:city "Springfield" ; ex:zip "12345" .
+_:f1 ex:name "Friend One" .
+_:f2 ex:name "Friend Two" ; ex:knows _:f1 .
+ex:seq a rdf:Seq ; rdf:_1 ex:first ; rdf:_2 ex:second ; rdf:_3 "third" ; rdf:_5 ex:fifth .
+ex:list ex:items _:l1 .
+_:l1 rdf:first ex:one ; rdf:rest _:l2 .
+_:l2 rdf:first ex:two ; rdf:rest _:l3 .
+_:l3 rdf:first ex:three ; rdf:rest rdf:nil .
+ex:lits ex:items _:m1 .
+_:m1 rdf:first "a" ; rdf:rest rdf:nil .
+_:c1 ex:next _:c2 . _:c2 ex:next _:c1 .
+ex:a ex:p ex:b . ex:b ex:p ex:a . ex:b ex:q "bee" .
+ex:self ex:p ex:self .
+ex:xml ex:content "<b>bold</b> &amp; text"^^rdf:XMLLiteral ; ex:bad "<b>unclosed"^^rdf:XMLLiteral .
+ex:dir ex:label "hello"@en--ltr ; ex:other "hola"@es .
+ex:esc ex:text "a & b < c > d \" e ' f\nnew line\ttab" ; ex:iri <http://ex/a?b=c&d=e> .
+ex:long ex:verylongpropertynamethatgoesonandonandonforeverandever "a long literal value that certainly goes past the sixty column width that Jena uses" ; ex:short <http://example.org/a/very/long/path/that/also/goes/past/sixty/columns/of/width/for/sure> .
+ex:tricky <http://ex/a-b> 1 ; <http://ex/x.y> 2 ; <http://ex/café> 3 ; <http://other.example/ns#frag> 4 ; <http://ex/_u> 5 .
+ex:shared ex:p _:sh ; ex:q _:sh .
+_:sh ex:name "shared" .
+ex:typed ex:has _:tb .
+_:tb a ex:Widget ; ex:size 3 .
+ex:nums ex:i 1 ; ex:d 1.5 ; ex:f 1.0e3 ; ex:b true ; ex:dt "2020-01-01T00:00:00Z"^^xsd:dateTime ; ex:str "plain"^^xsd:string .

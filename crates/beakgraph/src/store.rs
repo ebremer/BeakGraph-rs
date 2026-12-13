@@ -45,6 +45,10 @@ pub struct BeakGraph {
     /// The URL the store is served from, against which its document-relative
     /// IRIs are resolved on the way out (and named on the way in).
     base: Option<Box<str>>,
+    /// What the query planner read of the store's counts, kept for the next
+    /// query, as the reference keeps its `PredicateFigures`.
+    #[cfg(feature = "sparql")]
+    pub(crate) planning: crate::sparql::Planning,
 }
 
 impl BeakGraph {
@@ -65,6 +69,13 @@ impl BeakGraph {
             }
             Ok(bg)
         })
+    }
+
+    /// Opens a store held in memory: the bytes of an HDF5 file or of a Zarr
+    /// ZIP archive (a Zarr directory store is no single file).
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        let store = Store::from_bytes(bytes, "(in memory)")?;
+        Self::from_group(store.store_group()?, store.container())
     }
 
     /// Opens the store in `bg`, the `.BG` group of an open container.
@@ -112,6 +123,8 @@ impl BeakGraph {
             gspo,
             gpos,
             base: None,
+            #[cfg(feature = "sparql")]
+            planning: Default::default(),
         })
     }
 
@@ -186,7 +199,12 @@ impl BeakGraph {
 
     /// The entity ids used as a graph name, ascending (SPEC §7.8). The default
     /// graph's sentinel is among them like any other name.
-    pub fn graph_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn graph_ids(&self) -> Checked<impl Iterator<Item = u64> + '_> {
+        Checked::new(|| self.graph_ids_raw())
+    }
+
+    /// [`BeakGraph::graph_ids`], a failed remote read a panic ([`crate::remote`]).
+    pub(crate) fn graph_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
         self.graphs.iter().flat_map(IdSeq::iter)
     }
 
@@ -201,15 +219,21 @@ impl BeakGraph {
     /// [`UNION_GRAPH`], a name that stands for the union of the others (the
     /// reference's `BGDatasetGraph.listGraphNodes`).
     pub fn named_graph_ids(&self) -> Result<Vec<u64>> {
-        let mut sentinels = Vec::with_capacity(3);
-        for name in [DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, UNION_GRAPH] {
-            sentinels.extend(self.dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
-        }
-        Ok(self.graph_ids().filter(|g| !sentinels.contains(g)).collect())
+        crate::remote::caught(|| {
+            let mut sentinels = Vec::with_capacity(3);
+            for name in [DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, UNION_GRAPH] {
+                sentinels.extend(self.dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
+            }
+            Ok(self.graph_ids_raw().filter(|g| !sentinels.contains(g)).collect())
+        })
     }
 
     /// The entity ids used as a subject, ascending.
-    pub fn subject_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn subject_ids(&self) -> Checked<impl Iterator<Item = u64> + '_> {
+        Checked::new(|| self.subject_ids_raw())
+    }
+
+    pub(crate) fn subject_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
         self.subjects.iter().flat_map(IdSeq::iter)
     }
 
@@ -219,13 +243,17 @@ impl BeakGraph {
     }
 
     /// The object-space ids used as an object, ascending.
-    pub fn object_ids(&self) -> impl Iterator<Item = u64> + '_ {
+    pub fn object_ids(&self) -> Checked<impl Iterator<Item = u64> + '_> {
+        Checked::new(|| self.object_ids_raw())
+    }
+
+    pub(crate) fn object_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
         self.objects.iter().flat_map(IdSeq::iter)
     }
 
     /// The graph names, in id order, resolved against the base if there is one.
     pub fn graphs(&self) -> impl Iterator<Item = Result<Term>> + '_ {
-        self.graph_ids().map(|id| self.dictionary.entity(id).map(|t| self.to_absolute(t)))
+        self.graph_ids().map(|id| id.and_then(|id| self.dictionary.entity(id)).map(|t| self.to_absolute(t)))
     }
 
     /// The quads of graph `graph` whose subject, predicate and object are the
@@ -237,14 +265,22 @@ impl BeakGraph {
     /// not; a pattern that binds only the object is one `GPOS` probe for each
     /// predicate of the graph; one that binds nothing scans the graph in
     /// `GSPO` order.
-    pub fn quad_ids(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> QuadIdIter<'_> {
-        self.quad_ids_within(graph, subject, predicate, object.into())
+    pub fn quad_ids(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> Checked<QuadIdIter<'_>> {
+        Checked::new(|| self.quad_ids_raw(graph, subject, predicate, object))
+    }
+
+    pub(crate) fn quad_ids_raw(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> QuadIdIter<'_> {
+        self.quad_ids_within_raw(graph, subject, predicate, object.into())
     }
 
     /// [`BeakGraph::quad_ids`] with the object an id, a range of ids or a
     /// variable: a range of ids is a range of rows under the subject or the
     /// predicate, so `?s <p> ?o` with `?o` in a range reads only those rows.
-    pub fn quad_ids_within(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> QuadIdIter<'_> {
+    pub fn quad_ids_within(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> Checked<QuadIdIter<'_>> {
+        Checked::new(|| self.quad_ids_within_raw(graph, subject, predicate, object))
+    }
+
+    pub(crate) fn quad_ids_within_raw(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> QuadIdIter<'_> {
         let through_gpos = subject.is_none() && (predicate.is_some() || object != Bound::Any);
         let scan = if through_gpos {
             self.gpos.scan_within(graph, [predicate.into(), object, Bound::Any])
@@ -256,6 +292,7 @@ impl BeakGraph {
 
     /// The terms of a quad of ids, resolved against the base if there is one.
     pub fn quad(&self, ids: QuadIds) -> Result<Quad> {
+        // Each term is read inside `caught` (`Dictionary::term`).
         let term = |space, id| self.dictionary.term(space, id).map(|t| self.to_absolute(t));
         Ok(Quad {
             graph: term(IdSpace::Entity, ids.graph)?,
@@ -271,12 +308,44 @@ impl BeakGraph {
     /// `HDF5Reader.readUnion`). A quad's graph is the first of `graphs` that
     /// holds its triple. Graph after graph, so a triple seen is remembered
     /// until the scan ends.
-    pub fn union_quad_ids(&self, graphs: Vec<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> UnionQuadIds<'_> {
-        self.union_quad_ids_within(graphs, subject, predicate, object.into())
+    pub fn union_quad_ids(
+        &self,
+        graphs: Vec<u64>,
+        subject: Option<u64>,
+        predicate: Option<u64>,
+        object: Option<u64>,
+    ) -> Checked<UnionQuadIds<'_>> {
+        Checked::new(|| self.union_quad_ids_raw(graphs, subject, predicate, object))
+    }
+
+    pub(crate) fn union_quad_ids_raw(
+        &self,
+        graphs: Vec<u64>,
+        subject: Option<u64>,
+        predicate: Option<u64>,
+        object: Option<u64>,
+    ) -> UnionQuadIds<'_> {
+        self.union_quad_ids_within_raw(graphs, subject, predicate, object.into())
     }
 
     /// [`BeakGraph::union_quad_ids`] with the object as [`BeakGraph::quad_ids_within`] takes it.
-    pub fn union_quad_ids_within(&self, graphs: Vec<u64>, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> UnionQuadIds<'_> {
+    pub fn union_quad_ids_within(
+        &self,
+        graphs: Vec<u64>,
+        subject: Option<u64>,
+        predicate: Option<u64>,
+        object: Bound,
+    ) -> Checked<UnionQuadIds<'_>> {
+        Checked::new(|| self.union_quad_ids_within_raw(graphs, subject, predicate, object))
+    }
+
+    pub(crate) fn union_quad_ids_within_raw(
+        &self,
+        graphs: Vec<u64>,
+        subject: Option<u64>,
+        predicate: Option<u64>,
+        object: Bound,
+    ) -> UnionQuadIds<'_> {
         // One graph has nothing to remove.
         let dedupe = graphs.len() > 1;
         UnionQuadIds {
@@ -290,10 +359,57 @@ impl BeakGraph {
     }
 
     /// Every quad of the store as ids: graph after graph in id order, each in `GSPO` order.
-    pub fn all_quad_ids(&self) -> impl Iterator<Item = QuadIds> + '_ {
-        self.graph_ids().flat_map(move |g| self.quad_ids(g, None, None, None))
+    pub fn all_quad_ids(&self) -> Checked<impl Iterator<Item = QuadIds> + '_> {
+        Checked::new(|| self.all_quad_ids_raw())
+    }
+
+    pub(crate) fn all_quad_ids_raw(&self) -> impl Iterator<Item = QuadIds> + '_ {
+        self.graph_ids_raw().flat_map(move |g| self.quad_ids_raw(g, None, None, None))
     }
 }
+
+/// The values of an iterator over a store, each a `Result`: a remote read
+/// that fails ([`crate::remote`]) is an `Err`, and the last item. Over a local
+/// store every item is `Ok`.
+#[derive(Debug)]
+pub struct Checked<I> {
+    inner: Option<I>,
+    error: Option<Error>,
+}
+
+impl<I> Checked<I> {
+    /// The iterator `make` makes, made inside [`crate::remote::caught`].
+    pub(crate) fn new(make: impl FnOnce() -> I) -> Self {
+        match crate::remote::caught(|| Ok(make())) {
+            Ok(inner) => Checked { inner: Some(inner), error: None },
+            Err(e) => Checked { inner: None, error: Some(e) },
+        }
+    }
+}
+
+impl<I: Iterator> Iterator for Checked<I> {
+    type Item = Result<I::Item>;
+
+    fn next(&mut self) -> Option<Result<I::Item>> {
+        if let Some(e) = self.error.take() {
+            return Some(Err(e));
+        }
+        let inner = self.inner.as_mut()?;
+        match crate::remote::caught(|| Ok(inner.next())) {
+            Ok(Some(item)) => Some(Ok(item)),
+            Ok(None) => {
+                self.inner = None;
+                None
+            }
+            Err(e) => {
+                self.inner = None;
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+impl<I: Iterator> std::iter::FusedIterator for Checked<I> {}
 
 fn annotate(e: Error, path: &str) -> Error {
     match e {
@@ -328,7 +444,7 @@ impl Iterator for UnionQuadIds<'_> {
             }
             let graph = self.graphs.next()?;
             let (s, p, o) = self.pattern;
-            self.current = Some(self.bg.quad_ids_within(graph, s, p, o));
+            self.current = Some(self.bg.quad_ids_within_raw(graph, s, p, o));
         }
     }
 }
@@ -352,5 +468,31 @@ impl Iterator for QuadIdIter<'_> {
         } else {
             QuadIds { graph: self.graph, subject: a, predicate: b, object: c }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A read that fails where an iterator reads is its last item, an error.
+    #[test]
+    fn a_failed_read_is_the_last_item() {
+        let mut n = 0;
+        let ids = std::iter::from_fn(move || {
+            n += 1;
+            if n == 3 {
+                crate::remote::fail(Error::invalid("block 7 could not be read"));
+            }
+            Some(n)
+        });
+        let items: Vec<Result<u32>> = Checked::new(|| ids).collect();
+        assert_eq!(items.len(), 3);
+        assert!(matches!(items[..2], [Ok(1), Ok(2)]));
+        assert!(items[2].as_ref().is_err_and(|e| e.to_string().contains("block 7")));
+        // One that fails as it is made is an error at once.
+        let made: Vec<Result<u32>> =
+            Checked::new(|| -> std::iter::Empty<u32> { crate::remote::fail(Error::invalid("no metadata")) }).collect();
+        assert!(made.len() == 1 && made[0].is_err());
     }
 }

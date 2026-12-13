@@ -10,6 +10,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Freed large blocks kept for reuse: a build's zstd frames allocate one
+/// each, which the Windows heap otherwise gives back and takes again at a
+/// cost that grows with the threads (see `beakgraph::alloc`).
+#[global_allocator]
+static GLOBAL: beakgraph::alloc::KeepLargeBlocks = beakgraph::alloc::KeepLargeBlocks;
+
 use beakgraph::BeakGraph;
 use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
@@ -18,6 +24,7 @@ use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{QueryResultsFormat, write_results};
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
 use beakgraph::void::VoidMode;
+use beakgraph::writer::DiskOptions;
 
 const USAGE: &str = "\
 Usage: beakgraph [options]
@@ -38,9 +45,29 @@ Usage: beakgraph [options]
     -voidsketch        The same, exact up to 65536 distinct nodes a counter and estimated
                        past that (HyperLogLog, as the reference estimates)
     -voidbase <iri>    The sd:Dataset the statistics describe (default urn:x-beakgraph:dataset)
-    -method <0-5>      Accepted for compatibility; the in-memory engine is used
-    -cores <n>, -threads <n>, -status
-                       Accepted for compatibility
+    -spatial           Also write the spatial index of the geo:wktLiteral objects: each
+                       geometry's Hilbert cells, in urn:x-beakgraph:Spatial (not the
+                       reference's viewer pyramid and tiles)
+    -jsonLdRemote      Fetch a JSON-LD document's http(s) @context references (each once);
+                       without it a context is read from the source tree only
+    -cores <n>         Threads each conversion builds with (default: every processor);
+                       the store is the same, byte for byte, whatever the number
+    -threads <n>       Per-file mode: conversions run at once (default 1)
+    -method <0-5>      The engine: 0, 2, 3 in memory (the default); 1, 4, 5 sorting on
+                       disk with bounded memory, for sources too large to hold. Every
+                       engine writes the same store, byte for byte
+    -huge              The same as -method 1
+    -workdir <dir>     Where the disk engine keeps its sorted runs (default: the
+                       destination's directory); it needs room for a few times the source
+    -spillMB <n>       Disk engine: megabytes of terms each term sorter holds before it
+                       writes a sorted run (default 256)
+    -termSpillBatch <n>  Disk engine: terms a term sorter holds before it writes a run
+                       (default 262144 with -method 1, else 524288)
+    -idSpillBatch <n>  Disk engine: records a sorter of ids holds before it writes a run
+                       (default 2097152 with -method 1, else 4194304)
+    -mergeFanIn <n>    Disk engine: runs merged at once, at least 2 (default 64 with
+                       -method 1, else 128)
+    -status            Accepted for compatibility
 
   Export stores back to RDF:
     -src <store|dir|url> -export NT|NQ|TTL|TRIG|JSON-LD
@@ -52,8 +79,9 @@ Usage: beakgraph [options]
 
   Query a store with SPARQL 1.1 / 1.2:
     -src <store|url> -query <file|text>
-                       The query, read from the file if one has that name; an http:// store
-                       is read in place by range requests
+                       The query, read from the file if one has that name; an http:// or
+                       https:// store is read in place by range requests (https: trusts
+                       Mozilla's roots and those of the PEM file SSL_CERT_FILE names)
     -results JSON|XML|CSV|TSV
                        The results format (default TSV); CONSTRUCT and DESCRIBE
                        give N-Triples
@@ -103,13 +131,36 @@ struct Options {
     zarr: bool,
     zip: bool,
     seqindex: bool,
+    json_ld_remote: bool,
     void: bool,
     voidsketch: bool,
     voidbase: Option<String>,
     deep: bool,
+    spatial: bool,
     compress: bool,
     version: bool,
     help: bool,
+    /// `-cores`: threads a conversion builds with; 0 for every processor.
+    cores: usize,
+    /// `-threads`: per-file conversions at once.
+    threads: usize,
+    /// `-method`, and `-huge` (method 1 unless a method is named).
+    method: Option<u8>,
+    huge: bool,
+    workdir: Option<PathBuf>,
+    spill_mb: Option<usize>,
+    term_batch: Option<usize>,
+    id_batch: Option<usize>,
+    fan_in: Option<usize>,
+}
+
+/// A count of at least 1, as the reference takes `-cores` and `-threads` (its `AtLeastOne`).
+fn at_least_one(name: &str, value: &str) -> Result<usize, String> {
+    match value.trim().parse::<i64>() {
+        Err(_) => Err(format!("Parameter {name} must be a whole number of at least 1; found \"{value}\"")),
+        Ok(n) if n < 1 => Err(format!("Parameter {name} must be at least 1; found {n}")),
+        Ok(n) => Ok(n as usize),
+    }
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -139,6 +190,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-zarr" => o.zarr = true,
             "-zip" => o.zip = true,
             "-seqindex" => o.seqindex = true,
+            "-jsonLdRemote" => o.json_ld_remote = true,
             "-void" => o.void = true,
             "-voidsketch" => o.voidsketch = true,
             "-voidbase" => o.voidbase = Some(value(&mut i, arg)?),
@@ -146,13 +198,29 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-compress" => o.compress = true,
             "-version" | "-v" => o.version = true,
             "-help" => o.help = true,
-            "-status" | "-huge" => {}
-            // Engines and their tuning: one engine here, so these change nothing.
-            "-method" | "-cores" | "-threads" | "-workdir" | "-spillMB" | "-termSpillBatch" | "-idSpillBatch" | "-mergeFanIn" => {
-                value(&mut i, arg)?;
+            "-status" => {}
+            "-huge" => o.huge = true,
+            "-cores" => o.cores = at_least_one(arg, &value(&mut i, arg)?)?,
+            "-threads" => o.threads = at_least_one(arg, &value(&mut i, arg)?)?,
+            "-method" => {
+                let v = value(&mut i, arg)?;
+                // As the reference's `MethodValidator` takes it.
+                match v.parse::<u8>() {
+                    Ok(m) if m <= 5 => o.method = Some(m),
+                    _ => {
+                        return Err(format!(
+                            "Parameter {arg} must be 0 (in-memory), 1 (disk), 2 (parallel), 3 (ultra), 4 (hugeUltra disk), or 5 (plaid disk); found \"{v}\""
+                        ));
+                    }
+                }
             }
-            "-spatial" | "-features" | "-arrays" | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress"
-            | "-arrays-only" | "-jsonLdRemote" => {
+            "-workdir" => o.workdir = Some(value(&mut i, arg)?.into()),
+            "-spillMB" => o.spill_mb = Some(at_least_one(arg, &value(&mut i, arg)?)?),
+            "-termSpillBatch" => o.term_batch = Some(at_least_one(arg, &value(&mut i, arg)?)?),
+            "-idSpillBatch" => o.id_batch = Some(at_least_one(arg, &value(&mut i, arg)?)?),
+            "-mergeFanIn" => o.fan_in = Some(at_least_one(arg, &value(&mut i, arg)?)?),
+            "-spatial" => o.spatial = true,
+            "-features" | "-arrays" | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" => {
                 return Err(format!("{arg} is not implemented yet in this build (see TODO.md)"));
             }
             other => return Err(format!("unknown option {other}")),
@@ -184,6 +252,7 @@ fn main() -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    beakgraph::rdf::jsonld::allow_remote_contexts(options.json_ld_remote);
     let code = if let Some(path) = &options.endpoint {
         run_endpoint(&options, path)
     } else if let Some(path) = &options.verify {
@@ -516,6 +585,24 @@ fn exists_as_store(dest: &Path) -> bool {
     is_zarr_store(dest) || std::fs::metadata(dest).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
+/// The disk engine's budget, when the options choose it: `-method 1`, 4 or
+/// 5, or `-huge` without a method; the reference's defaults for the method.
+fn disk_options(options: &Options) -> Option<DiskOptions> {
+    let method = options.method.unwrap_or(if options.huge { 1 } else { 0 });
+    if !matches!(method, 1 | 4 | 5) {
+        return None;
+    }
+    let first = method == 1;
+    let defaults = DiskOptions::default();
+    Some(DiskOptions {
+        workdir: options.workdir.clone(),
+        spill_bytes: options.spill_mb.map_or(defaults.spill_bytes, |mb| mb << 20),
+        term_batch: options.term_batch.unwrap_or(if first { 262_144 } else { defaults.term_batch }),
+        id_batch: options.id_batch.unwrap_or(if first { 2 << 20 } else { defaults.id_batch }),
+        fan_in: options.fan_in.unwrap_or(if first { 64 } else { defaults.fan_in }).max(2),
+    })
+}
+
 fn run_convert(options: &Options) -> u8 {
     let build = BuildOptions {
         sequence_index: options.seqindex,
@@ -527,6 +614,9 @@ fn run_convert(options: &Options) -> u8 {
             None
         },
         void_base: options.voidbase.clone().filter(|b| !b.trim().is_empty()),
+        threads: options.cores,
+        disk: disk_options(options),
+        spatial: options.spatial,
     };
     let (Some(src), Some(dest)) = (&options.src, &options.dest) else {
         eprintln!("Error: converting needs both -src and -dest\n\n{USAGE}");
@@ -600,6 +690,7 @@ fn run_convert(options: &Options) -> u8 {
     }
     let (mut converted, mut skipped, mut empty, mut failed) = (0, 0, 0, 0);
     let mut taken: HashSet<PathBuf> = HashSet::new();
+    let mut runnable: Vec<(PathBuf, PathBuf, Container)> = Vec::new();
     for (source, target, container) in jobs {
         if !taken.insert(target.clone()) {
             // a.ttl and a.nt name one store: the first in path order is converted.
@@ -618,17 +709,34 @@ fn run_convert(options: &Options) -> u8 {
             skipped += 1;
             continue;
         }
-        match convert_with(&[&source], None, &target, Some(container), &build) {
-            Ok(done) => {
-                eprintln!("Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
-                converted += 1;
-            }
-            Err(e) => {
-                eprintln!("Failed to convert {}: {e}", source.display());
-                failed += 1;
-            }
-        }
+        runnable.push((source, target, container));
     }
+    // `-threads` conversions at once, each reported as it ends.
+    let next = std::sync::Mutex::new(runnable.into_iter());
+    let done_ok = std::sync::atomic::AtomicUsize::new(0);
+    let done_failed = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..options.threads.max(1) {
+            scope.spawn(|| {
+                loop {
+                    let job = next.lock().unwrap_or_else(|e| e.into_inner()).next();
+                    let Some((source, target, container)) = job else { break };
+                    match convert_with(&[&source], None, &target, Some(container), &build) {
+                        Ok(done) => {
+                            eprintln!("Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
+                            done_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to convert {}: {e}", source.display());
+                            done_failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    converted += done_ok.into_inner();
+    failed += done_failed.into_inner();
     eprintln!("Converted: {converted}   Skipped (existing): {skipped}   Skipped (empty): {empty}   Failed: {failed}");
     if failed > 0 { 2 } else { 0 }
 }

@@ -155,12 +155,12 @@ impl Model {
         signature
     }
 
-    /// The model as Turtle, a subject's statements together.
+    /// The model as Turtle, as the reference writes its cache file
+    /// (`model.write(out, "TURTLE")`, Jena's pretty writer), the statements put
+    /// in Jena's model in the order the reference's generator adds them.
     pub fn turtle(&self) -> Vec<u8> {
-        let mut order: Vec<usize> = (0..self.triples.len()).collect();
-        order.sort_by(|&a, &b| self.triples[a].0.to_string().cmp(&self.triples[b].0.to_string()));
         let mut out = Vec::new();
-        let mut triples = order.into_iter().map(|i| Ok(self.triples[i].clone()));
+        let mut triples = self.triples.iter().cloned().map(Ok);
         write_turtle(&mut out, &prefixes(), &mut triples).expect("a Vec takes any bytes");
         out
     }

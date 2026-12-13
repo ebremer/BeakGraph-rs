@@ -262,7 +262,7 @@ fn copy(bg: &BeakGraph, resolver: &Resolver<'_>) -> Result<(JenaDataset, Exporte
     for name in [DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, UNION_GRAPH] {
         sentinels.extend(dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
     }
-    for g in bg.graph_ids() {
+    for g in bg.graph_ids_raw() {
         if sentinels.contains(&g) {
             continue;
         }
@@ -274,7 +274,7 @@ fn copy(bg: &BeakGraph, resolver: &Resolver<'_>) -> Result<(JenaDataset, Exporte
     }
     for (g, name) in graphs {
         let mut any = false;
-        for ids in bg.quad_ids(g, None, None, None) {
+        for ids in bg.quad_ids_raw(g, None, None, None) {
             let s = mapped(dictionary.term(IdSpace::Entity, ids.subject)?, resolver)?;
             let p = mapped(dictionary.term(IdSpace::Predicate, ids.predicate)?, resolver)?;
             let o = mapped(dictionary.term(IdSpace::Object, ids.object)?, resolver)?;
@@ -361,7 +361,7 @@ impl<N: Clone + Eq + std::hash::Hash> JenaGraph<N> {
 /// statements of a subject with more than nine, some of them literals, is
 /// not one the reference keeps either. The datatype IRI's hash stands in.
 #[derive(Default)]
-struct ValueGraph {
+pub(super) struct ValueGraph {
     subjects: Option<Table<Term, ValueBunch>>,
 }
 
@@ -462,7 +462,7 @@ fn value_node_hash(t: &Term) -> i32 {
 }
 
 impl ValueGraph {
-    fn add(&mut self, s: &Term, p: &Term, o: &Term) {
+    pub(super) fn add(&mut self, s: &Term, p: &Term, o: &Term) {
         let subjects = self.subjects.get_or_insert_with(|| Table::new(10));
         let hash = value_node_hash(s);
         let i = match subjects.find(s, hash) {
@@ -513,8 +513,18 @@ impl ValueGraph {
         }
     }
 
+    /// The statements of subject `s`, predicate and object, as `find(s, ANY, ANY)` gives them.
+    pub(super) fn of(&self, s: &Term) -> Vec<(&Term, &Term)> {
+        let Some(subjects) = &self.subjects else { return Vec::new() };
+        let Ok(i) = subjects.find(s, value_node_hash(s)) else { return Vec::new() };
+        match &subjects.slots[i].as_ref().expect("found").2 {
+            ValueBunch::Array(v) => v.iter().rev().map(|(p, o)| (p, o)).collect(),
+            ValueBunch::Hashed(table) => table.entries().map(|((p, o), _, _)| (p, o)).collect(),
+        }
+    }
+
     /// The statements as `find(ANY, ANY, ANY)` gives them.
-    fn triples(&self) -> Vec<(&Term, &Term, &Term)> {
+    pub(super) fn triples(&self) -> Vec<(&Term, &Term, &Term)> {
         let mut out = Vec::new();
         for (s, _, bunch) in self.subjects.iter().flat_map(Table::entries) {
             match bunch {
@@ -589,8 +599,20 @@ pub(crate) fn hash_set_order(nodes: &[Term], size: usize) -> Vec<usize> {
     order
 }
 
-/// Jena's `Node.hashCode` of a graph name.
-fn java_node_hash(t: &Term) -> i32 {
+/// The order a `java.util.HashSet` (or a `HashMap`'s keys) gives back
+/// `nodes`, put in in this order: the indexes of `nodes`.
+pub(super) fn java_hash_order(nodes: &[Term]) -> Vec<usize> {
+    let mut capacity = 16usize;
+    while nodes.len() > capacity * 3 / 4 {
+        capacity *= 2;
+    }
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by_key(|&i| (bucket(value_node_hash(&nodes[i]), capacity), i));
+    order
+}
+
+/// Jena's `Node.hashCode` of a graph name, or of any IRI or blank node.
+pub(super) fn java_node_hash(t: &Term) -> i32 {
     match t {
         Term::Iri(i) => 30i32.wrapping_add(java_string_hash(i)),
         // Node.hashBNode + Objects.hash(label)

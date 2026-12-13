@@ -326,7 +326,7 @@ impl Fast {
         let mut numbers = Numbers { dataset, nodes: HashMap::new() };
         Ok(match self {
             Fast::Count { graphs, pattern: [s, p, o] } => {
-                let n: u64 = graphs.iter().map(|&g| bg.count_ids(Some(g), *s, *p, *o)).sum();
+                let n: u64 = graphs.iter().map(|&g| bg.count_ids_raw(Some(g), *s, *p, *o)).sum();
                 vec![(unit, numbers.node(n)?)]
             }
             Fast::CountBy { graphs, by } => {
@@ -335,7 +335,7 @@ impl Fast {
                 for (g, name) in graphs {
                     match *by {
                         Key::Graph { pattern: [s, p, o] } => {
-                            let n = bg.count_ids(Some(*g), s, p, o);
+                            let n = bg.count_ids_raw(Some(*g), s, p, o);
                             if n > 0 {
                                 *counts.entry(*g).or_default() += n;
                                 names.insert(*g, name.clone());
@@ -371,8 +371,8 @@ impl Fast {
             Fast::CountDistinct { graphs, of } => {
                 let n = match (graphs.as_slice(), of) {
                     // One graph: the length of a run.
-                    ([(g, _)], Key::Subject) => bg.distinct_subjects(*g),
-                    ([(g, _)], Key::Predicate) => bg.distinct_predicates(*g),
+                    ([(g, _)], Key::Subject) => bg.distinct_subjects_raw(*g),
+                    ([(g, _)], Key::Predicate) => bg.distinct_predicates_raw(*g),
                     ([(g, _)], Key::ObjectOf(p)) => {
                         let r = bg.gpos().second_level_under(*g, *p);
                         r.end - r.start
@@ -393,7 +393,7 @@ fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::R
     for (g, name) in graphs {
         let (index, depth, rows) = match of {
             Key::Graph { pattern: [s, p, o] } => {
-                if bg.count_ids(Some(*g), s, p, o) > 0 && seen.insert(*g) {
+                if bg.count_ids_raw(Some(*g), s, p, o) > 0 && seen.insert(*g) {
                     values.push(name.clone());
                 }
                 continue;

@@ -1,0 +1,12 @@
+PREFIX ex: <http://ex.org/>
+
+ex:s    a       ex:T;
+        <http://www.w3.org/1999/02/22-rdf-syntax-ns#value>
+                "v";
+        <http://www.w3.org/2000/01/rdf-schema#label>
+                "label";
+        ex:p    [ ex:p    [ ex:z    ex:zz ];
+                  ex:q    "1";
+                  ex:r    "2"
+                ];
+        ex:p    []  .

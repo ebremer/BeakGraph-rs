@@ -1,0 +1,29 @@
+CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/> PREFIX owl: <http://www.w3.org/2002/07/owl#> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }
+----
+PREFIX : <http://ex/> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }
+----
+PREFIX r: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> PREFIX ex: <http://ex/> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:rex
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:seq ex:list ex:lits
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o FILTER(?s IN (ex:a, ex:b, ex:self)) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o . ?s ex:next ?x }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:xml ex:dir ex:esc
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:long ex:tricky ex:nums
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:shared ex:typed
+----
+PREFIX ex: <http://ex/> PREFIX its: <http://www.w3.org/2005/11/its> DESCRIBE ex:dir
+----
+PREFIX ex: <http://ex/> PREFIX its: <http://ex/its> DESCRIBE ex:dir
+----
+PREFIX ex: <http://ex/> PREFIX x: <http://ex/> PREFIX y: <http://ex/> PREFIX j.0: <http://j0/> PREFIX xmlfoo: <http://xf/> PREFIX bad-: <http://bad/> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o FILTER(?s = ex:rex) }
+----
+PREFIX ex: <http://ex/> PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o FILTER(?p IN (rdfs:label, rdfs:subClassOf, rdfs:domain)) }

@@ -1,0 +1,136 @@
+<r:RDF
+    xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:ex="http://ex/"
+    xmlns:j.0="http://other.example/ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+    xmlns:its="http://www.w3.org/2005/11/its"
+    its:version="2.0">
+  <owl:Ontology r:about="http://ex/onto">
+    <rdfs:comment>an ontology</rdfs:comment>
+  </owl:Ontology>
+  <rdfs:Class r:about="http://ex/Thing"/>
+  <owl:Class r:about="http://ex/Animal">
+    <rdfs:subClassOf r:resource="http://ex/Thing"/>
+    <rdfs:label>Animal</rdfs:label>
+  </owl:Class>
+  <owl:DatatypeProperty r:about="http://ex/name">
+    <rdfs:domain r:resource="http://ex/Animal"/>
+  </owl:DatatypeProperty>
+  <r:Description r:about="http://ex/dir">
+    <ex:other xml:lang="es">hola</ex:other>
+    <ex:label xml:lang="en" its:dir="ltr">hello</ex:label>
+  </r:Description>
+  <r:Description r:about="http://ex/xml">
+    <ex:content r:parseType="Literal"><b>bold</b> &amp; text</ex:content>
+    <ex:bad r:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+    >&lt;b&gt;unclosed</ex:bad>
+  </r:Description>
+  <r:Description r:about="http://ex/lits">
+    <ex:items r:parseType="Resource">
+      <r:rest r:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+      <r:first>a</r:first>
+    </ex:items>
+  </r:Description>
+  <r:Description r:about="http://ex/long">
+    <ex:verylongpropertynamethatgoesonandonandonforeverandever
+    >a long literal value that certainly goes past the sixty column width that Jena uses</ex:verylongpropertynamethatgoesonandonandonforeverandever>
+    <ex:short r:resource="http://example.org/a/very/long/path/that/also/goes/past/sixty/columns/of/width/for/sure"/>
+  </r:Description>
+  <r:Description r:about="http://ex/typed">
+    <ex:has>
+      <ex:Widget>
+        <ex:size r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+        >3</ex:size>
+      </ex:Widget>
+    </ex:has>
+  </r:Description>
+  <r:Seq r:about="http://ex/seq">
+    <r:li r:resource="http://ex/first"/>
+    <r:li r:resource="http://ex/second"/>
+    <r:li>third</r:li>
+    <r:_5 r:resource="http://ex/fifth"/>
+  </r:Seq>
+  <r:Description r:about="http://ex/tricky">
+    <j.0:frag r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >4</j.0:frag>
+    <ex:x.y r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >2</ex:x.y>
+    <ex:café r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >3</ex:café>
+    <ex:a-b r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >1</ex:a-b>
+    <ex:_u r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >5</ex:_u>
+  </r:Description>
+  <ex:Animal r:about="http://ex/rex">
+    <ex:owner>
+      <ex:Person>
+        <ex:name>Owner</ex:name>
+        <ex:address r:parseType="Resource">
+          <ex:zip>12345</ex:zip>
+          <ex:city>Springfield</ex:city>
+        </ex:address>
+      </ex:Person>
+    </ex:owner>
+    <ex:name>Rex</ex:name>
+    <ex:friend r:parseType="Resource">
+      <ex:name>Friend Two</ex:name>
+      <ex:knows>
+        <r:Description r:nodeID="A0">
+          <ex:name>Friend One</ex:name>
+        </r:Description>
+      </ex:knows>
+    </ex:friend>
+    <ex:friend r:nodeID="A0"/>
+  </ex:Animal>
+  <r:Description r:about="http://ex/nums">
+    <ex:str>plain</ex:str>
+    <ex:i r:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >1</ex:i>
+    <ex:f r:datatype="http://www.w3.org/2001/XMLSchema#double"
+    >1000.0</ex:f>
+    <ex:dt r:datatype="http://www.w3.org/2001/XMLSchema#dateTime"
+    >2020-01-01T00:00:00Z</ex:dt>
+    <ex:d r:datatype="http://www.w3.org/2001/XMLSchema#decimal"
+    >1.5</ex:d>
+    <ex:b r:datatype="http://www.w3.org/2001/XMLSchema#boolean"
+    >true</ex:b>
+  </r:Description>
+  <r:Description r:about="http://ex/shared">
+    <ex:q>
+      <r:Description r:nodeID="A1">
+        <ex:name>shared</ex:name>
+      </r:Description>
+    </ex:q>
+    <ex:p r:nodeID="A1"/>
+  </r:Description>
+  <r:Description r:about="http://ex/esc">
+    <ex:text>a &amp; b &lt; c &gt; d " e ' f
+new line	tab</ex:text>
+    <ex:iri r:resource="http://ex/a?b=c&amp;d=e"/>
+  </r:Description>
+  <r:Description r:about="http://ex/list">
+    <ex:items r:parseType="Collection">
+      <r:Description r:about="http://ex/one"/>
+      <r:Description r:about="http://ex/two"/>
+      <r:Description r:about="http://ex/three"/>
+    </ex:items>
+  </r:Description>
+  <r:Description r:about="http://ex/a">
+    <ex:p>
+      <r:Description r:about="http://ex/b">
+        <ex:q>bee</ex:q>
+        <ex:p r:resource="http://ex/a"/>
+      </r:Description>
+    </ex:p>
+  </r:Description>
+  <r:Description r:about="http://ex/self">
+    <ex:p r:resource="http://ex/self"/>
+  </r:Description>
+  <r:Description r:nodeID="A2">
+    <ex:next r:parseType="Resource">
+      <ex:next r:nodeID="A2"/>
+    </ex:next>
+  </r:Description>
+</r:RDF>

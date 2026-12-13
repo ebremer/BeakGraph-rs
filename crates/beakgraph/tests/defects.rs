@@ -42,7 +42,7 @@ fn a_build_over_a_cycle_ends_in_a_store_or_in_an_error_never_in_a_panic() {
         Ok(_) => {
             // What was written is at least a store: it opens, and every quad comes out of it.
             let bg = BeakGraph::open(&dest).unwrap();
-            for ids in bg.all_quad_ids() {
+            for ids in bg.all_quad_ids().map(Result::unwrap) {
                 bg.quad(ids).unwrap();
             }
         }

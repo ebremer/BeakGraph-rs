@@ -22,16 +22,22 @@
 //! The readers take values out of a dataset without a `Result`, so a block
 //! that cannot be read after every attempt unwinds, carrying the error
 //! ([`ReadFailure`]), to the nearest [`caught`]: there it is the `Err` it is.
-//! Every entry point that reads a store and returns a `Result` - opening it,
-//! a query and its results, `quads_matching`, the exports - is wrapped so, and
-//! answers a failed read with that error. The id-level calls, which return
-//! values (`quad_ids`, `count_ids`, the index and dictionary readers), still
-//! panic on one, naming the object and why, unless their caller runs them
-//! inside [`caught`]. Opening a store reads its metadata, so a store that does
-//! not answer fails to open.
+//! Every public call that reads a store is wrapped so and answers a failed
+//! read with that error: opening it, a query and its results,
+//! `quads_matching`, `count`, the exports, `verify`, the dictionary's
+//! readers, and the id-level calls - `count_ids` and the like return a
+//! `Result`, and `quad_ids`, `graph_ids` and the other iterators of ids yield
+//! one ([`crate::Checked`]), the error their last item. The index's readers are
+//! the crate's own; only the bit structures under them ([`crate::bits`]),
+//! reached through `Index::levels`, still unwind, unless their caller runs
+//! them inside [`caught`]. Opening a store reads its metadata, so a store
+//! that does not answer fails to open.
 //!
-//! `http:` only: this build has no TLS (no C library, and no pure-Rust
-//! implementation good enough yet), so an `https:` store fails to open.
+//! `https:` with the feature `https` ([`http`]): rustls, on graviola's
+//! cryptography (pure Rust, x86_64 and aarch64), the server's certificate
+//! checked against Mozilla's roots and those `SSL_CERT_FILE` or
+//! [`http::trust`] adds. Without the feature an `https:` store fails to open.
+//! A certificate refused, like an answer that is no HTTP, is not tried again.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -254,7 +260,8 @@ impl RemoteFile {
             let probe = session.client.send("HEAD", &parsed, &[], true);
             let probe = match probe {
                 Ok(r) => r,
-                Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(Error::Io(e)),
+                // What no attempt changes: no TLS here, a certificate refused, an answer that is no HTTP.
+                Err(e) if matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidData) => return Err(Error::Io(e)),
                 Err(e) => {
                     last = Some(format!("{e}"));
                     continue;
@@ -413,7 +420,8 @@ impl RemoteFile {
             let follow = !state.seen;
             let response = match self.session.client.send("GET", &state.target, &headers, follow) {
                 Ok(r) => r,
-                Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(Error::Io(e)),
+                // What no attempt changes: no TLS here, a certificate refused, an answer that is no HTTP.
+                Err(e) if matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidData) => return Err(Error::Io(e)),
                 Err(e) => {
                     last = e.to_string();
                     continue;
@@ -622,7 +630,8 @@ impl crate::container::zarr::Keys for RemoteKeys {
                 Ok(r) if r.status == 404 => return Ok(None),
                 Ok(r) if r.status == 429 || r.status >= 500 => last = format!("HTTP {}", r.status),
                 Ok(r) => return Err(io_error(format!("{}/{key}: HTTP {}", self.display, r.status))),
-                Err(e) if e.kind() == io::ErrorKind::Unsupported => return Err(Error::Io(e)),
+                // What no attempt changes: no TLS here, a certificate refused, an answer that is no HTTP.
+                Err(e) if matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::InvalidData) => return Err(Error::Io(e)),
                 Err(e) => last = e.to_string(),
             }
         }

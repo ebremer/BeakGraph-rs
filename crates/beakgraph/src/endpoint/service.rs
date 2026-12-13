@@ -607,10 +607,12 @@ fn write_graph(
                 crate::export::write_graph_jsonld(&held, prefixes, &mut body)?;
                 body
             } else {
-                match rdfwrite::rdfxml(&held) {
-                    Ok(b) => b,
-                    Err(m) => return Err(Error::Query(m)),
+                let mut body = Vec::new();
+                if crate::export::write_graph_rdfxml(&held, prefixes, &mut body).is_err() {
+                    // What Jena's writer throws on: a bare 500, as the reference's endpoint sends it.
+                    return Ok(Some(Response::new(500).header("Cache-Control", "must-revalidate,no-cache,no-store")));
                 }
+                body
             };
             out.write_all(&body)?;
         }

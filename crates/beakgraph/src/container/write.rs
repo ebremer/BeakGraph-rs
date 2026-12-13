@@ -72,6 +72,9 @@ pub(crate) struct Node {
 pub(crate) trait Sink {
     /// Stores the bytes of the array at `path`, and returns the note to keep with the node.
     fn put_array(&mut self, path: &str, bytes: &[u8]) -> Result<u64>;
+    /// As [`Sink::put_array`], the bytes the `len` of the file `file`, which
+    /// the sink takes over (it is moved or removed).
+    fn put_array_file(&mut self, path: &str, file: &Path, len: u64) -> Result<u64>;
     /// Writes the metadata of `nodes` (the root first) and moves the finished store to its destination.
     fn finish(&mut self, nodes: &[Node]) -> Result<()>;
     /// Removes what was built.
@@ -149,6 +152,16 @@ impl StoreWriter {
         let i = self.node(path, NodeKind::Array { len: bytes.len() as u64, place: 0 })?;
         let place = self.sink.put_array(&self.nodes[i].path, bytes)?;
         self.nodes[i].kind = NodeKind::Array { len: bytes.len() as u64, place };
+        Ok(())
+    }
+
+    /// Writes the byte array at `path` from the `len` bytes of the file
+    /// `file`, which the store takes over: a writer's array too large to
+    /// hold in memory.
+    pub fn array_file(&mut self, path: &str, file: &Path, len: u64) -> Result<()> {
+        let i = self.node(path, NodeKind::Array { len, place: 0 })?;
+        let place = self.sink.put_array_file(&self.nodes[i].path, file, len)?;
+        self.nodes[i].kind = NodeKind::Array { len, place };
         Ok(())
     }
 

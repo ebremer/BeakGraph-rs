@@ -302,7 +302,8 @@ impl<'a> File<'a> {
             }
             let chunk_size = r.uint(1 << (flags & 0x03))? as usize;
             // The whole first chunk, now that its size is known.
-            let start = self.at_len(addr, (r.pos + chunk_size + 4) as u64)?;
+            let whole = r.pos.checked_add(chunk_size).and_then(|n| n.checked_add(4)).ok_or_else(truncated)?;
+            let start = self.at_len(addr, whole as u64)?;
             let mut r = Rd { b: start, pos: r.pos };
             let body = r.bytes(chunk_size)?;
             let stored = r.u32()?;
@@ -854,15 +855,22 @@ impl FractalHeap {
             return Err(Error::format(format!("{}: a heap object of {length} bytes", file.name)));
         }
         let block = if self.root_rows == 0 {
-            file.at_len(self.root, offset + length)?.get(offset as usize..)
+            file.at_len(self.root, offset.checked_add(length).ok_or_else(truncated)?)?.get(offset as usize..)
         } else {
             self.in_indirect(file, self.root, self.root_rows, offset, length, 0)?
         };
         block.and_then(|b| b.get(..length as usize)).ok_or_else(truncated)
     }
 
-    fn row_block_size(&self, row: u64) -> u64 {
-        if row == 0 { self.start_block } else { self.start_block << (row - 1) }
+    /// The size of a block in row `row` of the doubling table; `None` past
+    /// what 64 bits hold (a damaged table).
+    fn row_block_size(&self, row: u64) -> Option<u64> {
+        if row == 0 {
+            return Some(self.start_block);
+        }
+        let shift = u32::try_from(row - 1).ok().filter(|s| *s < 64)?;
+        let size = self.start_block << shift;
+        (size >> shift == self.start_block).then_some(size)
     }
 
     /// The bytes from heap offset `offset` (relative to the start of the
@@ -876,7 +884,7 @@ impl FractalHeap {
         let direct_rows = (self.max_direct.ilog2() - self.start_block.ilog2()) as u64 + 2;
         let mut covered = 0u64;
         for row in 0..rows {
-            let size = self.row_block_size(row);
+            let size = self.row_block_size(row).ok_or_else(truncated)?;
             for _ in 0..self.width {
                 let child = r.u64()?;
                 if offset >= covered && offset - covered < size {
@@ -885,9 +893,10 @@ impl FractalHeap {
                     }
                     let within = offset - covered;
                     return if row < direct_rows {
-                        Ok(file.at_len(child, within + length)?.get(within as usize..))
+                        Ok(file.at_len(child, within.checked_add(length).ok_or_else(truncated)?)?.get(within as usize..))
                     } else {
-                        let child_rows = (size.ilog2() - (self.start_block * self.width).ilog2()) as u64 + 1;
+                        let smallest = self.start_block.checked_mul(self.width).filter(|w| *w > 0 && *w <= size).ok_or_else(truncated)?;
+                        let child_rows = (size.ilog2() - smallest.ilog2()) as u64 + 1;
                         self.in_indirect(file, child, child_rows, within, length, depth + 1)
                     };
                 }

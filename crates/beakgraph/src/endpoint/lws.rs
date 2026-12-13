@@ -65,7 +65,15 @@ pub fn live_base(req: &Request, configured: Option<&str>) -> String {
                 let v = v.trim().trim_matches('"').to_owned();
                 match k.trim().to_ascii_lowercase().as_str() {
                     "proto" => scheme = v.to_ascii_lowercase(),
-                    "host" => host = v,
+                    // A host without a port keeps the request's own (Jetty's
+                    // ForwardedRequestCustomizer), as X-Forwarded-Host does not.
+                    "host" => {
+                        let own_port = port_of(&host).map(str::to_owned);
+                        host = match (port_of(&v), own_port) {
+                            (None, Some(p)) => format!("{v}:{p}"),
+                            _ => v,
+                        };
+                    }
                     _ => {}
                 }
             }
@@ -91,6 +99,14 @@ pub fn live_base(req: &Request, configured: Option<&str>) -> String {
     match port {
         Some(p) if p != default => format!("{scheme}://{name}:{p}/"),
         _ => format!("{scheme}://{name}/"),
+    }
+}
+
+/// The port of a `host[:port]` authority, if it names one.
+fn port_of(authority: &str) -> Option<&str> {
+    match authority.rfind(':') {
+        Some(i) if !authority[i..].contains(']') && i + 1 < authority.len() => Some(&authority[i + 1..]),
+        _ => None,
     }
 }
 

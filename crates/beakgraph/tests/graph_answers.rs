@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use beakgraph::export::{write_graph_jsonld, write_turtle_stream};
+use beakgraph::export::{write_graph_jsonld, write_graph_rdfxml, write_turtle_stream};
 use beakgraph::sparql::{QueryResults, sequence_of};
 use beakgraph::{BeakGraph, Term};
 
@@ -83,7 +83,45 @@ fn graphs_are_written_as_the_reference_writes_them() {
             write_graph_jsonld(&triples, &prefixes(query), &mut jsonld).unwrap();
             assert_eq!(String::from_utf8(jsonld).unwrap(), expected, "{name}.jsonld, the JSON-LD of\n{query}");
         }
+        if let Ok(expected) = std::fs::read_to_string(testdata(&format!("{name}.rdf"))) {
+            assert_eq!(rdfxml(&triples, query), Ok(expected), "{name}.rdf, the RDF/XML of\n{query}");
+        }
         checked += 1;
     }
     assert_eq!(checked, 41);
+    // Predicates no element name can spell: Jena's writer fails, the reference's endpoint answers 500.
+    let refused = text.split("\n----\n").nth(32).unwrap();
+    let QueryResults::Graph(answer) = bg.query(refused).unwrap() else { panic!("not a graph") };
+    let triples: Vec<(Term, Term, Term)> = answer
+        .map(|t| t.unwrap())
+        .map(|t| (Term::from_oxrdf(&t.subject.into()), Term::iri(t.predicate.as_str()), Term::from_oxrdf(&t.object)))
+        .collect();
+    assert!(write_graph_rdfxml(&triples, &prefixes(refused), &mut Vec::new()).is_err());
+}
+
+/// The RDF/XML of a graph answer, its lines ended as the files' are.
+fn rdfxml(triples: &[(Term, Term, Term)], query: &str) -> Result<String, String> {
+    let mut out = Vec::new();
+    write_graph_rdfxml(triples, &prefixes(query), &mut out).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8(out).unwrap().replace("\r\n", "\n"))
+}
+
+#[test]
+fn rdfxml_is_written_as_the_reference_writes_it() {
+    // A store of what Jena's pretty writer treats apart (rdfxml/rx.trig, built by the reference).
+    let bg = BeakGraph::open(testdata("sparql/graphs/rdfxml/rx.h5")).unwrap();
+    let text = std::fs::read_to_string(testdata("sparql/graphs/rdfxml/rx.rq")).unwrap().replace("\r\n", "\n");
+    let mut checked = 0;
+    for (i, query) in text.trim().split("\n----\n").enumerate() {
+        let QueryResults::Graph(answer) = bg.query(query).unwrap() else { panic!("not a graph: {query}") };
+        let triples: Vec<(Term, Term, Term)> = answer
+            .map(|t| t.unwrap())
+            .map(|t| (Term::from_oxrdf(&t.subject.into()), Term::iri(t.predicate.as_str()), Term::from_oxrdf(&t.object)))
+            .collect();
+        let name = format!("sparql/graphs/rdfxml/{:02}.rdf", i + 1);
+        let expected = std::fs::read_to_string(testdata(&name)).unwrap();
+        assert_eq!(rdfxml(&triples, query), Ok(expected), "{name}, the RDF/XML of\n{query}");
+        checked += 1;
+    }
+    assert_eq!(checked, 15);
 }

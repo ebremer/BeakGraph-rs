@@ -435,6 +435,40 @@ impl Sink for ZarrSink {
         Ok(chunk_len)
     }
 
+    fn put_array_file(&mut self, path: &str, file: &Path, len: u64) -> Result<u64> {
+        use std::io::{Read, Write};
+        let (chunk_len, count) = chunking(len, self.chunk_max);
+        if count == 1 && chunk_len == len {
+            // One chunk, the file itself.
+            let target = self.file(&format!("{path}/c/0"));
+            if let Some(dir) = target.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            if std::fs::rename(file, &target).is_ok() {
+                return Ok(chunk_len);
+            }
+        }
+        let mut from = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(file)?);
+        for i in 0..count {
+            let target = self.file(&format!("{path}/c/{i}"));
+            if let Some(dir) = target.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let mut to = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&target)?);
+            let take = chunk_len.min(len - i * chunk_len);
+            let copied = std::io::copy(&mut (&mut from).take(take), &mut to)?;
+            if copied != take {
+                return Err(Error::invalid(format!("{} holds fewer bytes than were written", file.display())));
+            }
+            // Zarr stores every chunk at its full length: the last is padded with zeros.
+            std::io::copy(&mut std::io::repeat(0).take(chunk_len - take), &mut to)?;
+            to.flush()?;
+        }
+        drop(from);
+        let _ = std::fs::remove_file(file);
+        Ok(chunk_len)
+    }
+
     fn finish(&mut self, nodes: &[Node]) -> Result<()> {
         let mut keys: Vec<String> = Vec::new();
         let mut below_root: Vec<&Node> = nodes.iter().skip(1).collect();
@@ -497,6 +531,31 @@ mod tests {
         assert_eq!(chunking(CHUNK_MAX + 1, CHUNK_MAX), (CHUNK_MAX / 2 + 1, 2));
         assert_eq!(chunking(23, 8), (8, 3));
         assert_eq!(chunking(25, 8), (7, 4));
+    }
+
+    #[test]
+    fn an_array_from_a_file_is_cut_as_one_from_memory() {
+        let dir = std::env::temp_dir().join(format!("beakgraph-zarr-chunks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sink = ZarrSink::create(&dir.join("s.zarr"), false).unwrap();
+        sink.chunk_max = 10;
+        for len in [0usize, 1, 9, 10, 11, 25, 30, 31] {
+            let bytes: Vec<u8> = (0..len).map(|i| (i * 7 + 1) as u8).collect();
+            let a = sink.put_array(&format!("m{len}"), &bytes).unwrap();
+            let file = dir.join(format!("f{len}.bin"));
+            std::fs::write(&file, &bytes).unwrap();
+            let b = sink.put_array_file(&format!("f{len}"), &file, len as u64).unwrap();
+            assert_eq!(a, b, "{len}: the same chunk length");
+            let (_, count) = chunking(len as u64, 10);
+            for i in 0..count {
+                let m = std::fs::read(sink.file(&format!("m{len}/c/{i}"))).unwrap();
+                let f = std::fs::read(sink.file(&format!("f{len}/c/{i}"))).unwrap();
+                assert_eq!(m, f, "{len}: chunk {i}");
+            }
+            assert!(!file.exists(), "the file is taken over");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

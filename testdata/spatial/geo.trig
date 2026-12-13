@@ -1,0 +1,38 @@
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix ex: <http://example.org/> .
+
+ex:small     geo:asWKT "POLYGON ((10 10, 11 10, 11 11, 10 11, 10 10))"^^geo:wktLiteral .
+ex:square    geo:asWKT "POLYGON ((100 100, 400 100, 400 400, 100 400, 100 100))"^^geo:wktLiteral .
+ex:huge      geo:asWKT "POLYGON ((0 0, 2000000000 0, 2000000000 2000000000, 0 2000000000, 0 0))"^^geo:wktLiteral .
+ex:holed     geo:asWKT "POLYGON ((1000 1000, 1100 1000, 1100 1100, 1000 1100, 1000 1000), (1020 1020, 1080 1020, 1080 1080, 1020 1080, 1020 1020))"^^geo:wktLiteral .
+ex:two       geo:asWKT "MULTIPOLYGON (((0 0, 5 0, 5 5, 0 5, 0 0)), ((5000 5000, 5010 5000, 5010 5010, 5000 5010, 5000 5000)))"^^geo:wktLiteral .
+ex:point     geo:asWKT "POINT (5.25 7.75)"^^geo:wktLiteral .
+ex:gridpoint geo:asWKT "POINT (64 64)"^^geo:wktLiteral .
+ex:line      geo:asWKT "LINESTRING (0 0, 300 40, 600 0)"^^geo:wktLiteral .
+ex:vertical  geo:asWKT "LINESTRING (50 0, 50 700)"^^geo:wktLiteral .
+ex:points    geo:asWKT "MULTIPOINT (1 1, 900 900)"^^geo:wktLiteral .
+ex:points2   geo:asWKT "MULTIPOINT ((2 2), (3 3), EMPTY)"^^geo:wktLiteral .
+ex:lines     geo:asWKT "MULTILINESTRING ((0 0, 10 10), (100 0, 110 10))"^^geo:wktLiteral .
+ex:nested    geo:asWKT "GEOMETRYCOLLECTION (POINT (7 7), GEOMETRYCOLLECTION (MULTIPOLYGON (((20 20, 30 20, 30 30, 20 30, 20 20))), LINESTRING (40 40, 41 41)))"^^geo:wktLiteral .
+ex:negative  geo:asWKT "POLYGON ((-500 -500, -400 -500, -400 -400, -500 -400, -500 -500))"^^geo:wktLiteral .
+ex:straddle  geo:asWKT "POLYGON ((-10 -10, 10 -10, 10 10, -10 10, -10 -10))"^^geo:wktLiteral .
+ex:beyond    geo:asWKT "POINT (3000000000 3000000000)"^^geo:wktLiteral .
+ex:crs       geo:asWKT "<http://www.opengis.net/def/crs/OGC/1.3/CRS84> POLYGON ((200 200, 210 200, 210 210, 200 210, 200 200))"^^geo:wktLiteral .
+ex:z         geo:asWKT "POINT Z (12 13 14)"^^geo:wktLiteral .
+ex:oldz      geo:asWKT "POINT (15 16 17)"^^geo:wktLiteral .
+ex:zm        geo:asWKT "LINESTRING ZM (1 2 3 4, 5 6 7 8)"^^geo:wktLiteral .
+ex:lower     geo:asWKT "point (21 22)"^^geo:wktLiteral .
+ex:numbers   geo:asWKT "POINT (1e2 2.5d)"^^geo:wktLiteral .
+ex:trailing  geo:asWKT "POINT (31 32) and more"^^geo:wktLiteral .
+ex:bowtie    geo:asWKT "POLYGON ((300 300, 310 310, 310 300, 300 310, 300 300))"^^geo:wktLiteral .
+ex:fraction  geo:asWKT "POLYGON ((0.25 0.25, 0.75 0.25, 0.75 0.75, 0.25 0.75, 0.25 0.25))"^^geo:wktLiteral .
+ex:ring      geo:asWKT "LINEARRING (0 0, 4 0, 4 4, 0 0)"^^geo:wktLiteral .
+ex:emptyp    geo:asWKT "POINT EMPTY"^^geo:wktLiteral .
+ex:emptyc    geo:asWKT "GEOMETRYCOLLECTION EMPTY"^^geo:wktLiteral .
+ex:unclosed  geo:asWKT "POLYGON ((0 0, 1 0, 1 1, 0 1))"^^geo:wktLiteral .
+ex:short     geo:asWKT "POLYGON ((0 0, 1 0, 0 0))"^^geo:wktLiteral .
+ex:onepoint  geo:asWKT "LINESTRING (5 5)"^^geo:wktLiteral .
+ex:garbage   geo:asWKT "CIRCLE (1 2 3)"^^geo:wktLiteral .
+ex:notwkt    geo:asWKT "POLYGON ((10 10, 11 10, 11 11, 10 11, 10 10))" .
+_:blank      geo:asWKT "POLYGON ((600 600, 610 600, 610 610, 600 610, 600 600))"^^geo:wktLiteral .
+ex:graphed { ex:ingraph geo:asWKT "POLYGON ((700 700, 720 700, 720 720, 700 720, 700 700))"^^geo:wktLiteral . }

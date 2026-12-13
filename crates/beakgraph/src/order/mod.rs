@@ -91,8 +91,11 @@ pub fn value_of(literal: &Literal) -> Value {
     if literal.language().is_some() {
         return Value::Lang;
     }
-    let datatype = literal.datatype();
-    let lexical = literal.lexical();
+    typed_value_of(literal.datatype(), literal.lexical())
+}
+
+/// [`value_of`] for a literal without a language tag, by its datatype and lexical form.
+pub fn typed_value_of(datatype: &str, lexical: &str) -> Value {
     let Some(xsd) = datatype.strip_prefix(XSD) else {
         return match datatype {
             CDT_LIST => Value::CdtList,

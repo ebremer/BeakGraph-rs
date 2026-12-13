@@ -1,0 +1,25 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <ex:Animal rdf:about="http://ex/rex">
+    <ex:friend>
+      <rdf:Description rdf:nodeID="A0">
+        <ex:name>Friend One</ex:name>
+      </rdf:Description>
+    </ex:friend>
+    <ex:friend rdf:parseType="Resource">
+      <ex:knows rdf:nodeID="A0"/>
+      <ex:name>Friend Two</ex:name>
+    </ex:friend>
+    <ex:name>Rex</ex:name>
+    <ex:owner>
+      <ex:Person>
+        <ex:address rdf:parseType="Resource">
+          <ex:city>Springfield</ex:city>
+          <ex:zip>12345</ex:zip>
+        </ex:address>
+        <ex:name>Owner</ex:name>
+      </ex:Person>
+    </ex:owner>
+  </ex:Animal>
+</rdf:RDF>

@@ -7,8 +7,9 @@ use crate::container::Container;
 use crate::ingest::Normalizer;
 use crate::iri;
 use crate::rdf;
+use crate::term::Quad;
 use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
-use crate::writer::StoreBuilder;
+use crate::writer::{DiskOptions, DiskStoreBuilder, StoreBuilder};
 
 /// What a conversion read and wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +84,57 @@ pub struct BuildOptions {
     pub void: Option<VoidMode>,
     /// The `sd:Dataset` the statistics describe (`-voidbase`); [`VOID_DATASET_IRI`] when `None`.
     pub void_base: Option<String>,
+    /// Threads to build with (`-cores`); 0, the default, for all the
+    /// processors. The store is the same, byte for byte, whatever the number.
+    pub threads: usize,
+    /// Sort on disk, with bounded memory (`-method 1/4/5`), rather than in
+    /// memory. The store is the same, byte for byte.
+    pub disk: Option<DiskOptions>,
+    /// The spatial index of the WKT literals (`-spatial`, SPEC §10.2):
+    /// their Hilbert cells, in the graph `urn:x-beakgraph:Spatial`.
+    pub spatial: bool,
+}
+
+/// One engine or the other, behind the calls a build makes.
+enum Builder {
+    Memory(Box<StoreBuilder>),
+    Disk(Box<DiskStoreBuilder>),
+}
+
+impl Builder {
+    fn add(&mut self, quad: &Quad) -> Result<()> {
+        match self {
+            Builder::Memory(b) => {
+                b.add(quad);
+                Ok(())
+            }
+            Builder::Disk(b) => b.add(quad),
+        }
+    }
+
+    fn add_derived(&mut self, quad: &Quad) -> Result<()> {
+        match self {
+            Builder::Memory(b) => {
+                b.add_derived(quad);
+                Ok(())
+            }
+            Builder::Disk(b) => b.add_derived(quad),
+        }
+    }
+
+    fn len(&self) -> u64 {
+        match self {
+            Builder::Memory(b) => b.len(),
+            Builder::Disk(b) => b.len(),
+        }
+    }
+
+    fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+        match self {
+            Builder::Memory(b) => b.write_in(dest, container),
+            Builder::Disk(b) => b.write_in(dest, container),
+        }
+    }
 }
 
 /// [`convert`], with `options`.
@@ -94,27 +146,124 @@ pub fn convert_with(
     options: &BuildOptions,
 ) -> Result<Converted> {
     let mut normalizer = Normalizer::new();
-    let mut builder = StoreBuilder::new().sequence_index(options.sequence_index);
+    let mut builder = match &options.disk {
+        None => Builder::Memory(Box::new(StoreBuilder::new().sequence_index(options.sequence_index).threads(options.threads))),
+        Some(disk) => {
+            let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            std::fs::create_dir_all(near)?;
+            Builder::Disk(Box::new(DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?))
+        }
+    };
     let mut stats = options.void.map(|mode| VoidStats::new(mode, options.void_base.as_deref().unwrap_or(VOID_DATASET_IRI)));
-    for source in sources {
-        normalizer.new_document();
-        rdf::read_file_with_base(source, &parse_base(source, sources, root), |st| {
-            let quad = normalizer.quad(st.graph, st.subject, st.predicate, st.object)?;
-            if let Some(stats) = &mut stats {
-                stats.add(&quad);
+    let mut document = None;
+    read_documents(sources, root, crate::par::threads(options.threads), |i, st| {
+        if document != Some(i) {
+            // Each document's blank node labels are its own (SPEC §9.4).
+            normalizer.new_document();
+            document = Some(i);
+        }
+        let quad = normalizer.quad(st.graph, st.subject, st.predicate, st.object)?;
+        if let Some(stats) = &mut stats {
+            stats.add(&quad);
+        }
+        builder.add(&quad)?;
+        if options.spatial {
+            for derived in crate::spatial::index_quads(&quad) {
+                builder.add_derived(&derived)?;
             }
-            builder.add(&quad);
-            Ok(())
-        })?;
-    }
+        }
+        Ok(())
+    })?;
     let converted = Converted { source_quads: builder.len() };
     if let Some(stats) = stats {
         for quad in stats.quads() {
-            builder.add_derived(&quad);
+            builder.add_derived(&quad)?;
         }
     }
     builder.write_in(dest, container.unwrap_or_else(|| Container::for_destination(dest)))?;
     Ok(converted)
+}
+
+/// Statements a batch, from a document parsed ahead.
+const BATCH: usize = 4096;
+
+/// Reads the documents `sources`, in their order, handing `sink` each
+/// statement with the index of its document, on this thread, as one thread
+/// reading them in turn would. On `threads` threads one N-Triples or N-Quads
+/// document is parsed in pieces at once ([`rdf::read_file_parallel`]), and
+/// several documents are parsed at once, each a thread, up to a few batches
+/// ahead of `sink`; the first error in the documents' order is the one given.
+pub fn read_documents(
+    sources: &[&Path],
+    root: Option<&Path>,
+    threads: usize,
+    mut sink: impl FnMut(usize, rdf::ntriples::Statement) -> Result<()>,
+) -> Result<()> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    if threads <= 1 || sources.len() == 1 {
+        for (i, source) in sources.iter().enumerate() {
+            rdf::read_file_parallel(source, &parse_base(source, sources, root), threads, |st| sink(i, st))?;
+        }
+        return Ok(());
+    }
+    type Batch = Result<Vec<rdf::ntriples::Statement>>;
+    type Senders = Vec<Mutex<Option<SyncSender<Batch>>>>;
+    let (senders, receivers): (Senders, Vec<Receiver<Batch>>) = sources
+        .iter()
+        .map(|_| {
+            let (tx, rx) = sync_channel::<Batch>(4);
+            (Mutex::new(Some(tx)), rx)
+        })
+        .unzip();
+    let (next, stop) = (AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(sources.len()) {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(source) = sources.get(i) else { break };
+                    let tx = senders[i].lock().unwrap_or_else(|e| e.into_inner()).take().expect("each document once");
+                    let mut batch = Vec::with_capacity(BATCH);
+                    let read = rdf::read_file_parallel(source, &parse_base(source, sources, root), 1, |st| {
+                        batch.push(st);
+                        if batch.len() == BATCH {
+                            // `sink` has stopped when no one receives: stop too.
+                            tx.send(Ok(std::mem::replace(&mut batch, Vec::with_capacity(BATCH))))
+                                .map_err(|_| crate::Error::invalid("stopped"))?;
+                        }
+                        Ok(())
+                    });
+                    let last = if batch.is_empty() { None } else { Some(Ok(batch)) };
+                    let sent = last.map_or(Ok(()), |b| tx.send(b)).and_then(|()| match read {
+                        Err(e) => tx.send(Err(e)),
+                        Ok(()) => Ok(()),
+                    });
+                    if sent.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        let outcome = (|| -> Result<()> {
+            for (i, rx) in receivers.iter().enumerate() {
+                for batch in rx.iter() {
+                    for st in batch? {
+                        // Named as the reader names what its sink refuses.
+                        sink(i, st).map_err(|e| match e {
+                            crate::Error::Invalid(m) => crate::Error::Invalid(format!("{}: {m}", sources[i].display())),
+                            other => other,
+                        })?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        drop(receivers);
+        outcome
+    })
 }
 
 #[cfg(test)]

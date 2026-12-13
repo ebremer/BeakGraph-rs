@@ -212,7 +212,7 @@ fn an_empty_source_is_an_empty_store() {
     }
     let bg = BeakGraph::open(&zarr).unwrap();
     assert!(bg.is_empty());
-    assert_eq!(bg.all_quad_ids().count(), 0);
+    assert_eq!(bg.all_quad_ids().map(Result::unwrap).count(), 0);
     if let Some(report) = reference(&["-verify", "empty.zarr", "-deep"], &dir) {
         assert!(report.contains("1 OK, 0 FAILED"), "{report}");
     }

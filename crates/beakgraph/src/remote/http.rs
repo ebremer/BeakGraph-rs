@@ -1,6 +1,12 @@
 //! A small HTTP/1.1 client on the standard library, for range requests:
 //! persistent connections kept per host, bodies by length or in chunks, a
 //! body read only when the caller wants it, redirects followed.
+//!
+//! `https:` with the feature `https`: TLS 1.2 and 1.3 by rustls on graviola's
+//! cryptography, the server's certificate checked against Mozilla's roots
+//! (`webpki-roots`), those in the PEM file `SSL_CERT_FILE` names, and those
+//! [`trust`] adds. Graviola needs a CPU with AES and AVX2 (x86_64) or AES and
+//! SHA-2 (aarch64): without one an `https:` URL is an error.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -131,72 +137,225 @@ impl Response<'_> {
     /// The body, all of it - at most `max` bytes, or an error.
     pub fn body(mut self, max: u64) -> io::Result<Vec<u8>> {
         let mut conn = self.conn.take().expect("a connection until the body is read");
-        if self.head || self.status == 204 || self.status == 304 || (100..200).contains(&self.status) {
-            self.client.release(conn);
-            return Ok(Vec::new());
-        }
-        let chunked = self.header("Transfer-Encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
-        let length = self.header("Content-Length").and_then(|l| l.trim().parse::<u64>().ok());
-        let close = self.header("Connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
-        let mut body = Vec::new();
-        if chunked {
-            loop {
-                let line = read_line(&mut conn.reader)?;
-                let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
-                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "malformed chunk size"))?;
-                if size == 0 {
-                    while !read_line(&mut conn.reader)?.is_empty() {}
-                    break;
-                }
-                if body.len() as u64 + size > max {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of more than {max} bytes")));
-                }
-                let start = body.len();
-                body.resize(start + size as usize, 0);
-                conn.reader.read_exact(&mut body[start..])?;
-                let mut crlf = [0u8; 2];
-                conn.reader.read_exact(&mut crlf)?;
-            }
-        } else if let Some(length) = length {
-            if length > max {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of {length} bytes, more than {max}")));
-            }
-            body.resize(length as usize, 0);
-            let mut got = 0;
-            while got < body.len() {
-                let n = conn.reader.read(&mut body[got..])?;
-                if n == 0 {
-                    body.truncate(got);
-                    return Ok(body); // the caller sees a short body
-                }
-                got += n;
-            }
-        } else {
-            (&mut conn.reader).take(max + 1).read_to_end(&mut body)?;
-            if body.len() as u64 > max {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of more than {max} bytes")));
-            }
-            return Ok(body); // read to the connection's end: it cannot be used again
-        }
-        if !close {
+        let (body, reusable) = read_body(&mut conn.reader, self.status, &self.headers, self.head, max)?;
+        if reusable {
             self.client.release(conn);
         }
         Ok(body)
     }
 }
 
+/// The first value of the header field `name`.
+fn header<'h>(headers: &'h [(String, String)], name: &str) -> Option<&'h str> {
+    headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+/// A response's body after its head - at most `max` bytes, or an error - and
+/// whether the connection may be used again.
+fn read_body(reader: &mut impl BufRead, status: u16, headers: &[(String, String)], head: bool, max: u64) -> io::Result<(Vec<u8>, bool)> {
+    if head || status == 204 || status == 304 || (100..200).contains(&status) {
+        return Ok((Vec::new(), true));
+    }
+    let chunked = header(headers, "Transfer-Encoding").is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
+    let length = header(headers, "Content-Length").and_then(|l| l.trim().parse::<u64>().ok());
+    let close = header(headers, "Connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
+    let mut body = Vec::new();
+    if chunked {
+        loop {
+            let line = read_line(reader)?;
+            let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "malformed chunk size"))?;
+            if size == 0 {
+                while !read_line(reader)?.is_empty() {}
+                break;
+            }
+            if size > max.saturating_sub(body.len() as u64) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of more than {max} bytes")));
+            }
+            let start = body.len();
+            body.resize(start + size as usize, 0);
+            reader.read_exact(&mut body[start..])?;
+            let mut crlf = [0u8; 2];
+            reader.read_exact(&mut crlf)?;
+        }
+    } else if let Some(length) = length {
+        if length > max {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of {length} bytes, more than {max}")));
+        }
+        body.resize(length as usize, 0);
+        let mut got = 0;
+        while got < body.len() {
+            let n = reader.read(&mut body[got..])?;
+            if n == 0 {
+                body.truncate(got);
+                return Ok((body, false)); // the caller sees a short body
+            }
+            got += n;
+        }
+    } else {
+        reader.take(max.saturating_add(1)).read_to_end(&mut body)?;
+        if body.len() as u64 > max {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a body of more than {max} bytes")));
+        }
+        return Ok((body, false)); // read to the connection's end: it cannot be used again
+    }
+    Ok((body, !close))
+}
+
+/// A response's status line and header fields.
+fn read_head(reader: &mut impl BufRead) -> io::Result<(u16, Vec<(String, String)>)> {
+    let status_line = read_line(reader)?;
+    head_after(reader, &status_line)
+}
+
+/// The status of `status_line`, and the header fields after it.
+fn head_after(reader: &mut impl BufRead, status_line: &str) -> io::Result<(u16, Vec<(String, String)>)> {
+    let status: u16 = status_line
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("not an HTTP response: {status_line}")))?;
+    let mut headers = Vec::new();
+    loop {
+        let line = read_line(reader)?;
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_owned(), v.trim().to_owned()));
+        }
+    }
+    Ok((status, headers))
+}
+
+/// A response as [`parse_response`] reads it: status, header fields, body.
+pub type Parsed = (u16, Vec<(String, String)>, Vec<u8>);
+
+/// A response read from `bytes` as the client reads one: its status, header
+/// fields and body (at most `max` bytes). For tests and the fuzzer.
+pub fn parse_response(bytes: &[u8], max: u64) -> io::Result<Parsed> {
+    let mut reader = BufReader::new(bytes);
+    let (status, headers) = read_head(&mut reader)?;
+    let (body, _) = read_body(&mut reader, status, &headers, false, max)?;
+    Ok((status, headers, body))
+}
+
+/// What a connection reads and writes: TCP, or TLS over TCP.
+enum Stream {
+    Plain(TcpStream),
+    #[cfg(feature = "https")]
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.read(buf),
+            #[cfg(feature = "https")]
+            Stream::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.write(buf),
+            #[cfg(feature = "https")]
+            Stream::Tls(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Stream::Plain(s) => s.flush(),
+            #[cfg(feature = "https")]
+            Stream::Tls(s) => s.flush(),
+        }
+    }
+}
+
+/// Scheme, host and port: what a kept connection can be used again for.
+type Key = (String, String, u16);
+
 struct Conn {
-    key: (String, u16),
-    reader: BufReader<TcpStream>,
+    key: Key,
+    reader: BufReader<Stream>,
 }
 
 /// Connections kept open, a few per host.
 #[derive(Default)]
 pub struct Client {
-    idle: Mutex<HashMap<(String, u16), Vec<Conn>>>,
+    idle: Mutex<HashMap<Key, Vec<Conn>>>,
 }
 
-fn read_line(r: &mut BufReader<TcpStream>) -> io::Result<String> {
+#[cfg(feature = "https")]
+mod tls {
+    use std::sync::{Arc, Mutex};
+
+    /// Certificates trusted besides Mozilla's roots and `SSL_CERT_FILE`'s.
+    static TRUSTED: Mutex<Vec<rustls::pki_types::CertificateDer<'static>>> = Mutex::new(Vec::new());
+    /// The client configuration, made when first asked for and again after [`super::trust`].
+    static CONFIG: Mutex<Option<Arc<rustls::ClientConfig>>> = Mutex::new(None);
+
+    pub(super) fn trust(pem: &[u8]) -> std::io::Result<usize> {
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+        let certificates = CertificateDer::pem_slice_iter(pem)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("not PEM certificates: {e:?}")))?;
+        let n = certificates.len();
+        TRUSTED.lock().unwrap_or_else(|e| e.into_inner()).extend(certificates);
+        *CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(n)
+    }
+
+    pub(super) fn config() -> std::io::Result<Arc<rustls::ClientConfig>> {
+        if !graviola::util::is_cpu_supported() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "https: this CPU lacks what the TLS cryptography needs (AES and AVX2 on x86_64, AES and SHA-2 on aarch64)",
+            ));
+        }
+        let mut config = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = config.as_ref() {
+            return Ok(Arc::clone(c));
+        }
+        let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        if let Some(file) = std::env::var_os("SSL_CERT_FILE") {
+            use rustls::pki_types::{CertificateDer, pem::PemObject};
+            let pem = std::fs::read(&file)?;
+            for c in CertificateDer::pem_slice_iter(&pem).flatten() {
+                let _ = roots.add(c);
+            }
+        }
+        for c in TRUSTED.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let _ = roots.add(c.clone());
+        }
+        let made = rustls::ClientConfig::builder_with_provider(Arc::new(rustls_graviola::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| std::io::Error::other(format!("https: {e}")))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let made = Arc::new(made);
+        *config = Some(Arc::clone(&made));
+        Ok(made)
+    }
+}
+
+/// Trusts the certificates of the PEM text `pem` as roots for `https:` URLs,
+/// besides Mozilla's; says how many there were. Without the feature `https`
+/// there is no TLS to trust them for, and nothing is done.
+pub fn trust(pem: &[u8]) -> io::Result<usize> {
+    #[cfg(feature = "https")]
+    return tls::trust(pem);
+    #[cfg(not(feature = "https"))]
+    {
+        let _ = pem;
+        Ok(0)
+    }
+}
+
+fn read_line(r: &mut impl BufRead) -> io::Result<String> {
     let mut line = Vec::new();
     let n = r.by_ref().take(MAX_HEAD as u64).read_until(b'\n', &mut line)?;
     if n == 0 {
@@ -215,15 +374,18 @@ impl Client {
     }
 
     fn connect(&self, url: &Url) -> io::Result<Conn> {
-        let key = (url.host.clone(), url.port);
+        let key = (url.scheme.clone(), url.host.clone(), url.port);
         if let Some(conn) = self.idle.lock().expect("not poisoned").get_mut(&key).and_then(Vec::pop) {
             return Ok(conn);
         }
+        #[cfg(feature = "https")]
+        let tls = if url.scheme == "https" { Some(tls::config()?) } else { None };
+        #[cfg(not(feature = "https"))]
         if url.scheme != "http" {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!(
-                    "{}: https needs TLS, which this build does not have (pure Rust, no C library); serve the store over http",
+                    "{}: https needs TLS, which this build was made without (the feature `https`); serve the store over http",
                     url.as_string()
                 ),
             ));
@@ -235,7 +397,23 @@ impl Client {
                     stream.set_read_timeout(Some(IO_TIMEOUT))?;
                     stream.set_write_timeout(Some(IO_TIMEOUT))?;
                     stream.set_nodelay(true)?;
-                    return Ok(Conn { key, reader: BufReader::new(stream) });
+                    #[cfg(feature = "https")]
+                    if let Some(config) = &tls {
+                        let name = rustls::pki_types::ServerName::try_from(url.host.clone())
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{}: {e}", url.host)))?;
+                        let mut connection = rustls::ClientConnection::new(std::sync::Arc::clone(config), name)
+                            .map_err(|e| io::Error::other(format!("{}: {e}", url.as_string())))?;
+                        // The handshake now: a certificate refused is this URL's error, and no attempt changes it.
+                        let mut stream = stream;
+                        while connection.is_handshaking() {
+                            connection
+                                .complete_io(&mut stream)
+                                .map_err(|e| io::Error::new(e.kind(), format!("{}: TLS: {e}", url.as_string())))?;
+                        }
+                        let stream = Stream::Tls(Box::new(rustls::StreamOwned::new(connection, stream)));
+                        return Ok(Conn { key, reader: BufReader::new(stream) });
+                    }
+                    return Ok(Conn { key, reader: BufReader::new(Stream::Plain(stream)) });
                 }
                 Err(e) => last = e,
             }
@@ -293,21 +471,7 @@ impl Client {
                 }
                 Err(e) => return Err(e),
             };
-            let status: u16 = status_line
-                .split(' ')
-                .nth(1)
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("not an HTTP response: {status_line}")))?;
-            let mut headers = Vec::new();
-            loop {
-                let line = read_line(&mut conn.reader)?;
-                if line.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    headers.push((k.trim().to_owned(), v.trim().to_owned()));
-                }
-            }
+            let (status, headers) = head_after(&mut conn.reader, &status_line)?;
             return Ok(Response { status, headers, url: url.clone(), conn: Some(conn), client: self, head: method == "HEAD" });
         }
         unreachable!("the loop returns")

@@ -1,0 +1,13 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+  <rdf:Description rdf:about="http://ex/name">
+    <rdfs:domain>
+      <rdf:Description rdf:about="http://ex/Animal">
+        <rdfs:subClassOf rdf:resource="http://ex/Thing"/>
+        <rdfs:label>Animal</rdfs:label>
+      </rdf:Description>
+    </rdfs:domain>
+  </rdf:Description>
+</rdf:RDF>

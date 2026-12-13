@@ -1,0 +1,5 @@
+# prefix ex: <http://ex.org/>
+<http://ex.org/s> <http://ex.org/p> _:a .
+_:a <http://ex.org/q> "1" .
+_:a <http://ex.org/q> "2" .
+<http://ex.org/s> <http://ex.org/name> "S" .

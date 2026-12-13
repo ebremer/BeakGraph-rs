@@ -227,6 +227,19 @@ fn a_store_whose_server_stops_answering_is_an_error() {
         Ok(quads) => quads.into_iter().any(|q| q.is_err()),
     };
     assert!(failed, "the quads were read to the end");
+    // The id-level calls: whether a block they need was read before the server stopped
+    // depends on what opening read, so only this holds either way: no panic, and an
+    // iterator's error, if it has one, is its last item.
+    let bg = opened();
+    let graphs: Vec<_> = bg.graph_ids().collect();
+    assert!(last_or_none(&graphs), "an error before the end");
+    for g in graphs.into_iter().flatten() {
+        let ids: Vec<_> = bg.quad_ids(g, None, None, None).collect();
+        assert!(last_or_none(&ids), "an error before the end");
+    }
+    let ids: Vec<_> = bg.all_quad_ids().collect();
+    assert!(last_or_none(&ids), "an error before the end");
+    let _ = (bg.count_ids(None, None, None, None), bg.distinct_subjects(1), bg.dictionary().entity(1));
     handler.down.store(false, Ordering::SeqCst);
 }
 
@@ -288,4 +301,9 @@ fn stores_served_by_the_reference_read_as_local_ones() {
     if let Err(p) = result {
         std::panic::resume_unwind(p);
     }
+}
+
+/// Whether `items` has no error, or one as its last item.
+fn last_or_none<T>(items: &[Result<T, beakgraph::Error>]) -> bool {
+    items.iter().position(|q| q.is_err()).is_none_or(|i| i + 1 == items.len())
 }

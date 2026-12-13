@@ -1,0 +1,6 @@
+# prefix ex: <http://ex.org/>
+<http://ex.org/s> <http://ex.org/p> _:a .
+_:a <http://ex.org/q> "1" .
+_:a <http://ex.org/r> _:b .
+_:b <http://ex.org/q> <http://ex.org/o> .
+_:b <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex.org/C> .

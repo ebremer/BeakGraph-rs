@@ -1,0 +1,20 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <rdf:Description>
+    <ex:d rdf:parseType="Resource">
+      <ex:e rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+      >42</ex:e>
+    </ex:d>
+    <ex:b rdf:parseType="Resource">
+      <ex:c rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+      >42</ex:c>
+    </ex:b>
+    <ex:a>
+      <rdf:Description rdf:about="http://ex/alice">
+        <ex:f rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+        >42</ex:f>
+      </rdf:Description>
+    </ex:a>
+  </rdf:Description>
+</rdf:RDF>

@@ -1,0 +1,12 @@
+PREFIX ex: <http://ex.org/>
+
+ex:t    ex:p    _:b0 .
+
+_:b0    ex:q    "two in" .
+
+ex:u    ex:p    _:b0 .
+
+[ ex:p    "free";
+  ex:p    ex:o;
+  ex:r    [ ex:q    "nested" ]
+] .

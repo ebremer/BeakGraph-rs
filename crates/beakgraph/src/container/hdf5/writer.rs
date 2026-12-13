@@ -4,7 +4,7 @@
 //! groups holding their links as link messages; the superblock completed last.
 
 use std::fs::File;
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use super::checksum::lookup3;
@@ -140,6 +140,24 @@ impl Sink for Hdf5Sink {
             return Ok(UNDEFINED);
         }
         self.append(bytes)
+    }
+
+    fn put_array_file(&mut self, _path: &str, file: &Path, len: u64) -> Result<u64> {
+        if len == 0 {
+            let _ = std::fs::remove_file(file);
+            return Ok(UNDEFINED);
+        }
+        self.align()?;
+        let at = self.pos;
+        let mut from = std::fs::File::open(file)?;
+        let copied = std::io::copy(&mut (&mut from).take(len), self.out())?;
+        if copied != len {
+            return Err(Error::invalid(format!("{} holds {copied} bytes where {len} were written", file.display())));
+        }
+        self.pos += len;
+        drop(from);
+        let _ = std::fs::remove_file(file);
+        Ok(at)
     }
 
     fn finish(&mut self, nodes: &[Node]) -> Result<()> {

@@ -14,37 +14,43 @@ underneath: HDF5, Zarr, ZIP and zstd are all Rust.
 reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,
 SPARQL-array among them, run on the store's ids, from the command line or the endpoint, which serves
 one store or a whole directory as Linked Web Storage; a store is read locally or in place over HTTP;
-builds write the VoID statistics on request; export writes every syntax the reference does. The spatial
-index and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the state
-of it, step by step.
+builds write the VoID statistics and the spatial index on request, in memory on every processor or
+sorting on disk with bounded memory; export writes every syntax the reference does. The spatial
+index's viewer pyramid and native arrays are not written yet. [`TODO.md`](TODO.md) is the plan and the
+state of it, step by step.
 
 ## What works
 
 | | |
 |---|---|
 | Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
-| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from; a store at an `http://` URL read in place by range requests, as the reference reads one (an HDF5 file by its ranges, a Zarr store by its keys; no TLS yet) |
+| Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from; a store at an `http://` or `https://` URL read in place by range requests, as the reference reads one (an HDF5 file by its ranges, a Zarr store by its keys; TLS by [rustls](https://crates.io/crates/rustls) on a pure-Rust provider, the `https` feature, on x86-64 and AArch64), a failed read an error at every level, ids included |
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
-| Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, not from the network); each also `.gz`, or the one document of a `.zip` |
-| Writing | the in-memory engine: the reference's datasets, to the byte |
+| Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, and from the network with `-jsonLdRemote`, as the reference loads them); Turtle, TriG and RDF/XML read as streams; each also `.gz`, or the one document of a `.zip` |
+| Writing | the reference's datasets, to the byte: in memory on every processor (`-cores`; the same bytes on any number of threads), or sorting on disk with bounded memory (`-method 1/4/5`, `-workdir`, `-spillMB`, ...), the same store again |
 | Export | N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export of the same store |
-| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
+| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
-| Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers; a query page at `/sparql/`. HTTP on the standard library |
-| Commands | convert (per file, `-merge`, `-seqindex`, `-void`, `-voidsketch`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
+| Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell (not its viewer pyramid and tiles); `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
+| Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; a query page at `/sparql/`. HTTP on the standard library |
+| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-cores`, `-method`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
 
 ```
 cargo build --release          # target/release/beakgraph
 cargo test                     # reads the reference-built stores under testdata/
-cargo ci                       # every check, offline: fmt, clippy, rustdoc, the tests, cargo deny
+cargo ci                       # every check, offline: fmt, clippy, rustdoc, the tests, a fuzz run, cargo deny
 ```
 
 `cargo ci` (`xtask/`) is the project's CI, run on this machine; there is no hosted CI. `cargo ci --help`
 lists its steps and options: `--ref <jar>` runs the reference too, `--fetch` fetches the locked crates
 and the advisory database first (the only step that needs the network), `--linux` runs the same steps
-in WSL's Linux.
+in WSL's Linux. Its `fuzz` step is a short run of the fuzzer over every reader that takes bytes (stores,
+each RDF syntax, SPARQL, HTTP requests and responses, URLs); longer runs, and replays of the inputs it
+saves, are `cargo run --release -p beakgraph --features endpoint --example fuzz -- --help`. The read path's
+benchmarks, the operations of the reference's JMH benchmarks on its synthetic store, are
+`cargo run --release -p beakgraph --features sparql --example bench -- --help`.
 
 Rust 1.87 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
 tests also run the reference over every store they write:
@@ -152,7 +158,7 @@ serves a store or a directory as `-endpoint` does.
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
-- of 142 SPARQL queries of our own (`testdata/sparql`), 141 get the reference endpoint's answers - two
+- of 224 SPARQL queries of our own (`testdata/sparql`), 223 get the reference endpoint's answers - two
   of them where the reference fails and the answer is ours - and one differs where Jena is not SPARQL,
   named there; the endpoint's `CONSTRUCT` and `DESCRIBE` answers to 41 more are the reference's bytes
   in N-Triples and Turtle, and in JSON-LD but where Jena's random blank node labels order it

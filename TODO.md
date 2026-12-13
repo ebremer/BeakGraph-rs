@@ -9,9 +9,12 @@ here, and every store written here is read by the Java reference, answers the sa
 its `-verify -deep`.
 
 - Written: 2026-12-11
-- Status (2026-12-12): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
-  in-memory writer, done. Phase 7, the sources, done but for streaming and remote JSON-LD contexts:
-  Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD, plain, gzipped or zipped. Milestones **M1**
+- Status (2026-12-13): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
+  in-memory writer, done, on every processor (the same bytes on any number of threads), and Phase 12,
+  the engine that sorts on disk with bounded memory (`-method 1/4/5`), which writes the same store byte
+  for byte. Phase 7, the sources, done: Turtle, TriG, N-Triples, N-Quads, RDF/XML and
+  JSON-LD, plain, gzipped or zipped, Turtle, TriG and RDF/XML read as streams, JSON-LD's remote
+  contexts with `-jsonLdRemote`. Milestones **M1**
   ("we read theirs") and **M2** ("they read ours") hold on the fixtures, on 3,628 documents of the W3C
   and rdf-array suites, on 489 probes, and on a store of 1,000,000 quads. Export writes NT, NQ, TTL and
   TRIG as the reference does, byte for byte (Phase 5; JSON-LD is open). Phase 13, querying, has begun:
@@ -33,17 +36,22 @@ its `-verify -deep`.
   serves a store, or a directory as Linked Web Storage, answering as the reference's endpoint does -
   the same entity tags for the same files - while the reference reads stores over HTTP from it, and
   this reader stores over HTTP from it and from the reference's endpoint, in place by range requests
-  (`http:` only: no TLS yet). `-export JSON-LD` writes the reference's bytes: 2,789 of the suites'
+  (`https:` too, by rustls on a pure-Rust provider). `-export JSON-LD` writes the reference's bytes: 2,789 of the suites'
   stores and every fixture the same, the same 180 refused. A composite literal is refused as the
   reference refuses it (ill-formed, a blank node or a relative IRI inside), a base direction is matched
   as part of its term, and 2,914 stores built from the suites' documents are the reference's, dataset for
   dataset. The endpoint's `CONSTRUCT` and `DESCRIBE` answers come in the reference's order, and its
-  JSON-LD and Turtle, byte for byte. `ORDER BY`, decimal arithmetic, casts and `STR` of a triple term
-  answer as Jena's do. A remote read that fails is an error, not a panic. The checks run offline, on
-  this machine (`cargo ci`). Next: the endpoint's RDF/XML and the directory's Turtle as Jena writes
-  them, TLS, or streaming parsers.
+  JSON-LD, Turtle and RDF/XML, byte for byte, as are the directory's Turtle and its metadata file.
+  `ORDER BY` (Jena's comparisons of dates, times and durations, its sort, subqueries ordered), `MIN`,
+  `MAX`, decimal arithmetic, casts and `STR` answer as Jena's do. A remote read that fails is an error,
+  not a panic, at every level, ids included. Every reader that takes bytes is fuzzed. The read path is
+  benchmarked against the reference's JMH benchmarks on the same file, and keeps the reference's caches.
+  `-spatial` writes the Hilbert cell index as the reference writes it, cell for cell, and
+  `geof:sfIntersects` answers as the reference's, seeded from the index. The checks run offline, on
+  this machine (`cargo ci`).
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
-  benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
+  benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s),
+  1.8-2.1 s on 24 threads since (2026-12-13), 5.9 s with `-method 1`;
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
 - Measured on 1,000,000 quads in 14 graphs (`make_gen.py` scaled up; one machine, one run, process
   start and store opening included here, HTTP there): `SELECT * WHERE { ?s ?p ?o }`, 214,368 rows as
@@ -330,8 +338,17 @@ cannot be found.
       decimals they were written as, and Titanium's canonical JSON), `uri.rs` (`java.net.URI` as far as
       Titanium uses it, and its resolver), `context.rs`, `expand.rs`, `nodemap.rs` (node map generation and
       the quads from it, in Titanium's order))
-- [ ] Streaming: a Turtle, TriG or RDF/XML document is read whole into memory before it is parsed (the
-      reference streams them; JSON-LD it holds in memory too, as we do)
+- [x] Streaming: Turtle, TriG and RDF/XML read as the parser goes, never held whole (JSON-LD is held in
+      memory, as the reference holds it)
+      (`rdf/turtle.rs`: the lexer reads a window of the text, filled from the reader as its lookahead
+      needs and dropped behind the parser's tokens, UTF-8 decoded a piece at a time, line and column of an
+      error counted through what was dropped. `rdf/xml.rs`: the document a window filled until it holds
+      the whole of the markup or text ahead - a tag to its `>` outside quotes, a comment, a processing
+      instruction, a CDATA section, the document type declaration with its internal subset, a reference,
+      text to the next markup - and dropped behind each event; its encoding found from the first bytes and
+      decoded a piece at a time, UTF-16 surrogates and line ends across pieces. Tests read documents a byte
+      at a time with the window dropped after every token or event, against the same documents held whole;
+      stores built both ways are the same bytes, at the same speed)
 - [x] Default graph named `urn:x-arq:DefaultGraph` (§9.1)
 - [x] Relative IRIs: parse against the sentinel base, relativize back to reference form at any depth,
       datatype IRIs too; merged sources relative to the merge root (§9.2)
@@ -350,10 +367,15 @@ cannot be found.
       (a `cdt:` literal is parsed by `cdt.rs` on Jena's grammar: ill-formed, a blank node or a relative IRI
       inside, each refused with the reference's message - `tests/composites.rs`)
 - [x] `numQuads` counts source quads before deduplication (§9.6)
-- [~] JSON-LD `@context` loading rules (local tree only unless `-jsonLdRemote`)
+- [x] JSON-LD `@context` loading rules (local tree only unless `-jsonLdRemote`)
       (a context by reference is loaded from the tree of sources - next to the document, by a `file:` URL
-      inside the tree - as the reference loads it; `-jsonLdRemote`, fetching over http(s), is not implemented:
-      a remote context fails the file, as it does in the reference without the option)
+      inside the tree - as the reference loads it; a remote one fails the file with the reference's
+      message, unless `-jsonLdRemote` (`rdf::jsonld::allow_remote_contexts`): then it is fetched as
+      Titanium's `DefaultHttpLoader` fetches it - its `Accept`, up to 10 redirects, a `Link` to an
+      `alternate` JSON-LD document where the answer is not JSON, a JSON media type asked for - over `http:`
+      or `https:`, once a process, failures too, as the reference's cache keeps them. `tests/https.rs`:
+      refused, then fetched directly, through a redirect and through a `Link`; a text answer and a 404
+      refused)
 - [x] **Gate:** for each source syntax, our normalized quads equal the reference's export of the store
       it built from the same file
       (3,628 documents: the W3C RDF 1.1 and 1.2 suites for Turtle, TriG, N-Triples, N-Quads and RDF/XML, the
@@ -376,11 +398,27 @@ cannot be found.
       and `GPOS` (§8.1-§8.3)
 - [x] Rank/select directories with the reference's widths (§8.4)
 - [x] The empty store (§7.9)
-- [ ] Parallel sort and parallel index emission (`rayon`), with the same bytes as the sequential path
+- [x] Parallel sort and parallel index emission, with the same bytes as the sequential path
+      (`par.rs`, on the standard library's scoped threads - `rayon` is not needed: `-cores n`, every
+      processor by default. The three sections are sorted at once, each by a merge sort whose merges
+      are the one-thread sort's, run in parallel where independent - blocks of a power of two apart, then
+      each pass's segments - so the order is the same even for the reference's comparison where it is no
+      order; a literal's value worked out on every thread; the sections, the role lists and both indexes
+      encoded at once, each into a plan of its calls, and the plans written in the one-thread order; the
+      string dictionaries encoded in runs of whole blocks at once and joined; an N-Triples or N-Quads
+      document parsed in pieces cut at line ends, and the documents of a merge each on a thread, the
+      statements normalized and interned in document order; the first error in that order is the one
+      given. `tests/parallel.rs`: every fixture, a merge of the W3C N-Triples suite with fixtures of
+      every syntax, and five failing builds, the same on 1, 4 and 7 threads. On 1,000,000 quads 4.1-4.3 s
+      to 1.8-2.1 s (24 threads), byte for byte the store of before. Found on the way: a fresh zstd frame
+      allocates ~260 KB, which the Windows heap gives back and takes again at once, a decommit that stops
+      every thread - ten times slower on eight threads than on one; the compressor is kept a thread, and
+      the command line installs `alloc::KeepLargeBlocks`, which keeps a few freed blocks of 64 KiB-1 MiB)
 - [x] Triple terms: the `tripleTerms` store and the band (§7.6a)
 - [~] `beakgraph -src <file|dir> -dest <path>`: per-file mode, `-merge`, `-force`, `-threads`,
       `-cores`, `-zarr`, `-zip`, destination naming and skipping rules, `-status`
-      (per-file mode, `-merge`, `-force`, `-zarr`, `-zip`, naming and skipping; `-threads`, `-cores` and `-status` are accepted and do nothing: one thread)
+      (per-file mode, `-merge`, `-force`, `-zarr`, `-zip`, naming and skipping; `-cores` the threads a
+      conversion builds with, `-threads` the per-file conversions at once; `-status` is accepted and does nothing)
 - [x] **Gate (milestone M2 - "they read ours"):** the reference's `-verify -deep` passes on stores
       written here in all three containers, and its `-export NQ` equals the source dataset
       (for N-Triples and N-Quads sources: all three containers, fixtures and a store of 1,000,000 quads)
@@ -458,14 +496,35 @@ cannot be found.
 
 ## Phase 12 - The external-memory writer (`-method 1/4/5`)
 
-- [ ] Term sorters that spill sorted runs by record count or by bytes, and merge with a bounded fan-in
-- [ ] Id assignment by merge; quads rewritten to id tuples; external sort of both index orders
-- [ ] Streaming dictionary and index emission: datasets written a piece at a time
-- [ ] Parallel multi-file ingest for `-merge`
-- [ ] `-workdir`, `-spillMB`, `-termSpillBatch`, `-idSpillBatch`, `-mergeFanIn`
-- [ ] Zarr arrays past 2^30 bytes cut into chunks
-- [ ] **Gate:** a store built with a small spill budget is isomorphic to the in-memory engine's
-- [ ] **Gate:** a build larger than RAM completes with bounded memory (measured)
+- [x] Term sorters that spill sorted runs by record count or by bytes, and merge with a bounded fan-in
+      (`writer/spill.rs`: a workspace of files removed with the build however it ends; records written
+      as bytes - terms by a codec of their own - runs sorted on every thread and merged by a heap,
+      `fan_in` at a time in passes, the oldest first, so records the order puts level keep their order)
+- [x] Id assignment by merge; quads rewritten to id tuples; external sort of both index orders
+      (`writer/external.rs`: each term tagged with its row and place; a section's merge gives each new
+      term the next id, its node to the section, its places to a sorter of (place, id); those, merged,
+      are each quad's four ids, sorted twice more into `GSPO` and `GPOS`; the role lists come off the
+      merges. The ids of the terms inside triple terms and sequences are looked up last: the lookups
+      sorted by term and merged with each section's terms, written in id order as they came)
+- [x] Streaming dictionary and index emission: datasets written a piece at a time
+      (`writer/emit.rs`, which both engines share: columns kept in memory or in the workspace, encoders
+      that stream - bit-packed, block-structured, front-coded in runs of whole blocks, the rank
+      directory as it grows - and arrays handed to the container from files, `StoreWriter::array_file`)
+- [x] Parallel multi-file ingest for `-merge` (`convert::read_documents`, every engine)
+- [x] `-workdir`, `-spillMB`, `-termSpillBatch`, `-idSpillBatch`, `-mergeFanIn`; `-method 1`, `4` and `5`
+      and `-huge` choose it, with the reference's defaults for each method (methods 4 and 5 are one
+      engine here)
+- [x] Zarr arrays past 2^30 bytes cut into chunks (the sink already cut them; one from a file is cut alike)
+- [x] **Gate:** a store built with a small spill budget is isomorphic to the in-memory engine's
+      (more: the same bytes. `tests/disk_engine.rs`: every fixture, sequences and their index, the
+      statistics, the empty store, in HDF5 and Zarr, with the default budget and with budgets that spill
+      some forty runs a sorter and merge them two or three at a time; what cannot be stored, refused
+      alike. Blank nodes are relabelled before either engine sees them, so unlike the reference's disk
+      engines this one makes the very store)
+- [x] **Gate:** a build larger than RAM completes with bounded memory (measured)
+      (peak working set: 1,000,000 quads 361 MB here, 482 MB in memory; 5,375,008 triples 386 MB here,
+      1,779 MB in memory, 36 s against 10 s; on one thread 298 MB and 293 MB - flat in the input. The
+      same stores. A document's blank nodes are relabelled in memory: one with millions of them grows)
 
 ## Phase 13 - Querying
 
@@ -540,14 +599,36 @@ cannot be found.
       `COALESCE` branch of a result, and under `STR` anywhere; `SEQ` holds the terms its variables hold.
       `STR` of a triple term is Jena's string, `"<< s p o >>"`. 34 probes against the reference's
       endpoint the same)
+- [x] Jena's order and comparisons, all through
+      (`sparql/timsort.rs`: the sort is Java's `TimSort`, comparison for comparison, since Jena's
+      comparator is no total order and only the same comparisons leave the same order; Java's
+      contract error where Java throws it. `order/temporal.rs`, `sparql/temporal.rs`: dates, times and
+      durations as Jena's copy of Xerces compares them - XML Schema's partial order, a date with a time
+      zone at its UTC date, hour 24, a value without a time zone against one with indeterminate within
+      fourteen hours, the `g*` types one space with date-times but ordered only within a datatype;
+      durations by the fields they set (day-time by length, year-month by months, both at the four test
+      points, Java's `GregorianCalendar` from 1970-02-01 where one has no seconds), two kinds equal only
+      as zeros - in `ORDER BY`, in `MIN` and `MAX` (Jena's `AccMin`/`AccMax`: `ORDER BY`'s comparison,
+      one value after the other), and in `=`, `<`, `<=`, `>`, `>=` and `IN` (`IF(TEMPORAL(a, b),
+      op'(a, b), a op b)`, each operand as written: a constant under a datatype spareval does not parse,
+      a variable's term found among those last given). A sub-SELECT's `ORDER BY` sorted the same way:
+      the subquery evaluated on its own, over the query's dataset - in each named graph in turn under
+      `GRAPH ?g` - and made the `VALUES` of its solutions, blank nodes and triple terms as IRIs the
+      dataset maps back; before what it joins, as Jena's hash join gives it. Sequences sorted after
+      every other term, in the store's order (SPEC §7.6b). `sparql/stored.rs`: what reads a term's
+      text reads the term a cast keeps - `STR` of a cast through `IF`, `COALESCE` and unary `+`, any cast
+      to `xsd:string` (Jena's: an integer as written, a decimal or a double near 1 by value), a cast to a
+      date, a time or a duration from a string as written; casts to the `g*` types, which spareval has
+      not; `STR` and `DATATYPE` of a constant as written; `STR` of a blank node `_:` and its stored
+      label. 82 probes against the reference's endpoint the same, now queries of `sq.rq`)
 - Where our answers still differ from the reference's, each a `#known` query in
-  `testdata/sparql/sq.rq` or a line of `testdata/sparql-suites/expected.txt`: a cast deeper in an
-  expression (`xsd:double(?x) + 0` keeps no lexical form there either, but `STR(IF(c, xsd:double("+1"),
-  0))` would); the `ORDER BY` of a subquery, or of a query that may meet a sequence, which spareval
-  sorts; date-times compared as `oxsdatatypes` compares them, perhaps not as Jena's
-  `compareDateTimeFO` where one has a time zone and the other none; and where Jena is not SPARQL (the
-  defects): `BNODE(str)` a new node in each expression of a solution, a zero-length path between a
-  term and itself that holds only when the term is in a triple.
+  `testdata/sparql/sq.rq` or a line of `testdata/sparql-suites/expected.txt`: where Jena is not SPARQL
+  (the defects), `BNODE(str)` a new node in each expression of a solution, a zero-length path between a
+  term and itself that holds only when the term is in a triple. Not compared, and perhaps not the
+  same: rows in an order no `ORDER BY` gives (spareval's joins are not Jena's), which an inconsistent
+  comparison then sorts from another start; a value an expression computes and a comparison then reads
+  (a duration sum's lexical form is spareval's); a sub-SELECT under `EXISTS`, `LATERAL` or `SERVICE`,
+  sorted by spareval; composite literals compared by their syntax.
 - [x] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
       (`sparql/range.rs`: `?v > c`, `>=`, `<`, `<=` of a filter over `?s <p> ?v` - through joins,
       `OPTIONAL`, `UNION`, `GRAPH`, `BIND`, the left of `MINUS`, not a subquery, `LIMIT` or aggregate -
@@ -610,11 +691,12 @@ cannot be found.
       template's subject; 15 Jena's ways where ours are the suites'. None is spareval's or spargebra's
       any longer; a query's absolute IRI with dot segments is looked up as a parser stores it)
 - [x] **Gate:** a query corpus answered identically by the reference endpoint and ours
-      (two corpora. `testdata/sparql`: 142 queries of our own over a store with `xsd:int`, language
+      (two corpora. `testdata/sparql`: 224 queries of our own over a store with `xsd:int`, language
       tags in mixed case, triple terms, graphs named by blank nodes, relative IRIs - `MIN`, `MAX`,
       `SAMPLE`, `SUM`, casts and unary `+` of stored terms, `GRAPH` around `VALUES`, subqueries, `MINUS`
-      and another `GRAPH`, zero-length paths, the parser's cases - 138 answered as the reference does,
-      the 4 others `#known`, and a `#known` query that answers as the reference fails the test.
+      and another `GRAPH`, zero-length paths, the parser's cases, Jena's orders and comparisons of dates,
+      times and durations, sorted subqueries, casts read as text - 223 answered as the reference does,
+      the other `#known`, and a `#known` query that answers as the reference fails the test.
       `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each of the 602 W3C
       queries, over its own store of the same dataset - 582 the same, and each of the other 20 a line of
       `expected.txt`: 14 answered otherwise (13 where ours is the suites' answer and the reference's is
@@ -638,14 +720,37 @@ cannot be found.
       with and without `-voidbase`, and for 140,000 quads past the sketch's limit, where its estimates
       (69,666, 69,127, 69,882) are ours to the unit. The statistics' blank nodes are labelled after the
       source's, so those keep their ids)
-- [ ] Hilbert curve, 2 x 31 bits, bit-identical to `hilbert-curve` 0.2.3
-- [ ] `-spatial`: cell covers for `geo:wktLiteral` objects (`hal:hilbertCell{s}` as `xsd:long`)
-- [ ] `geof:sfIntersects`: seeding from the cell index, exact verification of candidates (`geo`, `wkt`)
+- [x] Hilbert curve, 2 x 31 bits, bit-identical to `hilbert-curve` 0.2.3
+      (`spatial/hilbert.rs`, its `SmallHilbertCurve`: Skilling's transposed index, the inverse, and the
+      perimeter algorithm's ranges of a box, ported from its sources in the local Maven repository)
+- [x] `-spatial`: cell covers for `geo:wktLiteral` objects (`hal:hilbertCell{s}` as `xsd:long`)
+      (`spatial/mod.rs`, the reference's `SpatialAugmenter.addSpatialIndexCells`: each part - a polygon
+      at any depth by its shell's box, any other leaf by its box grown by half a unit - floored and
+      clamped into `[0, 2^31)`, at the smallest scale of at most 16 cells, in `urn:x-beakgraph:Spatial`,
+      derived quads not counted in `numQuads`; `spatial/wkt.rs` reads WKT as JTS 1.20's `WKTReader` does,
+      what it refuses included - an unclosed ring, one of fewer than three points (its minimum is 3), a
+      line of one point, a point of two - so the same geometries are indexed and passed over)
+- [x] `geof:sfIntersects`: seeding from the cell index, exact verification of candidates (`geo`, `wkt`)
+      (`spatial/geometry.rs`: whether two geometries share a point, by orientation tests exact past
+      floating point (a fallback to exact integers); a polygon the even-odd area of its rings, which a
+      ring crossing itself makes the point set JTS's `GeometryFixer` keeps (a bow tie's two triangles),
+      and a collapsed ring or a line of one point dropped, as the fixer drops them; a `<crs>` read off,
+      two different ones an error. `sparql/spatial.rs`: a filter conjunct `sfIntersects(?w, "<wkt>")`
+      over a pattern `?s ?p ?w` gets `?s` seeded with the subjects whose cells overlap the region's cover
+      at some scale (the reference's `coverRanges`, its perimeter budget and 256 ranges), read off
+      `GPOS` as ranges of numbers; the filter stays and decides. Not under `GRAPH`. On 200,000 squares a
+      small region took 58 ms seeded, 820 ms not, the same 16 rows)
 - [ ] The pyramid `hal:asWKT{s}` and the grid-tile graphs (viewer support; bit parity with JTS is not
       promised and is measured instead)
 - [ ] `-features`: 2-D shape features (informational, as in the reference)
-- [ ] **Gate:** the Hilbert cell quads of a geometry fixture equal the reference's
-- [ ] **Gate:** `geof:sfIntersects` answers equal the reference's on a geometry fixture
+- [x] **Gate:** the Hilbert cell quads of a geometry fixture equal the reference's
+      (`tests/spatial.rs`: `testdata/spatial/geo.trig`, 35 geometries - every kind, nested collections,
+      Z and M, the old JTS forms, negative space and past 2^31, a CRS, the ones JTS refuses - and the
+      reference's store of it built with `-spatial`: its 255 cells are ours, line for line)
+- [x] **Gate:** `geof:sfIntersects` answers equal the reference's on a geometry fixture
+      (the reference's endpoint's answers to 15 queries of `testdata/spatial/sf.rq` - holes, boundaries,
+      negative space, a CRS that matches and one that does not, the bow tie, the region as the first
+      argument, `GRAPH ?g` - are ours, over our store seeded and over one without the index)
 
 ## Phase 15 - Remote stores and the endpoint
 
@@ -663,11 +768,22 @@ cannot be found.
       after every attempt is an error: the readers take values without a `Result`, so the failure
       unwinds, carrying the error, to `remote::caught` at each entry point that returns one - opening a
       store, a query and each of its results, `quads_matching`, `count`, the exports - and is that
-      `Err` (a query's last result); the panic hook is kept quiet for it. The id-level calls
-      (`quad_ids`, `count_ids`, the index and dictionary readers) still panic on one, unless run inside
-      `remote::caught`. `-src http://...` for `-query` and `-export`. `tests/remote.rs`: every
+      `Err` (a query's last result); the panic hook is kept quiet for it. So are the id-level calls:
+      `count_ids`, `distinct_subjects` and `distinct_predicates` return a `Result`, `quad_ids`,
+      `graph_ids` and the other iterators of ids yield one (`Checked`, the error the last item), and
+      the dictionary's readers catch it; the index's readers are the crate's own, and only the bit
+      structures under them still unwind. `-src http://...` for `-query` and `-export`. `tests/remote.rs`: every
       container from our endpoint, the same exports as local; retries, redirects, a server without
-      ranges, a store replaced while it is read and one whose server stops answering, each an error) without a C library, or behind a feature that is off by default if none is good enough
+      ranges, a store replaced while it is read and one whose server stops answering, each an error)
+- [x] `https:` without a C library, behind a feature
+      (feature `https`, on in the command line where it builds: rustls 0.23, TLS 1.2 and 1.3, on
+      graviola's cryptography - pure Rust with its own assembly, no C compiler, x86_64 and aarch64 with
+      AES and AVX2 or their kin, a clear error on a CPU without - the server's certificate checked
+      against Mozilla's roots (`webpki-roots`), the PEM file `SSL_CERT_FILE` names and
+      `remote::http::trust`; the handshake made as the connection opens, so a certificate refused is an
+      error at once, never tried again; connections kept per scheme, host and port. `tests/https.rs`: a
+      TLS server of the test's own with throwaway credentials (`testdata/tls`), its certificate refused
+      until its CA is trusted, then a store read in place exporting what its local copy exports)
 - [x] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
       dataset parameters, a query page at `/sparql`
       (`endpoint/`, feature `endpoint`, on an HTTP/1.1 server of its own over the standard library: a
@@ -692,10 +808,18 @@ cannot be found.
       IRI, a prefixed name only where both parts pass `NodeFormatterTTL`'s test, `rdf:type` written `a`
       unless a prefix names the RDF namespace). A template's triples come in the order Jena's parser
       gives them (`syntax::template_order`: a triple, then what its `[ ... ]` or `( ... )` holds, then
-      its annotations). `tests/graph_answers.rs`: 41 answers in N-Triples, Turtle and, but where Jena's
-      random blank labels order it, JSON-LD. Where it differs: RDF/XML is not Jena's pretty writer's
-      text (one `rdf:Description` a subject; Jena's `Unparser` makes typed nodes, nests blank nodes, numbers
-      namespaces `j.0` ... by `java.util` hash orders); a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
+      its annotations). RDF/XML is the reference's to the byte too (`export::write_graph_rdfxml`: Jena's
+      pretty writer, `RDFXML_Abbrev`, its `Unparser` and `BaseXMLWriter`, step for step - the subjects in
+      `Unparser.listSubjects`' stages (the OWL and RDFS "pleasing" types, what is no object, what is on a
+      cycle, the rest), each out of a `java.util.HashSet` of nodes; typed nodes, blank nodes nested as
+      `rdf:parseType="Resource"` or as nodes, lists as `rdf:parseType="Collection"`, `rdf:_n` as `rdf:li`;
+      every query prefix declared, `j.0`, `j.1`, ... by a `HashSet`'s order, in a `HashMap`'s order; Jena's
+      XML 1.0 and 1.1 name tables and IRI splits (`export/xmlchar.rs`, generated from its source); lines
+      broken at 60 columns of UTF-16 units and ended with Java's `line.separator`; what it throws on a bare
+      500, as the reference sends it). `tests/graph_answers.rs`: 41 answers in N-Triples, Turtle, JSON-LD
+      but where Jena's random blank labels order it, and RDF/XML but where they do; and 15 more in RDF/XML
+      over a store of what the pretty writer treats apart (`testdata/sparql/graphs/rdfxml`). Where it
+      differs: a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
       the v6 jar at hand answers XML; the query page is ours, not YASGUI; the JSON-LD `user-profile`
       framing is not done)
 - [x] Reader pool, replaced stores reopened, result cache
@@ -718,8 +842,18 @@ cannot be found.
       the same directory and 24 requests get the same statuses, media types, tags, links and bodies, and
       each reads the other's `beakgraph.ttl.gz` as current (by hand). Where it differs: `/rdf` withholds
       the `owl:sameAs` server paths (the defects); media types by extension are the reference's table,
-      without the platform's own guesses past it; Turtle (a container's description, a resource's in
-      Turtle, the metadata) is not the text of Jena's pretty writer, `TurtleShell`)
+      without the platform's own guesses past it. Turtle - a container's description, a resource's, the
+      LWS profile, the `beakgraph.ttl.gz` cache - is the text of Jena's pretty writer, byte for byte
+      (`export::write_turtle_pretty`: `TurtleWriter` on `TurtleShell`, its wide style - prefixes sorted
+      and aligned, subjects in the model's `find` order, a subject's predicates `rdf:type` first, then the
+      RDF and RDFS namespaces', then by IRI, literals then other objects as `,` lists, blank nodes one
+      statement points at nested, lists as `( ... )`, Jena's columns - over the statements in the order
+      the reference's generator adds them to its model; checked by hand against the reference serving
+      the same directory, every container page, resource and the cache file the same, and by
+      `tests/turtle_pretty.rs` on 8 graphs Jena's writer wrote - nested blank nodes, lists, a list two
+      statements point at, a blank node none points at). A `Forwarded`
+      header's `host` without a port keeps the request's port, as Jetty keeps it, where
+      `X-Forwarded-Host` without one drops it)
 - [x] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
       by the reference's
       (`testdata/java/RemoteOpen.java`, the reference's `BG.getBeakGraph(URI)`, opens an HDF5 file by
@@ -729,12 +863,39 @@ cannot be found.
 
 ## Phase 16 - Performance and hardening
 
-- [ ] Benchmarks (`criterion`) for the read path: `select1`, run searches, `extract`, `locate`, pattern
-      scans; compared with the reference's JMH figures on the same stores
-- [ ] Caches of the reference where they pay: decoded FCD blocks, located terms, id to term
-- [ ] Fuzzing (`cargo fuzz`) of every reader that takes bytes from a file: HDF5, Zarr JSON, ZIP,
-      primitives, dictionary rows. A damaged store is an error, never a panic or an unbounded
-      allocation
+- [x] Benchmarks for the read path: `select1`, run searches, `extract`, `locate`, pattern scans;
+      compared with the reference's JMH figures on the same stores
+      (`examples/bench.rs`, on the standard library as the fuzzer is: the operations of the reference's
+      `BitPackedBufferBench`, `SelectBench`, `DictionaryBench` and `QueryBench`, on its synthetic store -
+      the very file its benchmarks build can be given. Its JMH jar builds offline here, and both ran on
+      one machine against that file (ns, µs or ms an operation, ours before the caches / after / the
+      reference's): bit-packed random get 5.0-6.6 / 4.5-6.1 / 3.5-5.1 ns; `select1` with the directory
+      105 / 90 / 56 ns, without it 58 / 50 / 3,516 ns; locate an entity 8.8 µs / 40 ns / 18 ns, a miss
+      12 µs / 50 ns / 8 ns; extract an entity 901 / 65 / 72 ns; point lookup 102 / 12 / 4 µs; star join
+      2.7 ms / 20 µs / 5 µs; chain join 2.3 ms / 102 µs / 52 µs; range filter 562 / 171 / 41 µs; predicate
+      scan 71 / 24 / 11 ms; `GRAPH ?g` scan 16 / 5.4 / 1.3 ms; `DISTINCT ?s` 33 / 27 / 2.1 ms; full scan
+      in SPARQL 242 / 145 / 50 ms, by `find` 110 / 91 / 9.8 ms. What is left is mostly in making terms for
+      the results - an allocation each, and spareval's own terms)
+- [x] Caches of the reference where they pay: decoded FCD blocks, located terms, id to term
+      (`cache.rs`, a sharded CLOCK cache bounded by weight - a term 1, and 1 a 256 bytes of text, as the
+      reference weighs: each dictionary keeps 65,536 located terms and 65,536 made terms an id space, each
+      front-coded dictionary 4,096 blocks of short strings where it kept 8; and the query planner's counts
+      - a predicate's rows, objects and distinct subjects, which it counted per query - are kept with the
+      store, as the reference keeps its `PredicateFigures`)
+- [x] Fuzzing of every reader that takes bytes it did not write: HDF5, Zarr in ZIP, the primitives,
+      dictionary and indexes under them, the RDF parsers, SPARQL, the endpoint's requests, the client's
+      responses, URLs. A damaged store is an error, never a panic or an unbounded allocation
+      (`crates/beakgraph/examples/fuzz.rs`, on the standard library alone - `cargo fuzz` builds libFuzzer
+      with a C++ compiler: seeds from `testdata/`, changed a few times over - bits, edge values in bytes
+      and words, runs cut, copied or spliced in from another seed, each target's tokens - given to the
+      reader in the process on a deep stack; a panic's input written out, one that runs past a time
+      limit too, one that takes the process down (an allocation past 2 GiB is refused, so it aborts) left
+      as the input in progress. `--replay` runs one again; `testdata/fuzz/<target>/` keeps the inputs
+      that once made a reader panic, run first every time. `cargo ci` runs 400 inputs a target from a
+      fixed seed. Found and fixed: a rank directory whose first count is not 0 (`select1` subtracted
+      below zero), an object header chunk size past what an address holds, a fractal heap row whose
+      block size passes 64 bits; and by reading the parsers for the fuzzer, a request target cut inside
+      a character, and a chunk size near 2^64 in the endpoint's and the client's chunked bodies)
 - [ ] A better zstd encoder if stores come out much larger than the reference's
       (measured: 29 MB against the reference's 25 MB on 1,000,000 quads with long literals; `ruzstd` has only its fastest level)
 - [ ] JSON-LD: a property with very many values costs the square of their number (each new value is

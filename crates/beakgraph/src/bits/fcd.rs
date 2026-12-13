@@ -7,7 +7,7 @@
 //! of 64 UTF-8 bytes or more is stored as a zstd frame behind its length.
 
 use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::{BitPacked, BitPackedWriter, vbyte};
 use crate::io::Data;
@@ -22,7 +22,9 @@ pub const COMPRESSION_THRESHOLD: u32 = 64;
 pub const MAX_FRAGMENT_BYTES: u32 = 256 << 20;
 
 /// Decoded blocks an [`Fcd`] keeps.
-const CACHED_BLOCKS: usize = 8;
+/// Blocks a dictionary keeps decoded, in weight (a string weighs 1, and 1
+/// more for each 256 bytes): the reference's 4,096 blocks of 16 short strings.
+const CACHED_WEIGHT: u64 = 4096 * 16;
 
 /// The strings of one block, decoded.
 type Block = Arc<[Box<str>]>;
@@ -36,8 +38,8 @@ pub struct Fcd {
     compressed: Option<BitPacked>,
     block_size: u64,
     len: u64,
-    /// The most recently decoded blocks, newest last.
-    cache: Mutex<Vec<(u64, Block)>>,
+    /// Blocks decoded, kept for the next calls.
+    cache: crate::cache::Cache<u64, Block>,
 }
 
 impl Fcd {
@@ -60,7 +62,7 @@ impl Fcd {
                 return Err(Error::format(format!("'{name}/compressed' holds {} bits for {len} strings", c.len())));
             }
         }
-        Ok(Fcd { name: name.to_owned(), buffer, offsets, compressed, block_size, len, cache: Mutex::new(Vec::new()) })
+        Ok(Fcd { name: name.to_owned(), buffer, offsets, compressed, block_size, len, cache: crate::cache::Cache::new(CACHED_WEIGHT) })
     }
 
     /// How many strings.
@@ -82,21 +84,13 @@ impl Fcd {
         Ok(block[(n % self.block_size) as usize].clone())
     }
 
-    /// The strings of block `b`, decoded once and kept for the next few calls.
+    /// The strings of block `b`, decoded once and kept for the next calls.
     pub fn block(&self, b: u64) -> Result<Arc<[Box<str>]>> {
-        {
-            let cache = self.cache.lock().expect("no panic while the cache is held");
-            if let Some((_, hit)) = cache.iter().rev().find(|(k, _)| *k == b) {
-                return Ok(hit.clone());
-            }
-        }
-        let decoded: Arc<[Box<str>]> = self.decode_block(b)?.into();
-        let mut cache = self.cache.lock().expect("no panic while the cache is held");
-        if cache.len() >= CACHED_BLOCKS {
-            cache.remove(0);
-        }
-        cache.push((b, decoded.clone()));
-        Ok(decoded)
+        self.cache.get_or_try(
+            &b,
+            |block: &Block| block.iter().map(|s| crate::cache::weight_of_text(s.len())).sum(),
+            || Ok(self.decode_block(b)?.into()),
+        )
     }
 
     fn decode_block(&self, b: u64) -> Result<Vec<Box<str>>> {
@@ -204,11 +198,31 @@ pub fn decompress_fragment(payload: &[u8], out: &mut Vec<u8>) -> std::result::Re
     Ok(())
 }
 
+type Compressor = ruzstd::encoding::FrameCompressor<std::io::Cursor<Vec<u8>>, Vec<u8>, ruzstd::encoding::MatchGeneratorDriver>;
+
+thread_local! {
+    /// A compressor a thread, kept: a new one allocates and clears some
+    /// 260 KB of tables and buffers, which costs more than compressing a
+    /// fragment of a few hundred bytes, and on many threads at once is all
+    /// the heap does. Its frames are a new one's (`a_kept_compressor_is_a_new_one`).
+    static COMPRESSOR: std::cell::RefCell<Option<Compressor>> = const { std::cell::RefCell::new(None) };
+}
+
 /// A fragment as SPEC §5.4 stores it compressed.
 pub fn compress_fragment(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() / 2 + 16);
     out.extend_from_slice(&(raw.len() as u32).to_be_bytes());
-    ruzstd::encoding::compress(raw, &mut out, ruzstd::encoding::CompressionLevel::Fastest);
+    COMPRESSOR.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let c = slot.get_or_insert_with(|| Compressor::new(ruzstd::encoding::CompressionLevel::Fastest));
+        let mut source = c.take_source().map(std::io::Cursor::into_inner).unwrap_or_default();
+        source.clear();
+        source.extend_from_slice(raw);
+        c.set_source(std::io::Cursor::new(source));
+        c.set_drain(std::mem::take(&mut out));
+        c.compress();
+        out = c.take_drain().expect("the drain was set");
+    });
     out
 }
 
@@ -303,6 +317,39 @@ impl FcdWriter {
         self.len += 1;
     }
 
+    /// The group of `strings`, in their order, encoded on up to `threads`
+    /// threads: each block starts afresh (SPEC §5.5), so runs of blocks are
+    /// encoded apart and joined, their offsets moved by the bytes before them.
+    /// The same bytes as pushing each string in turn.
+    pub fn encode(strings: &[&str], threads: usize) -> FcdBytes {
+        // A run of blocks a job: enough that the jobs outnumber the threads.
+        let block = BLOCK_SIZE as usize;
+        let per = (strings.len().div_ceil(threads.max(1) * 8)).div_ceil(block).max(64) * block;
+        if threads <= 1 || strings.len() <= per {
+            let mut w = FcdWriter::new();
+            strings.iter().for_each(|s| w.push(s));
+            return w.finish();
+        }
+        type Job<'j> = Box<dyn FnOnce() -> FcdWriter + Send + 'j>;
+        let jobs: Vec<Job<'_>> = strings
+            .chunks(per)
+            .map(|chunk| {
+                Box::new(move || {
+                    let mut w = FcdWriter::new();
+                    chunk.iter().for_each(|s| w.push(s));
+                    w
+                }) as Job<'_>
+            })
+            .collect();
+        let parts = crate::par::run_all(threads, jobs);
+        let (mut join, mut stringbuffer) = (FcdJoin::new(Vec::new(), Vec::new()), Vec::new());
+        for part in parts {
+            join.append(part, &mut stringbuffer).expect("a Vec takes any bytes");
+        }
+        let (offsets, compressed, num_entries) = join.finish().expect("a Vec takes any bytes");
+        FcdBytes { stringbuffer, offsets, compressed, num_entries, num_blocks: num_entries.div_ceil(BLOCK_SIZE as u64) }
+    }
+
     /// The finished group.
     pub fn finish(self) -> FcdBytes {
         FcdBytes {
@@ -312,6 +359,62 @@ impl FcdWriter {
             offsets: self.offsets,
             compressed: self.compressed.finish(),
         }
+    }
+}
+
+/// Joins dictionaries built apart into one group, as each is finished: each
+/// but the last of a whole number of blocks, so that every block starts
+/// afresh in its own. Its string buffer goes to a writer as it comes; the
+/// block offsets and the compression flags to `O` and `C`.
+pub struct FcdJoin<O: std::io::Write, C: std::io::Write> {
+    offsets: O,
+    flags: C,
+    bits: BitPackedWriter,
+    bytes: u64,
+    len: u64,
+}
+
+impl<O: std::io::Write, C: std::io::Write> FcdJoin<O, C> {
+    /// A join writing its offsets to `offsets` and its flags to `flags`.
+    pub fn new(offsets: O, flags: C) -> Self {
+        FcdJoin { offsets, flags, bits: BitPackedWriter::new(1), bytes: 0, len: 0 }
+    }
+
+    /// Strings joined so far.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    /// Whether nothing was joined.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Appends `part`, its string buffer written to `buffer`.
+    pub fn append(&mut self, part: FcdWriter, buffer: &mut impl std::io::Write) -> std::io::Result<()> {
+        debug_assert!(self.len.is_multiple_of(BLOCK_SIZE as u64), "parts before the last are whole blocks");
+        for offset in part.offsets.chunks_exact(8) {
+            let o = u64::from_be_bytes(offset.try_into().expect("8 bytes"));
+            self.offsets.write_all(&(self.bytes + o).to_be_bytes())?;
+        }
+        buffer.write_all(&part.buffer)?;
+        self.bytes += part.buffer.len() as u64;
+        // The flags, one bit an entry, first entry in the high bit.
+        let flags = part.compressed.finish();
+        for i in 0..part.len as usize {
+            self.bits.push(u64::from(flags[i / 8] >> (7 - i % 8) & 1));
+        }
+        if self.bits.pending_bytes() >= 1 << 16 {
+            self.flags.write_all(&self.bits.take_bytes())?;
+        }
+        self.len += part.len;
+        Ok(())
+    }
+
+    /// The offsets' and flags' writers, and the strings joined.
+    pub fn finish(mut self) -> std::io::Result<(O, C, u64)> {
+        self.flags.write_all(&self.bits.finish())?;
+        Ok((self.offsets, self.flags, self.len))
     }
 }
 
@@ -331,6 +434,39 @@ fn common_prefix(a: &str, b: &str) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_compressor_is_a_new_one() {
+        // ruzstd 0.9 resets what a frame depends on at each compress; a later
+        // version that did not would make stores depend on what came before.
+        let mut seed = 7u64;
+        for n in 0..3000usize {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let len = 64 + (seed >> 40) as usize % 900;
+            let raw: Vec<u8> = (0..len).map(|i| b"abcab, 123 456 http://x/"[(i * (n % 7 + 1) + (seed as usize >> 3)) % 24]).collect();
+            let mut fresh = (raw.len() as u32).to_be_bytes().to_vec();
+            ruzstd::encoding::compress(raw.as_slice(), &mut fresh, ruzstd::encoding::CompressionLevel::Fastest);
+            assert_eq!(compress_fragment(&raw), fresh, "fragment {n}");
+        }
+    }
+
+    #[test]
+    fn encoded_in_parts_is_encoded_in_turn() {
+        let owned: Vec<String> = (0..5000)
+            .map(|i| {
+                if i % 7 == 0 {
+                    format!("http://example.org/{i:06}/{}", "long tail ".repeat(i % 13))
+                } else {
+                    format!("http://example.org/{i:06}")
+                }
+            })
+            .collect();
+        let strings: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let one = FcdWriter::encode(&strings, 1);
+        for threads in [2, 3, 8] {
+            assert_eq!(FcdWriter::encode(&strings, threads), one, "{threads} threads");
+        }
+    }
 
     fn build(strings: &[&str]) -> FcdBytes {
         let mut w = FcdWriter::new();

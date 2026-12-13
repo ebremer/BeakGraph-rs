@@ -58,11 +58,11 @@ impl BeakGraph {
             let ids: Box<dyn Iterator<Item = QuadIds> + '_> = match self.pattern_ids(graph, subject, predicate, object)? {
                 None => Box::new(std::iter::empty()),
                 Some(PatternIds { graph, subject: s, predicate: p, object: o }) => match graph {
-                    GraphIds::One(g) => Box::new(self.quad_ids(g, s, p, o)),
-                    GraphIds::Any => Box::new(self.graph_ids().flat_map(move |g| self.quad_ids(g, s, p, o))),
+                    GraphIds::One(g) => Box::new(self.quad_ids_raw(g, s, p, o)),
+                    GraphIds::Any => Box::new(self.graph_ids_raw().flat_map(move |g| self.quad_ids_raw(g, s, p, o))),
                     GraphIds::Union => {
                         union = Some(Term::iri(UNION_GRAPH));
-                        Box::new(self.union_quad_ids(self.named_graph_ids()?, s, p, o))
+                        Box::new(self.union_quad_ids_raw(self.named_graph_ids()?, s, p, o))
                     }
                 },
             };
@@ -81,14 +81,14 @@ impl BeakGraph {
         Ok(match self.pattern_ids(graph, subject, predicate, object)? {
             None => 0,
             Some(PatternIds { graph: GraphIds::Union, subject: s, predicate: p, object: o }) => {
-                self.union_quad_ids(self.named_graph_ids()?, s, p, o).count() as u64
+                self.union_quad_ids_raw(self.named_graph_ids()?, s, p, o).count() as u64
             }
             Some(p) => {
                 let graph = match p.graph {
                     GraphIds::One(g) => Some(g),
                     _ => None,
                 };
-                self.count_ids(graph, p.subject, p.predicate, p.object)
+                self.count_ids_raw(graph, p.subject, p.predicate, p.object)
             }
         })
     }
@@ -100,7 +100,11 @@ impl BeakGraph {
     /// one predicate of the graph at a time, a subject and object without the
     /// predicate one predicate of the subject at a time. `graph` `None` sums
     /// over every graph.
-    pub fn count_ids(&self, graph: Option<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> u64 {
+    pub fn count_ids(&self, graph: Option<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> Result<u64> {
+        crate::remote::caught(|| Ok(self.count_ids_raw(graph, subject, predicate, object)))
+    }
+
+    pub(crate) fn count_ids_raw(&self, graph: Option<u64>, subject: Option<u64>, predicate: Option<u64>, object: Option<u64>) -> u64 {
         let in_graph = |g: u64| {
             if subject.is_none() && (predicate.is_some() || object.is_some()) {
                 self.gpos().count(g, [predicate, object, subject])
@@ -110,26 +114,38 @@ impl BeakGraph {
         };
         match graph {
             Some(g) => in_graph(g),
-            None => self.graph_ids().map(in_graph).sum(),
+            None => self.graph_ids_raw().map(in_graph).sum(),
         }
     }
 
     /// `COUNT(DISTINCT ?s)` over the quads of graph `graph` (an entity id):
     /// the length of its run in `GSPO`'s first level.
-    pub fn distinct_subjects(&self, graph: u64) -> u64 {
+    pub fn distinct_subjects(&self, graph: u64) -> Result<u64> {
+        crate::remote::caught(|| Ok(self.distinct_subjects_raw(graph)))
+    }
+
+    pub(crate) fn distinct_subjects_raw(&self, graph: u64) -> u64 {
         self.gspo().first_level_len(graph)
     }
 
     /// `COUNT(DISTINCT ?p)` over the quads of graph `graph`: the length of its
     /// run in `GPOS`'s first level.
-    pub fn distinct_predicates(&self, graph: u64) -> u64 {
+    pub fn distinct_predicates(&self, graph: u64) -> Result<u64> {
+        crate::remote::caught(|| Ok(self.distinct_predicates_raw(graph)))
+    }
+
+    pub(crate) fn distinct_predicates_raw(&self, graph: u64) -> u64 {
         self.gpos().first_level_len(graph)
     }
 
     /// Each predicate id of graph `graph` with how many quads have it, in id
     /// order - `SELECT ?p (COUNT(*) AS ?n) { ?s ?p ?o } GROUP BY ?p` - from
     /// `GPOS` alone, without reading a row.
-    pub fn quads_by_predicate(&self, graph: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+    pub fn quads_by_predicate(&self, graph: u64) -> crate::store::Checked<impl Iterator<Item = (u64, u64)> + '_> {
+        crate::store::Checked::new(|| self.quads_by_predicate_raw(graph))
+    }
+
+    pub(crate) fn quads_by_predicate_raw(&self, graph: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.gpos().first_level_counts(graph)
     }
 

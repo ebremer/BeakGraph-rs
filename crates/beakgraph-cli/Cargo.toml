@@ -15,3 +15,7 @@ path = "src/main.rs"
 [dependencies]
 beakgraph = { workspace = true, features = ["sparql", "endpoint"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+# https: where graviola's cryptography builds (x86_64 and aarch64).
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+beakgraph = { workspace = true, features = ["https"] }

@@ -101,26 +101,29 @@ fn the_default_graph_by_either_sentinel() {
 fn counts_read_off_the_index() {
     for name in ["gen/gen.h5", "export/quads.h5", "rich/rich.h5"] {
         let bg = open(name);
-        for g in bg.graph_ids() {
-            let quads: Vec<_> = bg.quad_ids(g, None, None, None).collect();
+        for g in bg.graph_ids().map(Result::unwrap) {
+            let quads: Vec<_> = bg.quad_ids(g, None, None, None).map(Result::unwrap).collect();
             let mut subjects: Vec<u64> = quads.iter().map(|q| q.subject).collect();
             subjects.dedup();
-            assert_eq!(bg.distinct_subjects(g), subjects.len() as u64, "{name} graph {g}");
+            assert_eq!(bg.distinct_subjects(g).unwrap(), subjects.len() as u64, "{name} graph {g}");
             let mut by_predicate = std::collections::BTreeMap::new();
             for q in &quads {
                 *by_predicate.entry(q.predicate).or_insert(0u64) += 1;
             }
-            assert_eq!(bg.distinct_predicates(g), by_predicate.len() as u64, "{name} graph {g}");
-            assert_eq!(bg.quads_by_predicate(g).collect::<Vec<_>>(), by_predicate.into_iter().collect::<Vec<_>>());
-            assert_eq!(bg.count_ids(Some(g), None, None, None), quads.len() as u64);
+            assert_eq!(bg.distinct_predicates(g).unwrap(), by_predicate.len() as u64, "{name} graph {g}");
+            assert_eq!(bg.quads_by_predicate(g).map(Result::unwrap).collect::<Vec<_>>(), by_predicate.into_iter().collect::<Vec<_>>());
+            assert_eq!(bg.count_ids(Some(g), None, None, None).unwrap(), quads.len() as u64);
         }
         // An entity that names no graph, and no id at all.
-        let graphs: Vec<u64> = bg.graph_ids().collect();
+        let graphs: Vec<u64> = bg.graph_ids().map(Result::unwrap).collect();
         if let Some(g) = (1..=bg.dictionary().num_entities()).find(|g| !graphs.contains(g)) {
-            assert_eq!((bg.distinct_subjects(g), bg.distinct_predicates(g), bg.count_ids(Some(g), None, None, None)), (0, 0, 0));
-            assert_eq!(bg.quads_by_predicate(g).count(), 0);
+            assert_eq!(
+                (bg.distinct_subjects(g).unwrap(), bg.distinct_predicates(g).unwrap(), bg.count_ids(Some(g), None, None, None).unwrap()),
+                (0, 0, 0)
+            );
+            assert_eq!(bg.quads_by_predicate(g).map(Result::unwrap).count(), 0);
         }
-        assert_eq!(bg.count_ids(Some(0), None, None, None), 0);
+        assert_eq!(bg.count_ids(Some(0), None, None, None).unwrap(), 0);
     }
 }
 
@@ -262,9 +265,9 @@ fn numbers_within_a_range_of_values() {
         // As a range of objects under a predicate: the rows whose objects are those numbers.
         let ids: Vec<u64> = all.iter().map(|(id, _)| *id).collect();
         if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
-            for g in bg.graph_ids() {
-                let within: Vec<_> = bg.quad_ids_within(g, None, None, Bound::Within(first, last)).collect();
-                let filtered: Vec<_> = bg.quad_ids(g, None, None, None).filter(|q| ids.contains(&q.object)).collect();
+            for g in bg.graph_ids().map(Result::unwrap) {
+                let within: Vec<_> = bg.quad_ids_within(g, None, None, Bound::Within(first, last)).map(Result::unwrap).collect();
+                let filtered: Vec<_> = bg.quad_ids(g, None, None, None).map(Result::unwrap).filter(|q| ids.contains(&q.object)).collect();
                 let mut a = within.clone();
                 let mut b = filtered.clone();
                 a.sort();

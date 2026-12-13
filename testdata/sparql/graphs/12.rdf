@@ -1,0 +1,9 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <rdf:Property rdf:about="http://ex/knows"/>
+  <ex:Person rdf:about="http://ex/alice"/>
+  <ex:Robot rdf:about="http://ex/dave"/>
+  <ex:Person rdf:about="http://ex/carol"/>
+  <ex:Person rdf:about="http://ex/bob"/>
+</rdf:RDF>

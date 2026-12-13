@@ -1,0 +1,4 @@
+PREFIX ex: <http://ex.org/>
+
+ex:s    ex:name  "S";
+        ex:p     [ ex:q   "2" , "1" ] .

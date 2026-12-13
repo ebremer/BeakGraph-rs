@@ -16,12 +16,15 @@ use crate::{Error, Result, iri};
 
 mod java;
 mod jsonld;
+mod rdfxml;
 mod turtle;
+mod xmlchar;
 
 #[cfg(feature = "sparql")]
 pub(crate) use jsonld::{graph_mem_fast_order, hash_set_order};
 pub use jsonld::{write_graph_jsonld, write_jsonld};
-pub use turtle::{jena_str_of_triple, write_turtle, write_turtle_stream};
+pub use rdfxml::write_graph_rdfxml;
+pub use turtle::{jena_str_of_triple, write_turtle, write_turtle_pretty, write_turtle_stream};
 
 /// The graph the writers keep VoID statistics in (SPEC §10.1).
 pub const VOID_GRAPH: &str = "urn:x-beakgraph:void";
@@ -113,7 +116,7 @@ fn lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Option<&str>) -
     // The subject and predicate of consecutive rows repeat: keep their text.
     let mut subject_text = String::new();
     let (mut predicate, mut predicate_text) = (0u64, String::new());
-    for g in bg.graph_ids() {
+    for g in bg.graph_ids_raw() {
         let graph = dictionary.entity(g)?;
         if is_metadata_graph(&graph) {
             continue;
@@ -125,7 +128,7 @@ fn lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Option<&str>) -
         }
         let mut any = false;
         let mut subject = 0u64;
-        for ids in bg.quad_ids(g, None, None, None) {
+        for ids in bg.quad_ids_raw(g, None, None, None) {
             if ids.subject != subject {
                 subject = ids.subject;
                 subject_text.clear();

@@ -1,0 +1,35 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/"
+    xmlns:j.0="http://other.example/ns#">
+  <rdf:Description rdf:about="http://ex/long">
+    <ex:short rdf:resource="http://example.org/a/very/long/path/that/also/goes/past/sixty/columns/of/width/for/sure"/>
+    <ex:verylongpropertynamethatgoesonandonandonforeverandever
+    >a long literal value that certainly goes past the sixty column width that Jena uses</ex:verylongpropertynamethatgoesonandonandonforeverandever>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/nums">
+    <ex:b rdf:datatype="http://www.w3.org/2001/XMLSchema#boolean"
+    >true</ex:b>
+    <ex:d rdf:datatype="http://www.w3.org/2001/XMLSchema#decimal"
+    >1.5</ex:d>
+    <ex:dt rdf:datatype="http://www.w3.org/2001/XMLSchema#dateTime"
+    >2020-01-01T00:00:00Z</ex:dt>
+    <ex:f rdf:datatype="http://www.w3.org/2001/XMLSchema#double"
+    >1000.0</ex:f>
+    <ex:i rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >1</ex:i>
+    <ex:str>plain</ex:str>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/tricky">
+    <ex:_u rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >5</ex:_u>
+    <ex:a-b rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >1</ex:a-b>
+    <ex:café rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >3</ex:café>
+    <ex:x.y rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >2</ex:x.y>
+    <j.0:frag rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >4</j.0:frag>
+  </rdf:Description>
+</rdf:RDF>

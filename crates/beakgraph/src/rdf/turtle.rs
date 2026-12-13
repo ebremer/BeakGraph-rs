@@ -14,7 +14,9 @@
 //! function by function. Every IRI is resolved against the base as Jena
 //! resolves it ([`crate::iri::resolve_lenient`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Read;
 
 use super::format_language_tag;
 use super::ntriples::Statement;
@@ -138,17 +140,126 @@ fn is_pn_chars(c: char) -> bool {
     is_pn_chars_u(c) || c == '-' || c.is_ascii_digit() || c == '\u{B7}' || matches!(c, '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
 }
 
+/// How much of a stream the lexer reads at a time.
+const CHUNK: usize = 1 << 16;
+
+/// How much read text the window keeps in front of the lexer before it drops it.
+const KEEP: usize = 1 << 20;
+
+/// A tokenizer over a text: all of it in memory (a line, a document), or a
+/// window onto a stream, read as the tokens need it and dropped behind them.
 pub(super) struct Lexer<'a> {
-    pub(super) s: &'a str,
+    s: Cow<'a, str>,
     pub(super) at: usize,
+    stream: Option<Stream<'a>>,
+    /// Line breaks in the text dropped from the window's front, and the
+    /// characters after the last of them, for the line and column of an error.
+    dropped_lines: usize,
+    dropped_column: usize,
+    /// How much read text the window keeps before it drops it ([`KEEP`]).
+    keep: usize,
+}
+
+/// The reader behind a window, and the bytes of a character read in part.
+struct Stream<'a> {
+    reader: Box<dyn Read + 'a>,
+    pending: Vec<u8>,
+    done: bool,
+    /// Why the stream ended early: it could not be read, or was not UTF-8.
+    error: Option<String>,
 }
 
 impl<'a> Lexer<'a> {
-    fn peek(&self) -> Option<char> {
+    /// A lexer over `s`.
+    pub(super) fn of_str(s: &'a str) -> Lexer<'a> {
+        Lexer { s: Cow::Borrowed(s), at: 0, stream: None, dropped_lines: 0, dropped_column: 0, keep: KEEP }
+    }
+
+    /// A lexer over the UTF-8 text `reader` gives, a byte order mark at its start skipped.
+    pub(super) fn of_reader(reader: impl Read + 'a) -> Lexer<'a> {
+        let stream = Stream { reader: Box::new(reader), pending: Vec::new(), done: false, error: None };
+        let mut lexer =
+            Lexer { s: Cow::Owned(String::new()), at: 0, stream: Some(stream), dropped_lines: 0, dropped_column: 0, keep: KEEP };
+        lexer.more(3);
+        if lexer.s.starts_with('\u{feff}') {
+            lexer.at = 3;
+        }
+        lexer
+    }
+
+    /// Reads on until the window holds `n` bytes, or the stream ends.
+    #[inline]
+    fn more(&mut self, n: usize) {
+        if self.s.len() >= n {
+            return;
+        }
+        let Some(stream) = self.stream.as_mut() else { return };
+        let mut chunk = vec![0u8; CHUNK];
+        while self.s.len() < n && !stream.done {
+            let read = match stream.reader.read(&mut chunk) {
+                Ok(0) => {
+                    stream.done = true;
+                    if !stream.pending.is_empty() {
+                        stream.error = Some("not UTF-8 text: the text ends inside a character".into());
+                    }
+                    break;
+                }
+                Ok(k) => k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    stream.done = true;
+                    stream.error = Some(e.to_string());
+                    break;
+                }
+            };
+            stream.pending.extend_from_slice(&chunk[..read]);
+            let valid = match std::str::from_utf8(&stream.pending) {
+                Ok(text) => text.len(),
+                Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                Err(e) => {
+                    stream.done = true;
+                    stream.error = Some(format!("not UTF-8 text: invalid UTF-8 sequence of {} bytes", e.error_len().unwrap_or(1)));
+                    e.valid_up_to()
+                }
+            };
+            let text = std::str::from_utf8(&stream.pending[..valid]).expect("checked");
+            self.s.to_mut().push_str(text);
+            stream.pending.drain(..valid);
+        }
+    }
+
+    /// Drops what the window holds before the lexer, when it holds much:
+    /// called between tokens.
+    pub(super) fn compact(&mut self) {
+        if self.stream.is_none() || self.at < self.keep {
+            return;
+        }
+        let dropped = &self.s[..self.at];
+        let breaks = dropped.bytes().filter(|&b| b == b'\n').count();
+        match dropped.rfind('\n') {
+            Some(nl) => self.dropped_column = dropped[nl + 1..].chars().count(),
+            None => self.dropped_column += dropped.chars().count(),
+        }
+        self.dropped_lines += breaks;
+        let at = self.at;
+        self.s.to_mut().drain(..at);
+        self.at = 0;
+    }
+
+    /// The error that ended the stream early, if one did.
+    pub(super) fn stream_error(&mut self) -> Option<String> {
+        self.stream.as_mut()?.error.take()
+    }
+
+    #[inline]
+    fn peek(&mut self) -> Option<char> {
+        self.more(self.at + 4);
         self.s[self.at..].chars().next()
     }
 
-    fn peek_byte(&self, ahead: usize) -> Option<u8> {
+    #[inline]
+    fn peek_byte(&mut self, ahead: usize) -> Option<u8> {
+        self.more(self.at + ahead + 1);
         self.s.as_bytes().get(self.at + ahead).copied()
     }
 
@@ -160,8 +271,8 @@ impl<'a> Lexer<'a> {
 
     pub(super) fn error(&self, at: usize, what: impl std::fmt::Display) -> Error {
         let before = &self.s[..at.min(self.s.len())];
-        let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
-        let column = before.rfind('\n').map_or(before.chars().count(), |nl| before[nl + 1..].chars().count()) + 1;
+        let line = self.dropped_lines + before.bytes().filter(|&b| b == b'\n').count() + 1;
+        let column = before.rfind('\n').map_or(self.dropped_column + before.chars().count(), |nl| before[nl + 1..].chars().count()) + 1;
         Error::invalid(format!("line {line}, column {column}: {what}"))
     }
 
@@ -182,6 +293,7 @@ impl<'a> Lexer<'a> {
 
     fn hex(&mut self, digits: usize) -> Result<char> {
         let start = self.at;
+        self.more(start + digits);
         let text = self.s.get(start..start + digits).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
         let Some(text) = text else {
             return Err(self.error(start, "a \\u escape needs hexadecimal digits"));
@@ -342,6 +454,7 @@ impl<'a> Lexer<'a> {
     /// A percent-encoded byte or an escaped character of a local name, its first character read.
     fn plx(&mut self, first: char, at: usize, out: &mut String) -> Result<()> {
         if first == '%' {
+            self.more(self.at + 2);
             let hex = self.s.get(self.at..self.at + 2).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
             let Some(hex) = hex else {
                 return Err(self.error(at, "'%' in a name must be followed by two hexadecimal digits"));
@@ -585,6 +698,7 @@ struct Parser<'a, F> {
 
 impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
     fn advance(&mut self) -> Result<Tok> {
+        self.lexer.compact();
         let (next, at) = self.lexer.token()?;
         self.tok_at = at;
         Ok(std::mem::replace(&mut self.tok, next))
@@ -1162,8 +1276,18 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
 /// the reference's parser states them.
 pub fn parse_str(text: &str, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    parse_with(Lexer::of_str(text), trig, base, sink)
+}
+
+/// [`parse_str`] over the UTF-8 text `reader` gives, read as the parser goes:
+/// the document is never held whole.
+pub fn parse_reader(reader: impl Read, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+    parse_with(Lexer::of_reader(reader), trig, base, sink)
+}
+
+fn parse_with(lexer: Lexer<'_>, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let mut parser = Parser {
-        lexer: Lexer { s: text, at: 0 },
+        lexer,
         tok: Tok::Eof,
         tok_at: 0,
         trig,
@@ -1174,13 +1298,73 @@ pub fn parse_str(text: &str, trig: bool, base: &str, sink: impl FnMut(Statement)
         depth: 0,
         sink,
     };
-    parser.advance()?;
-    parser.run()
+    let result = parser.advance().and_then(|_| parser.run());
+    // A stream that could not be read to its end is that error, whatever the parser made of it.
+    match parser.lexer.stream_error() {
+        Some(e) => Err(Error::invalid(e)),
+        None => result,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reader that gives `step` bytes at a time.
+    struct Trickle<'a>(&'a [u8], usize);
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.1.min(self.0.len()).min(out.len());
+            out[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    /// Statements, or the error, of `text` read as a stream given `step` bytes
+    /// at a time, the window dropped behind every token.
+    fn streamed(text: &str, trig: bool, step: usize) -> std::result::Result<Vec<String>, String> {
+        let mut lexer = Lexer::of_reader(Trickle(text.as_bytes(), step));
+        lexer.keep = 1;
+        let mut out = Vec::new();
+        parse_with(lexer, trig, BASE, |st| {
+            let graph = st.graph.map(|g| format!(" {g}")).unwrap_or_default();
+            out.push(format!("{} {} {}{graph} .", st.subject, st.predicate, st.object));
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    #[test]
+    fn a_stream_read_in_pieces_is_the_document() {
+        let documents = [
+            "\u{feff}@prefix ex: <http://ex/> . ex:s ex:p \"caf\u{e9} \u{1F600}\"@en-us , 'x'^^ex:t ; ex:q ( 1 2.5 -3e4 ) .",
+            "PREFIX : <http://ex/>\n:a :b \"\"\"long\n\"\"string\"\"\"\" , \"\\u00e9\\U0001F600\" .\n# a comment\n[ :p :o ] :q _:b1 .\n",
+            "@prefix ex: <http://ex/> .\nex:s ex:p << ex:a ex:b ex:c >> {| ex:r ex:t |} .\nex:s ex:p <<( ex:a ex:b ex:c )>> .",
+            "@prefix e\u{e9}: <http://ex/\u{e9}/> . e\u{e9}:x%41 e\u{e9}:y\\- e\u{e9}:z.w .",
+        ];
+        for text in documents {
+            let whole = lines(text, false).map_err(|e| e.to_string());
+            for step in [1, 2, 3, 7, 64] {
+                assert_eq!(streamed(text, false, step), whole, "{text:?} by {step}");
+            }
+        }
+        let trig = "PREFIX : <http://ex/> GRAPH :g { :s :p :o } :h { :s :p \"\u{e9}\" }";
+        assert_eq!(streamed(trig, true, 1), lines(trig, true).map_err(|e| e.to_string()));
+        // An error's line and column, though what was before it was dropped.
+        let bad = "@prefix ex: <http://ex/> .\nex:s ex:p ex:o .\nex:s ex:p \u{e9}\u{e9} .";
+        assert_eq!(streamed(bad, false, 1), lines(bad, false).map_err(|e| e.to_string()));
+        assert!(streamed(bad, false, 1).unwrap_err().contains("line 3, column 11"));
+        // Bytes that are not UTF-8, and a character cut off at the end.
+        let mut lexer = Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xff\" .", 1));
+        assert!(lexer.token().is_ok());
+        let not_utf8 = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xff\" .", 1)), false, BASE, |_| Ok(()));
+        assert!(not_utf8.unwrap_err().to_string().contains("not UTF-8"));
+        let cut = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xc3", 1)), false, BASE, |_| Ok(()));
+        assert!(cut.unwrap_err().to_string().contains("not UTF-8"));
+    }
 
     const BASE: &str = "http://example.org/base/doc.ttl";
 

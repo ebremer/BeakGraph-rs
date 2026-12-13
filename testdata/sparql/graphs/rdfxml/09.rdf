@@ -1,0 +1,20 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/"
+    xmlns:its="http://www.w3.org/2005/11/its"
+    its:version="2.0">
+  <rdf:Description rdf:about="http://ex/dir">
+    <ex:label xml:lang="en" its:dir="ltr">hello</ex:label>
+    <ex:other xml:lang="es">hola</ex:other>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/esc">
+    <ex:iri rdf:resource="http://ex/a?b=c&amp;d=e"/>
+    <ex:text>a &amp; b &lt; c &gt; d " e ' f
+new line	tab</ex:text>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/xml">
+    <ex:bad rdf:datatype="http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+    >&lt;b&gt;unclosed</ex:bad>
+    <ex:content rdf:parseType="Literal"><b>bold</b> &amp; text</ex:content>
+  </rdf:Description>
+</rdf:RDF>

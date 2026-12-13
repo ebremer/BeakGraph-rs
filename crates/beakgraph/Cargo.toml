@@ -13,6 +13,8 @@ readme = "../../README.md"
 [dependencies]
 memmap2 = "0.9"
 num-bigint = "0.4"
+# Floor division of big integers (dates and durations as Xerces adds them).
+num-integer = "0.1"
 ruzstd = "0.9"
 serde_json = { version = "1", features = ["preserve_order"] }
 crc32fast = "1"
@@ -27,16 +29,32 @@ spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-
 oxsdatatypes = { version = "0.2.5", optional = true }
 # Jena's decimal arithmetic in SPARQL results (num-bigint's own traits).
 num-traits = { version = "0.2", optional = true }
-num-integer = { version = "0.1", optional = true }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 # The results writers, which add RDF-array sequences to what sparesults writes, through the same writers.
 json-event-parser = { version = "0.2.3", optional = true }
+# HTTPS for remote stores and JSON-LD contexts (feature "https"): rustls on graviola's cryptography,
+# pure Rust (with its own assembly, no C compiler; x86_64 and aarch64 with AES and AVX2 or their kin),
+# and Mozilla's root certificates.
+rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "tls12"] }
+rustls-graviola = { version = "0.4", optional = true }
+graviola = { version = "0.4", optional = true }
+webpki-roots = { version = "1", optional = true }
 quick-xml = { version = "0.42", optional = true }
 
 [features]
 oxrdf = ["dep:oxrdf"]
-sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:num-integer", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
 # The SPARQL endpoint and the directory as Linked Web Storage, over HTTP on the standard library.
 endpoint = ["sparql"]
+# https: URLs for remote stores and JSON-LD contexts.
+https = ["dep:rustls", "dep:rustls-graviola", "dep:graviola", "dep:webpki-roots"]
 
 [dev-dependencies]
+
+[[example]]
+name = "fuzz"
+required-features = ["endpoint"]
+
+[[example]]
+name = "bench"
+required-features = ["sparql"]

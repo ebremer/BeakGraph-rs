@@ -1,0 +1,13 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:j.0="http://example.org/a/very/long/predicate/iri/"
+    xmlns:ex="http://ex/">
+  <rdf:Description rdf:about="http://example.org/a/very/long/subject/iri">
+    <ex:q rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >1</ex:q>
+    <j.0:here rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+    >42</j.0:here>
+    <ex:p rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+    >42</ex:p>
+  </rdf:Description>
+</rdf:RDF>

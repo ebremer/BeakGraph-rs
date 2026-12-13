@@ -171,7 +171,8 @@ pub fn reason(status: u16) -> &'static str {
         415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
         431 => "Request Header Fields Too Large",
-        500 => "Internal Server Error",
+        // Jetty 12's phrase.
+        500 => "Server Error",
         501 => "Not Implemented",
         503 => "Service Unavailable",
         505 => "HTTP Version Not Supported",
@@ -549,7 +550,7 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler) -> io::Result<()> 
 }
 
 /// A line without its line end; `None` at the end of the stream before any byte.
-fn read_line(reader: &mut BufReader<TcpStream>, limit: usize) -> Result<Option<String>, Refused> {
+fn read_line(reader: &mut impl BufRead, limit: usize) -> Result<Option<String>, Refused> {
     let mut line = Vec::new();
     let n = reader.by_ref().take(limit as u64 + 1).read_until(b'\n', &mut line)?;
     if n == 0 {
@@ -565,7 +566,7 @@ fn read_line(reader: &mut BufReader<TcpStream>, limit: usize) -> Result<Option<S
     String::from_utf8(line).map(Some).map_err(|_| Refused::Status(400, "Request header is not UTF-8"))
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>, out: &mut BufWriter<TcpStream>) -> Result<Request, Refused> {
+fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Request, Refused> {
     // Empty lines before a request are allowed (RFC 9112 §2.2).
     let line = loop {
         match read_line(reader, MAX_LINE) {
@@ -614,7 +615,7 @@ fn read_request(reader: &mut BufReader<TcpStream>, out: &mut BufWriter<TcpStream
     // The target: origin form, or absolute form whose path is what is asked for.
     let mut target = target.to_owned();
     for scheme in ["http://", "https://"] {
-        if target.len() > scheme.len() && target[..scheme.len()].eq_ignore_ascii_case(scheme) {
+        if target.len() > scheme.len() && target.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)) {
             let rest = &target[scheme.len()..];
             let path = rest.find(['/', '?']).map_or("/".to_owned(), |i| {
                 let p = &rest[i..];
@@ -665,7 +666,7 @@ fn read_request(reader: &mut BufReader<TcpStream>, out: &mut BufWriter<TcpStream
                 }
                 break;
             }
-            if body.len() + size > MAX_BODY {
+            if size > MAX_BODY - body.len() {
                 return Err(Refused::Status(413, "SPARQL query body exceeds 1048576 bytes"));
             }
             let start = body.len();
@@ -688,6 +689,17 @@ fn read_request(reader: &mut BufReader<TcpStream>, out: &mut BufWriter<TcpStream
         request.body = body;
     }
     Ok(request)
+}
+
+/// A request read from `bytes` as the server reads one from a connection:
+/// the request, or the status and reason it would be refused with (0 for a
+/// connection that ends first). For tests and the fuzzer.
+pub fn parse_request(bytes: &[u8]) -> std::result::Result<Request, (u16, String)> {
+    let mut reader = std::io::BufReader::new(bytes);
+    read_request(&mut reader, &mut std::io::sink()).map_err(|e| match e {
+        Refused::Status(status, reason) => (status, reason.to_owned()),
+        Refused::Gone => (0, "the connection ended".to_owned()),
+    })
 }
 
 const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];

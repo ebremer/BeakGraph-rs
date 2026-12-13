@@ -1,4 +1,9 @@
 //! The primitive encodings everything in a store is built from (SPEC §5).
+//!
+//! They read their bytes ([`crate::io::Data`]) without a `Result`: over a
+//! remote store, a block that cannot be read unwinds with
+//! [`crate::remote::ReadFailure`], which [`crate::remote::caught`] turns
+//! into the `Err` it is.
 
 pub mod bitmap;
 pub mod bitpacked;
@@ -8,8 +13,8 @@ pub mod vbyte;
 
 pub use bitmap::{Bitmap, RankDirectoryWriter};
 pub use bitpacked::{BitPacked, BitPackedWriter};
-pub use blocked::{Blocked, BlockedBytes, IdSeq};
-pub use fcd::{Fcd, FcdBytes, FcdWriter};
+pub use blocked::{Blocked, BlockedBytes, BlockedDone, BlockedEncoder, IdSeq};
+pub use fcd::{Fcd, FcdBytes, FcdJoin, FcdWriter};
 
 /// The number of bits needed to represent `x`: 1 for 0, else `64 - leading zeros` (SPEC §2).
 #[inline]

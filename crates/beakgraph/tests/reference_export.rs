@@ -58,10 +58,10 @@ fn appendix_a() {
         // SPEC Appendix A: 10 entities, 10 predicates, 18 literals; graphs 1, 3, 5.
         let d = bg.dictionary();
         assert_eq!((d.num_entities(), d.num_predicates(), d.num_literals()), (10, 10, 18));
-        assert_eq!(bg.graph_ids().collect::<Vec<_>>(), [1, 3, 5]);
-        assert_eq!(bg.subject_ids().collect::<Vec<_>>(), [2, 4, 7, 8, 9]);
-        assert_eq!(bg.object_ids().count(), 21);
-        assert_eq!(bg.all_quad_ids().count(), 23);
+        assert_eq!(bg.graph_ids().map(Result::unwrap).collect::<Vec<_>>(), [1, 3, 5]);
+        assert_eq!(bg.subject_ids().map(Result::unwrap).collect::<Vec<_>>(), [2, 4, 7, 8, 9]);
+        assert_eq!(bg.object_ids().map(Result::unwrap).count(), 21);
+        assert_eq!(bg.all_quad_ids().map(Result::unwrap).count(), 23);
     }
 }
 
@@ -91,6 +91,6 @@ fn generated() {
     for store in ["gen/gen.h5", "gen/gen.zarr"] {
         let (bg, ours) = exported(store, None);
         assert_same(&ours, &theirs, store);
-        assert_eq!(bg.all_quad_ids().count(), 40_000);
+        assert_eq!(bg.all_quad_ids().map(Result::unwrap).count(), 40_000);
     }
 }

@@ -10,8 +10,10 @@ maximum-db-staleness = "P90D"
 yanked = "warn"
 
 [licenses]
-# Every crate is MIT, or offers MIT among its licenses; the rest are as permissive.
-allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0"]
+# Every crate is MIT, or offers MIT among its licenses; the rest are as permissive: ISC
+# (rustls-webpki, untrusted), BSD-3-Clause (subtle), and CDLA-Permissive-2.0 for Mozilla's root
+# certificates as webpki-roots gives them (all three with the feature `https` only).
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0", "ISC", "BSD-3-Clause", "CDLA-Permissive-2.0"]
 confidence-threshold = 0.9
 
 [bans]
@@ -44,6 +46,8 @@ allow-build-scripts = [
     "num-traits",
     "proc-macro2",
     "quote",
+    # Turns on a nightly language feature, with a feature of its own this build does not ask for.
+    "rustls",
     "serde",
     "serde_core",
     "serde_json",

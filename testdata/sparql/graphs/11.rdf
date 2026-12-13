@@ -1,0 +1,17 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+  <rdf:Description rdf:about="http://ex/carol">
+    <ex:v rdf:datatype="http://www.w3.org/2001/XMLSchema#decimal"
+    >61.5</ex:v>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/bob">
+    <ex:v rdf:datatype="http://www.w3.org/2001/XMLSchema#double"
+    >1.5</ex:v>
+  </rdf:Description>
+  <rdf:Description>
+    <ex:v rdf:datatype="http://www.w3.org/2001/XMLSchema#double"
+    >0.9</ex:v>
+  </rdf:Description>
+</rdf:RDF>

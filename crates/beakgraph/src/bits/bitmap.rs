@@ -128,15 +128,16 @@ impl Bitmap {
         }
         let (mut w, mut left) = match &self.stored {
             Some((sb, bb)) => {
-                // The greatest superblock j with SB[j] < rank (SB[0] = 0, so there is one).
+                // The greatest superblock j with SB[j] < rank (SB[0] = 0, so there is one,
+                // in a directory that is not damaged; in one that is, no answer).
                 let supers = 1 + self.len / SUPERBLOCK_BITS;
-                let j = partition_point(0, supers, |j| sb.get(j) < rank) - 1;
+                let j = partition_point(0, supers, |j| sb.get(j) < rank).checked_sub(1)?;
                 let before = sb.get(j);
                 // Within it, the greatest block k with SB[j] + BB[k] < rank (BB of a superblock's first block is 0).
-                let first = j * BLOCKS_PER_SUPERBLOCK;
-                let end = (first + BLOCKS_PER_SUPERBLOCK).min(1 + self.len / BLOCK_BITS);
-                let k = partition_point(first, end, |k| before + bb.get(k) < rank) - 1;
-                (k, rank - before - bb.get(k))
+                let first = j.checked_mul(BLOCKS_PER_SUPERBLOCK)?;
+                let end = first.saturating_add(BLOCKS_PER_SUPERBLOCK).min(1 + self.len / BLOCK_BITS);
+                let k = partition_point(first, end, |k| before.saturating_add(bb.get(k)) < rank).checked_sub(1)?;
+                (k, rank.checked_sub(before)?.checked_sub(bb.get(k))?)
             }
             None => {
                 let sb = self.built();
@@ -161,18 +162,18 @@ impl Bitmap {
         let pos = pos.min(self.len);
         let w = pos / BLOCK_BITS;
         let (mut ones, from) = match &self.stored {
-            Some((sb, bb)) => (sb.get(pos / SUPERBLOCK_BITS) + bb.get(w), w),
+            Some((sb, bb)) => (sb.get(pos / SUPERBLOCK_BITS).saturating_add(bb.get(w)), w),
             None => {
                 let j = pos / SUPERBLOCK_BITS;
                 (self.built()[j as usize], j * BLOCKS_PER_SUPERBLOCK)
             }
         };
         for full in from..w {
-            ones += self.word(full).count_ones() as u64;
+            ones = ones.saturating_add(self.word(full).count_ones() as u64);
         }
         let rest = pos % BLOCK_BITS;
         if rest > 0 {
-            ones += (self.word(w) >> (BLOCK_BITS - rest)).count_ones() as u64;
+            ones = ones.saturating_add((self.word(w) >> (BLOCK_BITS - rest)).count_ones() as u64);
         }
         ones
     }

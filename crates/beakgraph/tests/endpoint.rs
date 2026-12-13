@@ -175,8 +175,9 @@ fn one_store_answers_at_rdf() {
     let a = get(port, &plain, "application/ld+json");
     // The reference's JSON-LD: compacted, the nodes under @graph (no prefixes, no @context).
     assert_eq!((a.status, a.json()["@graph"].as_array().map(|n| !n.is_empty())), (200, Some(true)));
+    // Jena's pretty RDF/XML: no XML declaration, rdf:RDF first.
     let a = get(port, &plain, "application/rdf+xml");
-    assert!(a.status == 200 && a.text().starts_with("<?xml"), "{}", a.text());
+    assert!(a.status == 200 && a.text().starts_with("<rdf:RDF"), "{}", a.text());
     // Errors as the reference's container writes them.
     let a = get(port, "/rdf", "text/html");
     assert_eq!((a.status, a.header("Content-Type")), (400, Some("text/html;charset=utf-8")));

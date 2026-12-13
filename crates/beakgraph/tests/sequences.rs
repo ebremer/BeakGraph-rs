@@ -103,7 +103,7 @@ fn the_element_index_is_the_transpose_of_the_sequences() {
         elements.dedup();
         for e in elements.iter().copied().chain([d.num_objects() + 1]) {
             let expected: Vec<u64> = all.iter().enumerate().filter(|(_, ids)| ids.contains(&e)).map(|(k, _)| k as u64).collect();
-            assert_eq!(d.sequences_holding(e), Some(expected), "{}: element {e}", source.display());
+            assert_eq!(d.sequences_holding(e).unwrap(), Some(expected), "{}: element {e}", source.display());
         }
         // The same dataset as without the index.
         let quads = |bg: &BeakGraph| bg.quads_matching(None, None, None, None).unwrap().collect::<beakgraph::Result<Vec<_>>>().unwrap();

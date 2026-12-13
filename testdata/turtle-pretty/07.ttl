@@ -1,0 +1,5 @@
+<http://ex.org/s>  <http://ex.org/list>
+                ( [ <http://ex.org/q>  "one" ]
+                  [ <http://ex.org/q>  "two" ]
+                );
+        <http://ex.org/nested>  ( ( "inner" ) ) .

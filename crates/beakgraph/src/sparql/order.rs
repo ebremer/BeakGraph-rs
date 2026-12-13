@@ -27,26 +27,31 @@
 //! `REDUCED`, which drops a solution the same as the one just before
 //! (`QueryIterReduced`), sees them in the order the pattern gave them. An aggregate's variable is named
 //! for the order of names as Jena names it, `.1`, `.2`, ... in the order of
-//! the aggregates (`spareval`'s are random). An `ORDER BY` in a subquery is
-//! left to `spareval`, and so is one that may meet a sequence (a store that
-//! holds sequences, a query that makes them), which SPARQL-array orders.
+//! the aggregates (`spareval`'s are random). The solutions are sorted by
+//! Java's sort itself ([`super::timsort`]), comparison for comparison: Jena's
+//! comparator is no total order - dates, times and durations compare by
+//! value where they can and by syntax where not ([`super::temporal`]) - and
+//! where it is not, only the same comparisons give the same order. A
+//! sub-SELECT's `ORDER BY` is sorted so too, the subquery evaluated on its
+//! own (`BeakGraph::sorted_subqueries`). Sequences (SPARQL-array) come after
+//! every other term, in the store's order of them (SPEC §7.6b).
 //!
-//! Where this is not Jena's order: date-times compared as `oxsdatatypes`
-//! compares them (Jena: `XSDFuncOp.compareDateTimeFO`), the same but perhaps
-//! where one has a time zone and the other none; composite literals by their
-//! syntax.
+//! Where this is not Jena's order: composite literals by their syntax; and
+//! where the comparator is no order, solutions that come to the sort in
+//! another order than Jena's (from a join `spareval` makes another way).
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use oxrdf as ox;
-use spareval::{ExpressionTerm, QueryEvaluationError, QueryResults, QuerySolution, QuerySolutionIter};
+use spareval::{QueryEvaluationError, QueryResults, QuerySolution, QuerySolutionIter};
 use spargebra::Query;
 use spargebra::algebra::{Expression, GraphPattern, OrderExpression};
 use spargebra::term::Variable;
 
 use super::numeric::Number;
+use super::temporal::{Space, Temporal};
 use crate::order::{CDT_LIST, CDT_MAP, number, utf16};
 
 /// The prefix of the variables a condition's value is bound to: not
@@ -70,6 +75,9 @@ const LIST: i64 = 300;
 const MAP: i64 = 301;
 const TRIPLE: i64 = 999;
 const UNKNOWN: i64 = 6000;
+/// RDF-array sequences: after every other term, among themselves in the
+/// store's order (SPEC §7.6b), as SPARQL-array orders them.
+const SEQUENCE: i64 = 6001;
 
 /// The sort of a `SELECT`, and the modifiers after it, taken out of the query.
 pub(super) struct Top {
@@ -171,6 +179,43 @@ pub(super) fn take(query: &mut Query) -> Option<Top> {
     Some(Top { selected, conditions, ties, distinct, reduced, early, start, length })
 }
 
+/// The variables a sub-SELECT `p` selects, if it is one with an `ORDER BY`:
+/// `[OFFSET/LIMIT] [DISTINCT|REDUCED] projection ORDER BY`.
+pub(super) fn sorted_select(p: &GraphPattern) -> Option<Vec<Variable>> {
+    let mut p = p;
+    if let GraphPattern::Slice { inner, .. } = p {
+        p = inner;
+    }
+    if let GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } = p {
+        p = inner;
+    }
+    match p {
+        GraphPattern::Project { inner, variables } if matches!(**inner, GraphPattern::OrderBy { .. }) => Some(variables.clone()),
+        _ => None,
+    }
+}
+
+/// The sub-SELECT `select` ([`sorted_select`]) in the graph `name`: the
+/// graph around what its `ORDER BY` sorts, which is the same.
+pub(super) fn in_graph(select: &GraphPattern, name: spargebra::term::NamedNodePattern) -> GraphPattern {
+    let mut select = select.clone();
+    let mut p = &mut select;
+    loop {
+        match p {
+            GraphPattern::Slice { inner, .. }
+            | GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Project { inner, .. } => p = inner,
+            GraphPattern::OrderBy { inner, .. } => {
+                let sorted = std::mem::take(&mut **inner);
+                **inner = GraphPattern::Graph { name, inner: Box::new(sorted) };
+                return select;
+            }
+            _ => unreachable!("a sorted sub-SELECT"),
+        }
+    }
+}
+
 /// The aggregates' variables of the grouping `p` ends in, by the names Jena
 /// gives them.
 fn aggregate_names(p: &GraphPattern) -> HashMap<Variable, String> {
@@ -219,8 +264,11 @@ impl Top {
                 values,
             });
         }
-        // Stable, as Java's sort is.
-        rows.sort_by(|a, b| {
+        // Java's sort (Arrays.sort, as SortedDataBag calls it), comparison for
+        // comparison: Jena's comparator is no total order.
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        let sorted = super::timsort::sort(&mut order, &mut |&i: &usize, &j: &usize| {
+            let (a, b) = (&rows[i], &rows[j]);
             for (k, (_, descending)) in conditions.iter().enumerate() {
                 let order = match (&a.keys[k], &b.keys[k]) {
                     (None, None) => Ordering::Equal,
@@ -235,7 +283,11 @@ impl Top {
             }
             a.ties.cmp(&b.ties)
         });
-        let mut values: Vec<Vec<Option<ox::Term>>> = rows.into_iter().map(|r| r.values).collect();
+        if sorted.is_err() {
+            return Err(QueryEvaluationError::Service("Comparison method violates its general contract!".into()));
+        }
+        let mut rows: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
+        let mut values: Vec<Vec<Option<ox::Term>>> = order.into_iter().map(|i| rows[i].take().expect("each row once").values).collect();
         if !self.early {
             if self.distinct {
                 let mut seen = HashSet::new();
@@ -252,7 +304,7 @@ impl Top {
 }
 
 /// A condition's value as Jena compares it.
-struct Key {
+pub(super) struct Key {
     rank: i64,
     value: Value,
     /// Its syntax (`NodeCmp.compareRDFTerms`), which also tells one term from another.
@@ -260,20 +312,21 @@ struct Key {
 }
 
 /// The value within a space.
-enum Value {
+pub(super) enum Value {
     /// None that is compared (Jena's order is the syntax's).
     None,
     Number(Number),
     Boolean(bool),
-    Calendar(ExpressionTerm),
+    Temporal(Box<Temporal>),
     /// Compared as text: a string, an IRI, a blank node's label, a
     /// language-tagged string's tag (case aside), text and tag.
     Text(String),
     Triple(Box<[Key; 3]>),
+    Sequence(crate::Term),
 }
 
 impl Key {
-    fn of(t: &ox::Term) -> Key {
+    pub(super) fn of(t: &ox::Term) -> Key {
         let rank = rank(t);
         let value = match t {
             ox::Term::BlankNode(b) => Value::Text(units(b.as_str())),
@@ -283,6 +336,9 @@ impl Key {
                 Key::of(&triple.predicate.clone().into()),
                 Key::of(&triple.object),
             ])),
+            ox::Term::Literal(l) if rank == SEQUENCE => {
+                super::seq::sequence_of(&ox::Term::Literal(l.clone())).map_or(Value::None, Value::Sequence)
+            }
             ox::Term::Literal(l) => match rank {
                 STRING => Value::Text(units(l.value())),
                 LANG => {
@@ -291,7 +347,7 @@ impl Key {
                 }
                 NUMBER => Number::of(t).map_or(Value::None, Value::Number),
                 BOOLEAN => number::parse_boolean(l.value()).map_or(Value::None, Value::Boolean),
-                DATE_TIME | DATE | TIME | DURATION => Value::Calendar(ExpressionTerm::from(t.clone())),
+                DATE_TIME | DATE | TIME | DURATION => Temporal::of(t).map_or(Value::None, |v| Value::Temporal(Box::new(v))),
                 _ => Value::None,
             },
         };
@@ -299,7 +355,7 @@ impl Key {
     }
 
     /// `NVCompare.compareWithOrdering`.
-    fn compare(&self, other: &Key) -> Ordering {
+    pub(super) fn compare(&self, other: &Key) -> Ordering {
         if self.syntax == other.syntax {
             return Ordering::Equal;
         }
@@ -310,8 +366,9 @@ impl Key {
         let by_value = match (&self.value, &other.value) {
             (Value::Number(a), Value::Number(b)) => Some(a.compare(b)),
             (Value::Boolean(a), Value::Boolean(b)) => Some(a.cmp(b)),
-            (Value::Calendar(a), Value::Calendar(b)) => calendar(a, b),
+            (Value::Temporal(a), Value::Temporal(b)) => a.compare(b),
             (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
+            (Value::Sequence(a), Value::Sequence(b)) => Some(crate::order::compare(a, b)),
             (Value::Triple(a), Value::Triple(b)) => {
                 Some(a.iter().zip(b.iter()).map(|(x, y)| x.compare(y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal))
             }
@@ -321,20 +378,6 @@ impl Key {
             Some(o @ (Ordering::Less | Ordering::Greater)) => o,
             _ => self.syntax.cmp(&other.syntax),
         }
-    }
-}
-
-/// Date-times, dates, times or durations of one kind, by value; `None` for
-/// kinds apart or values not comparable.
-fn calendar(a: &ExpressionTerm, b: &ExpressionTerm) -> Option<Ordering> {
-    match (a, b) {
-        (ExpressionTerm::DateTimeLiteral(a), ExpressionTerm::DateTimeLiteral(b)) => a.partial_cmp(b),
-        (ExpressionTerm::DateLiteral(a), ExpressionTerm::DateLiteral(b)) => a.partial_cmp(b),
-        (ExpressionTerm::TimeLiteral(a), ExpressionTerm::TimeLiteral(b)) => a.partial_cmp(b),
-        (ExpressionTerm::DurationLiteral(a), ExpressionTerm::DurationLiteral(b)) => a.partial_cmp(b),
-        (ExpressionTerm::YearMonthDurationLiteral(a), ExpressionTerm::YearMonthDurationLiteral(b)) => a.partial_cmp(b),
-        (ExpressionTerm::DayTimeDurationLiteral(a), ExpressionTerm::DayTimeDurationLiteral(b)) => a.partial_cmp(b),
-        _ => None,
     }
 }
 
@@ -356,6 +399,7 @@ fn rank(t: &ox::Term) -> i64 {
         return match datatype {
             CDT_LIST => LIST,
             CDT_MAP => MAP,
+            super::seq::SEQUENCE => SEQUENCE,
             _ => UNKNOWN,
         };
     };
@@ -365,18 +409,15 @@ fn rank(t: &ox::Term) -> i64 {
         "float" => number::parse_float(lexical).is_some(),
         "double" => number::parse_double(lexical).is_some(),
         "boolean" => return if number::parse_boolean(lexical).is_some() { BOOLEAN } else { UNKNOWN },
-        // The gregorian types are date-times to Jena; spareval does not read them,
-        // and they are taken as written.
-        "gYear" | "gYearMonth" | "gMonth" | "gMonthDay" | "gDay" => return DATE_TIME,
-        "dateTime" | "dateTimeStamp" | "date" | "time" | "duration" | "dayTimeDuration" | "yearMonthDuration" => {
-            return match ExpressionTerm::from(t.clone()) {
-                ExpressionTerm::DateTimeLiteral(_) => DATE_TIME,
-                ExpressionTerm::DateLiteral(_) => DATE,
-                ExpressionTerm::TimeLiteral(_) => TIME,
-                ExpressionTerm::DurationLiteral(_)
-                | ExpressionTerm::YearMonthDurationLiteral(_)
-                | ExpressionTerm::DayTimeDurationLiteral(_) => DURATION,
-                _ => UNKNOWN,
+        // The gregorian types are date-times to Jena, as Jena reads them.
+        "gYear" | "gYearMonth" | "gMonth" | "gMonthDay" | "gDay" | "dateTime" | "dateTimeStamp" | "date" | "time" | "duration"
+        | "dayTimeDuration" | "yearMonthDuration" => {
+            return match Temporal::of(t) {
+                Some(Temporal::Calendar { space: Space::DateTime, .. }) => DATE_TIME,
+                Some(Temporal::Calendar { space: Space::Date, .. }) => DATE,
+                Some(Temporal::Calendar { space: Space::Time, .. }) => TIME,
+                Some(Temporal::Duration(_)) => DURATION,
+                None => UNKNOWN,
             };
         }
         integer => number::parse_integer_of(integer, lexical).is_some(),

@@ -103,7 +103,7 @@ impl Line<'_> {
 /// Parses one line. `None` for a line that holds no statement: an empty one,
 /// a comment, a `VERSION` directive.
 pub fn parse_line(line: &str) -> Result<Option<Statement>> {
-    let mut l = Line { lexer: Lexer { s: line, at: 0 }, tok: Tok::Eof, tok_at: 0 };
+    let mut l = Line { lexer: Lexer::of_str(line), tok: Tok::Eof, tok_at: 0 };
     let in_line = |e: Error| match e {
         // The lexer counts lines in what it is given, which is one line.
         Error::Invalid(m) => Error::Invalid(format!("{}: {}", m.strip_prefix("line 1, ").unwrap_or(&m), line.trim_end())),
@@ -148,15 +148,185 @@ pub fn parse(input: impl std::io::BufRead, mut sink: impl FnMut(Statement) -> Re
     for line in input.lines() {
         number += 1;
         let line = line?;
-        let line = if number == 1 { line.trim_start_matches('\u{feff}') } else { &line };
-        match parse_line(line) {
-            Ok(Some(statement)) => sink(statement)?,
-            Ok(None) => {}
-            Err(Error::Invalid(what)) => return Err(Error::invalid(format!("line {number}: {what}"))),
-            Err(other) => return Err(other),
+        if let Some(statement) = numbered_line(number, &line)? {
+            sink(statement)?;
         }
     }
     Ok(())
+}
+
+/// Line `number` (from 1), its line end taken off: its statement, if it holds one.
+fn numbered_line(number: u64, line: &str) -> Result<Option<Statement>> {
+    let line = if number == 1 { line.trim_start_matches('\u{feff}') } else { line };
+    match parse_line(line) {
+        Err(Error::Invalid(what)) => Err(Error::invalid(format!("line {number}: {what}"))),
+        other => other,
+    }
+}
+
+/// Text a piece, cut at a line end: enough that a piece is worth a thread.
+const PIECE: usize = 1 << 20;
+
+/// What a piece of text gave: its statements, and the error that ended it,
+/// as its last item.
+struct Parsed {
+    statements: Vec<Statement>,
+    error: Option<Error>,
+}
+
+/// The lines of `text`, a piece whose first line is line `first`, as
+/// [`std::io::BufRead::lines`] cuts them.
+fn parse_piece(text: &[u8], first: u64) -> Parsed {
+    let mut parsed = Parsed { statements: Vec::new(), error: None };
+    let (mut rest, mut number) = (text, first);
+    while !rest.is_empty() {
+        let line = match rest.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                let line = &rest[..i];
+                rest = &rest[i + 1..];
+                line.strip_suffix(b"\r").unwrap_or(line)
+            }
+            None => std::mem::take(&mut rest),
+        };
+        let Ok(line) = std::str::from_utf8(line) else {
+            // As `lines()` refuses it.
+            parsed.error = Some(std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8").into());
+            return parsed;
+        };
+        match numbered_line(number, line) {
+            Ok(Some(statement)) => parsed.statements.push(statement),
+            Ok(None) => {}
+            Err(e) => {
+                parsed.error = Some(e);
+                return parsed;
+            }
+        }
+        number += 1;
+    }
+    parsed
+}
+
+/// As [`parse`], the lines read on up to `threads` threads: the text is cut
+/// into pieces at line ends, the pieces parsed at once, and their statements
+/// handed to `sink` in their order, on this thread. What `sink` sees, and the
+/// error that stops it, are what [`parse`] gives.
+pub fn parse_parallel(mut input: impl std::io::Read + Send, threads: usize, mut sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+    use std::collections::BTreeMap;
+    use std::sync::mpsc::{Receiver, channel, sync_channel};
+    use std::sync::{Arc, Mutex};
+    if threads <= 1 {
+        return parse(std::io::BufReader::new(input), sink);
+    }
+    // Pieces read but not yet given to `sink`, at most: enough to keep the
+    // parsers ahead of `sink`, which is slower than they are, and few enough
+    // that the statements waiting are a bounded heap, whatever the threads.
+    let in_flight = (threads * 2).clamp(4, 16);
+    // A piece: its place in the text, the number of its first line, its bytes.
+    type Piece = (u64, u64, Vec<u8>);
+    let (work_tx, work_rx) = sync_channel::<Piece>(in_flight);
+    let work_rx: Arc<Mutex<Receiver<Piece>>> = Arc::new(Mutex::new(work_rx));
+    let (done_tx, done_rx) = channel::<(u64, Parsed)>();
+    let (token_tx, token_rx) = sync_channel::<()>(in_flight);
+    for _ in 0..in_flight {
+        token_tx.send(()).expect("room for every token");
+    }
+    std::thread::scope(|scope| {
+        // The reader: pieces cut after a line end, numbered, each with the number of its first line.
+        let reader = scope.spawn(move || -> Result<()> {
+            let (mut carry, mut seq, mut line) = (Vec::new(), 0u64, 1u64);
+            loop {
+                if token_rx.recv().is_err() {
+                    return Ok(()); // `sink` has stopped
+                }
+                let mut piece: Vec<u8> = std::mem::take(&mut carry);
+                let mut failed = None;
+                let at_end = loop {
+                    let start = piece.len();
+                    piece.resize(start + PIECE, 0);
+                    let mut filled = start;
+                    while filled < piece.len() {
+                        match input.read(&mut piece[filled..]) {
+                            Ok(0) => break,
+                            Ok(n) => filled += n,
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                            Err(e) => {
+                                failed = Some(e);
+                                break;
+                            }
+                        }
+                    }
+                    piece.truncate(filled);
+                    if failed.is_some() {
+                        // The lines read whole before the failed read are still read.
+                        let whole = piece.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                        piece.truncate(whole);
+                        break true;
+                    }
+                    if filled < start + PIECE {
+                        break true;
+                    }
+                    // Cut after the last line end; a line longer than a piece reads on.
+                    if let Some(i) = piece[start..].iter().rposition(|&b| b == b'\n') {
+                        carry = piece.split_off(start + i + 1);
+                        break false;
+                    }
+                };
+                let first = line;
+                line += piece.iter().filter(|&&b| b == b'\n').count() as u64;
+                if work_tx.send((seq, first, piece)).is_err() {
+                    return Ok(());
+                }
+                seq += 1;
+                if at_end {
+                    return failed.map_or(Ok(()), |e| Err(e.into()));
+                }
+            }
+        });
+        // The parsers.
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                let (work_rx, done_tx) = (Arc::clone(&work_rx), done_tx.clone());
+                scope.spawn(move || {
+                    loop {
+                        let next = work_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                        let Ok((seq, first, piece)) = next else { break };
+                        if done_tx.send((seq, parse_piece(&piece, first))).is_err() {
+                            break;
+                        }
+                    }
+                })
+            })
+            .collect();
+        drop(done_tx);
+        // This thread: the pieces in their order, to `sink`.
+        let mut waiting: BTreeMap<u64, Parsed> = BTreeMap::new();
+        let mut next = 0u64;
+        let outcome = (|| -> Result<()> {
+            for (seq, parsed) in done_rx.iter() {
+                waiting.insert(seq, parsed);
+                while let Some(Parsed { statements, error }) = waiting.remove(&next) {
+                    for statement in statements {
+                        sink(statement)?;
+                    }
+                    if let Some(error) = error {
+                        return Err(error);
+                    }
+                    next += 1;
+                    let _ = token_tx.send(());
+                }
+            }
+            Ok(())
+        })();
+        // Stop the reader and the parsers, whatever happened.
+        drop(token_tx);
+        drop(done_rx);
+        let read = reader.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        for w in workers {
+            w.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        }
+        outcome?;
+        read
+    })
 }
 
 #[cfg(test)]

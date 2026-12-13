@@ -1,0 +1,24 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:j.0="http://ex/">
+  <rdf:Description rdf:about="http://ex/g1">
+    <j.0:about>graph one</j.0:about>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/z">
+    <j.0:p>in a blank graph</j.0:p>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/carol">
+    <j.0:knows rdf:resource="http://ex/dave"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/s">
+    <j.0:p xml:lang="en-US">o</j.0:p>
+    <j.0:p rdf:resource="http://ex/o"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/alice">
+    <j.0:knows>
+      <rdf:Description rdf:about="http://ex/bob">
+        <j.0:knows rdf:resource="http://ex/alice"/>
+      </rdf:Description>
+    </j.0:knows>
+  </rdf:Description>
+</rdf:RDF>

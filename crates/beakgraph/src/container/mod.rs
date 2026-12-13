@@ -219,6 +219,19 @@ impl Store {
         Ok(Store { container: Container::Hdf5, root })
     }
 
+    /// Opens a store held in memory: a Zarr ZIP archive when `bytes` begin
+    /// with a ZIP local file header, else an HDF5 file. `name` is for messages.
+    pub fn from_bytes(bytes: Vec<u8>, name: &str) -> Result<Store> {
+        let mapped = Mapped::from_vec(bytes);
+        if mapped.bytes().starts_with(b"PK\x03\x04") {
+            let keys = zip::ZipKeys::open(mapped, name)?;
+            let root = zarr::read_tree(&keys)?;
+            return Ok(Store { container: Container::ZarrZip, root });
+        }
+        let root = hdf5::read_tree(mapped, name)?;
+        Ok(Store { container: Container::Hdf5, root })
+    }
+
     /// Opens the store at an `http:` URL, read in place by range requests
     /// (see [`crate::remote`]): a URL whose path ends in `.zarr` is a Zarr
     /// directory store, one ending in `.zip` is refused (an archive is read

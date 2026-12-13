@@ -13,6 +13,7 @@
 use std::cmp::Ordering;
 
 use num_bigint::BigInt;
+use num_integer::Integer;
 
 /// A point (or a recurring point) on the timeline: any of XSD's seven
 /// date/time types, by the fields it has.
@@ -263,6 +264,11 @@ impl Calendar {
         })
     }
 
+    /// The year, month and day fields, each where the value has it.
+    pub fn date_fields(&self) -> (Option<&BigInt>, Option<u8>, Option<u8>) {
+        (self.year.as_ref(), self.month, self.day)
+    }
+
     /// Whether the value names its timezone.
     pub fn has_timezone(&self) -> bool {
         self.timezone.is_some()
@@ -289,7 +295,14 @@ impl Calendar {
         );
         let mut year = self.year.clone().unwrap_or_else(|| BigInt::from(0));
         let mut month = self.month.unwrap_or(1) as i64;
-        let total_minutes = self.minute.unwrap_or(0) as i64 + minutes;
+        // A leap second is carried into the minutes (the seconds are taken modulo 60).
+        let carried = if self.second == Some(60) {
+            self.second = Some(0);
+            1
+        } else {
+            0
+        };
+        let total_minutes = self.minute.unwrap_or(0) as i64 + minutes + carried;
         let minute = total_minutes.rem_euclid(60);
         let total_hours = self.hour.unwrap_or(0) as i64 + total_minutes.div_euclid(60);
         let hour = total_hours.rem_euclid(24);
@@ -357,6 +370,62 @@ impl Calendar {
         Some(x.cmp(y))
     }
 
+    /// The value as Jena hands it to a comparison
+    /// (`XSDFuncOp.getXMLGregorianCalendarXSD`): hour 24 of a time is hour 0,
+    /// of a date-time the next day's midnight.
+    pub fn for_comparison(&self, kind: CalendarKind) -> Calendar {
+        let mut c = self.clone();
+        if c.hour == Some(24) {
+            match kind {
+                CalendarKind::Time => c.hour = Some(0),
+                CalendarKind::DateTime => {
+                    c.hour = Some(0);
+                    c.add(1, 0);
+                }
+                _ => {}
+            }
+        }
+        c
+    }
+
+    /// The order of XML Schema part 2 (§3.2.7.3) as Jena's copy of Xerces
+    /// computes it (`XMLGregorianCalendarImpl.compare`): values with one
+    /// timezone, or none, by their fields; with two, at UTC; where one has a
+    /// timezone and the other none, the other is tried at -14:00 and +14:00,
+    /// and `None` - indeterminate - where those disagree. A field one value
+    /// has and the other lacks is indeterminate too.
+    pub fn xsd_cmp(&self, other: &Calendar) -> Option<Ordering> {
+        const FOURTEEN: i64 = 14 * 60;
+        match (self.timezone, other.timezone) {
+            (a, b) if a == b => self.fields_cmp(other),
+            (None, None) => unreachable!("equal timezones"),
+            (Some(_), Some(_)) => self.normalized().fields_cmp(&other.normalized()),
+            (Some(p), None) => {
+                let p = if p != 0 { self.normalized() } else { self.clone() };
+                if p.fields_cmp(&other.shifted(-FOURTEEN)) == Some(Ordering::Less) {
+                    return Some(Ordering::Less);
+                }
+                (p.fields_cmp(&other.shifted(FOURTEEN)) == Some(Ordering::Greater)).then_some(Ordering::Greater)
+            }
+            (None, Some(q)) => {
+                let q = if q != 0 { other.normalized() } else { other.clone() };
+                if self.shifted(FOURTEEN).fields_cmp(&q) == Some(Ordering::Less) {
+                    return Some(Ordering::Less);
+                }
+                (self.shifted(-FOURTEEN).fields_cmp(&q) == Some(Ordering::Greater)).then_some(Ordering::Greater)
+            }
+        }
+    }
+
+    /// `minutes` added, the result at UTC (Xerces' `normalizeToTimezone`
+    /// with the offset `-minutes`).
+    fn shifted(&self, minutes: i64) -> Calendar {
+        let mut c = self.clone();
+        c.add(0, minutes);
+        c.timezone = Some(0);
+        c
+    }
+
     /// The order of two values of one value space, a missing timezone pinned
     /// to UTC (SPEC §6.2, rule 3). `None` where the comparison is
     /// indeterminate, which the term order treats as a tie.
@@ -388,7 +457,72 @@ pub struct Duration {
     /// seconds' whole part and their fraction into an `int` each, and needs a
     /// digit before the point.
     refused: bool,
+    /// The fields as written - years, months, days, hours, minutes - `None`
+    /// where left out.
+    fields: [Option<BigInt>; 5],
+    /// The seconds as written: their digits, and how many follow the point.
+    second_field: Option<(BigInt, u32)>,
+    negative: bool,
 }
+
+/// How Jena relates two durations (`XSDDuration.durationCompare`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// Less than.
+    Less,
+    /// Equal to.
+    Equal,
+    /// Greater than.
+    Greater,
+    /// Neither, nor provably equal (Jena's `CMP_INDETERMINATE`).
+    Indeterminate,
+    /// Not equal, nor ordered (`CMP_UNEQUAL`): of two kinds, not both zero.
+    Unequal,
+}
+
+/// Which fields a duration sets, as `XSDDuration.durationClassify` sorts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DurationClass {
+    /// Days, hours, minutes or seconds, and no year or month.
+    DayTime,
+    /// Years or months, and no day or time.
+    YearMonth,
+    /// Both.
+    Mixed,
+}
+
+/// The four instants XML Schema compares durations at (§3.2.6.2), as
+/// year, month, day.
+const TEST_POINTS: [(i64, i64, i64); 4] = [(1696, 9, 1), (1697, 2, 1), (1903, 3, 1), (1903, 7, 1)];
+
+/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The date `days` days from 1970-01-01.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// An instant of a test point plus a duration: year, month, day, hour,
+/// minute, and the seconds times `10^scale`.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Instant(i64, i64, i64, i64, i64);
 
 impl Duration {
     /// Reads a lexical form as Jena's `DurationImpl` does:
@@ -463,6 +597,8 @@ impl Duration {
                 (BigInt::parse_bytes(format!("{int}{frac}").as_bytes(), 10)?, frac.len() as u32)
             }
         };
+        let fields = [d[0], d[1], d[2], t[0], t[1]].map(|f| f.map(|f| integer(Some(f)).expect("checked above")));
+        let second_field = t[2].map(|_| (seconds.clone(), scale));
         let months: BigInt = years * 12 + months;
         let whole: BigInt = days * 86_400 + hours * 3_600 + minutes * 60;
         let seconds: BigInt = whole * BigInt::from(10u32).pow(scale) + seconds;
@@ -473,7 +609,119 @@ impl Duration {
             has_year_month: d[0].is_some() || d[1].is_some(),
             has_day_time: d[2].is_some() || t.iter().any(Option::is_some),
             refused,
+            fields,
+            second_field,
+            negative,
         })
+    }
+
+    /// Which fields the duration sets.
+    pub fn class(&self) -> DurationClass {
+        if !self.has_year_month {
+            DurationClass::DayTime
+        } else if !self.has_day_time {
+            DurationClass::YearMonth
+        } else {
+            DurationClass::Mixed
+        }
+    }
+
+    /// Jena's relation of two durations (`XSDDuration.durationCompare`):
+    /// two of one class by Xerces' `DurationImpl.compare`, two of different
+    /// classes equal only if both are zero.
+    pub fn jena_cmp(&self, other: &Duration) -> Relation {
+        if self.class() == other.class() {
+            return match self.xerces_cmp(other) {
+                Some(Ordering::Less) => Relation::Less,
+                Some(Ordering::Equal) => Relation::Equal,
+                Some(Ordering::Greater) => Relation::Greater,
+                None => Relation::Indeterminate,
+            };
+        }
+        if self.jena_zero() && other.jena_zero() { Relation::Equal } else { Relation::Unequal }
+    }
+
+    /// Whether each field is unset or its `intValue()` is 0 - a fraction of a
+    /// second, or a multiple of 2^32, is zero to it (`durationIsZero$`).
+    fn jena_zero(&self) -> bool {
+        let int_value = |v: &BigInt| -> i32 {
+            let (_, digits) = (v & BigInt::from(u32::MAX)).to_u32_digits();
+            digits.first().copied().unwrap_or(0) as i32
+        };
+        self.fields.iter().flatten().all(|f| int_value(f) == 0)
+            && self.second_field.as_ref().is_none_or(|(s, scale)| int_value(&(s / BigInt::from(10u32).pow(*scale))) == 0)
+    }
+
+    /// The whole seconds as written (`getSeconds()`), 0 when left out.
+    fn whole_seconds(&self) -> BigInt {
+        self.second_field.as_ref().map_or_else(|| BigInt::from(0), |(s, scale)| s / BigInt::from(10u32).pow(*scale))
+    }
+
+    /// Field `i` as written, signed; 0 when left out (`sanitize`).
+    fn signed(&self, i: usize) -> i64 {
+        let v = self.fields[i].as_ref().and_then(|v| i64::try_from(v).ok()).unwrap_or(0);
+        if self.negative { -v } else { v }
+    }
+
+    /// `DurationImpl.compare`: fields past `Integer.MAX_VALUE` are
+    /// indeterminate (it throws); a duration without seconds is equal to
+    /// another that lands on the same instant from 1970-02-01; else the
+    /// order at all four test points, indeterminate where they differ.
+    fn xerces_cmp(&self, other: &Duration) -> Option<Ordering> {
+        let max = BigInt::from(i32::MAX);
+        for d in [self, other] {
+            if d.fields.iter().flatten().any(|f| f > &max) || d.whole_seconds() > max {
+                return None;
+            }
+        }
+        if (self.second_field.is_none() || other.second_field.is_none()) && self.gregorian() == other.gregorian() {
+            return Some(Ordering::Equal);
+        }
+        let scale = self.scale.max(other.scale);
+        let mut result = None;
+        for (i, point) in TEST_POINTS.iter().enumerate() {
+            let order = self.added_to(*point, scale).cmp(&other.added_to(*point, scale));
+            match result {
+                None if i == 0 => result = Some(order),
+                Some(r) if r == order => {}
+                _ => return None,
+            }
+        }
+        result
+    }
+
+    /// The instant, in seconds, 1970-02-01T00:00:00 plus the duration as
+    /// `java.util.GregorianCalendar.add` adds it field by field (years,
+    /// months, days, then hours, minutes and whole seconds as elapsed time),
+    /// taken as UTC.
+    fn gregorian(&self) -> i64 {
+        let sign = if self.negative { -1 } else { 1 };
+        let seconds = i64::try_from(self.whole_seconds()).unwrap_or(0) * sign;
+        let months = 1970 * 12 + 1 + self.signed(0) * 12 + self.signed(1);
+        let date = days_from_civil(months.div_euclid(12), months.rem_euclid(12) + 1, 1) + self.signed(2);
+        date * 86_400 + self.signed(3) * 3_600 + self.signed(4) * 60 + seconds
+    }
+
+    /// A test point plus the duration, by Xerces' `add` (XML Schema part 2,
+    /// appendix E): months and years, then seconds, minutes, hours and days,
+    /// each carried into the next. The seconds are times `10^scale`.
+    fn added_to(&self, (year, month, day): (i64, i64, i64), scale: u32) -> (Instant, BigInt) {
+        let temp = month + self.signed(1);
+        let (month, year) = ((temp - 1).rem_euclid(12) + 1, year + self.signed(0) + (temp - 1).div_euclid(12));
+        let (digits, own) = self.second_field.clone().unwrap_or_else(|| (BigInt::from(0), 0));
+        let digits = digits * BigInt::from(10u32).pow(scale - own);
+        let digits = if self.negative { -digits } else { digits };
+        let minute_of = BigInt::from(60) * BigInt::from(10u32).pow(scale);
+        let carry = digits.div_floor(&minute_of);
+        let seconds = digits.mod_floor(&minute_of);
+        let carry = i64::try_from(carry).expect("whole seconds fit an int");
+        let temp = self.signed(4) + carry;
+        let (minute, carry) = (temp.rem_euclid(60), temp.div_euclid(60));
+        let temp = self.signed(3) + carry;
+        let (hour, carry) = (temp.rem_euclid(24), temp.div_euclid(24));
+        let start = day.clamp(1, i64::from(days_in_month(&BigInt::from(year), month as u8)));
+        let (year, month, day) = civil_from_days(days_from_civil(year, month, 1) + start - 1 + self.signed(2) + carry);
+        (Instant(year, month, day, hour, minute), seconds)
     }
 
     /// Whether the reference gives the literal a value; see [`Calendar::valued`].

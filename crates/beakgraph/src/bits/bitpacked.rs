@@ -158,6 +158,17 @@ impl BitPackedWriter {
         self.width
     }
 
+    /// The whole bytes made so far, taken: what a writer that streams its
+    /// output writes out as it goes; [`BitPackedWriter::finish`] gives the rest.
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.buf)
+    }
+
+    /// Whole bytes made and not yet taken.
+    pub fn pending_bytes(&self) -> usize {
+        self.buf.len()
+    }
+
     /// The finished bytes, the last zero-padded in its low bits.
     pub fn finish(mut self) -> Vec<u8> {
         if self.pending > 0 {

@@ -174,6 +174,113 @@ pub fn block_entries_for(len: u64) -> u64 {
     k
 }
 
+/// Encodes a block-structured sequence of a length known beforehand, a
+/// block at a time, its data written to `out` as each block is full: the
+/// bytes of [`BlockedBytes::encode`], streamed.
+pub struct BlockedEncoder<W: std::io::Write> {
+    out: W,
+    len: u64,
+    block_entries: u64,
+    block: Vec<u64>,
+    directory: Vec<u8>,
+    widest: u32,
+    pushed: u64,
+}
+
+/// What a [`BlockedEncoder`] made besides its data.
+pub struct BlockedDone {
+    /// The dataset `X_blocks`: 9 bytes a block.
+    pub directory: Vec<u8>,
+    /// Attribute `numEntries`.
+    pub num_entries: u64,
+    /// Attribute `blockEntries`.
+    pub block_entries: u32,
+    /// Attribute `width`: the widest block's.
+    pub width: u32,
+}
+
+impl<W: std::io::Write> BlockedEncoder<W> {
+    /// An encoder of `len` values, which must then be pushed, into `out`.
+    pub fn new(len: u64, out: W) -> Self {
+        let k = block_entries_for(len);
+        BlockedEncoder {
+            out,
+            len,
+            block_entries: k,
+            block: Vec::with_capacity(k.min(len) as usize),
+            directory: Vec::with_capacity(len.div_ceil(k) as usize * DIR_ENTRY as usize),
+            widest: 0,
+            pushed: 0,
+        }
+    }
+
+    /// Appends `v`.
+    #[inline]
+    pub fn push(&mut self, v: u64) -> std::io::Result<()> {
+        self.block.push(v);
+        self.pushed += 1;
+        if self.block.len() as u64 == self.block_entries {
+            self.flush_block()?;
+        }
+        Ok(())
+    }
+
+    fn flush_block(&mut self) -> std::io::Result<()> {
+        let block = &self.block;
+        let base = *block.iter().min().expect("a block has entries");
+        let max = *block.iter().max().expect("a block has entries");
+        let spread = max - base;
+        let mut width = if spread == 0 { 0 } else { min_bits(spread) };
+        if width > 57 {
+            width = 64;
+        }
+        self.widest = self.widest.max(width);
+        self.directory.extend_from_slice(&base.to_be_bytes());
+        self.directory.push(width as u8);
+        let mut data = Vec::with_capacity(block_bytes(block.len() as u64, width) as usize);
+        match width {
+            0 => {}
+            64 => {
+                for &v in block {
+                    data.extend_from_slice(&v.to_be_bytes());
+                }
+            }
+            _ => {
+                let mut acc = 0u128;
+                let mut pending = 0u32;
+                for &v in block {
+                    acc = (acc << width) | (v - base) as u128;
+                    pending += width;
+                    while pending >= 8 {
+                        pending -= 8;
+                        data.push((acc >> pending) as u8);
+                    }
+                    acc &= (1u128 << pending) - 1;
+                }
+                if pending > 0 {
+                    data.push((acc << (8 - pending)) as u8);
+                }
+            }
+        }
+        data.resize(block_bytes(block.len() as u64, width) as usize, 0);
+        self.out.write_all(&data)?;
+        self.block.clear();
+        Ok(())
+    }
+
+    /// The last block and the tail written: the output, and the rest.
+    pub fn finish(mut self) -> std::io::Result<(W, BlockedDone)> {
+        debug_assert_eq!(self.pushed, self.len, "as many values as announced");
+        if !self.block.is_empty() {
+            self.flush_block()?;
+        }
+        self.out.write_all(&[0u8; 8])?;
+        let done =
+            BlockedDone { directory: self.directory, num_entries: self.len, block_entries: self.block_entries as u32, width: self.widest };
+        Ok((self.out, done))
+    }
+}
+
 /// A block-structured sequence as a writer hands it to a container.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockedBytes {
@@ -195,50 +302,18 @@ impl BlockedBytes {
         if values.is_empty() {
             return None;
         }
-        let k = block_entries_for(values.len() as u64);
-        let mut data = Vec::new();
-        let mut directory = Vec::with_capacity(values.len().div_ceil(k as usize) * DIR_ENTRY as usize);
-        let mut widest = 0u32;
-        for block in values.chunks(k as usize) {
-            let base = *block.iter().min().expect("a block has entries");
-            let max = *block.iter().max().expect("a block has entries");
-            let spread = max - base;
-            let mut width = if spread == 0 { 0 } else { min_bits(spread) };
-            if width > 57 {
-                width = 64;
-            }
-            widest = widest.max(width);
-            directory.extend_from_slice(&base.to_be_bytes());
-            directory.push(width as u8);
-            let start = data.len();
-            match width {
-                0 => {}
-                64 => {
-                    for &v in block {
-                        data.extend_from_slice(&v.to_be_bytes());
-                    }
-                }
-                _ => {
-                    let mut acc = 0u128;
-                    let mut pending = 0u32;
-                    for &v in block {
-                        acc = (acc << width) | (v - base) as u128;
-                        pending += width;
-                        while pending >= 8 {
-                            pending -= 8;
-                            data.push((acc >> pending) as u8);
-                        }
-                        acc &= (1u128 << pending) - 1;
-                    }
-                    if pending > 0 {
-                        data.push((acc << (8 - pending)) as u8);
-                    }
-                }
-            }
-            data.resize(start + block_bytes(block.len() as u64, width) as usize, 0);
+        let mut e = BlockedEncoder::new(values.len() as u64, Vec::new());
+        for &v in values {
+            e.push(v).expect("a Vec takes any bytes");
         }
-        data.extend_from_slice(&[0u8; 8]);
-        Some(BlockedBytes { data, directory, num_entries: values.len() as u64, block_entries: k as u32, width: widest })
+        let (data, done) = e.finish().expect("a Vec takes any bytes");
+        Some(BlockedBytes {
+            data,
+            directory: done.directory,
+            num_entries: done.num_entries,
+            block_entries: done.block_entries,
+            width: done.width,
+        })
     }
 
     /// Reads the encoded sequence back, for tests and for writers that search what they wrote.

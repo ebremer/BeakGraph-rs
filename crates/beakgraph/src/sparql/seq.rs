@@ -746,7 +746,7 @@ impl Dataset<'_> {
                     Step::Undef => 0,
                     _ => continue,
                 };
-                let holding = d.sequences_holding(element).unwrap_or_default();
+                let holding = d.sequences_holding_raw(element).unwrap_or_default();
                 if best.as_ref().is_none_or(|b| holding.len() < b.len()) {
                     best = Some(holding);
                 }

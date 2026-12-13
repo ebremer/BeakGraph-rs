@@ -1,0 +1,26 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:exa="http://ex/al"
+    xmlns:ex="http://ex/"
+    xmlns:zz="http://zz/"
+    xmlns:a="http://a/"
+    xmlns:e2="http://ex/a"
+    xmlns:foaf="http://xmlns.com/foaf/0.1/"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+  <ex:Named rdf:about="http://ex/alice">
+    <ex:name xml:lang="es">Alicia</ex:name>
+    <ex:name xml:lang="en-US">Alice</ex:name>
+  </ex:Named>
+  <ex:Named rdf:about="http://ex/dave">
+    <ex:name>Dave</ex:name>
+  </ex:Named>
+  <ex:Named rdf:about="http://ex/carol">
+    <ex:name xml:lang="en-GB">Carol</ex:name>
+  </ex:Named>
+  <ex:Named rdf:about="http://ex/bob">
+    <ex:name>Bob</ex:name>
+  </ex:Named>
+  <ex:Named>
+    <ex:name>Nobody</ex:name>
+  </ex:Named>
+</rdf:RDF>

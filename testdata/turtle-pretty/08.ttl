@@ -1,0 +1,14 @@
+PREFIX ex: <http://ex.org/>
+
+ex:t    ex:p    _:b0 .
+
+ex:s    ex:bad  [ <http://www.w3.org/1999/02/22-rdf-syntax-ns#first>
+                          "not";
+                  <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest>
+                          ( "list" );
+                  ex:extra  "x"
+                ];
+        ex:p    _:b0 .
+
+_:b0  <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "two";
+<http://www.w3.org/1999/02/22-rdf-syntax-ns#rest>  ( "links" ) .

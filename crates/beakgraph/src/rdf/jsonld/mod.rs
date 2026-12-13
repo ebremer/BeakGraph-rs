@@ -16,9 +16,13 @@
 //! * [`expand`]: the expansion algorithm;
 //! * [`nodemap`]: node map generation, and the quads stated from the map.
 //!
-//! A `@context` that is a reference is loaded from the tree of sources only,
-//! as the reference loads it without `-jsonLdRemote`: relative to the
-//! document, by a `file:` URL inside the tree, never over the network.
+//! A `@context` that is a reference is loaded from the tree of sources, as
+//! the reference loads it: relative to the document, or by a `file:` URL
+//! inside the tree. One over `http:` or `https:` is an error, unless remote
+//! contexts are allowed ([`allow_remote_contexts`], `-jsonLdRemote`): then it
+//! is fetched as Titanium's `DefaultHttpLoader` fetches it - its `Accept`,
+//! redirects, a `Link` to an `alternate` JSON-LD document where the answer is
+//! not JSON - once a process, as the reference caches it (failures too).
 
 pub mod context;
 pub mod expand;
@@ -29,6 +33,8 @@ pub mod uri;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use self::context::{Loader, Runtime};
 use self::json::Json;
@@ -53,7 +59,106 @@ fn normalized(path: &Path) -> PathBuf {
     out
 }
 
-/// Loads contexts from the tree of sources, and from nowhere else.
+/// Whether a context may be fetched over the network.
+static REMOTE: AtomicBool = AtomicBool::new(false);
+
+/// The remote contexts fetched, by URI, failures too: at most [`REMOTE_KEPT`].
+static FETCHED: Mutex<Vec<(String, std::result::Result<Json, String>)>> = Mutex::new(Vec::new());
+
+/// How many remote contexts are kept (the reference's cache holds 256).
+const REMOTE_KEPT: usize = 256;
+
+/// The most bytes a remote context may have.
+const REMOTE_MAX: u64 = 64 << 20;
+
+/// Allows, or forbids, fetching `http:` and `https:` contexts for the whole
+/// process (the reference's `-jsonLdRemote`); forbidden at first.
+pub fn allow_remote_contexts(allowed: bool) {
+    REMOTE.store(allowed, Ordering::Relaxed);
+}
+
+/// The remote context at `uri`, fetched once.
+fn remote_context(uri: &str) -> std::result::Result<Json, String> {
+    let fetched = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, kept)) = fetched.iter().find(|(u, _)| u == uri) {
+        return kept.clone();
+    }
+    drop(fetched);
+    let result = fetch(uri);
+    let mut fetched = FETCHED.lock().unwrap_or_else(|e| e.into_inner());
+    if fetched.len() == REMOTE_KEPT {
+        let _ = fetched.remove(0);
+    }
+    fetched.push((uri.to_owned(), result.clone()));
+    result
+}
+
+/// Titanium's `DefaultHttpLoader.loadDocument`, for a context.
+fn fetch(uri: &str) -> std::result::Result<Json, String> {
+    use crate::remote::http::{Client, Url};
+    const ACCEPT: &str = "application/ld+json,application/json;q=0.9,*/*;q=0.1";
+    let mut target = Url::parse(uri).ok_or_else(|| format!("{uri} is not an http(s) URL"))?;
+    let client = Client::new();
+    let is_json = |t: &str| {
+        let t = t.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        t == "application/json" || t == "application/ld+json" || t.split_once('/').is_some_and(|(_, sub)| sub.ends_with("+json"))
+    };
+    for _ in 0..10 {
+        let response = client.send("GET", &target, &[("Accept", ACCEPT.to_owned())], false).map_err(|e| e.to_string())?;
+        if matches!(response.status, 301 | 302 | 303 | 307) {
+            let location =
+                response.header("Location").ok_or_else(|| format!("Header location is required for code [{}].", response.status))?;
+            target = target.join(location.trim()).ok_or_else(|| format!("a redirect to {location}"))?;
+            continue;
+        }
+        if response.status != 200 {
+            return Err(format!("Unexpected response code [{}]", response.status));
+        }
+        let content_type = response.header("Content-Type").map(str::to_owned);
+        if !content_type.as_deref().is_some_and(is_json) {
+            // A JSON-LD document the answer links to as its alternate.
+            let alternate =
+                response.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("Link")).flat_map(|(_, v)| links(v)).find(|(_, rel, ty)| {
+                    rel.split_whitespace().any(|r| r == "alternate")
+                        && ty.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("application/ld+json"))
+                });
+            if let Some((href, _, _)) = alternate {
+                target = target.join(&href).ok_or_else(|| format!("a link to {href}"))?;
+                continue;
+            }
+            if content_type.is_some() {
+                return Err(format!("Unsupported content-type {}", content_type.unwrap_or_default()));
+            }
+        }
+        let body = response.body(REMOTE_MAX).map_err(|e| e.to_string())?;
+        return document(&body).map_err(|e| e.to_string());
+    }
+    Err("Too many redirections".into())
+}
+
+/// The links of a `Link` header: target, `rel` and `type`.
+fn links(header: &str) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    for link in header.split(',') {
+        let mut parts = link.split(';');
+        let Some(href) = parts.next().map(str::trim).and_then(|h| h.strip_prefix('<')).and_then(|h| h.strip_suffix('>')) else { continue };
+        let (mut rel, mut ty) = (String::new(), None);
+        for p in parts {
+            if let Some((k, v)) = p.split_once('=') {
+                let v = v.trim().trim_matches('"').to_owned();
+                match k.trim().to_ascii_lowercase().as_str() {
+                    "rel" => rel = v,
+                    "type" => ty = Some(v),
+                    _ => {}
+                }
+            }
+        }
+        out.push((href.to_owned(), rel, ty));
+    }
+    out
+}
+
+/// Loads contexts from the tree of sources, and from the network when allowed.
 struct SourceTree {
     /// The directory the sentinel directory stands for: the document's own, or the root of a merge.
     root: PathBuf,
@@ -121,9 +226,13 @@ impl Loader for SourceTree {
                     PathBuf::from(if drive && cfg!(windows) { &path[1..] } else { &path })
                 }
                 Some("http" | "https") => {
-                    return Err(Error::unsupported(format!(
-                        "the remote JSON-LD context {reference} is not fetched: place a copy of the context next to the document and reference it relatively"
-                    )));
+                    if !REMOTE.load(Ordering::Relaxed) {
+                        return Err(Error::unsupported(format!(
+                            "Remote JSON-LD context {reference} is not fetched: remote contexts are disabled. Place a copy of the context next to the document and reference it relatively, or allow remote contexts with -jsonLdRemote"
+                        )));
+                    }
+                    return remote_context(reference)
+                        .map_err(|e| Error::invalid(format!("Cannot load remote JSON-LD context {reference}: {e}")));
                 }
                 scheme => {
                     return Err(Error::invalid(format!(

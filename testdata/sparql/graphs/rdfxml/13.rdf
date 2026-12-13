@@ -1,0 +1,11 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:its="http://ex/its"
+    xmlns:ex="http://ex/"
+    xmlns:its.0="http://www.w3.org/2005/11/its"
+    its.0:version="2.0">
+  <rdf:Description rdf:about="http://ex/dir">
+    <ex:label xml:lang="en" its.0:dir="ltr">hello</ex:label>
+    <ex:other xml:lang="es">hola</ex:other>
+  </rdf:Description>
+</rdf:RDF>

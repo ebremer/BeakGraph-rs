@@ -95,11 +95,15 @@ mod numeric;
 mod order;
 mod range;
 mod reorder;
+pub(crate) use reorder::Planning;
 mod results;
 mod scope;
 mod seq;
+mod spatial;
 mod stored;
 mod syntax;
+mod temporal;
+mod timsort;
 mod walk;
 
 pub use seq::{SEQUENCE, sequence_of};
@@ -214,6 +218,12 @@ impl BeakGraph {
     }
 
     fn evaluate_unguarded(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
+        self.evaluate_with(query, options, Vec::new())
+    }
+
+    /// [`BeakGraph::evaluate`], the [`ESCAPED`] IRIs of `query` standing for
+    /// the terms of `escaped`.
+    fn evaluate_with(&self, query: &Query, options: &QueryOptions, mut escaped: Vec<ox::Term>) -> Result<QueryResults<'_>> {
         if let Query::Describe { dataset, pattern, base_iri } = query {
             let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
             return self.describe(&select, options);
@@ -221,12 +231,12 @@ impl BeakGraph {
         if matches!(query, Query::Construct { .. }) {
             return self.construct(query, options);
         }
-        // The top ORDER BY sorted as Jena sorts, after spareval (order.rs) - but where a
-        // sequence may be sorted, whose order SPARQL-array's rewriting gives spareval.
+        // The top ORDER BY sorted as Jena sorts, after spareval (order.rs), and the
+        // sub-SELECTs' each on its own, their solutions VALUES.
         let mut query = query.clone();
-        let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
-        let top = if sequences { None } else { order::take(&mut query) };
-        let (query, dataset, evaluator) = self.plan(&query, options)?;
+        self.sorted_subqueries(&mut query, options, &mut escaped)?;
+        let top = order::take(&mut query);
+        let (query, dataset, evaluator) = self.plan(&query, options, escaped)?;
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
@@ -252,7 +262,7 @@ impl BeakGraph {
             }
             other => other.clone(),
         };
-        let (query, dataset, evaluator) = self.plan(&query, options)?;
+        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new())?;
         let evaluator = evaluator.compute_statistics();
         let mut prepared = evaluator.prepare(&query);
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -274,7 +284,7 @@ impl BeakGraph {
     }
 
     /// The query as it is evaluated, the dataset it reads, and the evaluator.
-    fn plan(&self, query: &Query, options: &QueryOptions) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
+    fn plan(&self, query: &Query, options: &QueryOptions, escaped: Vec<ox::Term>) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
         let mut query = query.clone();
         // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
         let bnode = scope::query(&mut query);
@@ -285,7 +295,8 @@ impl BeakGraph {
         // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
         let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
         let patterns = array::finish(&mut query, sequences)?;
-        let dataset = Dataset::new(self, &query, options, reads, sequences)?;
+        let mut dataset = Dataset::new(self, &query, options, reads, sequences)?;
+        Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").escaped = escaped;
         let names: Vec<ox::NamedNode> =
             dataset.state.named.iter().map(|(_, id)| ox::NamedNode::new_unchecked(format!("{NODE}{id}"))).collect();
         let is_graph = |name: &ox::NamedNode| {
@@ -304,14 +315,22 @@ impl BeakGraph {
                 let bound = if numbers.is_empty() { Bound::Within(1, 0) } else { Bound::Within(numbers.start, numbers.end - 1) };
                 dataset.state.ranges.borrow_mut().insert(node, bound);
             }
+            // sfIntersects seeded from the spatial index: before the order, which puts the seed first.
+            if spatial::available(self) {
+                *dataset.state.spatial.borrow_mut() = spatial::query(&mut query).into_iter().map(|r| (r, None)).collect();
+            }
             reorder::query(&mut query, &dataset)?;
         }
-        let mut evaluator = QueryEvaluator::new();
+        // Dates, times and durations compared as Jena compares them: last, so that
+        // the rewrites and plans above see the comparisons as written.
+        let temporal = temporal::query(&mut query);
+        dataset.state.recording_temporal.set(temporal);
+        let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(QueryEvaluator::new()));
         if let Some(c) = &options.cancellation {
             evaluator = evaluator.with_cancellation_token(c.0.clone());
         }
         if let Some(slot) = &dataset.state.exact {
-            evaluator = with_exact_functions(evaluator, slot);
+            evaluator = with_exact_functions(evaluator, slot, &dataset.state.kept);
             evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
         }
         if numeric.any {
@@ -320,6 +339,9 @@ impl BeakGraph {
         if bnode {
             evaluator = scope::with_bnode(evaluator);
         }
+        if temporal {
+            evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
+        }
         if let Some(shared) = &dataset.state.seq {
             evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
         }
@@ -327,7 +349,146 @@ impl BeakGraph {
     }
 }
 
+/// The prefix of the IRIs that stand for a blank node or a triple term in
+/// the `VALUES` a sorted subquery is made into, numbered.
+const ESCAPED: &str = "urn:x-beakgraph:escaped:";
+
 impl BeakGraph {
+    /// Each sub-SELECT of `query` with an `ORDER BY` - but under `SERVICE`,
+    /// the right of `LATERAL` and in `EXISTS`, where it reads the solutions
+    /// around it, and under `GRAPH ?g` but as the whole of it, which is the
+    /// subquery in each named graph in turn - evaluated on its own, over the query's dataset,
+    /// and sorted as Jena sorts ([`order`]), then made into the `VALUES` of
+    /// its solutions, in their order: Jena evaluates it so, and `spareval`
+    /// would sort it by its own order. A subquery inside it first. The terms
+    /// `VALUES` cannot hold are given back, numbered as their [`ESCAPED`]
+    /// IRIs are. Jena joins a subquery with modifiers to what is before it
+    /// by a hash join that probes with the subquery's solutions
+    /// (`JoinClassifier`: not linear), so they come first: its `VALUES` is
+    /// put first in the join.
+    fn sorted_subqueries(&self, query: &mut Query, options: &QueryOptions, escaped: &mut Vec<ox::Term>) -> Result<()> {
+        let (dataset, base_iri) = match query {
+            Query::Select { dataset, base_iri, .. } | Query::Ask { dataset, base_iri, .. } => (dataset.clone(), base_iri.clone()),
+            _ => return Ok(()),
+        };
+        let mut p = walk::pattern_of(query);
+        // The query's own modifiers are not a subquery's.
+        if let GraphPattern::Slice { inner, .. } = p {
+            p = inner;
+        }
+        if let GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } = p {
+            p = inner;
+        }
+        if let GraphPattern::Project { inner, .. } = p {
+            p = inner;
+        }
+        if let GraphPattern::OrderBy { inner, .. } = p {
+            p = inner;
+        }
+        let outer = Query::Select { dataset, pattern: GraphPattern::Bgp { patterns: Vec::new() }, base_iri };
+        self.subqueries(p, None, &outer, options, escaped)?;
+        Ok(())
+    }
+
+    /// Says whether `p` was made into the `VALUES` of a sorted subquery.
+    fn subqueries(
+        &self,
+        p: &mut GraphPattern,
+        graph: Option<&ox::NamedNode>,
+        outer: &Query,
+        options: &QueryOptions,
+        escaped: &mut Vec<ox::Term>,
+    ) -> Result<bool> {
+        if let Some(variables) = order::sorted_select(p) {
+            let Query::Select { dataset, base_iri, .. } = outer else { unreachable!("made a SELECT") };
+            let pattern = match graph {
+                Some(g) => order::in_graph(p, g.clone().into()),
+                None => p.clone(),
+            };
+            let sub = Query::Select { dataset: dataset.clone(), pattern, base_iri: base_iri.clone() };
+            let QueryResults::Solutions(solutions) = self.evaluate_unguarded(&sub, options)? else {
+                return Err(Error::Query("a subquery gave no solutions".into()));
+            };
+            let mut bindings = Vec::new();
+            for solution in solutions {
+                let solution = solution.map_err(query_error)?;
+                bindings.push(variables.iter().map(|v| solution.get(v).map(|t| ground(t, escaped))).collect());
+            }
+            *p = GraphPattern::Values { variables, bindings };
+            return Ok(true);
+        }
+        let mut go = |p: &mut GraphPattern, graph| self.subqueries(p, graph, outer, options, escaped);
+        match p {
+            GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } | GraphPattern::Service { .. } => {}
+            GraphPattern::Graph { name: NamedNodePattern::NamedNode(n), inner } => {
+                let n = n.clone();
+                go(inner, Some(&n))?;
+            }
+            GraphPattern::Graph { name: NamedNodePattern::Variable(name), inner } => {
+                // A subquery in each named graph, graph after graph in the dataset's order.
+                let Some(variables) = order::sorted_select(inner).filter(|v| !v.contains(name)) else { return Ok(false) };
+                let Query::Select { dataset, base_iri, .. } = outer else { unreachable!("made a SELECT") };
+                let ds = Dataset::new(self, outer, options, rewrite::Reads::default(), false)?;
+                let graphs = ds.state.named.iter().map(|(node, _)| ds.ox_term(node)).collect::<Result<Vec<_>>>()?;
+                let mut bindings = Vec::new();
+                for g in graphs {
+                    // A graph named by a blank node, by an escaped IRI of the query's own.
+                    let (named, own) = match &g {
+                        ox::Term::NamedNode(n) => (n.clone(), Vec::new()),
+                        other => (ox::NamedNode::new_unchecked(format!("{ESCAPED}0")), vec![other.clone()]),
+                    };
+                    let pattern = order::in_graph(inner, named.into());
+                    let sub = Query::Select { dataset: dataset.clone(), pattern, base_iri: base_iri.clone() };
+                    let QueryResults::Solutions(solutions) = self.evaluate_with(&sub, options, own)? else {
+                        return Err(Error::Query("a subquery gave no solutions".into()));
+                    };
+                    for solution in solutions {
+                        let solution = solution.map_err(query_error)?;
+                        let mut row = vec![Some(ground(&g, escaped))];
+                        row.extend(variables.iter().map(|v| solution.get(v).map(|t| ground(t, escaped))));
+                        bindings.push(row);
+                    }
+                }
+                let mut all = vec![name.clone()];
+                all.extend(variables);
+                *p = GraphPattern::Values { variables: all, bindings };
+                return Ok(true);
+            }
+            GraphPattern::Lateral { left, .. } => {
+                go(left, graph)?;
+            }
+            GraphPattern::Join { left, right } => {
+                go(left, graph)?;
+                if go(right, graph)? {
+                    // Each of its solutions, then what is before it: a LATERAL where
+                    // they share no variable (a cross product either way).
+                    let mut shared = false;
+                    walk::variables(left, &mut |v| shared |= walk::mentions(right, v));
+                    std::mem::swap(left, right);
+                    if !shared {
+                        let (left, right) = (std::mem::take(left), std::mem::take(right));
+                        *p = GraphPattern::Lateral { left, right };
+                    }
+                }
+            }
+            GraphPattern::Union { left, right } | GraphPattern::Minus { left, right } | GraphPattern::LeftJoin { left, right, .. } => {
+                go(left, graph)?;
+                go(right, graph)?;
+            }
+            GraphPattern::Filter { inner, .. }
+            | GraphPattern::Extend { inner, .. }
+            | GraphPattern::OrderBy { inner, .. }
+            | GraphPattern::Group { inner, .. }
+            | GraphPattern::Project { inner, .. }
+            | GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. } => {
+                go(inner, graph)?;
+            }
+        }
+        Ok(false)
+    }
+
     /// `DESCRIBE`, as Jena's default handler (`DescribeBNodeClosure`) answers
     /// it: every IRI and blank node the query's pattern gives (`select`) is
     /// described by its blank-node closure - the triples it is the subject
@@ -406,6 +567,20 @@ impl BeakGraph {
             }
             triples
         }))))
+    }
+}
+
+/// `t` as a `VALUES` term: a blank node or a triple term as an [`ESCAPED`]
+/// IRI, numbered as it is put in `escaped`.
+fn ground(t: &ox::Term, escaped: &mut Vec<ox::Term>) -> spargebra::term::GroundTerm {
+    use spargebra::term::GroundTerm;
+    match t {
+        ox::Term::NamedNode(n) => GroundTerm::NamedNode(n.clone()),
+        ox::Term::Literal(l) => GroundTerm::Literal(l.clone()),
+        other => {
+            escaped.push(other.clone());
+            GroundTerm::NamedNode(ox::NamedNode::new_unchecked(format!("{ESCAPED}{}", escaped.len() - 1)))
+        }
     }
 }
 
@@ -655,7 +830,7 @@ fn exact_literal(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
 /// `evaluator` with [`EXACT_DATATYPE`] and [`EXACT_STR`], reading the stored
 /// literal from `slot`; a value an expression computed has the datatype and
 /// lexical form of its own.
-fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEvaluator {
+fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &stored::Kept) -> QueryEvaluator {
     let last = Arc::clone(slot);
     let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_DATATYPE), move |args| {
         let [arg] = args else { return None };
@@ -669,12 +844,15 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEva
             (None, _) => None,
         }
     });
-    let last = Arc::clone(slot);
+    let (last, kept) = (Arc::clone(slot), kept.clone());
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_STR), move |args| {
         let [arg] = args else { return None };
         if seq::handle_of(arg).is_some() {
             return None;
         }
+        // A term a cast kept: its own lexical form.
+        let unkept = kept.unkept(arg);
+        let arg = &unkept;
         let lexical = match (exact_term(&last, arg), arg) {
             (Some(ox::Term::Literal(stored)), _) => stored.value().to_owned(),
             // Jena's, outside strict SPARQL: "<< s p o >>", each in Turtle.
@@ -682,7 +860,8 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEva
             (_, triple @ ox::Term::Triple(_)) => crate::export::jena_str_of_triple(&Term::from_oxrdf(triple))?,
             (_, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
             (_, ox::Term::Literal(l)) => l.value().to_owned(),
-            (_, _) => return None,
+            // Jena's too (NodeFunctions.str): the stored label after "_:".
+            (_, ox::Term::BlankNode(b)) => format!("_:{}", b.as_str()),
         };
         Some(ox::Literal::new_simple_literal(lexical).into())
     })
@@ -711,6 +890,9 @@ enum Node {
     /// binds, `None` where it binds nothing (see `seq`).
     Tuple(Rc<[Option<Node>]>),
 }
+
+/// A region `geof:sfIntersects` is seeded with, and its candidates once found (see `spatial`).
+type Seeded = (String, Option<Rc<Vec<u64>>>);
 
 /// How many of the terms expressions were last given are remembered, to
 /// rebuild exactly a triple term made of them.
@@ -759,6 +941,10 @@ struct State {
     ranges: RefCell<HashMap<Node, Bound>>,
     /// The fast paths, by the index their reserved predicate names (see `fast`).
     fast: RefCell<Vec<fast::Fast>>,
+    /// The regions of `geof:sfIntersects` seeded from the spatial index, by
+    /// the index their reserved predicate names, and their candidates once
+    /// found (see `spatial`).
+    spatial: RefCell<Vec<Seeded>>,
     /// The sequence values the query's functions share, when it may meet a
     /// sequence (see `seq`).
     seq: Option<seq::Shared>,
@@ -770,6 +956,14 @@ struct State {
     index_nodes: RefCell<HashMap<usize, Node>>,
     /// The stored terms `MIN`, `MAX`, `SAMPLE` and casts gave (see `stored`).
     kept: stored::Kept,
+    /// The dates, times and durations expressions were given last, as
+    /// stored, when the query compares them as Jena does (see `temporal`).
+    temporal: temporal::Recent,
+    /// The terms [`ESCAPED`] IRIs stand for in the `VALUES` a sorted
+    /// subquery was made into: blank nodes and triple terms, which `VALUES`
+    /// cannot hold.
+    escaped: Vec<ox::Term>,
+    recording_temporal: std::cell::Cell<bool>,
 }
 
 impl<'a> Dataset<'a> {
@@ -786,7 +980,7 @@ impl<'a> Dataset<'a> {
         let is_default = |t: &Term| is(t, DEFAULT_GRAPH) || is(t, DEFAULT_GRAPH_NODE);
         let default_id = bg.default_graph_id()?;
         let all_named = bg.named_graph_ids()?;
-        let graphs: HashSet<u64> = bg.graph_ids().collect();
+        let graphs: HashSet<u64> = bg.graph_ids_raw().collect();
         // A graph the dataset names, by its stored id: an absent one adds nothing.
         let graph_id = |t: &Term| -> Result<Option<u64>> {
             if is_default(t) {
@@ -847,11 +1041,15 @@ impl<'a> Dataset<'a> {
             decoded: RefCell::new(VecDeque::with_capacity(DECODED)),
             ranges: RefCell::default(),
             fast: RefCell::default(),
+            spatial: RefCell::default(),
             seq: sequences.then(seq::Shared::default),
             patterns: RefCell::default(),
             tuple: RefCell::default(),
             index_nodes: RefCell::default(),
             kept: stored::Kept::default(),
+            temporal: temporal::Recent::default(),
+            recording_temporal: std::cell::Cell::new(false),
+            escaped: Vec::new(),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -922,8 +1120,8 @@ impl<'a> Dataset<'a> {
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
         let ids: Box<dyn Iterator<Item = QuadIds> + 'a> = match graphs.as_slice() {
             [] => return Box::new(std::iter::empty()),
-            [g] => Box::new(self.bg.quad_ids_within(*g, s, p, o)),
-            _ => Box::new(self.bg.union_quad_ids_within(graphs, s, p, o)),
+            [g] => Box::new(self.bg.quad_ids_within_raw(*g, s, p, o)),
+            _ => Box::new(self.bg.union_quad_ids_within_raw(graphs, s, p, o)),
         };
         let this = self.clone();
         Box::new(ids.map(move |q| {
@@ -948,6 +1146,13 @@ impl<'a> Dataset<'a> {
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
         if let Some(n) = predicate.and_then(fast::index_of) {
             return self.fast(n, subject, predicate, object, graph);
+        }
+        if let Some(Node::Other(p)) = predicate {
+            if let ox::Term::NamedNode(iri) = &**p {
+                if let Some(n) = iri.as_str().strip_prefix(spatial::NS).and_then(|n| n.parse::<usize>().ok()) {
+                    return self.spatial_seed(n, subject, predicate, object, graph);
+                }
+            }
         }
         if let Some(Node::Other(p)) = predicate {
             if let ox::Term::NamedNode(iri) = &**p {
@@ -1082,13 +1287,54 @@ impl<'a> Dataset<'a> {
         )
     }
 
+    /// The rows of seeded region `n` (see `spatial`), in the default graph:
+    /// (candidate subject, unit).
+    fn spatial_seed(
+        &self,
+        n: usize,
+        subject: Option<&Node>,
+        predicate: Option<&Node>,
+        object: Option<&Node>,
+        graph: Option<Option<&Node>>,
+    ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        if graph != Some(None) {
+            return Box::new(std::iter::empty());
+        }
+        let found = {
+            let mut regions = self.state.spatial.borrow_mut();
+            let Some((region, kept)) = regions.get_mut(n) else { return Box::new(std::iter::empty()) };
+            match kept {
+                Some(found) => Rc::clone(found),
+                None => match spatial::candidates(self.bg, region) {
+                    Ok(found) => Rc::clone(kept.insert(Rc::new(found))),
+                    Err(e) => return Box::new(std::iter::once(Err(e))),
+                },
+            }
+        };
+        let unit = match node_of(self.bg, ox::NamedNode::new_unchecked(fast::FAST_UNIT).into()) {
+            Ok(unit) => unit,
+            Err(e) => return Box::new(std::iter::once(Err(e))),
+        };
+        if object.is_some_and(|o| *o != unit) {
+            return Box::new(std::iter::empty());
+        }
+        let (subject, predicate) = (subject.cloned(), predicate.cloned().expect("a seeded pattern's predicate"));
+        Box::new((0..found.len()).filter_map(move |i| {
+            let s = Node::Object(found[i]);
+            subject
+                .as_ref()
+                .is_none_or(|x| *x == s)
+                .then(|| Ok(InternalQuad { subject: s, predicate: predicate.clone(), object: unit.clone(), graph_name: None }))
+        }))
+    }
+
     /// Adds to `triples` the blank-node closure of `subject` in `graph`: its
     /// triples, and those of the blank nodes they lead to (Jena's `Closure`).
     fn closure(&self, graph: u64, subject: u64, triples: &mut indexmap::IndexSet<(u64, u64, u64)>) -> Result<()> {
         // Jena's Closure.closure: a blank node's statements right after the statement that leads to it.
         let entities = self.bg.dictionary().entities();
         let mut visited = HashSet::from([subject]);
-        let statements = |s: u64| self.bg.quad_ids(graph, Some(s), None, None).collect::<Vec<_>>();
+        let statements = |s: u64| self.bg.quad_ids_raw(graph, Some(s), None, None).collect::<Vec<_>>();
         let mut stack = vec![(statements(subject), 0usize)];
         while let Some((quads, next)) = stack.last_mut() {
             let Some(q) = quads.get(*next).copied() else {
@@ -1216,6 +1462,13 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_term(&self, term: ox::Term) -> Result<Node> {
+        if let ox::Term::NamedNode(n) = &term {
+            if let Some(i) = n.as_str().strip_prefix(ESCAPED).and_then(|i| i.parse::<usize>().ok()) {
+                if let Some(escaped) = self.state.escaped.get(i) {
+                    return self.internal(escaped.clone());
+                }
+            }
+        }
         self.internal(term)
     }
 
@@ -1239,6 +1492,7 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             _ => {}
         }
         let term = self.ox_term(&node)?;
+        let term_for_temporal = if self.state.recording_temporal.get() { term.clone() } else { ox::Term::from(ox::Literal::from(false)) };
         let stored = match (&self.state.exact, &term) {
             (Some(_), ox::Term::Literal(_) | ox::Term::Triple(_)) => Some(term.clone()),
             _ => None,
@@ -1254,6 +1508,11 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             }
             other => other,
         };
+        if self.state.recording_temporal.get() {
+            if let ox::Term::Literal(l) = &term_for_temporal {
+                temporal::record(&self.state.temporal, &expression, l);
+            }
+        }
         if let Some(slot) = &self.state.exact {
             if let Ok(mut last) = slot.lock() {
                 *last = stored.map(|l| (expression.clone(), l));
@@ -1497,6 +1756,17 @@ mod rewrite {
                     self.expression(b);
                     self.expression(c);
                 }
+                // Of a constant literal, the lexical form and the datatype as written:
+                // spareval would read the value and give its canonical form.
+                Expression::FunctionCall(Function::Str, args) if matches!(args.as_slice(), [Expression::Literal(_)]) => {
+                    let [Expression::Literal(l)] = args.as_slice() else { unreachable!("matched") };
+                    *e = Expression::Literal(oxrdf::Literal::new_simple_literal(l.value()));
+                }
+                Expression::FunctionCall(Function::Datatype, args) if matches!(args.as_slice(), [Expression::Literal(l)] if l.language().is_none()) =>
+                {
+                    let [Expression::Literal(l)] = args.as_slice() else { unreachable!("matched") };
+                    *e = Expression::NamedNode(l.datatype().into_owned());
+                }
                 Expression::FunctionCall(f @ (Function::Datatype | Function::Str), args)
                     if matches!(args.as_slice(), [Expression::Variable(_)]) =>
                 {
@@ -1574,4 +1844,15 @@ mod rewrite {
             }
         }
     }
+}
+
+/// `geof:sfIntersects` (`crate::spatial`): two WKT literals, whether they
+/// share a point; an error for anything else, or a geometry that cannot be read.
+fn with_spatial_functions(evaluator: QueryEvaluator) -> QueryEvaluator {
+    evaluator.with_custom_function(ox::NamedNode::new_unchecked(crate::spatial::SF_INTERSECTS), |args| {
+        let [ox::Term::Literal(a), ox::Term::Literal(b)] = args else { return None };
+        let wkt = |l: &ox::Literal| (l.datatype().as_str() == crate::spatial::WKT_LITERAL).then(|| l.value().to_owned());
+        let answer = crate::spatial::sf_intersects(&wkt(a)?, &wkt(b)?)?;
+        Some(ox::Literal::from(answer).into())
+    })
 }

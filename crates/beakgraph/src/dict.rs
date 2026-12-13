@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use crate::bits::{BitPacked, Blocked, Fcd, IdSeq};
+use crate::cache::Cache;
 use crate::container::{Array, Group};
 use crate::io::Data;
 use crate::javafmt;
@@ -260,13 +261,15 @@ impl Section {
 
     /// The data type of the node with section id `id`.
     pub fn data_type(&self, id: u64) -> Result<DataType> {
-        self.check(id)?;
-        let ordinal = self.datatypes.get(id - 1);
-        DataType::from_ordinal(ordinal).ok_or_else(|| {
-            Error::format(format!(
-                "node {id} of '{}' has DataType ordinal {ordinal}, which no version of the format writes (SPECIFICATIONS.md §7.4)",
-                self.path
-            ))
+        crate::remote::caught(|| {
+            self.check(id)?;
+            let ordinal = self.datatypes.get(id - 1);
+            DataType::from_ordinal(ordinal).ok_or_else(|| {
+                Error::format(format!(
+                    "node {id} of '{}' has DataType ordinal {ordinal}, which no version of the format writes (SPECIFICATIONS.md §7.4)",
+                    self.path
+                ))
+            })
         })
     }
 
@@ -333,6 +336,33 @@ pub struct Dictionary {
     entities: Option<Section>,
     predicates: Option<Section>,
     literals: Option<Section>,
+    /// What `locate` found, by id space (entity, predicate, object): the
+    /// reference's search cache, of the same size.
+    located: [Cache<Term, Option<u64>>; 3],
+    /// What `term` made of an id, by id space.
+    extracted: [Cache<u64, Term>; 3],
+}
+
+/// Terms each of a dictionary's caches holds, in weight (a term weighs 1,
+/// and 1 more for each 256 bytes of text): the reference's 65,536.
+const CACHED_TERMS: u64 = 65_536;
+
+fn space_no(space: IdSpace) -> usize {
+    match space {
+        IdSpace::Entity => 0,
+        IdSpace::Predicate => 1,
+        IdSpace::Object => 2,
+    }
+}
+
+/// The weight of a term kept in a cache.
+fn term_weight(t: &Term) -> u32 {
+    let text = match t {
+        Term::Iri(s) | Term::Blank(s) => s.len(),
+        Term::Literal(l) => l.lexical().len(),
+        Term::Triple(_) | Term::Sequence(_) => 512,
+    };
+    crate::cache::weight_of_text(text)
 }
 
 /// Which id space an id is in.
@@ -350,7 +380,13 @@ impl Dictionary {
     /// Opens the sections of the `dictionary` group.
     pub fn open(group: &Group) -> Result<Self> {
         let section = |name: &str| group.group(name).map(Section::open).transpose();
-        Ok(Dictionary { entities: section("entities")?, predicates: section("predicates")?, literals: section("literals")? })
+        Ok(Dictionary {
+            entities: section("entities")?,
+            predicates: section("predicates")?,
+            literals: section("literals")?,
+            located: std::array::from_fn(|_| Cache::new(CACHED_TERMS)),
+            extracted: std::array::from_fn(|_| Cache::new(CACHED_TERMS)),
+        })
     }
 
     /// The `entities` section.
@@ -395,22 +431,27 @@ impl Dictionary {
 
     /// The term with id `id` in `space` (SPEC §7.7).
     pub fn term(&self, space: IdSpace, id: u64) -> Result<Term> {
-        self.extract(space, id, 0)
+        crate::remote::caught(|| self.extract_kept(space, id))
     }
 
     /// The entity with id `id`: a graph name or a subject.
     pub fn entity(&self, id: u64) -> Result<Term> {
-        self.extract(IdSpace::Entity, id, 0)
+        self.extract_kept(IdSpace::Entity, id)
     }
 
     /// The predicate with id `id`.
     pub fn predicate(&self, id: u64) -> Result<Term> {
-        self.extract(IdSpace::Predicate, id, 0)
+        self.extract_kept(IdSpace::Predicate, id)
     }
 
     /// The object with object-space id `id`.
     pub fn object(&self, id: u64) -> Result<Term> {
-        self.extract(IdSpace::Object, id, 0)
+        self.extract_kept(IdSpace::Object, id)
+    }
+
+    /// The term of an id, made once and kept for the next one that asks.
+    fn extract_kept(&self, space: IdSpace, id: u64) -> Result<Term> {
+        self.extracted[space_no(space)].get_or_try(&id, term_weight, || self.extract(space, id, 0))
     }
 
     /// The id of `term` in `space`, or `None` when the store does not hold it:
@@ -418,38 +459,51 @@ impl Dictionary {
     /// id is a rank and nothing else records it. The term is looked up as it
     /// is: a caller canonicalizes a number first ([`crate::ingest::canonical_numeric`]).
     pub fn locate(&self, space: IdSpace, term: &Term) -> Result<Option<u64>> {
-        // An IRI or a blank node is an entity in every position but the predicate's.
-        let in_entities = !matches!(term, Term::Literal(_) | Term::Triple(_) | Term::Sequence(_));
-        let (section, section_space, base) = match space {
-            IdSpace::Predicate => (&self.predicates, IdSpace::Predicate, 0),
-            IdSpace::Entity => (&self.entities, IdSpace::Entity, 0),
-            IdSpace::Object if in_entities => (&self.entities, IdSpace::Entity, 0),
-            IdSpace::Object => (&self.literals, IdSpace::Object, self.num_entities()),
-        };
-        if space != IdSpace::Object && !in_entities {
-            return Ok(None);
+        let cache = &self.located[space_no(space)];
+        if let Some(found) = cache.get(term) {
+            return Ok(found);
         }
-        // A sequence by its elements' ids, without extracting a candidate (SPEC §7.6b).
-        if let Term::Sequence(elements) = term {
-            return match self.element_ids(elements)? {
-                Some(ids) => self.locate_sequence_ids(&ids),
-                None => Ok(None),
+        let found = self.search(space, term)?;
+        cache.insert(term.clone(), found, term_weight(term));
+        Ok(found)
+    }
+
+    /// [`Dictionary::locate`], without its cache.
+    fn search(&self, space: IdSpace, term: &Term) -> Result<Option<u64>> {
+        crate::remote::caught(|| {
+            // An IRI or a blank node is an entity in every position but the predicate's.
+            let in_entities = !matches!(term, Term::Literal(_) | Term::Triple(_) | Term::Sequence(_));
+            let (section, section_space, base) = match space {
+                IdSpace::Predicate => (&self.predicates, IdSpace::Predicate, 0),
+                IdSpace::Entity => (&self.entities, IdSpace::Entity, 0),
+                IdSpace::Object if in_entities => (&self.entities, IdSpace::Entity, 0),
+                IdSpace::Object => (&self.literals, IdSpace::Object, self.num_entities()),
             };
-        }
-        let Some(section) = section else {
-            return Ok(None);
-        };
-        let (mut low, mut high) = (1u64, section.len());
-        while low <= high {
-            let mid = low + (high - low) / 2;
-            let candidate = self.extract(section_space, base + mid, 0)?;
-            match crate::order::compare(&candidate, term) {
-                std::cmp::Ordering::Equal => return Ok(Some(base + mid)),
-                std::cmp::Ordering::Less => low = mid + 1,
-                std::cmp::Ordering::Greater => high = mid - 1,
+            if space != IdSpace::Object && !in_entities {
+                return Ok(None);
             }
-        }
-        Ok(None)
+            // A sequence by its elements' ids, without extracting a candidate (SPEC §7.6b).
+            if let Term::Sequence(elements) = term {
+                return match self.element_ids(elements)? {
+                    Some(ids) => self.locate_sequence_ids(&ids),
+                    None => Ok(None),
+                };
+            }
+            let Some(section) = section else {
+                return Ok(None);
+            };
+            let (mut low, mut high) = (1u64, section.len());
+            while low <= high {
+                let mid = low + (high - low) / 2;
+                let candidate = self.extract_kept(section_space, base + mid)?;
+                match crate::order::compare(&candidate, term) {
+                    std::cmp::Ordering::Equal => return Ok(Some(base + mid)),
+                    std::cmp::Ordering::Less => low = mid + 1,
+                    std::cmp::Ordering::Greater => high = mid - 1,
+                }
+            }
+            Ok(None)
+        })
     }
 
     /// How many RDF-array sequences the store holds (format v7, SPEC §7.6b):
@@ -477,24 +531,30 @@ impl Dictionary {
     /// The positions in `sequenceElements` of the elements of the sequence
     /// with object id `id`, `None` when `id` names no sequence.
     pub fn sequence_bounds(&self, id: u64) -> Result<Option<Range<u64>>> {
-        if !self.is_sequence(id) {
-            return Ok(None);
-        }
-        let section = self.literals.as_ref().expect("a sequence is a literal");
-        let (first, end) = section.sequence_range(id, id - self.first_sequence_id())?;
-        Ok(Some(first..end))
+        crate::remote::caught(|| {
+            if !self.is_sequence(id) {
+                return Ok(None);
+            }
+            let section = self.literals.as_ref().expect("a sequence is a literal");
+            let (first, end) = section.sequence_range(id, id - self.first_sequence_id())?;
+            Ok(Some(first..end))
+        })
     }
 
     /// The element at position `at` of `sequenceElements`: an object id, or 0
     /// for an empty slot (SPEC §7.6b).
-    pub fn sequence_element_at(&self, at: u64) -> u64 {
+    pub fn sequence_element_at(&self, at: u64) -> Result<u64> {
+        crate::remote::caught(|| Ok(self.sequence_element_at_raw(at)))
+    }
+
+    pub(crate) fn sequence_element_at_raw(&self, at: u64) -> u64 {
         self.literals.as_ref().and_then(|s| s.sequence_elements.as_ref()).map_or(0, |e| e.get(at))
     }
 
     /// The element ids of the sequence with object id `id`, 0 for a slot;
     /// `None` when `id` names no sequence.
     pub fn sequence_ids(&self, id: u64) -> Result<Option<Vec<u64>>> {
-        Ok(self.sequence_bounds(id)?.map(|range| range.map(|at| self.sequence_element_at(at)).collect()))
+        crate::remote::caught(|| Ok(self.sequence_bounds(id)?.map(|range| range.map(|at| self.sequence_element_at_raw(at)).collect())))
     }
 
     /// The order of the sequence with ordinal `k` against the element ids
@@ -509,7 +569,7 @@ impl Dictionary {
             if i as u64 >= len {
                 return Ok(Ordering::Less);
             }
-            match self.sequence_element_at(first + i as u64).cmp(&id) {
+            match self.sequence_element_at_raw(first + i as u64).cmp(&id) {
                 Ordering::Equal => {}
                 other => return Ok(other),
             }
@@ -536,37 +596,43 @@ impl Dictionary {
     /// (0 an empty slot), found on ids: the sequences are ordered as their id
     /// arrays are (SPEC §7.6b), so no element is extracted.
     pub fn locate_sequence_ids(&self, ids: &[u64]) -> Result<Option<u64>> {
-        if self.num_sequences() == 0 {
-            return Ok(None);
-        }
-        let k = self.first_sequence_where(ids, false, |o| o != Ordering::Less)?;
-        Ok((k < self.num_sequences() && self.compare_sequence(k, ids, false)? == Ordering::Equal).then(|| self.first_sequence_id() + k))
+        crate::remote::caught(|| {
+            if self.num_sequences() == 0 {
+                return Ok(None);
+            }
+            let k = self.first_sequence_where(ids, false, |o| o != Ordering::Less)?;
+            Ok((k < self.num_sequences() && self.compare_sequence(k, ids, false)? == Ordering::Equal).then(|| self.first_sequence_id() + k))
+        })
     }
 
     /// The object ids of the sequences whose first elements are `prefix`:
     /// they are contiguous (SPEC §7.6b). Every sequence for an empty prefix.
     pub fn sequences_with_prefix(&self, prefix: &[u64]) -> Result<Range<u64>> {
-        let start = self.first_sequence_where(prefix, true, |o| o != Ordering::Less)?;
-        let end = self.first_sequence_where(prefix, true, |o| o == Ordering::Greater)?;
-        let first = self.first_sequence_id();
-        Ok(first + start..first + end.max(start))
+        crate::remote::caught(|| {
+            let start = self.first_sequence_where(prefix, true, |o| o != Ordering::Less)?;
+            let end = self.first_sequence_where(prefix, true, |o| o == Ordering::Greater)?;
+            let first = self.first_sequence_id();
+            Ok(first + start..first + end.max(start))
+        })
     }
 
     /// The element ids of `elements` - each located, a nested sequence by its
     /// own elements - or `None` when the store lacks one, and so every
     /// sequence that holds it.
     pub fn element_ids(&self, elements: &[Option<Term>]) -> Result<Option<Vec<u64>>> {
-        let mut ids = Vec::with_capacity(elements.len());
-        for element in elements {
-            match element {
-                None => ids.push(0),
-                Some(term) => match self.locate(IdSpace::Object, term)? {
-                    Some(id) => ids.push(id),
-                    None => return Ok(None),
-                },
+        crate::remote::caught(|| {
+            let mut ids = Vec::with_capacity(elements.len());
+            for element in elements {
+                match element {
+                    None => ids.push(0),
+                    Some(term) => match self.locate(IdSpace::Object, term)? {
+                        Some(id) => ids.push(id),
+                        None => return Ok(None),
+                    },
+                }
             }
-        }
-        Ok(Some(ids))
+            Ok(Some(ids))
+        })
     }
 
     /// Whether the store has the element index (`-seqindex`, SPEC §7.6d).
@@ -576,7 +642,11 @@ impl Dictionary {
 
     /// The ordinals of the sequences that hold the element id `element` (0, a
     /// slot), ascending, from the element index; `None` without the index.
-    pub fn sequences_holding(&self, element: u64) -> Option<Vec<u64>> {
+    pub fn sequences_holding(&self, element: u64) -> Result<Option<Vec<u64>>> {
+        crate::remote::caught(|| Ok(self.sequences_holding_raw(element)))
+    }
+
+    pub(crate) fn sequences_holding_raw(&self, element: u64) -> Option<Vec<u64>> {
         let [elements, starts, sequences] = self.literals.as_ref()?.sequence_index.as_ref()?;
         let (mut low, mut high) = (0, elements.len());
         while low < high {
@@ -604,30 +674,32 @@ impl Dictionary {
     /// two binary searches of the literals, numbers being one block of them
     /// ordered by exact value. NaN is the greatest number, after `+INF`.
     pub fn numbers_within(&self, low: Option<&Number>, high: Option<&Number>) -> Result<Range<u64>> {
-        let Some(literals) = &self.literals else {
-            return Ok(0..0);
-        };
-        let base = self.num_entities();
-        // The first literal row (1-based) for which `after` holds, `len + 1` when none.
-        let first = |after: &dyn Fn(Ordering) -> bool, bound: &Number| -> Result<u64> {
-            let (mut low, mut high) = (1u64, literals.len() + 1);
-            while low < high {
-                let mid = low + (high - low) / 2;
-                if after(crate::order::against_number(&self.extract(IdSpace::Object, base + mid, 0)?, bound)) {
-                    high = mid;
-                } else {
-                    low = mid + 1;
+        crate::remote::caught(|| {
+            let Some(literals) = &self.literals else {
+                return Ok(0..0);
+            };
+            let base = self.num_entities();
+            // The first literal row (1-based) for which `after` holds, `len + 1` when none.
+            let first = |after: &dyn Fn(Ordering) -> bool, bound: &Number| -> Result<u64> {
+                let (mut low, mut high) = (1u64, literals.len() + 1);
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if after(crate::order::against_number(&self.extract(IdSpace::Object, base + mid, 0)?, bound)) {
+                        high = mid;
+                    } else {
+                        low = mid + 1;
+                    }
                 }
-            }
-            Ok(low)
-        };
-        let start = first(&|o| o != Ordering::Less, low.unwrap_or(&Number::NegInf))?;
-        let end = match high {
-            Some(high) => first(&|o| o == Ordering::Greater, high)?,
-            // Past NaN, the greatest: the end of the numbers.
-            None => first(&|o| o == Ordering::Greater, &Number::NaN)?,
-        };
-        Ok(base + start..base + end.max(start))
+                Ok(low)
+            };
+            let start = first(&|o| o != Ordering::Less, low.unwrap_or(&Number::NegInf))?;
+            let end = match high {
+                Some(high) => first(&|o| o == Ordering::Greater, high)?,
+                // Past NaN, the greatest: the end of the numbers.
+                None => first(&|o| o == Ordering::Greater, &Number::NaN)?,
+            };
+            Ok(base + start..base + end.max(start))
+        })
     }
 
     /// The ids of the subject (an entity), predicate and object (object
@@ -635,21 +707,23 @@ impl Dictionary {
     /// `tripleTerms` without extracting a term; `None` when the node is not a
     /// triple term (SPEC §7.6a).
     pub fn triple_term_ids(&self, id: u64) -> Result<Option<[u64; 3]>> {
-        if id <= self.num_entities() {
-            return Ok(None);
-        }
-        let (section, local) = self.section(IdSpace::Object, id)?;
-        if section.data_type(local)? != DataType::TripleTerm {
-            return Ok(None);
-        }
-        let offset = section.offsets.get(local - 1);
-        let store =
-            section.triple_terms.as_ref().ok_or_else(|| section.corrupt(local, "a triple term in a section without 'tripleTerms'"))?;
-        let at = offset
-            .checked_mul(3)
-            .filter(|at| at + 2 < store.len())
-            .ok_or_else(|| section.corrupt(local, format!("triple term {offset} is past the {} of 'tripleTerms'", store.len() / 3)))?;
-        Ok(Some([store.get(at), store.get(at + 1), store.get(at + 2)]))
+        crate::remote::caught(|| {
+            if id <= self.num_entities() {
+                return Ok(None);
+            }
+            let (section, local) = self.section(IdSpace::Object, id)?;
+            if section.data_type(local)? != DataType::TripleTerm {
+                return Ok(None);
+            }
+            let offset = section.offsets.get(local - 1);
+            let store =
+                section.triple_terms.as_ref().ok_or_else(|| section.corrupt(local, "a triple term in a section without 'tripleTerms'"))?;
+            let at = offset
+                .checked_mul(3)
+                .filter(|at| at + 2 < store.len())
+                .ok_or_else(|| section.corrupt(local, format!("triple term {offset} is past the {} of 'tripleTerms'", store.len() / 3)))?;
+            Ok(Some([store.get(at), store.get(at + 1), store.get(at + 2)]))
+        })
     }
 
     fn section(&self, space: IdSpace, id: u64) -> Result<(&Section, u64)> {

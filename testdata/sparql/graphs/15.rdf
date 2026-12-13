@@ -1,0 +1,16 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <rdf:Description rdf:about="http://ex/alice">
+    <ex:knew rdf:resource="http://ex/carol"/>
+    <ex:knew>
+      <rdf:Description rdf:about="http://ex/bob">
+        <ex:knew rdf:resource="http://ex/carol"/>
+      </rdf:Description>
+    </ex:knew>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/dave">
+    <ex:knew rdf:parseType="Resource">
+    </ex:knew>
+  </rdf:Description>
+</rdf:RDF>

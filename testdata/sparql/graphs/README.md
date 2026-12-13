@@ -11,6 +11,8 @@ triples in a `GraphMemValue`, Titanium's compaction against the query's prefixes
 | `NN.nt` | the answer to the NN-th query as `application/n-triples`; where the template makes blank nodes, which Jena labels at random, labelled `_:b1`, `_:b2`, ... in the order they come |
 | `NN.ttl` | the answer as `text/turtle` |
 | `NN.jsonld` | the answer as `application/ld+json`: not for a template's blank nodes, whose labels order the graph, nor a graph with a triple term, which the reference refuses in JSON-LD |
+| `NN.rdf` | the answer as `application/rdf+xml` (Jena's pretty writer), its lines ended with a line feed - the reference ends them with Java's `line.separator`, `\r\n` on Windows: for every answer the reference gives the same each time (a `BIND(RAND() AS ?x)` added, so that its cache does not answer), but 33, whose predicates no element name can spell (the reference: 500) |
+| `rdfxml/` | `rx.trig`, a dataset of what the pretty writer treats apart - the OWL and RDFS types it writes first, `rdf:_n` as `rdf:li`, `rdf:first`/`rdf:rest` lists of resources and of a literal, blank and IRI cycles, a blank node two statements share, nested typed blank nodes, an `rdf:XMLLiteral` well-formed and not, a base direction (`its:dir`), characters to escape, lines past 60 columns, local names that split oddly; `rx.h5`, its store built by the reference; `rx.rq`, 15 queries of it, among them prefixes for one IRI, the empty prefix, `rdf:` under another name, `j.0`, `xml...` and an illegal prefix; and `NN.rdf`, the reference's answers |
 
 To record again, with the reference serving `../sq.h5` (see `../README.md`), each query sent with
 `Accept: application/n-triples`, `text/turtle` and then `application/ld+json`:

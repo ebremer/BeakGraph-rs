@@ -2,7 +2,9 @@
 //!
 //! It gives the events of a namespace-aware SAX parser - start and end of an
 //! element with its attributes, character data, comments, processing
-//! instructions - for a whole document held in memory. It reads the internal
+//! instructions - for a document held in memory, or read as a stream
+//! ([`Reader::from_reader`]) through a window that holds the markup or the
+//! text being read and drops what is behind it. It reads the internal
 //! subset of a document type declaration, because RDF/XML in the wild keeps
 //! its namespaces in entities there (`&xsd;integer`), and it never reads an
 //! external entity or an external subset: the reference's parser is set up
@@ -15,6 +17,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Read;
 use std::rc::Rc;
 
 use crate::{Error, Result};
@@ -83,51 +86,143 @@ pub enum Event {
 /// order mark or by the XML declaration (UTF-8 without either), and line
 /// ends normalized to a line feed, as XML has a parser hand them on.
 pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
-    let utf16 = |bytes: &[u8], big: bool| -> Result<String> {
-        if !bytes.len().is_multiple_of(2) {
-            return Err(Error::invalid("XML: a UTF-16 document of an odd number of bytes"));
+    let (encoding, skip) = encoding_of(bytes)?;
+    let bytes = &bytes[skip..];
+    if encoding == Encoding::Utf8 || (bytes.is_ascii() && matches!(encoding, Encoding::Latin1 | Encoding::Windows1252)) {
+        let text = utf8(bytes)?;
+        if !text.contains('\r') {
+            return Ok(text);
         }
-        let units = bytes.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) });
-        char::decode_utf16(units)
-            .collect::<std::result::Result<String, _>>()
-            .map_err(|_| Error::invalid("XML: an unpaired surrogate in a UTF-16 document"))
-    };
-    let text = match bytes {
-        [0xEF, 0xBB, 0xBF, rest @ ..] => utf8(rest)?,
+    }
+    let mut decoder = Decoder::new(encoding);
+    let mut text = String::with_capacity(bytes.len());
+    decoder.feed(bytes, &mut text, true)?;
+    Ok(Cow::Owned(text))
+}
+
+/// The encodings a document is read in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Encoding {
+    Utf8,
+    Utf16Be,
+    Utf16Le,
+    Latin1,
+    Ascii,
+    Windows1252,
+}
+
+/// The encoding of a document from its first bytes - a byte order mark, the
+/// XML declaration's - and how many bytes of a mark to skip.
+fn encoding_of(bytes: &[u8]) -> Result<(Encoding, usize)> {
+    Ok(match bytes {
+        [0xEF, 0xBB, 0xBF, ..] => (Encoding::Utf8, 3),
         [0xFF, 0xFE, 0, 0, ..] | [0, 0, 0xFE, 0xFF, ..] => return Err(Error::unsupported("XML: a UTF-32 document is not read")),
-        [0xFE, 0xFF, rest @ ..] => Cow::Owned(utf16(rest, true)?),
-        [0xFF, 0xFE, rest @ ..] => Cow::Owned(utf16(rest, false)?),
-        [0, b'<', 0, b'?', ..] => Cow::Owned(utf16(bytes, true)?),
-        [b'<', 0, b'?', 0, ..] => Cow::Owned(utf16(bytes, false)?),
+        [0xFE, 0xFF, ..] => (Encoding::Utf16Be, 2),
+        [0xFF, 0xFE, ..] => (Encoding::Utf16Le, 2),
+        [0, b'<', 0, b'?', ..] => (Encoding::Utf16Be, 0),
+        [b'<', 0, b'?', 0, ..] => (Encoding::Utf16Le, 0),
         _ => match declared_encoding(bytes).map(|e| e.to_ascii_lowercase()).as_deref() {
-            None | Some("utf-8" | "utf8") => utf8(bytes)?,
+            None | Some("utf-8" | "utf8") => (Encoding::Utf8, 0),
             Some("iso-8859-1" | "iso8859-1" | "iso_8859-1" | "iso8859_1" | "latin1" | "l1" | "iso-ir-100" | "cp819" | "ibm819") => {
-                if bytes.is_ascii() { utf8(bytes)? } else { Cow::Owned(bytes.iter().map(|&b| b as char).collect()) }
+                (Encoding::Latin1, 0)
             }
-            Some("us-ascii" | "ascii" | "iso646-us" | "ansi_x3.4-1968") => {
-                if !bytes.is_ascii() {
-                    return Err(Error::invalid("XML: a byte that is not ASCII in a document declared as US-ASCII"));
-                }
-                utf8(bytes)?
-            }
-            Some("windows-1252" | "cp1252") => {
-                if bytes.is_ascii() {
-                    utf8(bytes)?
-                } else {
-                    Cow::Owned(bytes.iter().map(|&b| windows_1252(b)).collect())
-                }
-            }
+            Some("us-ascii" | "ascii" | "iso646-us" | "ansi_x3.4-1968") => (Encoding::Ascii, 0),
+            Some("windows-1252" | "cp1252") => (Encoding::Windows1252, 0),
             Some(other) => {
                 return Err(Error::unsupported(format!(
                     "XML: the encoding '{other}' is not read; UTF-8, UTF-16, ISO-8859-1, windows-1252 and US-ASCII are"
                 )));
             }
         },
-    };
-    if !text.contains('\r') {
-        return Ok(text);
+    })
+}
+
+/// Bytes to text in an encoding, a piece at a time, line ends normalized
+/// to a line feed as XML has a parser hand them on.
+struct Decoder {
+    encoding: Encoding,
+    /// The bytes of a character read in part.
+    pending: Vec<u8>,
+    /// Whether the last character was a carriage return: a line feed after it is part of it.
+    cr: bool,
+    /// How many bytes were decoded before `pending`.
+    offset: usize,
+}
+
+impl Decoder {
+    fn new(encoding: Encoding) -> Decoder {
+        Decoder { encoding, pending: Vec::new(), cr: false, offset: 0 }
     }
-    Ok(Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n")))
+
+    /// Decodes `bytes` onto `out`; `end` when they are the last.
+    fn feed(&mut self, bytes: &[u8], out: &mut String, end: bool) -> Result<()> {
+        let mut text = String::new();
+        let text: &str = match self.encoding {
+            Encoding::Utf8 => {
+                self.pending.extend_from_slice(bytes);
+                let valid = match std::str::from_utf8(&self.pending) {
+                    Ok(t) => t.len(),
+                    Err(e) if e.error_len().is_none() && !end => e.valid_up_to(),
+                    Err(e) => return Err(Error::invalid(format!("XML: invalid UTF-8 at byte {}", self.offset + e.valid_up_to()))),
+                };
+                text.push_str(std::str::from_utf8(&self.pending[..valid]).expect("checked"));
+                self.pending.drain(..valid);
+                self.offset += valid;
+                &text
+            }
+            Encoding::Utf16Be | Encoding::Utf16Le => {
+                self.pending.extend_from_slice(bytes);
+                let big = self.encoding == Encoding::Utf16Be;
+                let mut units: Vec<u16> = self
+                    .pending
+                    .chunks_exact(2)
+                    .map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+                    .collect();
+                // A high surrogate last waits for its pair.
+                if !end && units.last().is_some_and(|u| (0xD800..0xDC00).contains(u)) {
+                    units.pop();
+                }
+                let used = units.len() * 2;
+                if end && !self.pending.len().is_multiple_of(2) {
+                    return Err(Error::invalid("XML: a UTF-16 document of an odd number of bytes"));
+                }
+                for c in char::decode_utf16(units) {
+                    text.push(c.map_err(|_| Error::invalid("XML: an unpaired surrogate in a UTF-16 document"))?);
+                }
+                self.pending.drain(..used);
+                &text
+            }
+            Encoding::Latin1 => {
+                text.extend(bytes.iter().map(|&b| b as char));
+                &text
+            }
+            Encoding::Ascii => {
+                if !bytes.is_ascii() {
+                    return Err(Error::invalid("XML: a byte that is not ASCII in a document declared as US-ASCII"));
+                }
+                std::str::from_utf8(bytes).expect("ASCII")
+            }
+            Encoding::Windows1252 => {
+                text.extend(bytes.iter().map(|&b| windows_1252(b)));
+                &text
+            }
+        };
+        out.reserve(text.len());
+        for c in text.chars() {
+            match c {
+                '\r' => {
+                    out.push('\n');
+                    self.cr = true;
+                }
+                '\n' if self.cr => self.cr = false,
+                c => {
+                    out.push(c);
+                    self.cr = false;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 fn utf8(bytes: &[u8]) -> Result<Cow<'_, str>> {
@@ -209,10 +304,12 @@ struct Declared {
     default: Option<String>,
 }
 
-/// A text being read: the document, or an entity's replacement text inside it.
+/// A text being read: the document, all of it or a window onto it, or an
+/// entity's replacement text inside it.
 #[derive(Clone)]
 enum Text<'a> {
     Document(&'a str),
+    Window(Rc<String>),
     Entity(Rc<str>),
 }
 
@@ -220,9 +317,78 @@ impl<'a> Text<'a> {
     fn get(&self) -> &str {
         match self {
             Text::Document(s) => s,
+            Text::Window(s) => s,
             Text::Entity(s) => s,
         }
     }
+}
+
+/// How much is read from a stream at a time.
+const CHUNK: usize = 1 << 16;
+
+/// How much read text a window keeps behind the reader before it drops it.
+const KEEP: usize = 1 << 20;
+
+/// The reader behind a window.
+struct Stream<'a> {
+    reader: Box<dyn Read + 'a>,
+    decoder: Decoder,
+    done: bool,
+}
+
+/// Where the markup that starts `s` - or the text - ends, if `s` holds all
+/// of it: a tag at its `>` outside quotes, a comment, a processing
+/// instruction, a CDATA section, the document type declaration with its
+/// internal subset, a reference at its `;`, text at the next markup. What
+/// is not well-formed ends where the parser will find it so.
+fn whole(s: &str) -> bool {
+    let b = s.as_bytes();
+    let found = |from: usize, what: &str| s.get(from..).is_some_and(|rest| rest.contains(what));
+    match b.first() {
+        None => false,
+        // Too little to tell which markup this is.
+        Some(b'<') if b.len() < 9 => false,
+        Some(b'<') if s.starts_with("<![CDATA[") => found(9, "]]>"),
+        Some(b'<') if s.starts_with("<!--") => s[4..].find("--").is_some_and(|i| b.len() > 4 + i + 2),
+        Some(b'<') if s.starts_with("<?") => found(2, "?>"),
+        Some(b'<') if s.starts_with("<!DOCTYPE") => doctype_end(s).is_some(),
+        Some(b'<') => {
+            let mut quote = None;
+            for &c in &b[1..] {
+                match quote {
+                    Some(q) if c == q => quote = None,
+                    Some(_) => {}
+                    None if matches!(c, b'"' | b'\'') => quote = Some(c),
+                    None if matches!(c, b'>' | b'<') => return true,
+                    None => {}
+                }
+            }
+            false
+        }
+        Some(b'&') => s.contains(';'),
+        Some(_) => s.contains(['<', '&']),
+    }
+}
+
+/// The end of the document type declaration `s` starts with: its `>`,
+/// after the internal subset, its quoted literals, comments and processing
+/// instructions.
+fn doctype_end(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut i, mut depth) = (9, 0usize);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => i += 1 + s[i + 1..].find(q as char)?,
+            b'<' if s[i..].starts_with("<!--") => i += 4 + s[i + 4..].find("-->")? + 2,
+            b'<' if s[i..].starts_with("<?") => i += 2 + s[i + 2..].find("?>")? + 1,
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'>' if depth == 0 => return Some(i + 1),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 struct Source<'a> {
@@ -268,13 +434,53 @@ pub struct Reader<'a> {
     standalone: bool,
     xml11: bool,
     expanded: usize,
+    /// The reader of a document read as a stream.
+    stream: Option<Stream<'a>>,
+    /// Line breaks in the text a window dropped.
+    dropped_lines: usize,
+    /// How much read text a window keeps behind the reader ([`KEEP`]).
+    keep: usize,
 }
 
 impl<'a> Reader<'a> {
     /// A reader at the start of `text`, a document as [`decode`] gives it.
     pub fn new(text: &'a str) -> Result<Self> {
-        let mut reader = Reader {
-            sources: vec![Source { text: Text::Document(text), at: 0, name: None, depth: 0 }],
+        let mut reader = Self::of(Text::Document(text), None);
+        reader.xml_declaration(text)?;
+        Ok(reader)
+    }
+
+    /// A reader of the document `bytes` gives, in the encoding it declares,
+    /// read as the events need it: it is never held whole.
+    pub fn from_reader(bytes: impl Read + 'a) -> Result<Self> {
+        let mut bytes: Box<dyn Read + 'a> = Box::new(bytes);
+        // Enough to find the encoding: a byte order mark, an XML declaration.
+        let mut head = Vec::new();
+        let mut done = false;
+        let mut chunk = vec![0u8; CHUNK];
+        while !done && (head.len() < 5 || (head.starts_with(b"<?xml") && !head.windows(2).any(|w| w == b"?>") && head.len() < 4096)) {
+            match bytes.read(&mut chunk) {
+                Ok(0) => done = true,
+                Ok(n) => head.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(Error::invalid(format!("XML: {e}"))),
+            }
+        }
+        let (encoding, skip) = encoding_of(&head)?;
+        let mut decoder = Decoder::new(encoding);
+        let mut window = String::new();
+        decoder.feed(&head[skip..], &mut window, done)?;
+        let stream = Stream { reader: bytes, decoder, done };
+        let mut reader = Self::of(Text::Window(Rc::new(window)), Some(stream));
+        reader.fill(|rest| rest.len() >= 6 && (!rest.starts_with("<?xml") || rest.contains("?>")))?;
+        let text = reader.sources[0].text.clone();
+        reader.xml_declaration(text.get())?;
+        Ok(reader)
+    }
+
+    fn of(text: Text<'a>, stream: Option<Stream<'a>>) -> Self {
+        Reader {
+            sources: vec![Source { text, at: 0, name: None, depth: 0 }],
             elements: Vec::new(),
             bindings: Vec::new(),
             entities: HashMap::new(),
@@ -288,15 +494,56 @@ impl<'a> Reader<'a> {
             standalone: false,
             xml11: false,
             expanded: 0,
-        };
-        reader.xml_declaration(text)?;
-        Ok(reader)
+            stream,
+            dropped_lines: 0,
+            keep: KEEP,
+        }
+    }
+
+    /// Reads on, a window's document, until what is ahead of the reader
+    /// passes `enough` or the stream ends.
+    fn fill(&mut self, enough: impl Fn(&str) -> bool) -> Result<()> {
+        let Some(stream) = self.stream.as_mut() else { return Ok(()) };
+        let document = &mut self.sources[0];
+        let Text::Window(window) = &mut document.text else { return Ok(()) };
+        let mut chunk = vec![0u8; CHUNK];
+        while !stream.done && !enough(&window[document.at..]) {
+            // Twice what is ahead each time, so that a long text is not looked through over and over.
+            let target = window.len() + (window.len() - document.at).max(CHUNK);
+            let text = Rc::get_mut(window).expect("a window is not shared between events");
+            while text.len() < target && !stream.done {
+                match stream.reader.read(&mut chunk) {
+                    Ok(0) => {
+                        stream.done = true;
+                        stream.decoder.feed(&[], text, true)?;
+                    }
+                    Ok(n) => stream.decoder.feed(&chunk[..n], text, false)?,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(Error::invalid(format!("XML: {e}"))),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops what a window holds behind the reader, when it holds much.
+    fn compact(&mut self) {
+        let document = &mut self.sources[0];
+        if document.at < self.keep {
+            return;
+        }
+        let Text::Window(window) = &mut document.text else { return };
+        let text = Rc::get_mut(window).expect("a window is not shared between events");
+        self.dropped_lines += text.as_bytes()[..document.at].iter().filter(|&&b| b == b'\n').count();
+        text.drain(..document.at);
+        document.at = 0;
     }
 
     /// The line of the document the reader stands at, from 1.
     pub fn line(&self) -> usize {
         let document = &self.sources[0];
-        1 + document.text.get().as_bytes()[..document.at.min(document.text.get().len())].iter().filter(|&&b| b == b'\n').count()
+        let before = &document.text.get().as_bytes()[..document.at.min(document.text.get().len())];
+        1 + self.dropped_lines + before.iter().filter(|&&b| b == b'\n').count()
     }
 
     fn error(&self, what: impl std::fmt::Display) -> Error {
@@ -887,6 +1134,12 @@ impl<'a> Reader<'a> {
         }
         let mut text = String::new();
         loop {
+            if self.sources.len() == 1 && self.stream.is_some() {
+                if text.is_empty() {
+                    self.compact();
+                }
+                self.fill(whole)?;
+            }
             let (source, at) = {
                 let top = self.sources.last().expect("the document is never popped");
                 (top.text.clone(), top.at)
@@ -1037,6 +1290,87 @@ mod tests {
 
     fn why(text: &str) -> String {
         events(text).expect_err("not well-formed").to_string()
+    }
+
+    /// A reader that gives `step` bytes at a time.
+    struct Trickle<'a>(&'a [u8], usize);
+
+    impl Read for Trickle<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.1.min(self.0.len()).min(out.len());
+            out[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    /// The events of `bytes` read as a stream given `step` bytes at a time,
+    /// the window dropped behind each event, or the error.
+    fn streamed(bytes: &[u8], step: usize) -> std::result::Result<Vec<String>, String> {
+        let mut reader = Reader::from_reader(Trickle(bytes, step)).map_err(|e| e.to_string())?;
+        reader.keep = 1;
+        let mut out = Vec::new();
+        loop {
+            out.push(match reader.next().map_err(|e| e.to_string())? {
+                Event::Start { uri, qname, attributes, .. } => {
+                    let attributes: Vec<String> = attributes.iter().map(|a| format!(" {{{}}}{}={:?}", a.uri, a.local, a.value)).collect();
+                    format!("<{{{uri}}}{qname}{}>", attributes.concat())
+                }
+                Event::End { qname, .. } => format!("</{qname}>"),
+                Event::Text(t) => format!("{t:?}"),
+                Event::Comment(c) => format!("<!--{c}-->"),
+                Event::Pi { target, data } => format!("<?{target} {data}?>"),
+                Event::Eof => return Ok(out),
+            });
+        }
+    }
+
+    /// The events of `bytes` held whole, or the error.
+    fn held(bytes: &[u8]) -> std::result::Result<Vec<String>, String> {
+        let text = decode(bytes).map_err(|e| e.to_string())?;
+        let mut reader = Reader::new(&text).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        loop {
+            out.push(match reader.next().map_err(|e| e.to_string())? {
+                Event::Start { uri, qname, attributes, .. } => {
+                    let attributes: Vec<String> = attributes.iter().map(|a| format!(" {{{}}}{}={:?}", a.uri, a.local, a.value)).collect();
+                    format!("<{{{uri}}}{qname}{}>", attributes.concat())
+                }
+                Event::End { qname, .. } => format!("</{qname}>"),
+                Event::Text(t) => format!("{t:?}"),
+                Event::Comment(c) => format!("<!--{c}-->"),
+                Event::Pi { target, data } => format!("<?{target} {data}?>"),
+                Event::Eof => return Ok(out),
+            });
+        }
+    }
+
+    #[test]
+    fn a_stream_read_in_pieces_is_the_document() {
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("<?xml version='1.0'?><a>\u{e9}\u{1F600}\r\nz</a>".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let documents: Vec<Vec<u8>> = vec![
+            b"<?xml version='1.0' encoding=\"UTF-8\"?>\n<!-- c -->\n<a xmlns='u:d' xmlns:p='u:p' x='1&gt;' p:y='a>b'>t<p:b/><c xmlns=''>&lt;&#65;&#x42;<![CDATA[<&]]></c>\r\n</a>\n<?pi  some data ?>".to_vec(),
+            "<!DOCTYPE r [ <!ENTITY e 'x]>y'> <!-- ] > --> <?p ]>?> <!ATTLIST r d CDATA 'v'> ]><r>&e;\u{e9}\u{1F600}</r>".as_bytes().to_vec(),
+            b"<?xml version='1.0' encoding='ISO-8859-1'?><a>caf\xe9\r</a>".to_vec(),
+            b"\xEF\xBB\xBF<a>\r\r\n</a>".to_vec(),
+            utf16,
+            // Not well-formed: the same errors, at the same lines.
+            b"<a>\n\n<b></a>".to_vec(),
+            b"<a>\n x ]]> </a>".to_vec(),
+            b"<a>&undefined;</a>".to_vec(),
+            b"<a x='1".to_vec(),
+            b"<a>\xff</a>".to_vec(),
+            b"<a>\xc3".to_vec(),
+        ];
+        for bytes in &documents {
+            let whole = held(bytes);
+            for step in [1, 2, 3, 5, 4096] {
+                assert_eq!(streamed(bytes, step), whole, "{:?} by {step}", String::from_utf8_lossy(bytes));
+            }
+        }
     }
 
     #[test]

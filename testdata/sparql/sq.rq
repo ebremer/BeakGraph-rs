@@ -265,3 +265,233 @@ SELECT (TRUE AS ?t) (False AS ?f) {}
 PREFIX ex: <http://ex/> SELECT (COUNT(?s) AS ?n) (?n + 1 AS ?m) WHERE { ?s a ex:Person }
 ----
 PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:rank ?r } WHERE { ?s ex:knows ?o } GROUP BY ?s VALUES (?s ?r) { (ex:alice 1) (ex:bob 2) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "2020-01-01T00:00:00Z"^^xsd:dateTime "2020-01-01T00:00:00"^^xsd:dateTime "2020-01-01T10:00:00+14:00"^^xsd:dateTime "2019-12-31T23:00:00-05:00"^^xsd:dateTime "2020-01-01T13:00:00"^^xsd:dateTime "2020-01-01T14:00:00"^^xsd:dateTime "2020-01-01T14:00:01"^^xsd:dateTime "2019-12-31T09:59:59"^^xsd:dateTime "2019-12-31T10:00:00"^^xsd:dateTime "2020-01-01T24:00:00Z"^^xsd:dateTime "2020-01-02T00:00:00Z"^^xsd:dateTime "2020-01-01T00:00:00.5Z"^^xsd:dateTime "2020-01-01T00:00:00.50Z"^^xsd:dateTime } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "2020-01-01+05:00"^^xsd:date "2019-12-31Z"^^xsd:date "2020-01-01"^^xsd:date "2019-12-31"^^xsd:date "2020-01-01-14:00"^^xsd:date "2020-01-02+14:00"^^xsd:date "2019-12-30"^^xsd:date "2020-01-03"^^xsd:date } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "10:00:00"^^xsd:time "10:00:00Z"^^xsd:time "23:00:00+05:00"^^xsd:time "01:00:00-05:00"^^xsd:time "24:00:00"^^xsd:time "00:00:00"^^xsd:time "09:00:00.5"^^xsd:time } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "2020"^^xsd:gYear "10000"^^xsd:gYear "9999"^^xsd:gYear "-0001"^^xsd:gYear "2020Z"^^xsd:gYear "2020+14:00"^^xsd:gYear "2019-05:00"^^xsd:gYear "2020-05"^^xsd:gYearMonth "2020-04Z"^^xsd:gYearMonth "--05"^^xsd:gMonth "--04+05:00"^^xsd:gMonth "--05-01"^^xsd:gMonthDay "--04-30Z"^^xsd:gMonthDay "---01"^^xsd:gDay "---31-05:00"^^xsd:gDay "2020-01-01T00:00:00Z"^^xsd:dateTime } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P1Y"^^xsd:duration "P365D"^^xsd:duration "P12M"^^xsd:duration "P1M"^^xsd:duration "P30D"^^xsd:duration "P31D"^^xsd:duration "P28D"^^xsd:duration "PT24H"^^xsd:duration "P1D"^^xsd:duration "-P1D"^^xsd:duration "P1Y"^^xsd:yearMonthDuration "P11M"^^xsd:yearMonthDuration "P1D"^^xsd:dayTimeDuration "PT23H"^^xsd:dayTimeDuration "P400D"^^xsd:duration } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "2020-01-01T00:00:00Z"^^xsd:dateTime "2020-01-01"^^xsd:date "10:00:00"^^xsd:time "2020"^^xsd:gYear "P1D"^^xsd:duration "x" 1 true <http://ex/a> } } ORDER BY DESC(?d)
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b ?lt ?eq WHERE { VALUES (?a ?b) { ("2020-01-01+05:00"^^xsd:date "2019-12-31Z"^^xsd:date) ("2020-01-01T00:00:00"^^xsd:dateTime "2020-01-01T10:00:00Z"^^xsd:dateTime) ("2020-01-01T00:00:00"^^xsd:dateTime "2020-01-01T14:00:01Z"^^xsd:dateTime) ("2020-01-01T00:00:00"^^xsd:dateTime "2020-01-01T14:00:00Z"^^xsd:dateTime) ("P1Y"^^xsd:duration "P365D"^^xsd:duration) ("P1M"^^xsd:duration "P30D"^^xsd:duration) ("P1M"^^xsd:duration "P32D"^^xsd:duration) ("2020"^^xsd:gYear "2020Z"^^xsd:gYear) ("--04+05:00"^^xsd:gMonth "--04"^^xsd:gMonth) ("24:00:00"^^xsd:time "00:00:00"^^xsd:time) } BIND(?a < ?b AS ?lt) BIND(?a = ?b AS ?eq) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } } ORDER BY DESC(?d)
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } } ORDER BY ?d LIMIT 7 OFFSET 3
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT DISTINCT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime } } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b ?lt ?le ?gt ?ge ?eq ?ne WHERE { VALUES ?a { "18:00:00+14:00"^^xsd:time "22:00:00"^^xsd:time "14:30:00+14:00"^^xsd:time "06:00:00"^^xsd:time "04:30:00-08:00"^^xsd:time "10:00:00-08:00"^^xsd:time } VALUES ?b { "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "07:00:00+14:00"^^xsd:time "09:00:00Z"^^xsd:time } BIND(?a < ?b AS ?lt) BIND(?a <= ?b AS ?le) BIND(?a > ?b AS ?gt) BIND(?a >= ?b AS ?ge) BIND(?a = ?b AS ?eq) BIND(?a != ?b AS ?ne) } ORDER BY STR(?a) STR(?b)
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b ?lt ?eq ?ne WHERE { VALUES ?a { "P0M28D"^^xsd:duration "P12M"^^xsd:duration "P1M"^^xsd:duration "P5M"^^xsd:duration "P35D"^^xsd:duration "-P2D"^^xsd:duration } VALUES ?b { "PT8H"^^xsd:dayTimeDuration "P2Y"^^xsd:duration "P30DT0S"^^xsd:duration "P0Y"^^xsd:duration "P0Y"^^xsd:duration "PT32H"^^xsd:duration } BIND(?a < ?b AS ?lt) BIND(?a = ?b AS ?eq) BIND(?a != ?b AS ?ne) } ORDER BY STR(?a) STR(?b)
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d ?in WHERE { VALUES ?d { "2020-02-18-14:00"^^xsd:date "2020-02-11"^^xsd:date "2020-01-04Z"^^xsd:date "2020-03-12"^^xsd:date "2020-01-03+14:00"^^xsd:date "2020-02-23"^^xsd:date "2020-03-10+05:00"^^xsd:date "2020-02-02Z"^^xsd:date "2020-02-25Z"^^xsd:date "2020-02-11+05:00"^^xsd:date } BIND(?d IN ("2020-01-01+05:00"^^xsd:date, "x", 1, <http://ex/a>, "y"^^<http://ex/t>) AS ?in) } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } FILTER(?d > "2020-01-02T00:00:00Z"^^xsd:dateTime) } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?d WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } FILTER(!(?d = "P1M"^^xsd:duration)) FILTER(isLiteral(?d) && CONTAINS(STR(DATATYPE(?d)), "uration")) } ORDER BY ?d
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MIN(?d) AS ?min) (MAX(?d) AS ?max) WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } FILTER(DATATYPE(?d) = xsd:time) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MIN(?d) AS ?min) (MAX(?d) AS ?max) WHERE { VALUES ?d { "P0M28D"^^xsd:duration "18:00:00+14:00"^^xsd:time "--02-28"^^xsd:gMonthDay "22:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "14:30:00+14:00"^^xsd:time "2020-01-03T11:00:00"^^xsd:dateTime "10000Z"^^xsd:gYear "2020-01-02T11:00:00Z"^^xsd:dateTime "2020-02-18-14:00"^^xsd:date "2020-01-02T12:00:00-08:00"^^xsd:dateTime "2020-02-11"^^xsd:date "2020"^^xsd:gYear "2020-01-02T21:00:00-08:00"^^xsd:dateTime "2020-01-02T05:00:00+05:00"^^xsd:dateTime "P12M"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T13:00:00+14:00"^^xsd:dateTime "--02-24Z"^^xsd:gMonthDay "2020-01-02T17:00:00+05:00"^^xsd:dateTime "2020-01-04Z"^^xsd:date "P1M"^^xsd:duration "06:00:00"^^xsd:time "--02-04Z"^^xsd:gMonthDay "0999"^^xsd:gYear "2020-01-03T03:00:00-08:00"^^xsd:dateTime "2020-01-03T18:00:00+05:00"^^xsd:dateTime "P5M"^^xsd:duration "P35D"^^xsd:duration "2020-01-02T22:00:00-08:00"^^xsd:dateTime "2020-01-01T04:00:00Z"^^xsd:dateTime "0999"^^xsd:gYear "10000Z"^^xsd:gYear "-P2D"^^xsd:duration "2020-01-03T15:00:00+14:00"^^xsd:dateTime "2020-01-01T15:00:00-08:00"^^xsd:dateTime "2020-03-12"^^xsd:date "PT8H"^^xsd:dayTimeDuration "--12-09Z"^^xsd:gMonthDay "--03-18"^^xsd:gMonthDay "2020Z"^^xsd:gYear "04:30:00-08:00"^^xsd:time "P2Y"^^xsd:duration "--10-12Z"^^xsd:gMonthDay "2021"^^xsd:gYear "10:00:00-08:00"^^xsd:time "P30DT0S"^^xsd:duration "--10-13"^^xsd:gMonthDay "P0Y"^^xsd:duration "18:30:00+14:00"^^xsd:time "01:00:00-08:00"^^xsd:time "2020-01-03+14:00"^^xsd:date "--08-16Z"^^xsd:gMonthDay "2020-01-02T02:00:00"^^xsd:dateTime "P0Y"^^xsd:duration "21:30:00+05:00"^^xsd:time "04:00:00+14:00"^^xsd:time "2020-01-01T04:00:00"^^xsd:dateTime "--08-06"^^xsd:gMonthDay "0999Z"^^xsd:gYear "2020-01-01T06:00:00+05:00"^^xsd:dateTime "2020-02-23"^^xsd:date "2019Z"^^xsd:gYear "2020-01-01T03:00:00+14:00"^^xsd:dateTime "PT32H"^^xsd:duration "07:00:00+14:00"^^xsd:time "P1M2D"^^xsd:duration "09:00:00Z"^^xsd:time "09:00:00"^^xsd:time "2020-01-02T22:00:00+05:00"^^xsd:dateTime "--06-20"^^xsd:gMonthDay "13:30:00"^^xsd:time "03:00:00+14:00"^^xsd:time "-P3D"^^xsd:duration "2021"^^xsd:gYear "--06-20"^^xsd:gMonthDay "2020-01-01T05:00:00-08:00"^^xsd:dateTime "20:00:00"^^xsd:time "10000-05:00"^^xsd:gYear "18:00:00+05:00"^^xsd:time "P28DT0S"^^xsd:dayTimeDuration "03:00:00-14:00"^^xsd:time "2020-01-01T21:00:00"^^xsd:dateTime "--05-03"^^xsd:gMonthDay "18:30:00"^^xsd:time "2020-03-10+05:00"^^xsd:date "-P2D"^^xsd:duration "P0M28D"^^xsd:duration "17:00:00+05:00"^^xsd:time "2020-01-01T23:00:00+05:00"^^xsd:dateTime "20:00:00+14:00"^^xsd:time "2020-02-02Z"^^xsd:date "15:30:00-14:00"^^xsd:time "P29DT0S"^^xsd:dayTimeDuration "13:00:00+14:00"^^xsd:time "2020-01-03T18:00:00-08:00"^^xsd:dateTime "07:00:00+14:00"^^xsd:time "2020-01-01T23:00:00Z"^^xsd:dateTime "PT35H"^^xsd:duration "0999-05:00"^^xsd:gYear "--11-09Z"^^xsd:gMonthDay "--04-03"^^xsd:gMonthDay "--02-01+03:00"^^xsd:gMonthDay "14:30:00+05:00"^^xsd:time "0999-05:00"^^xsd:gYear "2020-01-02T15:00:00"^^xsd:dateTime "2020-02-25Z"^^xsd:date "P29DT0S"^^xsd:duration "2020Z"^^xsd:gYear "2020-02-11+05:00"^^xsd:date } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?lt ?gt ?eq WHERE { BIND("-P2D"^^xsd:duration < "P0Y"^^xsd:duration AS ?lt) BIND("P1M"^^xsd:duration > "P0Y"^^xsd:duration AS ?gt) BIND("P1M"^^xsd:duration = "P0Y"^^xsd:duration AS ?eq) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX ex: <http://ex/>
+SELECT (MIN(?o) AS ?min) (MAX(?o) AS ?max) WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/>
+SELECT ?p (MIN(?o) AS ?min) (MAX(?o) AS ?max) (SAMPLE(?o) AS ?any) WHERE { ?s ?p ?o } GROUP BY ?p ORDER BY ?p
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MIN(?x) AS ?min) (MAX(?x) AS ?max) WHERE { VALUES ?x { "b" "a"@en "A"@EN 3 "03"^^xsd:int 2.5 "x"^^<http://ex/t> <http://ex/i> true "1"^^xsd:boolean } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MIN(?x) AS ?min) (MAX(?x) AS ?max) WHERE { VALUES ?x { 1 "1"^^xsd:int 1.0 "1"^^xsd:double "1.0e0"^^xsd:double } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?x) AS ?max) (MIN(?x) AS ?min) WHERE { VALUES ?x { 1 "1"^^xsd:double "1.0e0"^^xsd:double "01"^^xsd:integer } }
+----
+SELECT ?x WHERE { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x LIMIT 5 } }
+----
+SELECT (GROUP_CONCAT(STR(?x); separator=",") AS ?l) WHERE { { SELECT ?x WHERE { ?s ?p ?x FILTER(isLiteral(?x)) } ORDER BY ?x } }
+----
+SELECT * WHERE { { SELECT ?s ?o WHERE { ?s ?p ?o } ORDER BY DESC(?o) ?s LIMIT 3 } }
+----
+SELECT ?s WHERE { { SELECT ?s WHERE { ?s ?p ?o } ORDER BY ?p LIMIT 4 } }
+----
+SELECT ?s ?n WHERE { { SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?s ORDER BY DESC(?n) LIMIT 3 } }
+----
+SELECT ?x WHERE { { SELECT DISTINCT ?x WHERE { ?s ?p ?x } ORDER BY ?x OFFSET 2 LIMIT 4 } }
+----
+SELECT ?x WHERE { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY STR(?x) LIMIT 6 } } ORDER BY DESC(?x)
+----
+PREFIX ex: <http://ex/>
+SELECT ?s ?x WHERE { ?s a ex:Person . { SELECT ?x WHERE { ?a ex:name ?x } ORDER BY ?x LIMIT 2 } }
+----
+SELECT ?g ?x WHERE { GRAPH ?g { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x LIMIT 1 } } }
+----
+SELECT ?x WHERE { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x } } LIMIT 4
+----
+SELECT ?g ?x WHERE { GRAPH ?g { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY DESC(?x) LIMIT 2 } } }
+----
+SELECT ?x ?n WHERE { { SELECT ?x (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x LIMIT 8 } } GROUP BY ?x ORDER BY DESC(?n) ?x } }
+----
+SELECT ?s ?o WHERE { { SELECT ?s WHERE { ?s ?p ?o } ORDER BY ?s LIMIT 3 } OPTIONAL { ?s <http://ex/name> ?o } }
+----
+SELECT ?x WHERE { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x LIMIT 2 } UNION { SELECT ?x WHERE { ?s ?p ?x } ORDER BY DESC(?x) LIMIT 2 } }
+----
+ASK { { SELECT ?x WHERE { ?s ?p ?x } ORDER BY ?x LIMIT 1 } FILTER(isBlank(?x)) }
+----
+SELECT ?s ?x WHERE { ?s ?p ?x . { SELECT ?x WHERE { ?a ?b ?x FILTER(isBlank(?x)) } ORDER BY ?x LIMIT 1 } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x WHERE { BIND("P0Y"^^xsd:duration AS ?x) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x WHERE { BIND("01"^^xsd:integer AS ?x) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(IF(true, xsd:double("+1"), 0)) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CONCAT(STR(xsd:double("+1")), "x") AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CONCAT(xsd:string(xsd:double("+1"))) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double(?x) + 0 AS ?y) WHERE { VALUES ?x { "+1" } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRLEN(STR(xsd:decimal("1.50"))) AS ?n) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x WHERE { VALUES ?x { "01"^^xsd:integer "1.50"^^xsd:decimal "P0Y"^^xsd:duration } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(COALESCE(xsd:integer("05"), 1)) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer("05") AS ?x) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(?b, xsd:integer("05"), 1) AS ?x) WHERE { VALUES ?b { true } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?y WHERE { BIND(xsd:double("+1") AS ?x) BIND(STR(?x) AS ?y) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (LCASE(xsd:string(xsd:boolean("1"))) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(xsd:dateTime("2020-01-01T00:00:00.000Z")) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE(xsd:integer("05")) AS ?d) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(-xsd:integer("05")) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(+xsd:integer("05")) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (UCASE(STR(IF(false, 1, xsd:decimal("2.50")))) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(COALESCE(?nope, xsd:float("1.0"))) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CONCAT(STR(xsd:integer(" 7")), "") AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(xsd:integer("007")) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT(STR(xsd:decimal("1.0")), xsd:string) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x WHERE { BIND("+1"^^xsd:double AS ?x) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR("+1"^^xsd:double) AS ?s) (STR("007"^^xsd:int) AS ?t) (DATATYPE("007"^^xsd:int) AS ?d) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?x AS ?y) WHERE { VALUES ?x { "1.0e0"^^xsd:double } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(SUBSTR(STR(xsd:double("+1.5")), 1)) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE(STR(xsd:double("+1.5")), "\\+", "") AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(xsd:double(STR(xsd:double("+1.5")))) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(?x) AS ?s) WHERE { VALUES ?x { "007"^^xsd:int "1.50"^^xsd:decimal "1.0e10"^^xsd:double "+1.5"^^xsd:double "0.0"^^xsd:double "-0.0e0"^^xsd:double "1"^^xsd:boolean "P0Y"^^xsd:duration "2020-01-01T00:00:00.000Z"^^xsd:dateTime "a"@en <http://ex/i> "INF"^^xsd:float "123456789"^^xsd:double "1e-7"^^xsd:double "2.0"^^xsd:decimal } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(?o) AS ?s) WHERE { ?x ?p ?o } ORDER BY ?s
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:dateTime(" 2020-01-01T00:00:00Z ") AS ?d) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:duration("P1Y"^^xsd:yearMonthDuration) AS ?d) (xsd:dayTimeDuration("P1DT2H"^^xsd:duration) AS ?e) (xsd:date("2020-01-01T10:00:00Z"^^xsd:dateTime) AS ?f) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:gYear("2020") AS ?y) (xsd:time("10:00:00.10") AS ?t) (STR(xsd:date("2020-01-01Z")) AS ?s) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(xsd:decimal("1.50")) AS ?a) (xsd:string(xsd:double("+1.5")) AS ?b) (xsd:string(xsd:double("1e10")) AS ?c) {}
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s WHERE { BIND(STR(+?x) AS ?s) VALUES ?x { "05"^^xsd:integer "x" } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(?x) AS ?s) WHERE { BIND(IF(true, xsd:dateTime("2020-01-01T00:00:00.000Z"), 1) AS ?x) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:gYear(?d) AS ?y) (xsd:gYearMonth(?d) AS ?ym) (xsd:gMonth(?d) AS ?m) (xsd:gMonthDay(?d) AS ?md) (xsd:gDay(?d) AS ?dd) WHERE { VALUES ?d { "2020-03-04T10:00:00+05:00"^^xsd:dateTime "0099-12-31"^^xsd:date "2020"^^xsd:gYear "--05"^^xsd:gMonth "2021" 1 } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(xsd:gYear("2020")) AS ?s) (xsd:gYear(xsd:dateTime("2020-01-01T00:00:00Z")) AS ?y) {}
+----
+SELECT ?x (STR(?x) AS ?s) (ISBLANK(?x) AS ?b) WHERE { ?x <http://ex/name> "Nobody" }
+----
+SELECT ?s (STR(?g) AS ?gs) WHERE { GRAPH ?g { ?s ?p "in a blank graph" } }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?gt ?gt2 WHERE { BIND("P1M"^^xsd:duration > "P0Y"^^xsd:duration AS ?gt) VALUES ?z { "P0Y"^^xsd:duration } BIND("P1M"^^xsd:duration > ?z AS ?gt2) }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s WHERE { BIND(STR("P0Y"^^xsd:duration) AS ?s) }

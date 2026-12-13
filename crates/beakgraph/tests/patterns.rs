@@ -18,19 +18,19 @@ fn check(bg: &BeakGraph, all: &[QuadIds], g: u64, s: Option<u64>, p: Option<u64>
         })
         .copied()
         .collect();
-    let mut found: Vec<QuadIds> = bg.quad_ids(g, s, p, o).collect();
+    let mut found: Vec<QuadIds> = bg.quad_ids(g, s, p, o).map(Result::unwrap).collect();
     // GPOS answers in its own order.
     expected.sort();
     found.sort();
     assert_eq!(found, expected, "pattern g={g} s={s:?} p={p:?} o={o:?}");
     // The same rows, counted off the index.
-    assert_eq!(bg.count_ids(Some(g), s, p, o), found.len() as u64, "count g={g} s={s:?} p={p:?} o={o:?}");
+    assert_eq!(bg.count_ids(Some(g), s, p, o).unwrap(), found.len() as u64, "count g={g} s={s:?} p={p:?} o={o:?}");
     found.len()
 }
 
 fn every_shape(name: &str, sample_every: usize) {
     let bg = open(name);
-    let all: Vec<QuadIds> = bg.all_quad_ids().collect();
+    let all: Vec<QuadIds> = bg.all_quad_ids().map(Result::unwrap).collect();
     assert!(!all.is_empty());
     let d = bg.dictionary();
     let mut matched = 0;
@@ -53,18 +53,18 @@ fn every_shape(name: &str, sample_every: usize) {
     }
     assert!(matched > 0);
     // An entity that names no graph owns a dummy run, which matches nothing (SPEC §8.2).
-    let graphs: Vec<u64> = bg.graph_ids().collect();
+    let graphs: Vec<u64> = bg.graph_ids().map(Result::unwrap).collect();
     for g in (1..=d.num_entities()).filter(|g| !graphs.contains(g)).take(50) {
-        assert_eq!(bg.quad_ids(g, None, None, None).count(), 0, "entity {g} is not a graph");
-        assert_eq!(bg.quad_ids(g, None, Some(1), None).count(), 0);
+        assert_eq!(bg.quad_ids(g, None, None, None).map(Result::unwrap).count(), 0, "entity {g} is not a graph");
+        assert_eq!(bg.quad_ids(g, None, Some(1), None).map(Result::unwrap).count(), 0);
     }
     // Ids outside every space.
-    assert_eq!(bg.quad_ids(0, None, None, None).count(), 0);
-    assert_eq!(bg.quad_ids(d.num_entities() + 1, None, None, None).count(), 0);
-    assert_eq!(bg.quad_ids(graphs[0], Some(d.num_entities() + 5), None, None).count(), 0);
-    assert_eq!(bg.quad_ids(graphs[0], None, Some(d.num_predicates() + 1), None).count(), 0);
-    assert_eq!(bg.quad_ids(graphs[0], None, None, Some(d.num_objects() + 1)).count(), 0);
-    assert_eq!(bg.quad_ids(graphs[0], None, None, Some(0)).count(), 0);
+    assert_eq!(bg.quad_ids(0, None, None, None).map(Result::unwrap).count(), 0);
+    assert_eq!(bg.quad_ids(d.num_entities() + 1, None, None, None).map(Result::unwrap).count(), 0);
+    assert_eq!(bg.quad_ids(graphs[0], Some(d.num_entities() + 5), None, None).map(Result::unwrap).count(), 0);
+    assert_eq!(bg.quad_ids(graphs[0], None, Some(d.num_predicates() + 1), None).map(Result::unwrap).count(), 0);
+    assert_eq!(bg.quad_ids(graphs[0], None, None, Some(d.num_objects() + 1)).map(Result::unwrap).count(), 0);
+    assert_eq!(bg.quad_ids(graphs[0], None, None, Some(0)).map(Result::unwrap).count(), 0);
 }
 
 #[test]
@@ -86,12 +86,12 @@ fn generated() {
 fn appendix_a_gspo_decode() {
     // SPEC A.4: the object run of (G1, S7 = ex:s1, P6 = ex:num) is 18..=24, ascending.
     let bg = open("appendix_a/appendixA.zarr");
-    let objects: Vec<u64> = bg.quad_ids(1, Some(7), Some(6), None).map(|q| q.object).collect();
+    let objects: Vec<u64> = bg.quad_ids(1, Some(7), Some(6), None).map(Result::unwrap).map(|q| q.object).collect();
     assert_eq!(objects, [18, 19, 20, 21, 22, 23, 24]);
-    let subjects: Vec<u64> = bg.quad_ids(1, None, None, None).map(|q| q.subject).collect();
+    let subjects: Vec<u64> = bg.quad_ids(1, None, None, None).map(Result::unwrap).map(|q| q.subject).collect();
     assert!(subjects.is_sorted());
-    assert_eq!(bg.quad_ids(3, None, None, None).map(|q| q.subject).collect::<Vec<_>>(), [9]);
-    assert_eq!(bg.quad_ids(5, None, None, None).map(|q| q.subject).collect::<Vec<_>>(), [8, 8]);
+    assert_eq!(bg.quad_ids(3, None, None, None).map(Result::unwrap).map(|q| q.subject).collect::<Vec<_>>(), [9]);
+    assert_eq!(bg.quad_ids(5, None, None, None).map(Result::unwrap).map(|q| q.subject).collect::<Vec<_>>(), [8, 8]);
     assert_eq!(bg.dictionary().entity(1).unwrap().to_string(), "<urn:x-arq:DefaultGraph>");
     assert_eq!(bg.dictionary().entity(4).unwrap().to_string(), "<>");
     assert_eq!(bg.dictionary().entity(10).unwrap().to_string(), "<sib.png>");

@@ -1,0 +1,21 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:p5="http://ex/"
+    xmlns:q2="http://www.w3.org/2001/XMLSchema#">
+  <rdf:Description rdf:about="http://ex/alice">
+    <p5:age rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+    >42</p5:age>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/carol">
+    <p5:age rdf:datatype="http://www.w3.org/2001/XMLSchema#long"
+    >29</p5:age>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/bob">
+    <p5:age rdf:datatype="http://www.w3.org/2001/XMLSchema#integer"
+    >37</p5:age>
+  </rdf:Description>
+  <rdf:Description>
+    <p5:age rdf:datatype="http://www.w3.org/2001/XMLSchema#int"
+    >7</p5:age>
+  </rdf:Description>
+</rdf:RDF>

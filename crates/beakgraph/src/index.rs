@@ -50,7 +50,7 @@ pub struct Level {
 impl Level {
     /// The run with 1-based `rank`: the rows of the `rank`-th parent. Empty when the level has no such run.
     #[inline]
-    pub fn run(&self, rank: u64) -> Range<u64> {
+    pub(crate) fn run(&self, rank: u64) -> Range<u64> {
         match self.starts.select1(rank) {
             Some(start) => start..self.starts.next_one(start + 1),
             None => 0..0,
@@ -59,14 +59,14 @@ impl Level {
 
     /// The run that starts at row `start`.
     #[inline]
-    pub fn run_from(&self, start: u64) -> Range<u64> {
+    pub(crate) fn run_from(&self, start: u64) -> Range<u64> {
         start..self.starts.next_one(start + 1)
     }
 
     /// The rows of this level under the rows `parents` of the level above:
     /// one range, since runs lie in their parents' order. Two `select1`.
     #[inline]
-    pub fn under(&self, parents: Range<u64>) -> Range<u64> {
+    pub(crate) fn under(&self, parents: Range<u64>) -> Range<u64> {
         if parents.is_empty() {
             return 0..0;
         }
@@ -168,12 +168,12 @@ impl Index {
     /// The rows of graph `graph` that match the ids bound in `bound` (one a
     /// level, in the index's own order; `None` is a variable), each as the
     /// three ids of its levels.
-    pub fn scan(&self, graph: u64, bound: [Option<u64>; 3]) -> Scan<'_> {
+    pub(crate) fn scan(&self, graph: u64, bound: [Option<u64>; 3]) -> Scan<'_> {
         self.scan_within(graph, bound.map(Bound::from))
     }
 
     /// [`Index::scan`], a level bound to an id, to a range of ids, or to none.
-    pub fn scan_within(&self, graph: u64, bound: [Bound; 3]) -> Scan<'_> {
+    pub(crate) fn scan_within(&self, graph: u64, bound: [Bound; 3]) -> Scan<'_> {
         let Some(levels) = &self.levels else {
             return Scan::empty();
         };
@@ -200,7 +200,7 @@ impl Index {
     /// whose bound positions lead the index's order costs a binary search a
     /// bound position and two `select1` a level. A bound position after a
     /// variable is searched for once a row of the level above.
-    pub fn count(&self, graph: u64, bound: [Option<u64>; 3]) -> u64 {
+    pub(crate) fn count(&self, graph: u64, bound: [Option<u64>; 3]) -> u64 {
         let Some((levels, run)) = self.graph_rows(graph) else {
             return 0;
         };
@@ -209,14 +209,14 @@ impl Index {
 
     /// How many distinct ids the first level holds in graph `graph`: subjects
     /// for `GSPO`, predicates for `GPOS`.
-    pub fn first_level_len(&self, graph: u64) -> u64 {
+    pub(crate) fn first_level_len(&self, graph: u64) -> u64 {
         self.graph_rows(graph).map_or(0, |(_, run)| run.end - run.start)
     }
 
     /// Each first-level id of graph `graph` - a subject for `GSPO`, a
     /// predicate for `GPOS` - with how many rows it has, ascending; four
     /// `select1` an id, no row of the lower levels read.
-    pub fn first_level_counts(&self, graph: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+    pub(crate) fn first_level_counts(&self, graph: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let rows = self.graph_rows(graph);
         let run = rows.as_ref().map_or(0..0, |(_, run)| run.clone());
         run.map(move |row| {
@@ -227,11 +227,13 @@ impl Index {
     }
 }
 
+// Read by the SPARQL engine only.
+#[cfg_attr(not(feature = "sparql"), allow(dead_code))]
 impl Index {
     /// The second level's rows under the first-level row of `first` in graph
     /// `graph`: for `GPOS`, the distinct objects of predicate `first` - their
     /// number is the length. Empty when the graph lacks `first`.
-    pub fn second_level_under(&self, graph: u64, first: u64) -> Range<u64> {
+    pub(crate) fn second_level_under(&self, graph: u64, first: u64) -> Range<u64> {
         let Some((levels, run)) = self.graph_rows(graph) else {
             return 0..0;
         };
@@ -239,17 +241,8 @@ impl Index {
         levels[1].under(row)
     }
 
-    /// The third level's rows under the first-level row of `first` in graph
-    /// `graph`: for `GPOS`, the subjects of predicate `first`, object by object.
-    pub fn third_level_under(&self, graph: u64, first: u64) -> Range<u64> {
-        let Some((levels, run)) = self.graph_rows(graph) else {
-            return 0..0;
-        };
-        levels[2].under(levels[1].under(restrict(&levels[0], run, Some(first))))
-    }
-
     /// The rows of level `depth` (0, 1 or 2) that belong to graph `graph`.
-    pub fn graph_level(&self, graph: u64, depth: usize) -> Range<u64> {
+    pub(crate) fn graph_level(&self, graph: u64, depth: usize) -> Range<u64> {
         let Some((levels, run)) = self.graph_rows(graph) else {
             return 0..0;
         };
@@ -257,19 +250,19 @@ impl Index {
     }
 
     /// The id of row `row` of level `depth`.
-    pub fn id_at(&self, depth: usize, row: u64) -> u64 {
+    pub(crate) fn id_at(&self, depth: usize, row: u64) -> u64 {
         self.levels.as_ref().map_or(0, |levels| levels[depth].ids.get(row))
     }
 
     /// The rows of level `depth + 1` under the rows `rows` of level `depth`.
-    pub fn under(&self, depth: usize, rows: Range<u64>) -> Range<u64> {
+    pub(crate) fn under(&self, depth: usize, rows: Range<u64>) -> Range<u64> {
         self.levels.as_ref().map_or(0..0, |levels| levels[depth + 1].under(rows))
     }
 
     /// Under the first-level row of `first` in graph `graph`, the second-level
     /// rows `second` takes, and the third-level rows under them: for `GPOS`, a
     /// predicate's objects in a range and its rows with those objects.
-    pub fn under_first(&self, graph: u64, first: u64, second: Bound) -> (Range<u64>, Range<u64>) {
+    pub(crate) fn under_first(&self, graph: u64, first: u64, second: Bound) -> (Range<u64>, Range<u64>) {
         let Some((levels, run)) = self.graph_rows(graph) else {
             return (0..0, 0..0);
         };
@@ -357,7 +350,7 @@ fn restrict(level: &Level, run: Range<u64>, id: Option<u64>) -> Range<u64> {
     }
 }
 
-/// The matching rows of one graph, in the index's order. See [`Index::scan`].
+/// The matching rows of one graph, in the index's order.
 #[derive(Debug)]
 pub struct Scan<'a> {
     levels: Option<&'a [Level; 3]>,

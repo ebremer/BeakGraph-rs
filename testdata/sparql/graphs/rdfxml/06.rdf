@@ -1,0 +1,23 @@
+<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:ex="http://ex/">
+  <rdf:Description rdf:about="http://ex/lits">
+    <ex:items rdf:parseType="Resource">
+      <rdf:first>a</rdf:first>
+      <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+    </ex:items>
+  </rdf:Description>
+  <rdf:Description rdf:about="http://ex/list">
+    <ex:items rdf:parseType="Collection">
+      <rdf:Description rdf:about="http://ex/one"/>
+      <rdf:Description rdf:about="http://ex/two"/>
+      <rdf:Description rdf:about="http://ex/three"/>
+    </ex:items>
+  </rdf:Description>
+  <rdf:Seq rdf:about="http://ex/seq">
+    <rdf:li rdf:resource="http://ex/first"/>
+    <rdf:li rdf:resource="http://ex/second"/>
+    <rdf:li>third</rdf:li>
+    <rdf:_5 rdf:resource="http://ex/fifth"/>
+  </rdf:Seq>
+</rdf:RDF>

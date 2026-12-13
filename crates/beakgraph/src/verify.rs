@@ -42,7 +42,13 @@ impl Verdict {
 }
 
 /// Verifies the store at `path`; `deep` adds the pass that reads all of it.
+/// A remote store that stops answering is one problem, that read's.
 pub fn verify(path: &Path, deep: bool) -> Verdict {
+    crate::remote::caught(|| Ok(verified(path, deep)))
+        .unwrap_or_else(|e| Verdict { problems: vec![format!("reading the store: {e}")], ..Verdict::default() })
+}
+
+fn verified(path: &Path, deep: bool) -> Verdict {
     let mut verdict = Verdict::default();
     if path.is_file() {
         match std::fs::metadata(path) {
@@ -175,12 +181,12 @@ fn dictionary_order(
 fn deep_scan(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
     let d = bg.dictionary();
     let mut data_rows = 0u64;
-    for g in bg.graph_ids() {
+    for g in bg.graph_ids_raw() {
         let graph = d.entity(g)?;
         let mut rows = 0u64;
         let mut by_predicate: HashMap<u64, u64> = HashMap::new();
         let mut sample = Vec::new();
-        for ids in bg.quad_ids(g, None, None, None) {
+        for ids in bg.quad_ids_raw(g, None, None, None) {
             // Every term must come out of the dictionary.
             bg.quad(ids).map_err(|e| Error::format(format!("graph {graph}: {e}")))?;
             *by_predicate.entry(ids.predicate).or_default() += 1;
@@ -198,7 +204,7 @@ fn deep_scan(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
             problems.push(format!("graph {graph}: GPOS holds {via_gpos} rows, GSPO holds {rows}"));
         }
         for (&p, &expected) in &by_predicate {
-            let found = bg.quad_ids(g, None, Some(p), None).count() as u64;
+            let found = bg.quad_ids_raw(g, None, Some(p), None).count() as u64;
             if found != expected {
                 problems.push(format!(
                     "graph {graph}: predicate {} answers {found} rows through GPOS, {expected} through GSPO",
@@ -207,10 +213,10 @@ fn deep_scan(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
             }
         }
         for q in sample {
-            if !bg.quad_ids(g, None, Some(q.predicate), Some(q.object)).any(|r| r.subject == q.subject) {
+            if !bg.quad_ids_raw(g, None, Some(q.predicate), Some(q.object)).any(|r| r.subject == q.subject) {
                 problems.push(format!("graph {graph}: a quad of GSPO is not found through GPOS (?s p o): {:?}", bg.quad(q)?));
             }
-            if !bg.quad_ids(g, Some(q.subject), Some(q.predicate), Some(q.object)).any(|r| r == q) {
+            if !bg.quad_ids_raw(g, Some(q.subject), Some(q.predicate), Some(q.object)).any(|r| r == q) {
                 problems.push(format!("graph {graph}: a quad of GSPO is not found again by its ids: {:?}", bg.quad(q)?));
             }
         }
