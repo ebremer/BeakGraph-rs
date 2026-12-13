@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/beakgraph", "crates/beakgraph-cli"]
+members = ["crates/beakgraph", "crates/beakgraph-cli", "xtask"]
+# `cargo build` and `cargo test` leave out xtask, the checks (`cargo ci`).
+default-members = ["crates/beakgraph", "crates/beakgraph-cli"]
 
 [workspace.package]
 version = "0.1.0"

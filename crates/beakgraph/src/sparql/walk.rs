@@ -1,0 +1,272 @@
+//! Walks over a query's algebra, for the rewrites that need to reach every
+//! pattern or every expression of it.
+
+use spargebra::Query;
+use spargebra::algebra::{AggregateExpression, Expression, GraphPattern, OrderExpression};
+use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern, Variable};
+
+/// The pattern of `query` (a `CONSTRUCT`'s template is not one).
+pub(super) fn pattern_of(query: &mut Query) -> &mut GraphPattern {
+    match query {
+        Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => {
+            pattern
+        }
+    }
+}
+
+/// Calls `f` on every pattern of `p` - those of `EXISTS` too - inner ones
+/// first and `p` last, so that `f` may replace each.
+pub(super) fn patterns(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
+    match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => {}
+        GraphPattern::Join { left, right }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right } => {
+            patterns(left, f);
+            patterns(right, f);
+        }
+        GraphPattern::LeftJoin { left, right, expression } => {
+            patterns(left, f);
+            patterns(right, f);
+            if let Some(e) = expression {
+                expression_patterns(e, f);
+            }
+        }
+        GraphPattern::Filter { expr, inner } => {
+            patterns(inner, f);
+            expression_patterns(expr, f);
+        }
+        GraphPattern::Extend { inner, expression, .. } => {
+            patterns(inner, f);
+            expression_patterns(expression, f);
+        }
+        GraphPattern::OrderBy { inner, expression } => {
+            patterns(inner, f);
+            for o in expression {
+                match o {
+                    OrderExpression::Asc(e) | OrderExpression::Desc(e) => expression_patterns(e, f),
+                }
+            }
+        }
+        GraphPattern::Group { inner, aggregates, .. } => {
+            patterns(inner, f);
+            for (_, a) in aggregates {
+                if let AggregateExpression::FunctionCall { expr, .. } = a {
+                    expression_patterns(expr, f);
+                }
+            }
+        }
+        GraphPattern::Graph { inner, .. }
+        | GraphPattern::Project { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::Service { inner, .. } => patterns(inner, f),
+    }
+    f(p);
+}
+
+/// The patterns of the `EXISTS` in `e`, walked as [`patterns`] walks.
+fn expression_patterns(e: &mut Expression, f: &mut dyn FnMut(&mut GraphPattern)) {
+    match e {
+        Expression::Exists(p) => patterns(p, f),
+        _ => children(e, &mut |c| expression_patterns(c, &mut *f)),
+    }
+}
+
+/// Calls `f` on each expression right inside `e`.
+pub(super) fn children(e: &mut Expression, f: &mut dyn FnMut(&mut Expression)) {
+    match e {
+        Expression::Or(a, b)
+        | Expression::And(a, b)
+        | Expression::Equal(a, b)
+        | Expression::SameTerm(a, b)
+        | Expression::Greater(a, b)
+        | Expression::GreaterOrEqual(a, b)
+        | Expression::Less(a, b)
+        | Expression::LessOrEqual(a, b)
+        | Expression::Add(a, b)
+        | Expression::Subtract(a, b)
+        | Expression::Multiply(a, b)
+        | Expression::Divide(a, b) => {
+            f(a);
+            f(b);
+        }
+        Expression::In(a, list) => {
+            f(a);
+            list.iter_mut().for_each(f);
+        }
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => f(a),
+        Expression::If(a, b, c) => {
+            f(a);
+            f(b);
+            f(c);
+        }
+        Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter_mut().for_each(f),
+        Expression::Exists(_) | Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => {}
+    }
+}
+
+/// Calls `f` on every expression of `e` (not into `EXISTS`), inner ones first
+/// and `e` last.
+pub(super) fn expressions(e: &mut Expression, f: &mut dyn FnMut(&mut Expression)) {
+    children(e, &mut |c| expressions(c, &mut *f));
+    f(e);
+}
+
+/// Calls `f` on the expressions written in `p` itself, not in the patterns
+/// inside it: a filter's, an `OPTIONAL`'s, a `BIND`'s, an `ORDER BY`'s, the
+/// aggregates' arguments.
+pub(super) fn own_expressions(p: &mut GraphPattern, f: &mut dyn FnMut(&mut Expression)) {
+    match p {
+        GraphPattern::LeftJoin { expression: Some(e), .. }
+        | GraphPattern::Filter { expr: e, .. }
+        | GraphPattern::Extend { expression: e, .. } => f(e),
+        GraphPattern::OrderBy { expression, .. } => {
+            for o in expression {
+                match o {
+                    OrderExpression::Asc(e) | OrderExpression::Desc(e) => f(e),
+                }
+            }
+        }
+        GraphPattern::Group { aggregates, .. } => {
+            for (_, a) in aggregates {
+                if let AggregateExpression::FunctionCall { expr, .. } = a {
+                    f(expr);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Calls `f` on every variable `p` mentions, wherever: its patterns, its
+/// expressions, the `EXISTS` in them, the names of graphs, `VALUES`, `BIND`,
+/// projections, groups.
+pub(super) fn variables(p: &GraphPattern, f: &mut dyn FnMut(&Variable)) {
+    match p {
+        GraphPattern::Bgp { patterns } => patterns.iter().for_each(|t| triple_variables(t, f)),
+        GraphPattern::Path { subject, object, .. } => {
+            term_variables(subject, f);
+            term_variables(object, f);
+        }
+        GraphPattern::Values { variables, .. } => variables.iter().for_each(&mut *f),
+        GraphPattern::Join { left, right }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right } => {
+            variables(left, f);
+            variables(right, f);
+        }
+        GraphPattern::LeftJoin { left, right, expression } => {
+            variables(left, f);
+            variables(right, f);
+            if let Some(e) = expression {
+                expression_variables(e, f);
+            }
+        }
+        GraphPattern::Filter { expr, inner } => {
+            variables(inner, f);
+            expression_variables(expr, f);
+        }
+        GraphPattern::Extend { inner, variable, expression } => {
+            variables(inner, f);
+            f(variable);
+            expression_variables(expression, f);
+        }
+        GraphPattern::OrderBy { inner, expression } => {
+            variables(inner, f);
+            for o in expression {
+                match o {
+                    OrderExpression::Asc(e) | OrderExpression::Desc(e) => expression_variables(e, f),
+                }
+            }
+        }
+        GraphPattern::Group { inner, variables: keys, aggregates } => {
+            variables(inner, f);
+            keys.iter().for_each(&mut *f);
+            for (v, a) in aggregates {
+                f(v);
+                if let AggregateExpression::FunctionCall { expr, .. } = a {
+                    expression_variables(expr, f);
+                }
+            }
+        }
+        GraphPattern::Graph { name, inner } => {
+            if let NamedNodePattern::Variable(v) = name {
+                f(v);
+            }
+            variables(inner, f);
+        }
+        GraphPattern::Project { inner, variables: projected } => {
+            variables(inner, f);
+            projected.iter().for_each(&mut *f);
+        }
+        GraphPattern::Service { name, inner, .. } => {
+            if let NamedNodePattern::Variable(v) = name {
+                f(v);
+            }
+            variables(inner, f);
+        }
+        GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } | GraphPattern::Slice { inner, .. } => variables(inner, f),
+    }
+}
+
+/// Calls `f` on every variable of `e`, those of its `EXISTS` too.
+pub(super) fn expression_variables(e: &Expression, f: &mut dyn FnMut(&Variable)) {
+    match e {
+        Expression::Variable(v) | Expression::Bound(v) => f(v),
+        Expression::Exists(p) => variables(p, f),
+        Expression::Or(a, b)
+        | Expression::And(a, b)
+        | Expression::Equal(a, b)
+        | Expression::SameTerm(a, b)
+        | Expression::Greater(a, b)
+        | Expression::GreaterOrEqual(a, b)
+        | Expression::Less(a, b)
+        | Expression::LessOrEqual(a, b)
+        | Expression::Add(a, b)
+        | Expression::Subtract(a, b)
+        | Expression::Multiply(a, b)
+        | Expression::Divide(a, b) => {
+            expression_variables(a, f);
+            expression_variables(b, f);
+        }
+        Expression::In(a, list) => {
+            expression_variables(a, f);
+            list.iter().for_each(|e| expression_variables(e, f));
+        }
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => expression_variables(a, f),
+        Expression::If(a, b, c) => {
+            expression_variables(a, f);
+            expression_variables(b, f);
+            expression_variables(c, f);
+        }
+        Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter().for_each(|e| expression_variables(e, f)),
+        Expression::NamedNode(_) | Expression::Literal(_) => {}
+    }
+}
+
+fn triple_variables(t: &TriplePattern, f: &mut dyn FnMut(&Variable)) {
+    term_variables(&t.subject, f);
+    if let NamedNodePattern::Variable(v) = &t.predicate {
+        f(v);
+    }
+    term_variables(&t.object, f);
+}
+
+fn term_variables(t: &TermPattern, f: &mut dyn FnMut(&Variable)) {
+    match t {
+        TermPattern::Variable(v) => f(v),
+        TermPattern::Triple(t) => triple_variables(t, f),
+        _ => {}
+    }
+}
+
+/// Whether `p` mentions `v` anywhere (see [`variables`]).
+pub(super) fn mentions(p: &GraphPattern, v: &Variable) -> bool {
+    let mut found = false;
+    variables(p, &mut |w| found |= w == v);
+    found
+}

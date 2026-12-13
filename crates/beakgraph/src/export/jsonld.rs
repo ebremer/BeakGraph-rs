@@ -25,12 +25,19 @@
 //!
 //! Triple terms and sequences have no JSON-LD form: such a store is refused,
 //! as the reference refuses it.
+//!
+//! [`write_graph_jsonld`] writes a `CONSTRUCT`'s or `DESCRIBE`'s answer as the
+//! reference's endpoint does: the triples into a Jena graph in the order they
+//! came, the same steps, but compaction against a context of the query's
+//! prefixes - in the order of the `java.util.HashMap` Jena copies them into,
+//! the empty prefix as `@vocab` - written after the graph.
 
 use std::collections::HashSet;
 use std::io::Write;
 
 use indexmap::IndexMap;
 
+use super::java::{bucket, string_hash as java_string_hash};
 use super::{Exported, Resolver, is_metadata_graph};
 use crate::dict::IdSpace;
 use crate::rdf::jsonld::context::{Loader, Runtime};
@@ -52,26 +59,163 @@ const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
 
 /// Writes the store as JSON-LD, its relative IRIs resolved against `base`
 /// when there is one and written as stored when not.
-pub fn write_jsonld(bg: &BeakGraph, mut out: impl Write, base: Option<&str>) -> Result<Exported> {
+pub fn write_jsonld(bg: &BeakGraph, out: impl Write, base: Option<&str>) -> Result<Exported> {
+    crate::remote::caught(|| jsonld(bg, out, base))
+}
+
+fn jsonld(bg: &BeakGraph, mut out: impl Write, base: Option<&str>) -> Result<Exported> {
     let resolver = Resolver::new(base);
     let (dataset, exported) = copy(bg, &resolver)?;
     let mut from_rdf = FromRdf::default();
     for (graph, s, p, o) in dataset.stream() {
         from_rdf.quad(graph, s, p, o)?;
     }
-    let array = from_rdf.into_json_ld()?;
+    write_document(from_rdf.into_json_ld()?, &Context::default(), &mut out)?;
+    Ok(Exported { relative_iris: resolver.unresolved.get(), ..exported })
+}
+
+/// Writes a graph - the answer of a `CONSTRUCT` or a `DESCRIBE`, its triples
+/// in the order the query gave them - as the reference's endpoint writes it
+/// (`RDFDataMgr.write(out, model, RDFFormat.JSONLD)`, the model's prefixes the
+/// query's): compacted against a context of `prefixes`, the query's `PREFIX`
+/// declarations in their order. A triple term or a sequence is refused.
+pub fn write_graph_jsonld(triples: &[(Term, Term, Term)], prefixes: &[(String, String)], mut out: impl Write) -> Result<()> {
+    let mut graph = ValueGraph::default();
+    for (s, p, o) in triples {
+        let refuse = |t: &Term| matches!(t, Term::Triple(_) | Term::Sequence(_));
+        if refuse(s) || refuse(o) {
+            return Err(Error::unsupported("JSON-LD cannot represent RDF 1.2 triple terms or RDF-array sequences"));
+        }
+        graph.add(s, p, o);
+    }
+    let mut from_rdf = FromRdf::default();
+    for (s, p, o) in graph.triples() {
+        from_rdf.quad(None, s, p, o)?;
+    }
+    write_document(from_rdf.into_json_ld()?, &Context::of(prefixes), &mut out)
+}
+
+/// The steps after `fromRdf`: the JSON-LD expanded with `context`, compacted
+/// against it, printed.
+fn write_document(array: Vec<Json>, context: &Context, out: &mut impl Write) -> Result<()> {
     let mut document = Object::new();
-    document.insert("@context".into(), Json::Object(Object::new()));
+    document.insert("@context".into(), Json::Object(context.json()));
     document.insert("@graph".into(), Json::Array(array));
     let runtime = Runtime { loader: &NoContexts, context_cache: Default::default() };
     let expanded = expand_document(&runtime, &Json::Object(document), None::<JavaUri>)?;
-    let compacted = compact_document(expanded.into_array());
+    let compacted = compact_document(expanded.into_array(), context)?;
     let mut text = String::new();
     pretty(&compacted, 0, &mut text);
     text.push('\n');
     out.write_all(text.as_bytes())?;
     out.flush()?;
-    Ok(Exported { relative_iris: resolver.unresolved.get(), ..exported })
+    Ok(())
+}
+
+/// A context of prefixes, as Jena's JSON-LD writer makes one of a prefix map
+/// and Titanium holds it.
+#[derive(Default)]
+struct Context {
+    /// Each prefix and its IRI, in the order the context lists them, with
+    /// whether Titanium makes compact IRIs with it (its "prefix flag").
+    terms: Vec<(String, String, bool)>,
+    /// The empty prefix's IRI.
+    vocab: Option<String>,
+}
+
+impl Context {
+    /// The context of a query's prefixes, in the order Jena gives them back
+    /// (`java::prefix_map`).
+    fn of(prefixes: &[(String, String)]) -> Context {
+        let entries = super::java::prefix_map(prefixes);
+        let mut context = Context::default();
+        for (name, iri) in &entries {
+            if name.is_empty() {
+                context.vocab = Some(iri.clone());
+                continue;
+            }
+            // TermDefinitionBuilder 14.2.5: a simple term, its IRI ending with a gen-delim.
+            let delimited = iri.ends_with([':', '/', '?', '#', '[', ']', '@']) && JavaUri::parse(&iri[..iri.len() - 1]).is_some();
+            let prefix = !name.contains(':') && !name.contains('/') && (delimited || iri.starts_with("_:"));
+            context.terms.push((name.clone(), iri.clone(), prefix));
+        }
+        context
+    }
+
+    /// The context as the document holds it: the prefixes, then `@vocab`.
+    fn json(&self) -> Object {
+        let mut o = Object::new();
+        for (name, iri, _) in &self.terms {
+            o.insert(name.clone(), Json::string(iri.clone()));
+        }
+        if let Some(vocab) = &self.vocab {
+            o.insert("@vocab".into(), Json::string(vocab.clone()));
+        }
+        o
+    }
+
+    fn is_empty(&self) -> bool {
+        self.terms.is_empty() && self.vocab.is_none()
+    }
+
+    fn has_term(&self, name: &str) -> bool {
+        self.terms.iter().any(|(n, _, _)| n == name)
+    }
+
+    /// Titanium's IRI compaction (`UriCompaction`) against prefixes: a term
+    /// for the IRI itself, then (for a property or a type) what follows
+    /// `@vocab`, then the compact IRI that sorts first.
+    fn iri(&self, iri: &str, vocab: bool) -> Result<String> {
+        if self.is_empty() {
+            return Ok(iri.to_owned());
+        }
+        if vocab {
+            // The term of the IRI itself: the shortest, then the least (the inverse context's choice).
+            let term = self
+                .terms
+                .iter()
+                .filter(|(_, i, _)| i == iri)
+                .map(|(n, _, _)| n)
+                .min_by(|a, b| a.encode_utf16().count().cmp(&b.encode_utf16().count()).then_with(|| java_compare(a, b)));
+            if let Some(term) = term {
+                return Ok(term.clone());
+            }
+            if let Some(v) = &self.vocab {
+                if iri.len() > v.len() && iri.starts_with(v.as_str()) && !self.has_term(&iri[v.len()..]) {
+                    return Ok(iri[v.len()..].to_owned());
+                }
+            }
+        }
+        let mut compact: Option<String> = None;
+        for (name, mapping, prefix) in &self.terms {
+            if iri == mapping || !iri.starts_with(mapping.as_str()) || !prefix {
+                continue;
+            }
+            let candidate = format!("{name}:{}", &iri[mapping.len()..]);
+            if compact.as_ref().is_none_or(|c| java_compare(&candidate, c).is_lt()) && !self.has_term(&candidate) {
+                compact = Some(candidate);
+            }
+        }
+        if let Some(c) = compact {
+            return Ok(c);
+        }
+        // An absolute IRI without an authority whose scheme is a prefix would read back as a compact IRI.
+        if let Some((scheme, rest)) = iri.split_once(':') {
+            let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+            if is_scheme && !rest.starts_with("//") && self.terms.iter().any(|(n, _, prefix)| n == scheme && *prefix) {
+                return Err(Error::invalid(format!(
+                    "JSON-LD: the IRI <{iri}> is confused with the prefix {scheme}: (IRI_CONFUSED_WITH_PREFIX)"
+                )));
+            }
+        }
+        Ok(iri.to_owned())
+    }
+}
+
+/// Java's `String.compareTo`: by UTF-16 code units.
+fn java_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// No context is loaded: the one compacted against is empty.
@@ -147,20 +291,25 @@ fn copy(bg: &BeakGraph, resolver: &Resolver<'_>) -> Result<(JenaDataset, Exporte
 }
 
 /// A graph as Jena's `GraphMemFast` holds it: what comes out, and in what order.
-#[derive(Default)]
-struct JenaGraph {
+struct JenaGraph<N = Term> {
     /// Each subject's statements, subjects in the order they came.
-    subjects: IndexMap<Term, Bunch>,
+    subjects: IndexMap<N, Bunch<N>>,
+}
+
+impl<N> Default for JenaGraph<N> {
+    fn default() -> Self {
+        JenaGraph { subjects: IndexMap::new() }
+    }
 }
 
 /// The statements of one subject: an array of up to sixteen, then a hash set.
-enum Bunch {
-    Array(Vec<(Term, Term)>),
-    Hashed(Vec<(Term, Term)>, HashSet<(Term, Term)>),
+enum Bunch<N> {
+    Array(Vec<(N, N)>),
+    Hashed(Vec<(N, N)>, HashSet<(N, N)>),
 }
 
-impl JenaGraph {
-    fn add(&mut self, s: Term, p: Term, o: Term) {
+impl<N: Clone + Eq + std::hash::Hash> JenaGraph<N> {
+    fn add(&mut self, s: N, p: N, o: N) {
         let t = (p, o);
         let Some(bunch) = self.subjects.get_mut(&s) else {
             self.subjects.insert(s, Bunch::Array(vec![t]));
@@ -169,7 +318,7 @@ impl JenaGraph {
         // A full array becomes a hash set, which takes the array's statements last first.
         if let Bunch::Array(v) = bunch {
             if v.len() == 16 {
-                let reversed: Vec<(Term, Term)> = v.iter().rev().cloned().collect();
+                let reversed: Vec<(N, N)> = v.iter().rev().cloned().collect();
                 let set = reversed.iter().cloned().collect();
                 *bunch = Bunch::Hashed(reversed, set);
             }
@@ -189,13 +338,191 @@ impl JenaGraph {
     }
 
     /// The statements as `stream()` gives them: every container read from its end.
-    fn triples(&self) -> impl Iterator<Item = (&Term, &Term, &Term)> {
+    fn triples(&self) -> impl Iterator<Item = (&N, &N, &N)> {
         self.subjects.iter().rev().flat_map(|(s, bunch)| {
             let v = match bunch {
                 Bunch::Array(v) | Bunch::Hashed(v, _) => v,
             };
             v.iter().rev().map(move |(p, o)| (s, p, o))
         })
+    }
+}
+
+/// A graph as Jena's `GraphMemValue` holds it - the graph of
+/// `ModelFactory.createDefaultModel()`, which the reference's endpoint puts a
+/// `CONSTRUCT`'s answer in: subjects in a `HashCommon` table, each subject's
+/// statements in an array of up to nine, read from its end, then in a
+/// `HashCommon` table of their own. A table probes down from
+/// `hash × 127 mod capacity`, is half full at most, grows to a prime past twice
+/// its size, and is read from its last slot to its first.
+///
+/// A literal's hash takes in its datatype object's identity hash, which
+/// changes from one run of the reference to the next: the order of the
+/// statements of a subject with more than nine, some of them literals, is
+/// not one the reference keeps either. The datatype IRI's hash stands in.
+#[derive(Default)]
+struct ValueGraph {
+    subjects: Option<Table<Term, ValueBunch>>,
+}
+
+enum ValueBunch {
+    Array(Vec<(Term, Term)>),
+    Hashed(Table<(Term, Term), ()>),
+}
+
+/// Jena's `HashCommon`: keys with their hashes, and a value each.
+struct Table<K, V> {
+    slots: Vec<Option<(K, i32, V)>>,
+    size: usize,
+    threshold: usize,
+}
+
+impl<K: PartialEq, V> Table<K, V> {
+    fn new(capacity: usize) -> Self {
+        Table { slots: (0..capacity).map(|_| None).collect(), size: 0, threshold: capacity / 2 }
+    }
+
+    /// `Ok` the slot `key` is in, or `Err` the free slot it would go in.
+    fn find(&self, key: &K, hash: i32) -> std::result::Result<usize, usize> {
+        let capacity = self.slots.len();
+        let mut i = (hash.wrapping_mul(127) & 0x7fff_ffff) as usize % capacity;
+        loop {
+            match &self.slots[i] {
+                None => return Err(i),
+                Some((k, _, _)) if k == key => return Ok(i),
+                Some(_) => i = if i == 0 { capacity - 1 } else { i - 1 },
+            }
+        }
+    }
+
+    fn grow(&mut self) {
+        let capacity = next_size(self.slots.len() * 2);
+        let old = std::mem::replace(&mut self.slots, (0..capacity).map(|_| None).collect());
+        self.threshold = capacity / 2;
+        for (key, hash, value) in old.into_iter().flatten() {
+            let i = self.find(&key, hash).expect_err("keys are distinct");
+            self.slots[i] = Some((key, hash, value));
+        }
+    }
+
+    /// The entries from the last slot to the first.
+    fn entries(&self) -> impl Iterator<Item = &(K, i32, V)> {
+        self.slots.iter().rev().flatten()
+    }
+}
+
+/// `HashCommon.nextSize`: the first of its primes past `at_least`.
+fn next_size(at_least: usize) -> usize {
+    const PRIMES: [usize; 28] = [
+        7,
+        19,
+        37,
+        79,
+        149,
+        307,
+        617,
+        1237,
+        2477,
+        4957,
+        9923,
+        19_853,
+        39_709,
+        79_423,
+        158_849,
+        317_701,
+        635_413,
+        1_270_849,
+        2_541_701,
+        5_083_423,
+        10_166_857,
+        20_333_759,
+        40_667_527,
+        81_335_047,
+        162_670_111,
+        325_340_233,
+        650_680_469,
+        982_451_653,
+    ];
+    PRIMES.into_iter().find(|&p| p > at_least).unwrap_or(at_least | 1)
+}
+
+/// Jena's `Node.hashCode` (see [`ValueGraph`] for a literal's).
+fn value_node_hash(t: &Term) -> i32 {
+    match t {
+        Term::Literal(l) => {
+            let lang = l.language().unwrap_or("");
+            let datatype = l.language().map_or(l.datatype(), |_| "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString");
+            // Objects.hash(lexicalForm, lang, dtype)
+            let h = 31i32.wrapping_add(java_string_hash(l.lexical()));
+            let h = h.wrapping_mul(31).wrapping_add(java_string_hash(lang));
+            h.wrapping_mul(31).wrapping_add(java_string_hash(datatype))
+        }
+        other => java_node_hash(other),
+    }
+}
+
+impl ValueGraph {
+    fn add(&mut self, s: &Term, p: &Term, o: &Term) {
+        let subjects = self.subjects.get_or_insert_with(|| Table::new(10));
+        let hash = value_node_hash(s);
+        let i = match subjects.find(s, hash) {
+            Ok(i) => i,
+            Err(i) => {
+                subjects.slots[i] = Some((s.clone(), hash, ValueBunch::Array(Vec::new())));
+                subjects.size += 1;
+                if subjects.size == subjects.threshold {
+                    subjects.grow();
+                }
+                subjects.find(s, hash).expect("just put")
+            }
+        };
+        let bunch = &mut subjects.slots[i].as_mut().expect("found").2;
+        let t = (p.clone(), o.clone());
+        let triple_hash = |(p, o): &(Term, Term)| (hash >> 1) ^ value_node_hash(p) ^ value_node_hash(o).wrapping_shl(1);
+        if let ValueBunch::Array(v) = bunch {
+            if v.contains(&t) {
+                return;
+            }
+            if v.len() == 9 {
+                // HashedTripleBunch(arrayBunch): the array's statements put in from its end.
+                let mut table = Table::new(next_size(18));
+                for e in v.iter().rev() {
+                    let h = triple_hash(e);
+                    let at = table.find(e, h).expect_err("distinct");
+                    table.slots[at] = Some((e.clone(), h, ()));
+                    table.size += 1;
+                    if table.size > table.threshold {
+                        table.grow();
+                    }
+                }
+                *bunch = ValueBunch::Hashed(table);
+            }
+        }
+        match bunch {
+            ValueBunch::Array(v) => v.push(t),
+            ValueBunch::Hashed(table) => {
+                let h = triple_hash(&t);
+                if let Err(at) = table.find(&t, h) {
+                    table.slots[at] = Some((t, h, ()));
+                    table.size += 1;
+                    if table.size > table.threshold {
+                        table.grow();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The statements as `find(ANY, ANY, ANY)` gives them.
+    fn triples(&self) -> Vec<(&Term, &Term, &Term)> {
+        let mut out = Vec::new();
+        for (s, _, bunch) in self.subjects.iter().flat_map(Table::entries) {
+            match bunch {
+                ValueBunch::Array(v) => out.extend(v.iter().rev().map(|(p, o)| (s, p, o))),
+                ValueBunch::Hashed(table) => out.extend(table.entries().map(|((p, o), _, _)| (s, p, o))),
+            }
+        }
+        out
     }
 }
 
@@ -237,9 +564,29 @@ impl JenaDataset {
     }
 }
 
-/// Java's `String.hashCode`: over UTF-16 code units.
-fn java_string_hash(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, u| h.wrapping_mul(31).wrapping_add(i32::from(u)))
+/// `triples`, added in this order to Jena's default graph (`GraphMemFast`), as
+/// it gives them back: what a `DESCRIBE` answers with, in Jena.
+#[cfg(feature = "sparql")]
+pub(crate) fn graph_mem_fast_order<N: Clone + Eq + std::hash::Hash>(triples: impl IntoIterator<Item = (N, N, N)>) -> Vec<(N, N, N)> {
+    let mut graph = JenaGraph::default();
+    for (s, p, o) in triples {
+        graph.add(s, p, o);
+    }
+    graph.triples().map(|(s, p, o)| (s.clone(), p.clone(), o.clone())).collect()
+}
+
+/// The order a `java.util.HashSet<Node>` of `size` nodes gives back `nodes`,
+/// IRIs and blank nodes among them, put in in this order: the indexes of
+/// `nodes`. The resources a `DESCRIBE` describes, in Jena.
+#[cfg(feature = "sparql")]
+pub(crate) fn hash_set_order(nodes: &[Term], size: usize) -> Vec<usize> {
+    let mut capacity = 16usize;
+    while size > capacity * 3 / 4 {
+        capacity *= 2;
+    }
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by_key(|&i| (bucket(java_node_hash(&nodes[i]), capacity), i));
+    order
 }
 
 /// Jena's `Node.hashCode` of a graph name.
@@ -250,12 +597,6 @@ fn java_node_hash(t: &Term) -> i32 {
         Term::Blank(b) => 25i32.wrapping_add(31i32.wrapping_add(java_string_hash(b))),
         other => java_string_hash(&other.to_string()),
     }
-}
-
-/// The bucket of `java.util.HashMap` a hash falls in.
-fn bucket(h: i32, capacity: usize) -> usize {
-    let spread = h ^ ((h as u32) >> 16) as i32;
-    (spread as u32 as usize) & (capacity - 1)
 }
 
 /// A use of a node from another node's property, as Titanium remembers it:
@@ -519,18 +860,39 @@ fn to_object(object: &str, datatype: Option<&str>, language: Option<&str>) -> Re
     Ok(result)
 }
 
-/// Titanium's compaction of an expanded document against an empty context.
-fn compact_document(expanded: Vec<Json>) -> Json {
-    let items: Vec<Json> = expanded.iter().map(|e| compact(e, None)).filter(|c| !c.is_null()).collect();
-    match items.len() {
-        0 => Json::Object(Object::new()),
-        1 => items.into_iter().next().expect("one"),
-        _ => {
-            let mut o = Object::new();
-            o.insert("@graph".into(), Json::Array(items));
-            Json::Object(o)
+/// Titanium's compaction of an expanded document against `context`
+/// (`CompactionProcessor`): the context goes last, and not on an empty document.
+fn compact_document(expanded: Vec<Json>, context: &Context) -> Result<Json> {
+    let mut items = Vec::new();
+    for e in &expanded {
+        let c = compact(e, None, context)?;
+        if !c.is_null() {
+            items.push(c);
         }
     }
+    let mut document = match items.len() {
+        0 => return Ok(Json::Object(Object::new())),
+        1 => match items.into_iter().next().expect("one") {
+            Json::Object(o) => o,
+            other => {
+                let mut o = Object::new();
+                o.insert(context.iri("@graph", true)?, Json::Array(vec![other]));
+                o
+            }
+        },
+        _ => {
+            let mut o = Object::new();
+            o.insert(context.iri("@graph", true)?, Json::Array(items));
+            o
+        }
+    };
+    if document.is_empty() {
+        return Ok(Json::Object(document));
+    }
+    if !context.is_empty() {
+        document.insert("@context".into(), Json::Object(context.json()));
+    }
+    Ok(Json::Object(document))
 }
 
 /// JSON-LD's "add value": several values of a key make an array.
@@ -570,10 +932,16 @@ fn blank(s: &str) -> bool {
     s.chars().all(crate::rdf::jsonld::uri::java_whitespace)
 }
 
-fn compact(element: &Json, active_property: Option<&str>) -> Json {
-    match element {
+fn compact(element: &Json, active_property: Option<&str>, context: &Context) -> Result<Json> {
+    Ok(match element {
         Json::Array(items) => {
-            let result: Vec<Json> = items.iter().map(|i| compact(i, active_property)).filter(|c| !c.is_null()).collect();
+            let mut result = Vec::new();
+            for i in items {
+                let c = compact(i, active_property, context)?;
+                if !c.is_null() {
+                    result.push(c);
+                }
+            }
             if result.is_empty() || result.len() > 1 || matches!(active_property, Some("@graph" | "@set")) {
                 Json::Array(result)
             } else {
@@ -589,7 +957,7 @@ fn compact(element: &Json, active_property: Option<&str>) -> Json {
                 && !o.contains_key("@index")
             {
                 if let Some(v) = o.get("@value") {
-                    return v.clone();
+                    return Ok(v.clone());
                 }
             }
             if o.contains_key("@value")
@@ -597,23 +965,39 @@ fn compact(element: &Json, active_property: Option<&str>) -> Json {
                 && !matches!(o.get("@value"), Some(Json::String(_)))
                 && !o.contains_key("@index")
             {
-                return o["@value"].clone();
+                return Ok(o["@value"].clone());
             }
             let mut result = Object::new();
             for (key, value) in o {
                 match key.as_str() {
                     "@id" => {
                         let v = match value {
-                            Json::String(s) if !blank(s) => Json::string(s.clone()),
+                            Json::String(s) if !blank(s) => Json::string(context.iri(s, false)?),
                             _ => Json::Null,
                         };
                         result.insert("@id".into(), v);
                     }
-                    "@type" => add_value(&mut result, "@type", value.clone(), false),
+                    "@type" => {
+                        let compacted = match value {
+                            Json::String(t) => Json::string(context.iri(t, true)?),
+                            Json::Array(types) => Json::Array(
+                                types
+                                    .iter()
+                                    .map(|t| {
+                                        Ok(t.as_str().map(|t| context.iri(t, true)).transpose()?.map_or_else(|| t.clone(), Json::string))
+                                    })
+                                    .collect::<Result<_>>()?,
+                            ),
+                            other => other.clone(),
+                        };
+                        add_value(&mut result, "@type", compacted, false)
+                    }
                     "@direction" | "@index" | "@language" | "@value" => {
                         result.insert(key.clone(), value.clone());
                     }
-                    property => {
+                    expanded => {
+                        let compacted_property = context.iri(expanded, true)?;
+                        let property = compacted_property.as_str();
                         let items = value.items();
                         if items.is_empty() {
                             // Titanium's two-argument add: as an array.
@@ -622,7 +1006,7 @@ fn compact(element: &Json, active_property: Option<&str>) -> Json {
                         let as_array = matches!(property, "@graph" | "@list");
                         for item in items {
                             if let Some(list) = item.get("@list").filter(|_| item.as_object().is_some_and(|i| i.contains_key("@list"))) {
-                                let compacted = match compact(list, Some(property)) {
+                                let compacted = match compact(list, Some(property), context)? {
                                     Json::Array(a) => a,
                                     single => vec![single],
                                 };
@@ -630,7 +1014,7 @@ fn compact(element: &Json, active_property: Option<&str>) -> Json {
                                 wrapped.insert("@list".into(), Json::Array(compacted));
                                 add_value(&mut result, property, Json::Object(wrapped), as_array);
                             } else {
-                                let compacted = compact(item, Some(property));
+                                let compacted = compact(item, Some(property), context)?;
                                 add_value(&mut result, property, compacted, as_array);
                             }
                         }
@@ -640,7 +1024,7 @@ fn compact(element: &Json, active_property: Option<&str>) -> Json {
             Json::Object(result)
         }
         other => other.clone(),
-    }
+    })
 }
 
 /// Parsson's pretty printer: four spaces an indent, a space after a colon.

@@ -1,0 +1,4 @@
+<http://ex/dave> <http://ex/p> _:b1 .
+<http://ex/alice> <http://ex/p> <http://ex/bob> .
+<http://ex/alice> <http://ex/p> <http://ex/carol> .
+<http://ex/bob> <http://ex/p> <http://ex/carol> .

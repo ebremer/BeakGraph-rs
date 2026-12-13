@@ -689,7 +689,10 @@ fn get(ctx: &mut Ctx<'_>, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()
             rdfwrite::write_turtle(&mut out, &[], &mut triples.into_iter().map(Ok))?;
             ("text/turtle", out)
         } else {
-            ("application/ld+json", rdfwrite::jsonld(&triples))
+            // The reference's: a default model of the triples, no prefixes, written as JSON-LD.
+            let mut out = Vec::new();
+            crate::export::write_graph_jsonld(&triples, &[], &mut out).map_err(io::Error::other)?;
+            ("application/ld+json", out)
         };
         let lm = ctx.last_modified_of(ctx.live_item(&uri).modified.as_deref());
         if let Some(r) = preconditions(req, &mut headers, &content_etag(content_type, &body), lm) {

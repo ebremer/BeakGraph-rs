@@ -1,0 +1,8 @@
+PREFIX : <http://ex/>
+
+:dave   :p      _:b0 .
+
+:alice  :p      :bob;
+        :p      :carol .
+
+:bob    :p      :carol .

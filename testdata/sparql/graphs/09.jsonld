@@ -1,0 +1,42 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/g1",
+            "http://ex/about": "graph one"
+        },
+        {
+            "@id": "http://ex/bob",
+            "http://ex/knows": {
+                "@id": "http://ex/alice"
+            }
+        },
+        {
+            "@id": "http://ex/alice",
+            "http://ex/knows": {
+                "@id": "http://ex/bob"
+            }
+        },
+        {
+            "@id": "http://ex/z",
+            "http://ex/p": "in a blank graph"
+        },
+        {
+            "@id": "http://ex/s",
+            "http://ex/p": [
+                {
+                    "@language": "en-us",
+                    "@value": "o"
+                },
+                {
+                    "@id": "http://ex/o"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/carol",
+            "http://ex/knows": {
+                "@id": "http://ex/dave"
+            }
+        }
+    ]
+}

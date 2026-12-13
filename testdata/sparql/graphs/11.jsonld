@@ -1,0 +1,29 @@
+{
+    "@graph": [
+        {
+            "@id": "_:b00000000000000000003",
+            "ex:v": {
+                "@value": "0.9",
+                "@type": "xsd:double"
+            }
+        },
+        {
+            "@id": "ex:bob",
+            "ex:v": {
+                "@value": "1.5",
+                "@type": "xsd:double"
+            }
+        },
+        {
+            "@id": "ex:carol",
+            "ex:v": {
+                "@value": "61.5",
+                "@type": "xsd:decimal"
+            }
+        }
+    ],
+    "@context": {
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "ex": "http://ex/"
+    }
+}

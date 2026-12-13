@@ -1000,6 +1000,18 @@ fn reference_answer(recorded: &Value, ordered: bool) -> Result<Answer, String> {
         return Ok(Answer::Graph(rows));
     }
     let srj = &recorded["srj"];
+    // A graph the endpoint wrote as JSON-LD, asked for JSON results (a CONSTRUCT
+    // that the corpus did not know for one, since spargebra refused it then).
+    if srj.get("@graph").is_some() || srj.get("@context").is_some() {
+        let mut rows = Vec::new();
+        let text = serde_json::to_vec(srj).unwrap();
+        beakgraph::rdf::jsonld::parse(&text, "http://beakgraph.invalid/", std::path::Path::new("answer.jsonld"), |st| {
+            rows.push(vec![Some(T::of_store(&st.subject)), Some(T::of_store(&st.predicate)), Some(T::of_store(&st.object))]);
+            Ok(())
+        })
+        .map_err(|e| format!("the reference's JSON-LD: {e}"))?;
+        return Ok(Answer::Graph(rows));
+    }
     if let Some(b) = srj.get("boolean").and_then(Value::as_bool) {
         return Ok(Answer::Boolean(b));
     }

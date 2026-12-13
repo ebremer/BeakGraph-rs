@@ -1,0 +1,24 @@
+<http://ex/bob> <http://ex/v> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/bob> <http://ex/w> "x\ny" .
+<http://ex/bob> <http://ex/l> "chat"@fr .
+<http://ex/bob> <http://ex/d> "2020-01-01"^^<http://www.w3.org/2001/XMLSchema#date> .
+<http://ex/bob> <http://ex/b> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
+<http://ex/bob> <http://ex/n> "-5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/bob> <http://ex/e> "1.5e3"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/bob> <http://ex/t> <<( <http://ex/bob> <http://ex/v> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> )>> .
+<http://ex/carol> <http://ex/v> "61.5"^^<http://www.w3.org/2001/XMLSchema#decimal> .
+<http://ex/carol> <http://ex/w> "x\ny" .
+<http://ex/carol> <http://ex/l> "chat"@fr .
+<http://ex/carol> <http://ex/d> "2020-01-01"^^<http://www.w3.org/2001/XMLSchema#date> .
+<http://ex/carol> <http://ex/b> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
+<http://ex/carol> <http://ex/n> "-5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/carol> <http://ex/e> "1.5e3"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/carol> <http://ex/t> <<( <http://ex/carol> <http://ex/v> "61.5"^^<http://www.w3.org/2001/XMLSchema#decimal> )>> .
+_:b1 <http://ex/v> "0.9"^^<http://www.w3.org/2001/XMLSchema#double> .
+_:b1 <http://ex/w> "x\ny" .
+_:b1 <http://ex/l> "chat"@fr .
+_:b1 <http://ex/d> "2020-01-01"^^<http://www.w3.org/2001/XMLSchema#date> .
+_:b1 <http://ex/b> "true"^^<http://www.w3.org/2001/XMLSchema#boolean> .
+_:b1 <http://ex/n> "-5"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:b1 <http://ex/e> "1.5e3"^^<http://www.w3.org/2001/XMLSchema#double> .
+_:b1 <http://ex/t> <<( _:b1 <http://ex/v> "0.9"^^<http://www.w3.org/2001/XMLSchema#double> )>> .

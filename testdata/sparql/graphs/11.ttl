@@ -1,0 +1,8 @@
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX ex: <http://ex/>
+
+ex:bob  ex:v    "1.5"^^xsd:double .
+
+ex:carol  ex:v  61.5 .
+
+_:b0    ex:v    "0.9"^^xsd:double .

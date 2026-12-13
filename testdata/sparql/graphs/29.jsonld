@@ -1,0 +1,41 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:age": {
+                "@value": "37",
+                "@type": "xsd:integer"
+            },
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:carol",
+            "ex:age": {
+                "@value": "29",
+                "@type": "xsd:long"
+            },
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "ex:age": {
+                "@value": "7",
+                "@type": "xsd:int"
+            },
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:alice",
+            "ex:age": {
+                "@value": "42",
+                "@type": "xsd:int"
+            },
+            "@type": "ex:Person"
+        }
+    ],
+    "@context": {
+        "r2": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "ex": "http://ex/"
+    }
+}

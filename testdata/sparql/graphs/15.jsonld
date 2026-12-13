@@ -1,0 +1,30 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:knew": {
+                "@id": "ex:carol"
+            }
+        },
+        {
+            "@id": "ex:dave",
+            "ex:knew": {
+                "@id": "_:b00000000000000000002"
+            }
+        },
+        {
+            "@id": "ex:alice",
+            "ex:knew": [
+                {
+                    "@id": "ex:carol"
+                },
+                {
+                    "@id": "ex:bob"
+                }
+            ]
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

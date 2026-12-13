@@ -1,0 +1,38 @@
+{
+    "@id": "ex:alice",
+    "ex": {
+        "@value": "8",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:_z": {
+        "@value": "7",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:1a": {
+        "@value": "6",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:café": {
+        "@value": "5",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:a:b": {
+        "@value": "4",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:%41": {
+        "@value": "3",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:-y": {
+        "@value": "2",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "ex:x.": {
+        "@value": "1",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

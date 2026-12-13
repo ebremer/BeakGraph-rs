@@ -1,0 +1,3 @@
+[alias]
+# The project's checks, run here and offline (xtask/): `cargo ci --help`.
+ci = "run --quiet --locked --offline -p xtask --"

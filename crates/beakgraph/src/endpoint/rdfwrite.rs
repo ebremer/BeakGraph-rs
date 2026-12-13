@@ -1,15 +1,15 @@
-//! Triples written out: N-Triples, Turtle, JSON-LD and RDF/XML, for what the
-//! endpoint answers with a graph - a `CONSTRUCT` or `DESCRIBE`, a container's
-//! description, the metadata cache.
+//! Triples written out: N-Triples, Turtle and RDF/XML, for what the endpoint
+//! answers with a graph - a `CONSTRUCT` or `DESCRIBE`, a container's
+//! description, the metadata cache. (JSON-LD is the reference's own, from
+//! [`crate::export::write_graph_jsonld`], and so is a `CONSTRUCT`'s or
+//! `DESCRIBE`'s Turtle, from [`crate::export::write_turtle_stream`].)
 //!
-//! The statements are the same as the reference's; the text is not Jena's:
-//! Turtle groups a subject's statements and abbreviates with the prefixes it
-//! is given, JSON-LD is in expanded form, RDF/XML is one `rdf:Description` a
-//! subject.
+//! The statements are the same as the reference's; the text here is not
+//! Jena's: Turtle (a directory's descriptions, the metadata; Jena's pretty
+//! writer there) groups a subject's statements and abbreviates with the
+//! prefixes it is given, RDF/XML is one `rdf:Description` a subject.
 
 use std::io::{self, Write};
-
-use serde_json::{Map, Value, json};
 
 use crate::term::{RDF, Term, XSD_STRING};
 
@@ -153,60 +153,6 @@ fn skip_space_and_comments(mut s: &str) -> &str {
 /// term or a sequence.
 pub fn needs_rdf12(t: &Triple) -> bool {
     matches!(t.2, Term::Triple(_) | Term::Sequence(_))
-}
-
-/// Triples as JSON-LD in expanded form: a node object a subject, in the
-/// order the subjects come.
-pub fn jsonld(triples: &[Triple]) -> Vec<u8> {
-    let mut nodes: indexmap::IndexMap<String, Map<String, Value>> = indexmap::IndexMap::new();
-    for (s, p, o) in triples {
-        let id = node_id(s);
-        let node = nodes.entry(id.clone()).or_insert_with(|| {
-            let mut m = Map::new();
-            m.insert("@id".into(), Value::String(id.clone()));
-            m
-        });
-        let (key, value) = if p.as_iri() == Some(RDF_TYPE) && matches!(o, Term::Iri(_) | Term::Blank(_)) {
-            ("@type".to_owned(), Value::String(node_id(o)))
-        } else {
-            (p.as_iri().unwrap_or_default().to_owned(), jsonld_object(o))
-        };
-        match node.entry(key).or_insert_with(|| Value::Array(Vec::new())) {
-            Value::Array(values) => values.push(value),
-            _ => unreachable!("values are arrays"),
-        }
-    }
-    let doc = Value::Array(nodes.into_values().map(Value::Object).collect());
-    let mut out = serde_json::to_vec_pretty(&doc).expect("JSON values serialize");
-    out.push(b'\n');
-    out
-}
-
-fn node_id(t: &Term) -> String {
-    match t {
-        Term::Iri(i) => i.to_string(),
-        Term::Blank(b) => format!("_:{b}"),
-        other => other.to_string(),
-    }
-}
-
-fn jsonld_object(o: &Term) -> Value {
-    match o {
-        Term::Literal(l) => {
-            let mut m = Map::new();
-            m.insert("@value".into(), Value::String(l.lexical().to_owned()));
-            if let Some(lang) = l.language() {
-                m.insert("@language".into(), Value::String(lang.to_owned()));
-                if let Some(d) = l.direction() {
-                    m.insert("@direction".into(), Value::String(d.as_str().to_owned()));
-                }
-            } else if l.datatype() != XSD_STRING {
-                m.insert("@type".into(), Value::String(l.datatype().to_owned()));
-            }
-            Value::Object(m)
-        }
-        other => json!({ "@id": node_id(other) }),
-    }
 }
 
 /// Triples as RDF/XML; `Err` names a predicate no QName can spell.

@@ -1,0 +1,36 @@
+{
+    "@graph": [
+        {
+            "@id": "p5:bob",
+            "p5:age": {
+                "@value": "37",
+                "@type": "q2:integer"
+            }
+        },
+        {
+            "@id": "p5:carol",
+            "p5:age": {
+                "@value": "29",
+                "@type": "q2:long"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "p5:age": {
+                "@value": "7",
+                "@type": "q2:int"
+            }
+        },
+        {
+            "@id": "p5:alice",
+            "p5:age": {
+                "@value": "42",
+                "@type": "q2:int"
+            }
+        }
+    ],
+    "@context": {
+        "q2": "http://www.w3.org/2001/XMLSchema#",
+        "p5": "http://ex/"
+    }
+}

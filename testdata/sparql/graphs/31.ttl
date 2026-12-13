@@ -1,0 +1,9 @@
+PREFIX e2: <http://ex/>
+PREFIX ex: <http://ex/>
+
+ex:dave  ex:knows  _:b0 .
+
+ex:alice  ex:knows  ex:bob;
+        ex:knows  ex:carol .
+
+ex:bob  ex:knows  ex:carol .

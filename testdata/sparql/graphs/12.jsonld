@@ -1,0 +1,27 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:alice",
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:dave",
+            "@type": "ex:Robot"
+        },
+        {
+            "@id": "ex:knows",
+            "@type": "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property"
+        },
+        {
+            "@id": "ex:carol",
+            "@type": "ex:Person"
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

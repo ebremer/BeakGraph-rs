@@ -173,7 +173,8 @@ fn one_store_answers_at_rdf() {
     assert_eq!(get(port, &construct, "application/ld+json").status, 400);
     let plain = format!("/rdf?query={}", q("CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o FILTER(!isTriple(?o)) }"));
     let a = get(port, &plain, "application/ld+json");
-    assert_eq!((a.status, a.json().as_array().map(|n| !n.is_empty())), (200, Some(true)));
+    // The reference's JSON-LD: compacted, the nodes under @graph (no prefixes, no @context).
+    assert_eq!((a.status, a.json()["@graph"].as_array().map(|n| !n.is_empty())), (200, Some(true)));
     let a = get(port, &plain, "application/rdf+xml");
     assert!(a.status == 200 && a.text().starts_with("<?xml"), "{}", a.text());
     // Errors as the reference's container writes them.

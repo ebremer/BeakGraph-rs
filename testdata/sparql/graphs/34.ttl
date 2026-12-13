@@ -1,0 +1,6 @@
+PREFIX ex: <http://ex/>
+
+<http://example.org/a/very/long/subject/iri>
+        ex:p    "42"^^<http://www.w3.org/2001/XMLSchema#int>;
+        <http://example.org/a/very/long/predicate/iri/here>  "42"^^<http://www.w3.org/2001/XMLSchema#int>;
+        ex:q    1 .

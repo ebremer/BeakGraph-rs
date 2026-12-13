@@ -31,20 +31,21 @@ the store is asked the query, and the answer is held to three others:
   writes them, language tags in its case.
 
 `expected.txt` lists every test whose outcome is not a pass that the reference shares, with the
-reason. As of this writing there are 60:
+reason. As of this writing there are 28:
 
 - 7 the store's keeping of numbers by value, which the reference shares;
+- 1 a cast to the datatype a literal has, which gives the literal itself, as in the reference;
 - 5 collections, sequences in rdf-array: 4 tests over data the v6 reference cannot read, which pass
   here, and a collection as a template's subject, which a sequence may not be;
-- 27 spareval's (GRAPH scoping, `VALUES` and subqueries inside `GRAPH`, zero-length paths over an
-  empty dataset, `GROUP_CONCAT`'s language tag, `BNODE(str)`, and seven parser verdicts);
-- 21 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
-  `TODO.md`; the others are values it writes another way, such as a cast keeping its lexical form.
+- 15 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
+  `TODO.md`; the others are values it writes another way.
 
-Of the 602 queries, 553 are answered as the reference answers them, 40 otherwise; the reference fails 6
-that are answered here, and spargebra refuses 3 that the reference answers. Held to the suites
-themselves, the reference answers 576 of the 598 it has stores for as they say; this repository, 571
-of 602.
+None is spareval's any longer: where its semantics or spargebra's verdicts differ from SPARQL's, the
+query is rewritten (`crates/beakgraph/src/sparql/scope.rs`, `syntax.rs`).
+
+Of the 602 queries, 582 are answered as the reference answers them, 14 otherwise; the reference fails 6
+that are answered here. Held to the suites themselves, the reference answers 577 of the 598 it has
+stores for as they say; this repository, 593 of 602.
 
 **Which reference.** As for `../sparql` and `../export`: the main line of BeakGraph 0.20.0
 (`6d58aa2`, Jena 6.2.0, format v6), since the v7 build needs a Jena snapshot not at hand. A v6

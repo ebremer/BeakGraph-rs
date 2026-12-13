@@ -1,0 +1,49 @@
+PREFIX ex: <http://ex/>
+
+ex:bob  ex:p    _:b0 .
+
+_:b0    ex:name  "Bob" .
+
+ex:bob  ex:q    _:b1 .
+
+_:b2    ex:of   ex:bob .
+
+ex:dave  ex:p   _:b3 .
+
+_:b3    ex:name  "Dave" .
+
+ex:dave  ex:q   _:b4 .
+
+_:b5    ex:of   ex:dave .
+
+_:b6    ex:p    _:b7 .
+
+_:b7    ex:name  "Nobody" .
+
+_:b6    ex:q    _:b8 .
+
+_:b9    ex:of   _:b6 .
+
+ex:carol  ex:p  _:b10 .
+
+_:b10   ex:name  "Carol"@en-GB .
+
+ex:carol  ex:q  _:b11 .
+
+_:b12   ex:of   ex:carol .
+
+ex:alice  ex:p  _:b13 .
+
+_:b13   ex:name  "Alice"@en-US .
+
+ex:alice  ex:q  _:b14 .
+
+_:b15   ex:of   ex:alice .
+
+ex:alice  ex:p  _:b16 .
+
+_:b16   ex:name  "Alicia"@es .
+
+ex:alice  ex:q  _:b17 .
+
+_:b18   ex:of   ex:alice .

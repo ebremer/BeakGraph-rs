@@ -1,0 +1,25 @@
+PREFIX zz: <http://zz/>
+PREFIX a: <http://a/>
+PREFIX ex: <http://ex/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX e2: <http://ex/a>
+PREFIX foaf: <http://xmlns.com/foaf/0.1/>
+PREFIX exa: <http://ex/al>
+
+ex:bob  ex:name   "Bob";
+        rdf:type  ex:Named .
+
+ex:dave  ex:name  "Dave";
+        rdf:type  ex:Named .
+
+_:b0    ex:name   "Nobody";
+        rdf:type  ex:Named .
+
+ex:carol  ex:name  "Carol"@en-GB;
+        rdf:type  ex:Named .
+
+ex:alice  ex:name  "Alice"@en-US;
+        rdf:type  ex:Named;
+        ex:name   "Alicia"@es;
+        rdf:type  ex:Named .

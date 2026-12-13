@@ -1,0 +1,35 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:aged": {
+                "@value": "37",
+                "@type": "http://www.w3.org/2001/XMLSchema#integer"
+            }
+        },
+        {
+            "@id": "ex:carol",
+            "ex:aged": {
+                "@value": "29",
+                "@type": "http://www.w3.org/2001/XMLSchema#long"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "ex:aged": {
+                "@value": "7",
+                "@type": "http://www.w3.org/2001/XMLSchema#int"
+            }
+        },
+        {
+            "@id": "ex:alice",
+            "ex:aged": {
+                "@value": "42",
+                "@type": "http://www.w3.org/2001/XMLSchema#int"
+            }
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

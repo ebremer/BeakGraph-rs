@@ -4,8 +4,9 @@
 //!
 //! A store's answers: `SELECT` and `ASK` in JSON, CSV or TSV when the
 //! `Accept` header names one, XML otherwise; `CONSTRUCT` and `DESCRIBE` in
-//! N-Triples or Turtle, streamed, or JSON-LD and RDF/XML, held whole and so
-//! limited to a million triples. Document-relative IRIs are resolved against
+//! N-Triples or Turtle (Jena's streaming writer's, with the query's
+//! prefixes), streamed, or JSON-LD and RDF/XML, held whole and so limited to
+//! a million triples. Document-relative IRIs are resolved against
 //! the URL the store is served from. A query over its time limit is answered
 //! 503; an answer is kept, and given again to the same query, unless it may
 //! change from run to run. An answer is held back until 16 KiB of it are
@@ -577,7 +578,7 @@ fn write_graph(
             rdfwrite::write_ntriples(out, triples).map_err(unwrap)?;
         }
         "ttl" => {
-            rdfwrite::write_turtle(out, prefixes, triples).map_err(unwrap)?;
+            crate::export::write_turtle_stream(out, prefixes, triples).map_err(unwrap)?;
         }
         _ => {
             let mut held = Vec::new();
@@ -602,7 +603,9 @@ fn write_graph(
                 )));
             }
             let body = if format == "jsonld" {
-                rdfwrite::jsonld(&held)
+                let mut body = Vec::new();
+                crate::export::write_graph_jsonld(&held, prefixes, &mut body)?;
+                body
             } else {
                 match rdfwrite::rdfxml(&held) {
                     Ok(b) => b,

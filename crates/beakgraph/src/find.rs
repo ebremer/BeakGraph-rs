@@ -53,25 +53,31 @@ impl BeakGraph {
         predicate: Option<&Term>,
         object: Option<&Term>,
     ) -> Result<QuadsMatching<'_>> {
-        let mut union = None;
-        let ids: Box<dyn Iterator<Item = QuadIds> + '_> = match self.pattern_ids(graph, subject, predicate, object)? {
-            None => Box::new(std::iter::empty()),
-            Some(PatternIds { graph, subject: s, predicate: p, object: o }) => match graph {
-                GraphIds::One(g) => Box::new(self.quad_ids(g, s, p, o)),
-                GraphIds::Any => Box::new(self.graph_ids().flat_map(move |g| self.quad_ids(g, s, p, o))),
-                GraphIds::Union => {
-                    union = Some(Term::iri(UNION_GRAPH));
-                    Box::new(self.union_quad_ids(self.named_graph_ids()?, s, p, o))
-                }
-            },
-        };
-        Ok(QuadsMatching { bg: self, ids, union, last: Default::default() })
+        crate::remote::caught(|| {
+            let mut union = None;
+            let ids: Box<dyn Iterator<Item = QuadIds> + '_> = match self.pattern_ids(graph, subject, predicate, object)? {
+                None => Box::new(std::iter::empty()),
+                Some(PatternIds { graph, subject: s, predicate: p, object: o }) => match graph {
+                    GraphIds::One(g) => Box::new(self.quad_ids(g, s, p, o)),
+                    GraphIds::Any => Box::new(self.graph_ids().flat_map(move |g| self.quad_ids(g, s, p, o))),
+                    GraphIds::Union => {
+                        union = Some(Term::iri(UNION_GRAPH));
+                        Box::new(self.union_quad_ids(self.named_graph_ids()?, s, p, o))
+                    }
+                },
+            };
+            Ok(QuadsMatching { bg: self, ids, union, last: Default::default() })
+        })
     }
 
     /// How many quads match a pattern of terms: what [`BeakGraph::quads_matching`]
     /// would return, counted off the index (see [`BeakGraph::count_ids`]) - but
     /// in the union graph, where a triple two graphs hold is one, by a scan.
     pub fn count(&self, graph: Option<&Term>, subject: Option<&Term>, predicate: Option<&Term>, object: Option<&Term>) -> Result<u64> {
+        crate::remote::caught(|| self.count_terms(graph, subject, predicate, object))
+    }
+
+    fn count_terms(&self, graph: Option<&Term>, subject: Option<&Term>, predicate: Option<&Term>, object: Option<&Term>) -> Result<u64> {
         Ok(match self.pattern_ids(graph, subject, predicate, object)? {
             None => 0,
             Some(PatternIds { graph: GraphIds::Union, subject: s, predicate: p, object: o }) => {
@@ -309,7 +315,13 @@ impl Iterator for QuadsMatching<'_> {
     type Item = Result<Quad>;
 
     fn next(&mut self) -> Option<Result<Quad>> {
-        let ids = self.ids.next()?;
-        Some(self.quad(ids))
+        // A remote read that fails is an error, and the end.
+        match crate::remote::caught(|| Ok(self.ids.next().map(|ids| self.quad(ids)))) {
+            Ok(quad) => quad,
+            Err(e) => {
+                self.ids = Box::new(std::iter::empty());
+                Some(Err(e))
+            }
+        }
     }
 }

@@ -1,0 +1,24 @@
+PREFIX ex: <http://ex/>
+
+ex:dave  ex:p   _:b0 .
+
+_:b0    ex:q    _:b1 .
+
+ex:dave  ex:r   _:b2 .
+
+ex:alice  ex:p  _:b3 .
+
+_:b3    ex:q    ex:bob .
+
+ex:alice  ex:r  _:b4;
+        ex:p    _:b5 .
+
+_:b5    ex:q    ex:carol .
+
+ex:alice  ex:r  _:b6 .
+
+ex:bob  ex:p    _:b7 .
+
+_:b7    ex:q    ex:carol .
+
+ex:bob  ex:r    _:b8 .

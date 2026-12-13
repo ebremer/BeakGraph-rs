@@ -1,0 +1,13 @@
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX ex: <http://ex/>
+
+ex:alice  rdf:type  ex:Person;
+        ex:name   "Alice"@en-US;
+        rdf:type  ex:Person;
+        ex:name   "Alicia"@es .
+
+ex:bob  rdf:type  ex:Person;
+        ex:name   "Bob" .
+
+ex:carol  rdf:type  ex:Person;
+        ex:name   "Carol"@en-GB .

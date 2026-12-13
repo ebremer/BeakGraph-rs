@@ -1,0 +1,10 @@
+<http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+_:b1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> )>> .
+_:b1 <http://ex/src> _:b2 .
+_:b2 <http://ex/q> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+_:b3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( _:b2 <http://ex/q> "42"^^<http://www.w3.org/2001/XMLSchema#int> )>> .
+_:b3 <http://ex/deep> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:b1 <http://ex/n> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+_:b4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> )>> .
+_:b4 <http://ex/other> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/age> "7"^^<http://www.w3.org/2001/XMLSchema#integer> .

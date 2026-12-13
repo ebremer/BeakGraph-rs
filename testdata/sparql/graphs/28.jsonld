@@ -1,0 +1,35 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:name": "Bob",
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:carol",
+            "ex:name": {
+                "@language": "en-gb",
+                "@value": "Carol"
+            },
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:alice",
+            "ex:name": [
+                {
+                    "@language": "es",
+                    "@value": "Alicia"
+                },
+                {
+                    "@language": "en-us",
+                    "@value": "Alice"
+                }
+            ],
+            "@type": "ex:Person"
+        }
+    ],
+    "@context": {
+        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "ex": "http://ex/"
+    }
+}

@@ -1,0 +1,18 @@
+{
+    "@id": "http://example.org/a/very/long/subject/iri",
+    "ex:q": {
+        "@value": "1",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "http://example.org/a/very/long/predicate/iri/here": {
+        "@value": "42",
+        "@type": "http://www.w3.org/2001/XMLSchema#int"
+    },
+    "ex:p": {
+        "@value": "42",
+        "@type": "http://www.w3.org/2001/XMLSchema#int"
+    },
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

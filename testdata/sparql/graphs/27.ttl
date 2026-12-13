@@ -1,0 +1,10 @@
+PREFIX ex: <http://ex/>
+
+ex:r6   <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies>  <<( ex:alice ex:age "42"^^<http://www.w3.org/2001/XMLSchema#int> )>>;
+        ex:src  _:b0 .
+
+_:b0    ex:q    1 .
+
+ex:r6   ex:w    2 .
+
+ex:alice  ex:z  3 .

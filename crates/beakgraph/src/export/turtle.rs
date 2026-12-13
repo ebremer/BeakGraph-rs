@@ -64,10 +64,14 @@ const INDENT_GNMD: usize = 4;
 /// resolved against `base`; without one it is written as stored, which both
 /// syntaxes can carry, and [`Exported::relative_iris`] says so.
 pub fn write_turtle(bg: &BeakGraph, out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
+    crate::remote::caught(|| turtle(bg, out, quads, base))
+}
+
+fn turtle(bg: &BeakGraph, out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
     let dictionary = bg.dictionary();
     let mut blocks = Blocks {
         w: Indented::new(out),
-        terms: TurtleTerms { iris: Resolver::new(base), labels: HashMap::new() },
+        terms: TurtleTerms { iris: Resolver::new(base), labels: HashMap::new(), prefixes: None, labelled: false },
         predicates: HashMap::new(),
         last_graph: None,
         last_subject: false,
@@ -109,21 +113,42 @@ pub fn write_turtle(bg: &BeakGraph, out: impl Write, quads: bool, base: Option<&
     Ok(exported)
 }
 
-/// Terms as Jena's `NodeFormatterTTL` writes them, with no prefixes and no base.
+/// Terms as Jena's `NodeFormatterTTL` writes them, with no base, and with the
+/// prefixes of a stream writer when it was given any.
 struct TurtleTerms<'a> {
     iris: Resolver<'a>,
     /// `NodeToLabel.createScopeByDocument()`: a blank node's number, in the
     /// order of first writing, over the whole document.
     labels: HashMap<Box<str>, u64>,
+    prefixes: Option<&'a Prefixes>,
+    /// Blank nodes by their own labels, not numbered.
+    labelled: bool,
 }
 
 impl TurtleTerms<'_> {
+    /// `formatURI`: a prefixed name where the prefix map has one and both its
+    /// parts pass the writer's test, else the IRI in brackets.
+    fn write_iri(&self, iri: &str, out: &mut String) {
+        let iri = self.iris.map(iri);
+        if let Some((prefix, local)) = self.prefixes.and_then(|p| p.abbrev(&iri)) {
+            if safe_prefix_name(prefix, local) {
+                out.push_str(prefix);
+                out.push(':');
+                out.push_str(local);
+                return;
+            }
+        }
+        out.push('<');
+        let _ = write_iri(out, &iri);
+        out.push('>');
+    }
+
     fn write(&mut self, term: &Term, out: &mut String) {
         match term {
-            Term::Iri(i) => {
-                out.push('<');
-                let _ = write_iri(out, &self.iris.map(i));
-                out.push('>');
+            Term::Iri(i) => self.write_iri(i, out),
+            Term::Blank(label) if self.labelled => {
+                out.push_str("_:");
+                out.push_str(label);
             }
             Term::Blank(label) => {
                 let next = self.labels.len() as u64;
@@ -146,9 +171,8 @@ impl TurtleTerms<'_> {
                     out.push_str(lexical);
                 } else {
                     let _ = write_quoted(out, lexical);
-                    out.push_str("^^<");
-                    let _ = write_iri(out, &self.iris.map(l.datatype()));
-                    out.push('>');
+                    out.push_str("^^");
+                    self.write_iri(l.datatype(), out);
                 }
             }
             Term::Triple(t) => {
@@ -439,6 +463,239 @@ impl<W: Write> Blocks<'_, W> {
             self.last_graph = None;
         }
     }
+}
+
+/// Writes triples as the reference's endpoint answers a `CONSTRUCT` or
+/// `DESCRIBE` in Turtle: Jena's streaming blocks writer (`TURTLE_BLOCKS`),
+/// given the query's prefixes first, then the triples in the order they come.
+///
+/// The prefixes are written `PREFIX p: <iri>`, in the order Jena gives a
+/// query's back (`java::prefix_map`), and each is put in the writer's prefix
+/// map, by which IRIs are written as prefixed names. A run of triples with
+/// one subject is a block, as in [`write_turtle`]; `rdf:type` is written `a`
+/// unless a prefix names the RDF namespace, and is then a prefixed name.
+/// Returns how many triples were written.
+pub fn write_turtle_stream(
+    out: impl Write,
+    prefixes: &[(String, String)],
+    triples: &mut dyn Iterator<Item = io::Result<(Term, Term, Term)>>,
+) -> io::Result<u64> {
+    let given = super::java::prefix_map(prefixes);
+    let map = Prefixes::new(&given);
+    let mut w = Indented::new(out);
+    for (prefix, iri) in &given {
+        // RiotLib.writePrefixNewStyle; "PREFIX p: " is past the column it pads to.
+        w.print("PREFIX ");
+        w.print(prefix);
+        w.print(": ");
+        w.print("<");
+        w.print(iri);
+        w.print(">");
+        w.newline();
+    }
+    let mut stream =
+        Stream { w, terms: TurtleTerms { iris: Resolver::new(None), labels: HashMap::new(), prefixes: Some(&map), labelled: false } };
+    let mut count = 0;
+    let mut batch: Vec<(Term, Term)> = Vec::new();
+    let mut subject: Option<Term> = None;
+    for t in triples {
+        let (s, p, o) = t?;
+        if subject.as_ref() != Some(&s) {
+            if let Some(subject) = &subject {
+                stream.batch(subject, &batch);
+            }
+            batch.clear();
+            subject = Some(s);
+        }
+        batch.push((p, o));
+        count += 1;
+    }
+    if let Some(subject) = &subject {
+        stream.batch(subject, &batch);
+    }
+    stream.w.finish()?;
+    Ok(count)
+}
+
+/// `NodeFunctions.str` of a triple term, as Jena gives it outside strict
+/// SPARQL: `<< s p o >>`, each part as `NodeFmtLib.strTTL` writes it (Turtle
+/// with no prefixes: `37` bare, `"42"^^<...#int>`, a triple term `<<( ... )>>`).
+/// `None` for another term.
+pub fn jena_str_of_triple(t: &Term) -> Option<String> {
+    let Term::Triple(t) = t else { return None };
+    let mut terms = TurtleTerms { iris: Resolver::new(None), labels: HashMap::new(), prefixes: None, labelled: true };
+    let mut out = String::from("<< ");
+    terms.write(&t.subject, &mut out);
+    out.push(' ');
+    terms.write(&t.predicate, &mut out);
+    out.push(' ');
+    terms.write(&t.object, &mut out);
+    out.push_str(" >>");
+    Some(out)
+}
+
+/// `WriterStreamRDFBlocks` for triples alone, over terms.
+struct Stream<'a, W: Write> {
+    w: Indented<W>,
+    terms: TurtleTerms<'a>,
+}
+
+impl<W: Write> Stream<'_, W> {
+    /// `printBatchTriples`.
+    fn batch(&mut self, s: &Term, pairs: &[(Term, Term)]) {
+        // startBatch: a blank line after anything written before.
+        if self.w.row > 1 {
+            self.w.newline();
+        }
+        let mut text = String::new();
+        self.terms.write(s, &mut text);
+        self.w.print(&text);
+        if self.w.col() > LONG_SUBJECT {
+            self.w.newline();
+        } else {
+            self.w.print_spaces(GAP_S_P);
+        }
+        self.w.indent += INDENT_PREDICATE;
+        self.w.pad();
+        let prefixes = self.terms.prefixes.expect("a stream writer has a prefix map");
+        // Widths.calcWidthTriples, skipping a predicate that repeats the one before.
+        let mut width = MIN_PREDICATE;
+        let mut previous: Option<&Term> = None;
+        for (p, _) in pairs {
+            if previous == Some(p) {
+                continue;
+            }
+            let w = prefixes.width(p);
+            if w > LONG_PREDICATE {
+                continue;
+            }
+            width = width.max(w);
+            previous = Some(p);
+        }
+        for (i, (p, o)) in pairs.iter().enumerate() {
+            if i > 0 {
+                self.w.println(";");
+            }
+            text.clear();
+            match p {
+                Term::Iri(i) if !prefixes.rdf && &**i == RDF_TYPE => text.push('a'),
+                p => self.terms.write(p, &mut text),
+            }
+            self.w.print(&text);
+            self.w.pad_to(width);
+            self.w.print_spaces(GAP_P_O);
+            text.clear();
+            self.terms.write(o, &mut text);
+            self.w.print(&text);
+        }
+        self.w.indent -= INDENT_PREDICATE;
+        self.w.println(" .");
+    }
+}
+
+/// Jena's `PrefixMapStd`, as a stream writer fills it from its `prefix` calls.
+pub(crate) struct Prefixes {
+    /// Each prefix and its IRI in the order its `ConcurrentHashMap` gives
+    /// them back: the order a prefix is looked for in, when the IRI's
+    /// namespace is no prefix's.
+    entries: Vec<(String, String)>,
+    /// `uriToPrefix`: an IRI's prefix, the last one given for it.
+    by_iri: HashMap<String, String>,
+    /// Whether a prefix names the RDF namespace (`countPrefixesForRDF`).
+    rdf: bool,
+}
+
+impl Prefixes {
+    /// The map of prefixes given in this order.
+    pub(crate) fn new(given: &[(String, String)]) -> Prefixes {
+        let hashes: Vec<i32> = given.iter().map(|(prefix, _)| super::java::string_hash(prefix)).collect();
+        let entries = super::java::concurrent_hash_map_order(&hashes).into_iter().map(|i| given[i].clone()).collect();
+        let mut by_iri = HashMap::new();
+        for (prefix, iri) in given {
+            by_iri.insert(iri.clone(), prefix.clone());
+        }
+        Prefixes { entries, by_iri, rdf: given.iter().any(|(_, iri)| iri == crate::term::RDF) }
+    }
+
+    /// `abbrev`: the prefix of the IRI's namespace (up to its last `#`, else
+    /// its last `/`), else the first prefix whose IRI starts it, with what
+    /// follows, if that holds no `/` or `#`.
+    pub(crate) fn abbrev<'i>(&self, iri: &'i str) -> Option<(&str, &'i str)> {
+        let safe = |local: &str| !local.contains(['/', '#']);
+        let cut = iri.rfind('#').or_else(|| iri.rfind('/'));
+        if let Some(cut) = cut {
+            if let Some(prefix) = self.by_iri.get(&iri[..=cut]) {
+                let local = &iri[cut + 1..];
+                if safe(local) {
+                    return Some((prefix, local));
+                }
+            }
+        }
+        self.entries.iter().find_map(|(prefix, ns)| {
+            let local = iri.strip_prefix(ns.as_str())?;
+            safe(local).then_some((prefix.as_str(), local))
+        })
+    }
+
+    /// `Widths.calcWidth` of a predicate: its prefixed name's length (tested
+    /// by `abbrev` alone), 1 for `rdf:type` written `a`, else the IRI's and
+    /// its brackets'. Java lengths.
+    fn width(&self, p: &Term) -> usize {
+        let Term::Iri(iri) = p else { return utf16_len(&p.to_string()) };
+        match self.abbrev(iri) {
+            None => utf16_len(iri) + 2,
+            Some(_) if !self.rdf && &**iri == RDF_TYPE => 1,
+            Some((prefix, local)) => utf16_len(prefix) + 1 + utf16_len(local),
+        }
+    }
+}
+
+/// `NodeFormatterTTL.safePrefixName`: whether `prefix:local` is written as is.
+/// On UTF-16 code units, as Java's `charAt`; a surrogate counts as a letter.
+fn safe_prefix_name(prefix: &str, local: &str) -> bool {
+    safe_name(prefix, pn_chars_base, |c| pn_chars(c) || c == u16::from(b'.'), pn_chars)
+        && safe_name(
+            local,
+            |c| pn_chars_u(c) || is_digit(c) || c == u16::from(b':'),
+            |c| pn_chars(c) || c == u16::from(b'.') || c == u16::from(b':'),
+            |c| pn_chars(c) || c == u16::from(b':'),
+        )
+}
+
+/// `safeForPrefix` and `safeForPrefixLocalname`: a first unit, any middle
+/// ones, a last one. As in Jena, the middle's scan ends at the last unit even
+/// when it started past it, so a single unit is tested as first and as last.
+fn safe_name(s: &str, first: impl Fn(u16) -> bool, middle: impl Fn(u16) -> bool, last: impl Fn(u16) -> bool) -> bool {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let n = units.len();
+    if n == 0 {
+        return true;
+    }
+    if !first(units[0]) {
+        return false;
+    }
+    let max = n - 1;
+    let idx = (1..max).find(|&i| !middle(units[i])).unwrap_or(max);
+    last(units[idx]) && idx + 1 == n
+}
+
+fn is_digit(c: u16) -> bool {
+    (u16::from(b'0')..=u16::from(b'9')).contains(&c)
+}
+
+/// `RiotChars.isPNCharsBase`, on a UTF-16 unit.
+fn pn_chars_base(c: u16) -> bool {
+    matches!(c, 0x41..=0x5A | 0x61..=0x7A | 0xC0..=0xD6 | 0xD8..=0xF6 | 0xF8..=0x2FF | 0x370..=0x37D | 0x37F..=0x1FFF
+        | 0x200C..=0x200D | 0x2070..=0x218F | 0x2C00..=0x2FEF | 0x3001..=0xD7FF | 0xD800..=0xDFFF | 0xF900..=0xFDCF
+        | 0xFDF0..=0xFFFD)
+}
+
+fn pn_chars_u(c: u16) -> bool {
+    pn_chars_base(c) || c == u16::from(b'_')
+}
+
+fn pn_chars(c: u16) -> bool {
+    pn_chars_u(c) || is_digit(c) || c == u16::from(b'-') || c == 0xB7 || (0x300..=0x36F).contains(&c) || (0x203F..=0x2040).contains(&c)
 }
 
 /// Jena's `IndentedWriter`, as far as the blocks writer uses it: a column, an

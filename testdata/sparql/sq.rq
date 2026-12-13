@@ -28,7 +28,6 @@ SELECT * FROM <http://ex/g1> FROM NAMED <http://ex/g2> WHERE { { ?s ?p ?o } UNIO
 ----
 PREFIX ex: <http://ex/> SELECT ?s ?o WHERE { ?s ex:age ?o }
 ----
-#known: Jena keeps the stored term for MAX ("42"^^xsd:int); spareval compares values and gives xsd:integer
 PREFIX ex: <http://ex/> SELECT ?s (MAX(?a) AS ?m) WHERE { ?s ex:age ?a } GROUP BY ?s
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says <<( ?s ?p ?o )>> }
@@ -39,7 +38,6 @@ PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:age ?a . ?r ex:says <<( ?s ex:age
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { << ?s ?p ?o >> ex:certainty ?c }
 ----
-#known: Jena keeps the stored term for OBJECT() ("42"^^xsd:int); spareval gives the value, xsd:integer
 PREFIX ex: <http://ex/> SELECT ?t (isTRIPLE(?t) AS ?b) (SUBJECT(?t) AS ?ts) (OBJECT(?t) AS ?to) WHERE { ?r ex:says ?t }
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ?s ex:name ?n FILTER(lang(?n) = "en-us") }
@@ -119,7 +117,6 @@ PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ?t FILTER NOT EXISTS { ?s ex:age ?
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ?s a ?t FILTER EXISTS { GRAPH ?g { ?s ex:knows ?o } } }
 ----
-#known: GROUP_CONCAT keeps a language tag all its values share in spareval, not in Jena
 PREFIX ex: <http://ex/> SELECT ?s (GROUP_CONCAT(?n; separator="|") AS ?names) (COUNT(DISTINCT ?n) AS ?c) WHERE { ?s ex:name ?n } GROUP BY ?s
 ----
 PREFIX ex: <http://ex/> SELECT (SUM(?a) AS ?sum) (AVG(?a) AS ?avg) WHERE { ?s ex:age ?a }
@@ -128,10 +125,8 @@ PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?x ex:knows+ ?y } }
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH <urn:x-arq:UnionGraph> { ?x ex:knows/ex:knows ?y } }
 ----
-#known: Jena and spareval order literals of mixed types differently
 PREFIX ex: <http://ex/> SELECT ?o WHERE { ?s ?p ?o FILTER(isLiteral(?o)) } ORDER BY ?o
 ----
-#known: Jena and spareval order terms of mixed kinds differently
 PREFIX ex: <http://ex/> SELECT ?o WHERE { ?s ?p ?o } ORDER BY DESC(?o) LIMIT 5 OFFSET 2
 ----
 PREFIX ex: <http://ex/> SELECT ?s (STRLEN(?n) AS ?l) (UCASE(?n) AS ?u) (CONCAT(?n, "!") AS ?c) WHERE { ?s ex:name ?n }
@@ -222,9 +217,51 @@ PREFIX ex: <http://ex/> SELECT * WHERE { VALUES (?x ?a) { (ex:bob 42) } ?r ex:sa
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ex:alice ex:age ?a . ?r ex:says ?t FILTER(?t = <<( ex:bob ex:age ?a )>>) }
 ----
-#known: Jena gives STR of a triple term a string; SPARQL 1.2 and spareval make it an error
 PREFIX ex: <http://ex/> SELECT ?t (STR(?a) AS ?sa) (DATATYPE(?a) AS ?da) WHERE { ?r ex:says <<( ?s ?p ?a )>> . BIND(<<( ?s ?p ?a )>> AS ?t) }
 ----
 PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:aged ?a } WHERE { ?s ex:age ?a }
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?s ex:knows ?o } } ORDER BY ?g ?s ?o
+----
+PREFIX ex: <http://ex/> SELECT (MIN(?a) AS ?min) (MAX(?a) AS ?max) WHERE { ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> SELECT ?s (SAMPLE(?a) AS ?x) (MIN(?a) AS ?lo) (MAX(?a) AS ?hi) WHERE { ?s ex:age ?a } GROUP BY ?s
+----
+PREFIX ex: <http://ex/> SELECT ?s ?a (+?a AS ?p) WHERE { ?s ex:age|ex:score|ex:weight ?a }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ?s ?a (xsd:integer(?a) AS ?i) (xsd:decimal(?a) AS ?d) (xsd:double(?a) AS ?f) (xsd:float(?a) AS ?fl) (xsd:boolean(?a) AS ?b) WHERE { ?s ex:age|ex:score|ex:weight ?a }
+----
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT (xsd:double("+33.3300") AS ?d) (xsd:integer(" 5") AS ?i) (xsd:decimal("1") AS ?dec) (xsd:float(true) AS ?f) (xsd:boolean("1") AS ?b) {}
+----
+PREFIX ex: <http://ex/> SELECT (AVG(?c) AS ?avg) (SUM(?c) AS ?sum) WHERE { ex:bob ex:score ?c }
+----
+SELECT * WHERE { GRAPH ?g { FILTER(BOUND(?g)) } }
+----
+SELECT ?g ?x WHERE { GRAPH ?g { VALUES ?x { 1 2 } } }
+----
+SELECT ?g ?n WHERE { GRAPH ?g { SELECT (COUNT(*) AS ?n) { ?s ?p ?o } } }
+----
+PREFIX ex: <http://ex/> SELECT ?g ?s WHERE { GRAPH ?g { ?s ex:knows ?o MINUS { ?x ex:p ex:o } } }
+----
+PREFIX ex: <http://ex/> SELECT ?g1 ?g2 WHERE { GRAPH ?g1 { GRAPH ?g2 { ex:s ex:p ex:o } } }
+----
+SELECT ?x WHERE { GRAPH <http://ex/none> { VALUES ?x { 1 } } }
+----
+PREFIX ex: <http://ex/> SELECT ?x WHERE { ex:nobody ex:knows* ?x }
+----
+PREFIX ex: <http://ex/> SELECT ?x WHERE { ?x ex:knows? ex:nobody }
+----
+#known: a zero-length path joins a term to itself, in a triple or not (SPARQL 1.1 §18.4, ALP); Jena's needs it in one, though it gives ex:nobody for ex:nobody ex:knows* ?x
+PREFIX ex: <http://ex/> ASK { ex:nobody ex:knows* ex:nobody }
+----
+PREFIX ex: <http://ex/> SELECT ?g ?x WHERE { GRAPH ?g { ex:nobody ex:knows* ?x } }
+----
+PREFIX ex: <http://ex/> SELECT ?s (GROUP_CONCAT(?a) AS ?c) WHERE { ?s ex:age|ex:score ?a } GROUP BY ?s HAVING (COUNT(*) = 1)
+----
+PREFIX ex: <http://ex/> SELECT ?s (GROUP_CONCAT(?o) AS ?c) WHERE { ?s a ?o } GROUP BY ?s
+----
+SELECT (TRUE AS ?t) (False AS ?f) {}
+----
+PREFIX ex: <http://ex/> SELECT (COUNT(?s) AS ?n) (?n + 1 AS ?m) WHERE { ?s a ex:Person }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:rank ?r } WHERE { ?s ex:knows ?o } GROUP BY ?s VALUES (?s ?r) { (ex:alice 1) (ex:bob 2) }

@@ -1,0 +1,6 @@
+<http://ex/alice> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/Person> .
+<http://ex/alice> <http://ex/name> "Alicia"@es .
+<http://ex/alice> <http://ex/name> "Alice"@en-US .
+<http://ex/alice> <http://ex/knows> <http://ex/carol> .
+<http://ex/alice> <http://ex/knows> <http://ex/bob> .
+<http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> .

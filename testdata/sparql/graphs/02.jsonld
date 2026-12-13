@@ -1,0 +1,40 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/bob",
+            "@type": "Thing",
+            "aged": {
+                "@value": "37",
+                "@type": "xsd:integer"
+            }
+        },
+        {
+            "@id": "http://ex/carol",
+            "@type": "Thing",
+            "aged": {
+                "@value": "29",
+                "@type": "xsd:long"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@type": "Thing",
+            "aged": {
+                "@value": "7",
+                "@type": "xsd:int"
+            }
+        },
+        {
+            "@id": "http://ex/alice",
+            "@type": "Thing",
+            "aged": {
+                "@value": "42",
+                "@type": "xsd:int"
+            }
+        }
+    ],
+    "@context": {
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "@vocab": "http://ex/"
+    }
+}

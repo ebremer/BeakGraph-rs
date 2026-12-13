@@ -1,0 +1,30 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/bob",
+            "p": {
+                "@id": "http://ex/carol"
+            }
+        },
+        {
+            "@id": "http://ex/dave",
+            "p": {
+                "@id": "_:b00000000000000000002"
+            }
+        },
+        {
+            "@id": "http://ex/alice",
+            "p": [
+                {
+                    "@id": "http://ex/carol"
+                },
+                {
+                    "@id": "http://ex/bob"
+                }
+            ]
+        }
+    ],
+    "@context": {
+        "@vocab": "http://ex/"
+    }
+}

@@ -1,0 +1,14 @@
+PREFIX : <http://ex/>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+
+_:b0    :aged   "7"^^xsd:int;
+        a       :Thing .
+
+:carol  :aged   "29"^^xsd:long;
+        a       :Thing .
+
+:bob    :aged   37;
+        a       :Thing .
+
+:alice  :aged   "42"^^xsd:int;
+        a       :Thing .

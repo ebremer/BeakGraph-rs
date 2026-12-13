@@ -1,0 +1,8 @@
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX ex: <http://ex/>
+
+_:b0    rdf:reifies  <<( ex:alice ex:age "42"^^<http://www.w3.org/2001/XMLSchema#int> )>> .
+
+ex:alice  ex:age  "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+
+_:b0    ex:src  1 .

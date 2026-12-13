@@ -1,0 +1,14 @@
+{
+    "@id": "ex:alice",
+    "ex:knows": [
+        {
+            "@id": "ex:carol"
+        },
+        {
+            "@id": "ex:bob"
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

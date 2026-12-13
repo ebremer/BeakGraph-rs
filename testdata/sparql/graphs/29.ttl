@@ -1,0 +1,15 @@
+PREFIX r2: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX ex: <http://ex/>
+
+_:b0    r2:type  ex:Person;
+        ex:age   "7"^^xsd:int .
+
+ex:carol  r2:type  ex:Person;
+        ex:age   "29"^^xsd:long .
+
+ex:bob  r2:type  ex:Person;
+        ex:age   37 .
+
+ex:alice  r2:type  ex:Person;
+        ex:age   "42"^^xsd:int .

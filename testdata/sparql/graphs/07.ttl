@@ -1,0 +1,13 @@
+PREFIX ex2: <http://ex/>
+PREFIX ex: <http://ex/>
+
+ex:bob  ex:name  "Bob" .
+
+ex:dave  ex:name  "Dave" .
+
+_:b0    ex:name  "Nobody" .
+
+ex:carol  ex:name  "Carol"@en-GB .
+
+ex:alice  ex:name  "Alice"@en-US;
+        ex:name  "Alicia"@es .

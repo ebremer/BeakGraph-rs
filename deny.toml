@@ -1,0 +1,59 @@
+# cargo-deny, run by `cargo ci` (xtask/), offline: `cargo deny --offline check`.
+# The advisory database is a local copy; `cargo ci --fetch` brings it up to date when online.
+
+[graph]
+all-features = true
+
+[advisories]
+# A copy older than this is reported by `cargo ci` and the advisories check left out.
+maximum-db-staleness = "P90D"
+yanked = "warn"
+
+[licenses]
+# Every crate is MIT, or offers MIT among its licenses; the rest are as permissive.
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Pure Rust: nothing that compiles C or C++, finds a system library, or generates bindings to one.
+deny = [
+    "cc",
+    "cmake",
+    "bindgen",
+    "pkg-config",
+    "vcpkg",
+    "openssl-sys",
+    "ring",
+    "aws-lc-sys",
+    "aws-lc-rs",
+    "libz-sys",
+    "zstd-sys",
+    "hdf5-sys",
+]
+
+[bans.build]
+# Only these crates may have build scripts, and each one's has been read: they probe rustc or the
+# target and set cfgs, none compiles native code. A new one is an error until it is read and added.
+allow-build-scripts = [
+    "cpufeatures",
+    "crc32fast",
+    "getrandom",
+    "libc",
+    "num-traits",
+    "proc-macro2",
+    "quote",
+    "serde",
+    "serde_core",
+    "serde_json",
+    "thiserror",
+    "zmij",
+]
+executables = "deny"
+include-dependencies = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

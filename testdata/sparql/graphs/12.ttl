@@ -1,0 +1,11 @@
+PREFIX ex: <http://ex/>
+
+ex:alice  a     ex:Person .
+
+ex:bob  a       ex:Person .
+
+ex:carol  a     ex:Person .
+
+ex:dave  a      ex:Robot .
+
+ex:knows  a     <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .

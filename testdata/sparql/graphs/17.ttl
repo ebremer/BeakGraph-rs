@@ -1,0 +1,12 @@
+PREFIX ex: <http://ex/>
+
+_:b0    ex:a    ex:alice;
+        ex:b    _:b1 .
+
+_:b1    ex:c    "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+
+_:b0    ex:d    _:b2 .
+
+_:b2    ex:e    "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+
+ex:alice  ex:f  "42"^^<http://www.w3.org/2001/XMLSchema#int> .

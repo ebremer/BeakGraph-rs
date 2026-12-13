@@ -1,0 +1,3 @@
+<http://example.org/a/very/long/subject/iri> <http://ex/p> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://example.org/a/very/long/subject/iri> <http://example.org/a/very/long/predicate/iri/here> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://example.org/a/very/long/subject/iri> <http://ex/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .

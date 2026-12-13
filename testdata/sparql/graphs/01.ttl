@@ -1,0 +1,9 @@
+PREFIX ex: <http://ex/>
+
+_:b0    ex:aged  "7"^^<http://www.w3.org/2001/XMLSchema#int> .
+
+ex:carol  ex:aged  "29"^^<http://www.w3.org/2001/XMLSchema#long> .
+
+ex:bob  ex:aged  37 .
+
+ex:alice  ex:aged  "42"^^<http://www.w3.org/2001/XMLSchema#int> .

@@ -1,0 +1,82 @@
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:aged ?a } WHERE { ?s ex:age ?a }
+----
+PREFIX : <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> CONSTRUCT { ?s :aged ?a ; a :Thing } WHERE { ?s :age ?a }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:none ?o } WHERE { ?s ex:none ?o }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:alice
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ex:alice ex:knows ?o } WHERE { ex:alice ex:knows ?o }
+----
+PREFIX zz: <http://zz/> PREFIX ex: <http://ex/> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> PREFIX foaf: <http://xmlns.com/foaf/0.1/> PREFIX a: <http://a/> PREFIX e2: <http://ex/a> PREFIX exa: <http://ex/al> CONSTRUCT { ?s ex:name ?n ; a ex:Named } WHERE { ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> PREFIX ex2: <http://ex/> CONSTRUCT { ?s ex:name ?n } WHERE { ?s ex:name ?n }
+----
+PREFIX x: <http://ex/name> CONSTRUCT { ?s <http://ex/name> ?n } WHERE { ?s <http://ex/name> ?n }
+----
+CONSTRUCT { ?s ?p ?o } WHERE { GRAPH ?g { ?s ?p ?o } }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:knows ?o . ?o ex:name ?n } WHERE { ?s ex:knows ?o OPTIONAL { ?o ex:name ?n } }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> CONSTRUCT { ?s ex:v ?v } WHERE { ?s ex:score|ex:weight|ex:certainty ?v }
+----
+PREFIX ex: <http://ex/> CONSTRUCT WHERE { ?s a ?t }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:alice ex:bob ex:dave
+----
+PREFIX ex: <http://ex/> DESCRIBE ?s WHERE { ?s a ex:Person }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:knew ?o } WHERE { { ?s ex:knows ?o } UNION { ?s ex:knows ?o } }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:p [ ex:q ?o ; ex:r [ ex:t ?o ] ] ; ex:u ?o } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { [ ex:a ?s ; ex:b [ ex:c ?o ] ] ex:d [ ex:e ?o ] . ?s ex:f ?o } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:p [ ex:q 1 ], [ ex:q 2 ] ; ex:z ?o . ?s ex:w [] } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:age ?o {| ex:src ex:x ; ex:when [ ex:y ?o ] |} . ?s ex:k 1 } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:age ?o ~ {| ex:src ex:x |} , 5 ~ ex:r9 } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:age ?o ~ ex:r1 {| ex:src ex:x |} } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:age ?o {| ex:src [ ex:q ?o {| ex:deep 1 |} ] ; ex:n 2 |} {| ex:other 3 |} , 7 } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:p [ ex:name ?n ] ; ex:q [] . [] ex:of ?s } WHERE { ?s ex:name ?n }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { _:x ex:p [ ex:q ?o ] . ?s ex:r _:x . _:x ex:t [ ex:u 1 ] } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> CONSTRUCT { _:r rdf:reifies <<( ?s ex:age ?o )>> . ?s ex:age ?o . _:r ex:src 1 } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?x ex:said << ?s ex:age ?o ~ ex:r5 >> , << ?s ex:k ?o >> ; ex:t [ ex:u << ?s ex:v 1 >> ] } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) BIND(ex:bob AS ?x) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { << ?s ex:age ?o ~ ex:r6 >> ex:src [ ex:q 1 ] ; ex:w 2 . ?s ex:z 3 } WHERE { ex:alice ex:age ?o BIND(ex:alice AS ?s) }
+
+----
+PREFIX ex: <http://ex/> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> CONSTRUCT { ?s a ex:Person ; ex:name ?n } WHERE { ?s a ex:Person ; ex:name ?n }
+----
+PREFIX ex: <http://ex/> PREFIX r2: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> CONSTRUCT { ?s a ex:Person ; ex:age ?a } WHERE { ?s ex:age ?a }
+----
+PREFIX ex: <http://ex/> PREFIX e2: <http://ex/> CONSTRUCT { ?s ex:knows ?o } WHERE { ?s ex:knows ?o }
+----
+PREFIX e2: <http://ex/> PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:knows ?o } WHERE { ?s ex:knows ?o }
+----
+PREFIX al: <http://ex/al> PREFIX a: <http://ex/a> PREFIX b: <http://ex/b> CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o FILTER(isIRI(?o)) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s <http://ex/x.> 1 ; <http://ex/-y> 2 ; <http://ex/%41> 3 ; <http://ex/a:b> 4 ; <http://ex/café> 5 ; <http://ex/1a> 6 ; <http://ex/_z> 7 ; <http://ex/> 8 } WHERE { ex:alice ex:age ?a BIND(ex:alice AS ?s) }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { <http://example.org/a/very/long/subject/iri> ex:p ?a ; <http://example.org/a/very/long/predicate/iri/here> ?a ; ex:q 1 } WHERE { ex:alice ex:age ?a }
+----
+PREFIX p5: <http://ex/> PREFIX q2: <http://www.w3.org/2001/XMLSchema#> CONSTRUCT { ?s p5:age ?a } WHERE { ?s p5:age ?a }
+----
+PREFIX p5: <http://ex/> PREFIX q2: <http://www.w3.org/2001/XMLSchema#> PREFIX r17: <http://zz/> CONSTRUCT { ?s p5:age ?a } WHERE { ?s p5:age ?a }
+----
+PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> CONSTRUCT { ?s ex:v ?v ; ex:w "x\ny" ; ex:l "chat"@fr ; ex:d "2020-01-01"^^xsd:date ; ex:b true ; ex:n -5 ; ex:e 1.5e3 ; ex:t <<( ?s ex:v ?v )>> } WHERE { ?s ex:score|ex:weight|ex:certainty ?v }
+----
+PREFIX ex: <http://ex/> CONSTRUCT { ?s ex:p [ ex:q ?o ] ; ex:r [] } WHERE { ?s ex:knows ?o }
+----
+PREFIX : <http://ex/> CONSTRUCT { ?s :p ?o } WHERE { ?s :knows ?o }
+----
+PREFIX ex: <http://ex/> PREFIX ex: <http://zz/> CONSTRUCT { ?s ?p ?o } WHERE { ?s <http://ex/knows> ?o BIND(<http://ex/knows> AS ?p) }
+----
+PREFIX ex: <http://ex/> DESCRIBE ex:alice ex:bob

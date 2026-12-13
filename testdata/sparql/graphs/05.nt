@@ -1,0 +1,2 @@
+<http://ex/alice> <http://ex/knows> <http://ex/bob> .
+<http://ex/alice> <http://ex/knows> <http://ex/carol> .

@@ -19,24 +19,81 @@
 //! followed when an object is first asked for, and its later ranges go
 //! where they led.
 //!
-//! The readers take values out of a dataset without a `Result`: a block that
-//! cannot be read after every attempt panics the reading thread, naming the
-//! object and why. Opening a store reads its metadata, so a store that does
+//! The readers take values out of a dataset without a `Result`, so a block
+//! that cannot be read after every attempt unwinds, carrying the error
+//! ([`ReadFailure`]), to the nearest [`caught`]: there it is the `Err` it is.
+//! Every entry point that reads a store and returns a `Result` - opening it,
+//! a query and its results, `quads_matching`, the exports - is wrapped so, and
+//! answers a failed read with that error. The id-level calls, which return
+//! values (`quad_ids`, `count_ids`, the index and dictionary readers), still
+//! panic on one, naming the object and why, unless their caller runs them
+//! inside [`caught`]. Opening a store reads its metadata, so a store that does
 //! not answer fails to open.
 //!
 //! `http:` only: this build has no TLS (no C library, and no pure-Rust
 //! implementation good enough yet), so an `https:` store fails to open.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use crate::io::Data;
 use crate::{Error, Result};
 
 pub mod http;
+
+/// A block of a remote store that could not be read, unwinding to the
+/// nearest [`caught`] (the readers take values without a `Result`).
+#[derive(Debug)]
+pub struct ReadFailure(pub Error);
+
+thread_local! {
+    /// How many [`caught`] calls this thread is inside.
+    static CATCHING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Runs `f`, a remote read that fails in it its `Err`. Any other panic goes
+/// on as it was.
+pub fn caught<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    CATCHING.with(|c| c.set(c.get() + 1));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    CATCHING.with(|c| c.set(c.get() - 1));
+    match result {
+        Ok(result) => result,
+        Err(payload) => match payload.downcast::<ReadFailure>() {
+            Ok(failure) => Err(failure.0),
+            Err(other) => std::panic::resume_unwind(other),
+        },
+    }
+}
+
+/// Fails a read: unwinds with `e` to the nearest [`caught`].
+pub(crate) fn fail(e: Error) -> ! {
+    std::panic::panic_any(ReadFailure(e))
+}
+
+/// Keeps the panic hook quiet for a [`ReadFailure`] that a [`caught`] will
+/// catch; one that nothing catches is told, then given to the hook there was.
+/// Installed once, when the first remote object is opened.
+fn quiet_caught_failures() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let failure = info.payload().downcast_ref::<ReadFailure>();
+            if failure.is_some() && CATCHING.with(Cell::get) > 0 {
+                return;
+            }
+            if let Some(failure) = failure {
+                eprintln!("reading a remote store: {}", failure.0);
+            }
+            previous(info);
+        }));
+    });
+}
 
 use http::{Client, Url};
 
@@ -186,6 +243,7 @@ impl RemoteFile {
     /// Opens the object at `url`, asking its size (a HEAD request, else a
     /// one-byte range for a server that refuses HEAD).
     pub fn open(session: &Session, url: &str) -> Result<Arc<RemoteFile>> {
+        quiet_caught_failures();
         let parsed = Url::parse(url).ok_or_else(|| Error::invalid(format!("not an http(s) URL: {url}")))?;
         let display = parsed.without_query();
         let mut last = None;
@@ -458,20 +516,21 @@ impl RemoteFile {
         Err(io_error(format!("{}: bytes {start}-{} could not be read after {MAX_ATTEMPTS} attempts: {last}", self.display, end - 1)))
     }
 
-    /// The byte at `at`, which must lie inside the object; panics when it cannot be read.
+    /// The byte at `at`, which must lie inside the object; fails ([`fail`])
+    /// when it cannot be read.
     pub(crate) fn byte(&self, at: u64) -> u8 {
         let index = at / BLOCK_SIZE;
-        let block = self.block_or_panic(index);
+        let block = self.block_or_fail(index);
         block[(at - index * BLOCK_SIZE) as usize]
     }
 
-    /// Bytes `at..at + out.len()`; panics when they cannot be read.
+    /// Bytes `at..at + out.len()`; fails ([`fail`]) when they cannot be read.
     pub(crate) fn fill(&self, at: u64, out: &mut [u8]) {
         let mut pos = at;
         let mut done = 0;
         while done < out.len() {
             let index = pos / BLOCK_SIZE;
-            let block = self.block_or_panic(index);
+            let block = self.block_or_fail(index);
             let within = (pos - index * BLOCK_SIZE) as usize;
             let n = (block.len() - within).min(out.len() - done);
             out[done..done + n].copy_from_slice(&block[within..within + n]);
@@ -480,7 +539,7 @@ impl RemoteFile {
         }
     }
 
-    fn block_or_panic(&self, index: u64) -> Arc<[u8]> {
+    fn block_or_fail(&self, index: u64) -> Arc<[u8]> {
         thread_local! {
             static LAST: std::cell::RefCell<LastBlock> = const { std::cell::RefCell::new(None) };
         }
@@ -492,7 +551,7 @@ impl RemoteFile {
                 LAST.with(|l| *l.borrow_mut() = Some((self.id, index, b.clone())));
                 b
             }
-            Err(e) => panic!("reading a remote store: {e}"),
+            Err(e) => fail(e),
         }
     }
 }

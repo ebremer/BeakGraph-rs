@@ -322,11 +322,12 @@ impl Data {
         }
     }
 
-    /// A copy of the whole dataset.
+    /// A copy of the whole dataset. Only a remote read can fail here: it
+    /// unwinds to the nearest [`crate::remote::caught`].
     pub fn to_vec(&self) -> Vec<u8> {
         match self.bytes(0..self.len()) {
             Ok(b) => b.into_owned(),
-            Err(e) => panic!("reading a dataset: {e}"),
+            Err(e) => crate::remote::fail(e),
         }
     }
 

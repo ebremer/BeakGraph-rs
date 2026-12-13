@@ -27,15 +27,27 @@
 //! tags are given that case too, as Jena's parser does. A query's relative
 //! IRIs are resolved against the base. A number an expression computes is
 //! written as Jena writes one: a decimal with a point (`6.0`), a double with
-//! an exponent (`3.0e0`), a float as Java does; but a double the store holds
-//! is its stored term, since the store keeps doubles by value - which is what
-//! Jena gives for `MAX`, `MIN` or unary `+` of stored doubles. Where they differ:
+//! an exponent (`3.0e0`), a float as Java does. Where Jena keeps the term it
+//! was given - `MIN`, `MAX`, `SAMPLE`, `SUM` of one value, `SUBJECT`,
+//! `PREDICATE`, `OBJECT`, unary `+`, a cast to a literal's own type, a cast by
+//! lexical form (`xsd:double("+33.3300")`) - so does this module (`stored`).
 //!
-//! - a value computed from a stored term takes the datatype SPARQL gives it,
-//!   where Jena keeps the stored term: `MAX` of `xsd:int` values is an
-//!   `xsd:integer` here, and so is `OBJECT` of a triple term whose object is
-//!   an `xsd:int`; and a computed double equal to a stored one is the stored
-//!   term here (`"0.2"`), not Jena's computed form (`"0.2e0"`);
+//! The evaluation is SPARQL's where `spareval`'s is not and the reference's
+//! Jena follows the W3C suites (`scope`): `GRAPH ?g` evaluates its pattern in
+//! each named graph, `?g` unbound inside; a zero-length path from a constant
+//! gives the constant; `BNODE(str)` is one node for a string in a solution;
+//! `GROUP_CONCAT` concatenates `STR` of its values. The parser's verdicts are
+//! the grammar's where `spargebra`'s are not (`syntax`). `CONSTRUCT` builds
+//! its triples as Jena's `TemplateLib` does, in the template's order;
+//! `DESCRIBE` gives them in the order Jena's does. Where they differ:
+//!
+//! - literals of mixed types order otherwise; a decimal division has 18
+//!   digits here and 24 in Jena; `STR` of a triple term is an error (SPARQL
+//!   1.2) where Jena gives a string; a cast keeps a lexical form only as a
+//!   `BIND`'s or a `SELECT`'s expression;
+//! - where Jena is not SPARQL, this module is: `BNODE(str)` is not a new node
+//!   in each expression of a solution, and a zero-length path joins a term
+//!   to itself whether it is in a triple or not;
 //!
 //! RDF-array sequences are SPARQL-array's (the reference's `RDFARRY.md`):
 //! a collection in a pattern is a sequence pattern - constants, variables,
@@ -59,7 +71,8 @@ use oxrdf::Variable;
 pub use sparesults::QueryResultsFormat;
 use sparesults::QueryResultsSerializer;
 use spareval::{
-    ExpressionTerm, InternalQuad, QueryDatasetSpecification, QueryEvaluationError, QueryEvaluator, QueryTripleIter, QueryableDataset,
+    ExpressionTerm, InternalQuad, QueryDatasetSpecification, QueryEvaluationError, QueryEvaluator, QuerySolutionIter, QueryTripleIter,
+    QueryableDataset,
 };
 pub use spareval::{QueryResults, QuerySolution};
 pub use spargebra::Query;
@@ -73,15 +86,21 @@ use crate::interop::Mode;
 use crate::javafmt;
 use crate::rdf::format_language_tag;
 use crate::store::{BeakGraph, QuadIds};
-use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, Term, UNION_GRAPH};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
 use crate::{Error, Result};
 
 mod array;
 mod fast;
+mod numeric;
+mod order;
 mod range;
 mod reorder;
 mod results;
+mod scope;
 mod seq;
+mod stored;
+mod syntax;
+mod walk;
 
 pub use seq::{SEQUENCE, sequence_of};
 
@@ -157,7 +176,13 @@ impl BeakGraph {
             parser = parser.with_base_iri(base).map_err(|e| Error::invalid(format!("base <{base}>: {e}")))?;
         }
         let translated = array::translate(query)?;
-        let mut parsed = parser.parse_query(translated.as_deref().unwrap_or(query)).map_err(|e| Error::Query(e.to_string()))?;
+        let text = translated.as_deref().unwrap_or(query);
+        let mut parsed = match parser.clone().parse_query(text) {
+            Ok(parsed) => parsed,
+            Err(e) => syntax::retry(&parser, text).ok_or_else(|| Error::Query(e.to_string()))?,
+        };
+        syntax::check(text, &parsed)?;
+        syntax::template_order(&parser, text, &mut parsed);
         if selects_star(query) {
             if let Query::Select { pattern, .. } = &mut parsed {
                 order_star(pattern);
@@ -181,24 +206,46 @@ impl BeakGraph {
         self.evaluate(&self.parse_query(query)?, &QueryOptions::default())
     }
 
-    /// Evaluates a parsed query, over the dataset its clauses and `options` make.
+    /// Evaluates a parsed query, over the dataset its clauses and `options`
+    /// make. A remote store's read that fails is an error: of this call, or
+    /// of the result being read, which is then the last.
     pub fn evaluate(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
+        crate::remote::caught(|| self.evaluate_unguarded(query, options)).map(guarded)
+    }
+
+    fn evaluate_unguarded(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
         if let Query::Describe { dataset, pattern, base_iri } = query {
             let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
             return self.describe(&select, options);
         }
-        let (query, dataset, evaluator) = self.plan(query, options)?;
+        if matches!(query, Query::Construct { .. }) {
+            return self.construct(query, options);
+        }
+        // The top ORDER BY sorted as Jena sorts, after spareval (order.rs) - but where a
+        // sequence may be sorted, whose order SPARQL-array's rewriting gives spareval.
+        let mut query = query.clone();
+        let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
+        let top = if sequences { None } else { order::take(&mut query) };
+        let (query, dataset, evaluator) = self.plan(&query, options)?;
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
-        prepared.execute(dataset).map_err(query_error)
+        let results = prepared.execute(dataset).map_err(query_error)?;
+        match top {
+            Some(top) => top.apply(results).map_err(query_error),
+            None => Ok(results),
+        }
     }
 
     /// Evaluates a parsed query to its end and describes how: the plan
     /// `spareval` ran, each step with the rows it gave and the time it took.
     /// For a `DESCRIBE`, the plan of its pattern.
     pub fn explain(&self, query: &Query, options: &QueryOptions) -> Result<String> {
+        crate::remote::caught(|| self.explain_unguarded(query, options))
+    }
+
+    fn explain_unguarded(&self, query: &Query, options: &QueryOptions) -> Result<String> {
         let query = match query {
             Query::Describe { dataset, pattern, base_iri } => {
                 Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() }
@@ -229,11 +276,22 @@ impl BeakGraph {
     /// The query as it is evaluated, the dataset it reads, and the evaluator.
     fn plan(&self, query: &Query, options: &QueryOptions) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
         let mut query = query.clone();
-        let reads = rewrite::query(&mut query);
+        // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
+        let bnode = scope::query(&mut query);
+        let keeps = stored::query(&mut query);
+        let numeric = numeric::query(&mut query);
+        let mut reads = rewrite::query(&mut query);
+        reads.exact |= keeps || numeric.sum;
         // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
         let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
         let patterns = array::finish(&mut query, sequences)?;
         let dataset = Dataset::new(self, &query, options, reads, sequences)?;
+        let names: Vec<ox::NamedNode> =
+            dataset.state.named.iter().map(|(_, id)| ox::NamedNode::new_unchecked(format!("{NODE}{id}"))).collect();
+        let is_graph = |name: &ox::NamedNode| {
+            node_of(self, name.clone().into()).and_then(|node| dataset.contains_internal_graph_name(&node)).unwrap_or(false)
+        };
+        scope::graphs(&mut query, &names, &is_graph);
         let compiled = patterns.iter().map(|p| dataset.compile(p)).collect::<Result<Vec<_>>>()?;
         *dataset.state.patterns.borrow_mut() = compiled;
         if !options.plain {
@@ -254,9 +312,16 @@ impl BeakGraph {
         }
         if let Some(slot) = &dataset.state.exact {
             evaluator = with_exact_functions(evaluator, slot);
+            evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
+        }
+        if numeric.any {
+            evaluator = numeric::with_functions(evaluator, dataset.state.exact.as_ref(), &dataset.state.kept);
+        }
+        if bnode {
+            evaluator = scope::with_bnode(evaluator);
         }
         if let Some(shared) = &dataset.state.seq {
-            evaluator = seq::with_functions(evaluator, shared);
+            evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
         }
         Ok((query, dataset, evaluator))
     }
@@ -274,14 +339,20 @@ impl BeakGraph {
         let QueryResults::Solutions(solutions) = self.evaluate(select, options)? else {
             return Err(Error::Query("DESCRIBE's pattern gave no solutions".into()));
         };
+        // Jena gathers the nodes the solutions hold in a java.util.HashSet, and describes them in its order.
         let mut described: Vec<ox::Term> = Vec::new();
+        let mut held: HashSet<ox::Term> = HashSet::new();
         for solution in solutions {
             for (_, term) in &solution.map_err(query_error)? {
+                held.insert(term.clone());
                 if matches!(term, ox::Term::NamedNode(_) | ox::Term::BlankNode(_)) && !described.contains(term) {
                     described.push(term.clone());
                 }
             }
         }
+        let nodes: Vec<Term> = described.iter().map(Term::from_oxrdf).collect();
+        let described: Vec<ox::Term> =
+            crate::export::hash_set_order(&nodes, held.len()).into_iter().map(|i| described[i].clone()).collect();
         let dataset = Dataset::new(self, select, &QueryOptions::default(), rewrite::Reads::default(), false)?;
         let mut graphs: Vec<u64> = self.default_graph_id()?.into_iter().collect();
         graphs.extend(self.named_graph_ids()?);
@@ -295,12 +366,105 @@ impl BeakGraph {
                 }
             }
         }
-        let triples = triples
+        // Added to Jena's default graph, given back in its order.
+        let triples = crate::export::graph_mem_fast_order(triples)
             .into_iter()
             .map(|(s, p, o)| dataset.triple(s, p, o).map_err(|e| QueryEvaluationError::Dataset(Box::new(e))))
             .collect::<Vec<_>>();
         Ok(QueryResults::Graph(QueryTripleIter::new(triples.into_iter())))
     }
+
+    /// `CONSTRUCT`, as Jena builds its triples (`TemplateLib.calcTriples`): the
+    /// template filled in with each solution of the pattern in turn, its
+    /// triples in the order they are written, a new blank node for each of
+    /// its blank nodes in each solution, a triple left out where a variable
+    /// is unbound or a term cannot stand where it is. A triple two solutions
+    /// make is given twice, as Jena gives it.
+    fn construct(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
+        let mut query = query.clone();
+        // The template's language tags in Jena's case, as the pattern's are.
+        rewrite::query(&mut query);
+        let Query::Construct { mut template, dataset, pattern, base_iri } = query else {
+            return Err(Error::Query("not a CONSTRUCT".into()));
+        };
+        // No projection around the pattern, as in Jena: the template reads all it binds.
+        let pattern = array::construct_parts(&mut template, pattern);
+        let select = Query::Select { dataset, pattern, base_iri };
+        let QueryResults::Solutions(solutions) = self.evaluate(&select, options)? else {
+            return Err(Error::Query("CONSTRUCT's pattern gave no solutions".into()));
+        };
+        Ok(QueryResults::Graph(QueryTripleIter::new(solutions.flat_map(move |solution| {
+            let mut triples = Vec::new();
+            match solution {
+                Err(e) => triples.push(Err(e)),
+                Ok(solution) => {
+                    let mut blanks = HashMap::new();
+                    for t in &template {
+                        triples.extend(fill(t, &solution, &mut blanks).map(Ok));
+                    }
+                }
+            }
+            triples
+        }))))
+    }
+}
+
+/// `results`, a remote read that fails while they are read their error, and
+/// their end.
+fn guarded(results: QueryResults<'_>) -> QueryResults<'_> {
+    match results {
+        QueryResults::Solutions(solutions) => {
+            let variables: Arc<[ox::Variable]> = solutions.variables().into();
+            QueryResults::Solutions(QuerySolutionIter::new(variables, Guarded(Some(solutions))))
+        }
+        QueryResults::Graph(triples) => QueryResults::Graph(QueryTripleIter::new(Guarded(Some(triples)))),
+        boolean => boolean,
+    }
+}
+
+/// An iterator of results whose reads a failed remote read ends, as an error.
+struct Guarded<I>(Option<I>);
+
+impl<T, I: Iterator<Item = std::result::Result<T, QueryEvaluationError>>> Iterator for Guarded<I> {
+    type Item = std::result::Result<T, QueryEvaluationError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let inner = self.0.as_mut()?;
+        match crate::remote::caught(|| Ok(inner.next())) {
+            Ok(item) => item,
+            Err(e) => {
+                self.0 = None;
+                Some(Err(QueryEvaluationError::Dataset(Box::new(e))))
+            }
+        }
+    }
+}
+
+/// A template's triple filled in with `solution`; `None` where it makes no triple.
+fn fill(t: &TriplePattern, solution: &QuerySolution, blanks: &mut HashMap<String, ox::BlankNode>) -> Option<ox::Triple> {
+    let subject = match fill_term(&t.subject, solution, blanks)? {
+        ox::Term::NamedNode(n) => ox::NamedOrBlankNode::from(n),
+        ox::Term::BlankNode(b) => b.into(),
+        _ => return None,
+    };
+    let predicate = match &t.predicate {
+        NamedNodePattern::NamedNode(n) => n.clone(),
+        NamedNodePattern::Variable(v) => match solution.get(v)? {
+            ox::Term::NamedNode(n) => n.clone(),
+            _ => return None,
+        },
+    };
+    Some(ox::Triple::new(subject, predicate, fill_term(&t.object, solution, blanks)?))
+}
+
+fn fill_term(t: &TermPattern, solution: &QuerySolution, blanks: &mut HashMap<String, ox::BlankNode>) -> Option<ox::Term> {
+    Some(match t {
+        TermPattern::NamedNode(n) => n.clone().into(),
+        TermPattern::Literal(l) => l.clone().into(),
+        TermPattern::BlankNode(b) => blanks.entry(b.as_str().to_owned()).or_default().clone().into(),
+        TermPattern::Variable(v) => solution.get(v)?.clone(),
+        TermPattern::Triple(t) => fill(t, solution, blanks)?.into(),
+    })
 }
 
 /// Writes query results to `out`: solutions and booleans in `format`, the
@@ -467,17 +631,25 @@ const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
 const XSD_FLOAT: &str = "http://www.w3.org/2001/XMLSchema#float";
 const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
 
-/// The last literal an expression was given, by the value it was given as
-/// and as stored. `DATATYPE(?v)` and `STR(?v)` read their argument right after
-/// it was given.
-type ExactSlot = Arc<Mutex<Option<(ExpressionTerm, ox::Literal)>>>;
+/// The last literal or triple term an expression was given, by the value it
+/// was given as and as stored. `DATATYPE(?v)` and `STR(?v)` read their
+/// argument right after it was given.
+type ExactSlot = Arc<Mutex<Option<(ExpressionTerm, ox::Term)>>>;
 
-/// The stored literal behind `arg`, when `arg` is the value the last literal
-/// given to an expression was given as.
-fn exact_literal(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
+/// The stored term behind `arg`, when `arg` is the value the last literal or
+/// triple term given to an expression was given as.
+fn exact_term(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Term> {
     let last = slot.lock().ok()?;
-    let (value, literal) = last.as_ref()?;
-    (*value == ExpressionTerm::from(arg.clone())).then(|| literal.clone())
+    let (value, term) = last.as_ref()?;
+    (*value == ExpressionTerm::from(arg.clone())).then(|| term.clone())
+}
+
+/// The stored literal behind `arg`, as [`exact_term`].
+fn exact_literal(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
+    match exact_term(slot, arg)? {
+        ox::Term::Literal(l) => Some(l),
+        _ => None,
+    }
 }
 
 /// `evaluator` with [`EXACT_DATATYPE`] and [`EXACT_STR`], reading the stored
@@ -503,11 +675,14 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEva
         if seq::handle_of(arg).is_some() {
             return None;
         }
-        let lexical = match (exact_literal(&last, arg), arg) {
-            (Some(stored), _) => stored.value().to_owned(),
-            (None, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
-            (None, ox::Term::Literal(l)) => l.value().to_owned(),
-            (None, _) => return None,
+        let lexical = match (exact_term(&last, arg), arg) {
+            (Some(ox::Term::Literal(stored)), _) => stored.value().to_owned(),
+            // Jena's, outside strict SPARQL: "<< s p o >>", each in Turtle.
+            (Some(triple @ ox::Term::Triple(_)), _) => crate::export::jena_str_of_triple(&Term::from_oxrdf(&triple))?,
+            (_, triple @ ox::Term::Triple(_)) => crate::export::jena_str_of_triple(&Term::from_oxrdf(triple))?,
+            (_, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
+            (_, ox::Term::Literal(l)) => l.value().to_owned(),
+            (_, _) => return None,
         };
         Some(ox::Literal::new_simple_literal(lexical).into())
     })
@@ -541,6 +716,9 @@ enum Node {
 /// rebuild exactly a triple term made of them.
 const RECENT: usize = 4;
 
+/// How many decoded stored terms are kept.
+const DECODED: usize = 4;
+
 /// The store as `spareval` sees it, for one query.
 #[derive(Clone)]
 struct Dataset<'a> {
@@ -570,6 +748,9 @@ struct State {
     /// their values, which can lose a datatype (`"1"^^xsd:int` is the integer
     /// 1); the store's term is found again here.
     recent: Option<RefCell<VecDeque<(ExpressionTerm, Node)>>>,
+    /// The stored terms decoded last, by node: an expression reads a node
+    /// again soon (the keys of `ORDER BY`, a variable used twice).
+    decoded: RefCell<VecDeque<(Node, ox::Term)>>,
     /// The last literal given to an expression, as stored, when the query
     /// reads one with `DATATYPE(?v)` or `STR(?v)`.
     exact: Option<ExactSlot>,
@@ -587,6 +768,8 @@ struct State {
     tuple: RefCell<Option<Rc<[Option<Node>]>>>,
     /// The nodes of `UNNEST`'s indexes.
     index_nodes: RefCell<HashMap<usize, Node>>,
+    /// The stored terms `MIN`, `MAX`, `SAMPLE` and casts gave (see `stored`).
+    kept: stored::Kept,
 }
 
 impl<'a> Dataset<'a> {
@@ -661,12 +844,14 @@ impl<'a> Dataset<'a> {
             parts: RefCell::default(),
             recent: reads.triple_terms.then(RefCell::default),
             exact: reads.exact.then(ExactSlot::default),
+            decoded: RefCell::new(VecDeque::with_capacity(DECODED)),
             ranges: RefCell::default(),
             fast: RefCell::default(),
             seq: sequences.then(seq::Shared::default),
             patterns: RefCell::default(),
             tuple: RefCell::default(),
             index_nodes: RefCell::default(),
+            kept: stored::Kept::default(),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -900,17 +1085,22 @@ impl<'a> Dataset<'a> {
     /// Adds to `triples` the blank-node closure of `subject` in `graph`: its
     /// triples, and those of the blank nodes they lead to (Jena's `Closure`).
     fn closure(&self, graph: u64, subject: u64, triples: &mut indexmap::IndexSet<(u64, u64, u64)>) -> Result<()> {
+        // Jena's Closure.closure: a blank node's statements right after the statement that leads to it.
         let entities = self.bg.dictionary().entities();
         let mut visited = HashSet::from([subject]);
-        let mut todo = vec![subject];
-        while let Some(s) = todo.pop() {
-            for q in self.bg.quad_ids(graph, Some(s), None, None) {
-                triples.insert((q.subject, q.predicate, q.object));
-                let blank = q.object <= self.state.num_entities
-                    && entities.map(|e| e.data_type(q.object)).transpose()? == Some(crate::dict::DataType::Bnode);
-                if blank && visited.insert(q.object) {
-                    todo.push(q.object);
-                }
+        let statements = |s: u64| self.bg.quad_ids(graph, Some(s), None, None).collect::<Vec<_>>();
+        let mut stack = vec![(statements(subject), 0usize)];
+        while let Some((quads, next)) = stack.last_mut() {
+            let Some(q) = quads.get(*next).copied() else {
+                stack.pop();
+                continue;
+            };
+            *next += 1;
+            triples.insert((q.subject, q.predicate, q.object));
+            let blank = q.object <= self.state.num_entities
+                && entities.map(|e| e.data_type(q.object)).transpose()? == Some(crate::dict::DataType::Bnode);
+            if blank && visited.insert(q.object) {
+                stack.push((statements(q.object), 0));
             }
         }
         Ok(())
@@ -938,6 +1128,22 @@ impl<'a> Dataset<'a> {
     /// The term of `node` as it goes out: resolved against the base, its
     /// language tag in Jena's case.
     fn ox_term(&self, node: &Node) -> Result<ox::Term> {
+        if matches!(node, Node::Object(_) | Node::Predicate(_)) {
+            if let Some((_, term)) = self.state.decoded.borrow().iter().find(|(n, _)| n == node) {
+                return Ok(term.clone());
+            }
+            let term = self.decode(node)?;
+            let mut decoded = self.state.decoded.borrow_mut();
+            if decoded.len() == DECODED {
+                decoded.pop_front();
+            }
+            decoded.push_back((node.clone(), term.clone()));
+            return Ok(term);
+        }
+        self.decode(node)
+    }
+
+    fn decode(&self, node: &Node) -> Result<ox::Term> {
         let term = match node {
             Node::Object(id) => self.term(IdSpace::Object, *id)?,
             Node::Predicate(id) => self.term(IdSpace::Predicate, *id)?,
@@ -1034,10 +1240,20 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
         }
         let term = self.ox_term(&node)?;
         let stored = match (&self.state.exact, &term) {
-            (Some(_), ox::Term::Literal(l)) => Some(l.clone()),
+            (Some(_), ox::Term::Literal(_) | ox::Term::Triple(_)) => Some(term.clone()),
             _ => None,
         };
-        let expression = ExpressionTerm::from(term);
+        let expression = match ExpressionTerm::from(term) {
+            // A decimal past spareval's 18 digits after the point (stored, or Jena's division,
+            // see numeric.rs): those 18 digits, rounded, where an expression reads it.
+            ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
+                match numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<oxsdatatypes::Decimal>().ok()) {
+                    Some(d) => ExpressionTerm::DecimalLiteral(d),
+                    None => ExpressionTerm::OtherTypedLiteral { value, datatype },
+                }
+            }
+            other => other,
+        };
         if let Some(slot) = &self.state.exact {
             if let Ok(mut last) = slot.lock() {
                 *last = stored.map(|l| (expression.clone(), l));
@@ -1065,6 +1281,13 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_expression_term(&self, term: ExpressionTerm) -> Result<Node> {
+        if let ExpressionTerm::OtherTypedLiteral { value, datatype } = &term {
+            if datatype.as_str() == stored::KEPT {
+                if let Some(kept) = self.state.kept.get(value) {
+                    return self.internal(kept);
+                }
+            }
+        }
         if let Some(shared) = &self.state.seq {
             match &term {
                 ExpressionTerm::NamedNode(n) => {
@@ -1086,21 +1309,18 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             }
         }
         {
+            // A part of the triple term last given: spareval asks for them subject first when it
+            // matches a pattern, and for one of them for SUBJECT, PREDICATE or OBJECT.
             let mut parts = self.state.parts.borrow_mut();
-            if parts.front().is_some_and(|(part, _)| *part == term) {
-                return Ok(parts.pop_front().expect("a front was found").1);
+            if let Some(i) = parts.iter().position(|(part, _)| *part == term) {
+                return Ok(parts.remove(i).expect("a part was found").1);
             }
             parts.clear();
         }
         let term = match term {
             ExpressionTerm::Triple(_) => self.exact(term)?,
             ExpressionTerm::DoubleLiteral(v) => {
-                let v = f64::from(v);
-                // The store keeps a double by value: the value's one stored term.
-                if let Some(node) = stored(self.bg, &Term::Literal(Literal::typed(javafmt::xsd_double(v), XSD_DOUBLE)))? {
-                    return Ok(node);
-                }
-                ox::Literal::new_typed_literal(javafmt::jena_double(v), ox::NamedNode::new_unchecked(XSD_DOUBLE)).into()
+                ox::Literal::new_typed_literal(javafmt::jena_double(f64::from(v)), ox::NamedNode::new_unchecked(XSD_DOUBLE)).into()
             }
             ExpressionTerm::FloatLiteral(v) => {
                 ox::Literal::new_typed_literal(javafmt::xsd_float(f32::from(v)), ox::NamedNode::new_unchecked(XSD_FLOAT)).into()
@@ -1129,9 +1349,18 @@ fn node_of_term(bg: &BeakGraph, term: &Term) -> Result<Node> {
     })
 }
 
+/// The prefix of an IRI that names a stored entity by its id: how
+/// `scope::graphs` names a named graph, which may be a blank node.
+const NODE: &str = "urn:x-beakgraph:node:";
+
 /// The node of `term` if the store holds it, as the store would hold it
 /// (see [`BeakGraph::set_base`]).
 fn stored(bg: &BeakGraph, term: &Term) -> Result<Option<Node>> {
+    if let Some(id) = term.as_iri().and_then(|iri| iri.strip_prefix(NODE)).and_then(|id| id.parse::<u64>().ok()) {
+        if (1..=bg.dictionary().num_entities()).contains(&id) {
+            return Ok(Some(Node::Object(id)));
+        }
+    }
     let term = bg.to_storage(term)?;
     let dictionary = bg.dictionary();
     Ok(match term {

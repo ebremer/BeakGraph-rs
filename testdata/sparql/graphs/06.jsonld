@@ -1,0 +1,51 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "@type": "ex:Named",
+            "ex:name": "Bob"
+        },
+        {
+            "@id": "ex:alice",
+            "ex:name": [
+                {
+                    "@language": "es",
+                    "@value": "Alicia"
+                },
+                {
+                    "@language": "en-us",
+                    "@value": "Alice"
+                }
+            ],
+            "@type": "ex:Named"
+        },
+        {
+            "@id": "ex:dave",
+            "@type": "ex:Named",
+            "ex:name": "Dave"
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@type": "ex:Named",
+            "ex:name": "Nobody"
+        },
+        {
+            "@id": "ex:carol",
+            "@type": "ex:Named",
+            "ex:name": {
+                "@language": "en-gb",
+                "@value": "Carol"
+            }
+        }
+    ],
+    "@context": {
+        "zz": "http://zz/",
+        "a": "http://a/",
+        "ex": "http://ex/",
+        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+        "xsd": "http://www.w3.org/2001/XMLSchema#",
+        "e2": "http://ex/a",
+        "foaf": "http://xmlns.com/foaf/0.1/",
+        "exa": "http://ex/al"
+    }
+}

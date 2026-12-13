@@ -21,8 +21,11 @@ its `-verify -deep`.
   reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
   off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
   lookups in the order its counts favour. The W3C SPARQL 1.0, 1.1 and 1.2 query suites run over
-  stores built here, 1,055 of 1,090 tests passing, and the reference endpoint answers 553 of their 602
-  queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`). RDF-array
+  stores built here, 1,081 of 1,090 tests passing, and the reference endpoint answers 582 of their 602
+  queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`): spareval's
+  semantics are brought to SPARQL's where they differ (`GRAPH` scoping, zero-length paths, `BNODE`,
+  `GROUP_CONCAT`, seven parser verdicts), and stored terms kept where Jena keeps them (`MIN`, `MAX`,
+  `SAMPLE`, `SUM` of one value, `OBJECT()`, unary `+`, casts). RDF-array
   sequences are located on their elements' ids, `-seqindex` writes their element index, and SPARQL-array
   (sequence patterns with gaps and slots, `UNNEST`, the sequence functions, sequences in every results
   format) passes the rdf-array contrib suite's 197 SPARQL tests. Builds write the VoID statistics
@@ -34,7 +37,11 @@ its `-verify -deep`.
   stores and every fixture the same, the same 180 refused. A composite literal is refused as the
   reference refuses it (ill-formed, a blank node or a relative IRI inside), a base direction is matched
   as part of its term, and 2,914 stores built from the suites' documents are the reference's, dataset for
-  dataset. Next: CI and `cargo deny`, the stored term out of SPARQL aggregates, or TLS.
+  dataset. The endpoint's `CONSTRUCT` and `DESCRIBE` answers come in the reference's order, and its
+  JSON-LD and Turtle, byte for byte. `ORDER BY`, decimal arithmetic, casts and `STR` of a triple term
+  answer as Jena's do. A remote read that fails is an error, not a panic. The checks run offline, on
+  this machine (`cargo ci`). Next: the endpoint's RDF/XML and the directory's Turtle as Jena writes
+  them, TLS, or streaming parsers.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s);
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
@@ -106,10 +113,21 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 - [x] `LICENSE` (MIT), `README.md`, `.gitignore`, this file
 - [x] `testdata/` with stores built by the reference from one fixture (SPEC Appendix A): `.h5`, `.zarr`,
       `.zarr.zip`, and the reference's N-Quads export of it
-- [ ] `git init`, first commit (left to the owner)
-- [ ] CI: `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` on Linux, Windows, macOS
-- [ ] CI job with Java 25 and the reference jar for the opt-in parity tests
-- [ ] `cargo deny` (licenses, and a ban on `-sys` crates that build native code)
+- [x] `git init`, first commit
+- [x] CI, offline and on this machine, not hosted: `cargo ci` (`xtask/`, the standard library alone)
+      runs `cargo fmt --check`, `cargo clippy -D warnings` for every target with each feature set of the
+      library on its own and then the workspace, rustdoc with `-D warnings`, the tests, and `cargo deny`;
+      every step runs, a summary ends it, it fails if one did. Cargo runs `--locked --offline`;
+      `--fetch` (the network) fetches the locked crates and the advisory database first. A step can be
+      named alone (`cargo ci clippy`). Also checked: no CR in a tracked file outside `testdata/`
+- [x] The opt-in parity tests: `cargo ci --ref <jar>` (or `BEAKGRAPH_REF_JAR` set), with Java 25 on the path
+- [ ] Linux and macOS: `cargo ci --linux` runs the same steps in WSL's Linux (`target/linux`), once Rust
+      is installed there and the crates fetched there once - not yet tried; macOS has no way here
+- [x] `cargo deny` (`deny.toml`): licenses (MIT, Apache-2.0, Zlib, Unicode-3.0), crates.io alone, and
+      no native code - `cc`, `cmake`, `bindgen`, `pkg-config`, `vcpkg` and the usual `-sys` crates
+      banned, and a build script allowed only to the twelve crates whose scripts were read (each asks
+      `rustc` its version or the target, none compiles anything). The advisories are checked against the
+      local copy of their database, left out with a warning when it is older than 90 days
 
 ## Phase 1 - Primitive encodings (SPEC §5)
 
@@ -485,18 +503,51 @@ cannot be found.
       `urn:x-arq:DefaultGraph` too in `FROM` also the default graph; `QueryOptions` carries the
       protocol's `default-graph-uri` and `named-graph-uri`, which replace the clauses, and Jena's
       union default graph)
-- Where our answers differ from the reference's - spareval is not ARQ - each a `#known` query in
-  `testdata/sparql/sq.rq` or a line of `testdata/sparql-suites/expected.txt`:
-  `MIN`/`MAX` and `OBJECT()` give a value (`xsd:integer`) where Jena keeps the stored term
-  (`xsd:int`), and so do unary `+` and a cast to the type a literal has; a cast from a string keeps
-  its lexical form in Jena (`"+33.3300"^^xsd:decimal`), not here; a computed double equal to a stored
-  one is the stored term here (`"0.2"`), as computed in Jena (`"0.2e0"`); `GROUP_CONCAT` keeps a
-  language tag its values share; literals of mixed types order differently; a decimal division has
-  18 digits here and 24 there; `STR` of a triple term is an error here and a string in Jena. And
-  spareval's own ways, where Jena follows the W3C suites: a `GRAPH` variable is in scope inside the
-  pattern it names, `VALUES` and a subquery inside `GRAPH ?g` are evaluated once and not once per
-  graph, a zero-length path from a constant gives no row over an empty dataset, `BNODE(str)` is one
-  node in every solution; and seven verdicts of spargebra's parser.
+- [x] The stored term where Jena keeps it
+      (`sparql/stored.rs`: spareval computes on values and gives values back, where Jena keeps the term
+      it was given. `MIN`, `MAX` and `SAMPLE` are aggregates of our own that order values as spareval
+      does and give the stored term of the one chosen; `SUM` of one value is that value's term
+      (Jena's `AccSum` adds from the second on); `SUBJECT`, `PREDICATE` and `OBJECT` give the stored
+      parts; unary `+` of a variable or a constant is `IF(isNumeric(e), e, ?none)`, which spareval
+      evaluates to `e` itself; a cast that is a `BIND`'s or a `SELECT`'s expression keeps what Jena's
+      `CastXSD` keeps - the literal for its own type, a lexical form valid for a numeric target
+      (`xsd:double("+33.3300")` is `"+33.3300"^^xsd:double`). A kept term reaches spareval as a literal
+      of a datatype of ours and becomes the term again when it is bound. A double computed is written
+      as Jena writes one, `"1.5e0"`, even when the store holds that value)
+- [x] spareval's semantics brought to SPARQL's, where the reference's Jena follows the W3C suites
+      (`sparql/scope.rs`, rewrites of the algebra: a `GRAPH ?g { P }` whose `P` gives solutions
+      without triples or mentions `?g` - `VALUES`, a subquery, `MINUS`, a nested `GRAPH`, `?g` in a
+      filter or an `OPTIONAL` - is spelled out as a union over the named graphs (a blank node among
+      them named by its id), and a `GRAPH <g>` of such a `P` is nothing when the dataset has no `<g>`;
+      a zero-length path from a constant also gives the constant; `BNODE(str)` is keyed on the string
+      and the solution; `GROUP_CONCAT` concatenates `STR` of its values. `sparql/syntax.rs`, the
+      parser's: `TRUE` and `False`, a `CONSTRUCT` with `GROUP BY`, a `SELECT` expression naming an
+      earlier one's variable are read; `?x<?a&&?b>?y`, a literal or triple term as the subject of a
+      triple term in an expression, and an aggregate in an aggregate are refused. Of the suites'
+      tests that spareval failed alone, none is left)
+- [x] Jena's answers where spareval's are its own
+      (`sparql/order.rs`: the `ORDER BY` of a `SELECT` sorted after spareval, by Jena's comparator - the
+      rank of a value's space, then its value, a language-tagged string by its tag first, then its syntax,
+      and where the conditions tie the whole solution by syntax, variable by variable in the order of
+      their names - stable; `DISTINCT` and `REDUCED` (Jena's: a solution the same as the one before)
+      before the sort where every condition reads only selected variables, as Jena's optimizer moves them,
+      the slice after. Faster than spareval's own sort where it sorts much: 3.3 s to 1.3 s for 300,000
+      rows sorted by object; a sort of rows the index gives in order costs about 0.2 s more for 100,000.
+      `sparql/numeric.rs`: a division of integers or decimals exact where it ends, else 24 digits rounded
+      half to even, and the arithmetic over it, where a `BIND`'s or `SELECT`'s result shows it; `SUM` and
+      `AVG` add and divide as Jena's do; a decimal past spareval's 18 digits read as its 18 digits where
+      an expression reads it again. `sparql/stored.rs`: a cast keeps its lexical form in an `IF` or
+      `COALESCE` branch of a result, and under `STR` anywhere; `SEQ` holds the terms its variables hold.
+      `STR` of a triple term is Jena's string, `"<< s p o >>"`. 34 probes against the reference's
+      endpoint the same)
+- Where our answers still differ from the reference's, each a `#known` query in
+  `testdata/sparql/sq.rq` or a line of `testdata/sparql-suites/expected.txt`: a cast deeper in an
+  expression (`xsd:double(?x) + 0` keeps no lexical form there either, but `STR(IF(c, xsd:double("+1"),
+  0))` would); the `ORDER BY` of a subquery, or of a query that may meet a sequence, which spareval
+  sorts; date-times compared as `oxsdatatypes` compares them, perhaps not as Jena's
+  `compareDateTimeFO` where one has a time zone and the other none; and where Jena is not SPARQL (the
+  defects): `BNODE(str)` a new node in each expression of a solution, a zero-length path between a
+  term and itself that holds only when the term is in a triple.
 - [x] Numeric range pushdown over value-equal clusters, with the widened bounds of SPEC §10.4
       (`sparql/range.rs`: `?v > c`, `>=`, `<`, `<=` of a filter over `?s <p> ?v` - through joins,
       `OPTIONAL`, `UNION`, `GRAPH`, `BIND`, the left of `MINUS`, not a subquery, `LIMIT` or aggregate -
@@ -545,32 +596,31 @@ cannot be found.
       as `sparesults` writes them, byte for byte (`tests/sparql.rs`, 300 answers), and sequences and slots.
       `tests/sparql_array.rs`: the rdf-array contrib suite's 197 SPARQL tests, all passing, as the
       reference passes them. On 200,000 sequences of eight integers: `( 1 2 3 ... )` 0.09 s, `( ... 5 ... )`
-      0.15 s, `UNNEST` of 1.6 M members 1.2 s. Where it differs: `SEQ` of a stored `xsd:int` holds an
-      `xsd:integer` (a value through spareval); `<` and `>` between sequences are an error; a computed
+      0.15 s, `UNNEST` of 1.6 M members 1.2 s. Where it differs: `<` and `>` between sequences are an error; a computed
       sequence orders after stored ones, and a sequence before a triple term)
 - [x] **Gate:** the W3C SPARQL 1.1 and 1.2 query suites over stores built here
       (`tests/sparql_suites.rs`, `testdata/sparql-suites`: the SPARQL 1.0, 1.1 query and results, and
       1.2 suites of rdf-tests, 1,090 tests, 602 of them queries over data. Each dataset is built into
       a store by our parsers and writer - `qt:data` the default graph, `qt:graphData` and what `FROM`
       names the named graphs - and the answer held to the suite's, as RDF terms, blank nodes up to
-      their labels. 1,055 pass, 35 by value: the store keeps four numeric types by value (SPEC §9.3),
+      their labels. 1,081 pass, 34 by value: the store keeps four numeric types by value (SPEC §9.3),
       and a number computed is written as Jena writes it, `6.0`, `3.0e0`. Each other test has a line in
-      `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 1 a
-      collection, a sequence in rdf-array, as a template's subject; 27 spareval's or spargebra's, the
-      same answer spareval gives over its own in-memory dataset; 21 Jena's ways where ours are the
-      suites'. Computed numbers are now written as Jena writes them, and a double as the stored term
-      of its value; a query's absolute IRI with dot segments is looked up as a parser stores it)
+      `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 1 a cast
+      to a literal's own type, the literal as in Jena; 1 a collection, a sequence in rdf-array, as a
+      template's subject; 15 Jena's ways where ours are the suites'. None is spareval's or spargebra's
+      any longer; a query's absolute IRI with dot segments is looked up as a parser stores it)
 - [x] **Gate:** a query corpus answered identically by the reference endpoint and ours
-      (two corpora. `testdata/sparql`: 121 queries of our own over a store with `xsd:int`, language
-      tags in mixed case, triple terms, graphs named by blank nodes, relative IRIs - 115 answered as
-      the reference does, the 6 others `#known`, and a `#known` query that answers as the reference
-      fails the test. `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each
-      of the 602 W3C queries, over its own store of the same dataset - 553 the same, and each of the
-      other 49 a line of `expected.txt`: 40 answered otherwise (19 where ours is the suites' answer and
-      the reference's is not, or is written otherwise; 20 of spareval's ways, where the reference's is
-      the suites' in 19; a collection as a template's subject), 6 the reference fails (4 of them over
-      data with sequences, which the v6 build cannot read), 3 spargebra refuses. Of the suites' queries
-      the reference answers 576 of 598 as they say, ours 571 of 602. With the v6 reference: the v7 build
+      (two corpora. `testdata/sparql`: 142 queries of our own over a store with `xsd:int`, language
+      tags in mixed case, triple terms, graphs named by blank nodes, relative IRIs - `MIN`, `MAX`,
+      `SAMPLE`, `SUM`, casts and unary `+` of stored terms, `GRAPH` around `VALUES`, subqueries, `MINUS`
+      and another `GRAPH`, zero-length paths, the parser's cases - 138 answered as the reference does,
+      the 4 others `#known`, and a `#known` query that answers as the reference fails the test.
+      `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each of the 602 W3C
+      queries, over its own store of the same dataset - 582 the same, and each of the other 20 a line of
+      `expected.txt`: 14 answered otherwise (13 where ours is the suites' answer and the reference's is
+      not, or is written otherwise; a collection as a template's subject), 6 the reference fails (4 of
+      them over data with sequences, which the v6 build cannot read). Of the suites' queries the
+      reference answers 577 of 598 as they say, ours 593 of 602. With the v6 reference: the v7 build
       needs a Jena fork not at hand)
 
 ## Phase 14 - Statistics and spatial (SPEC §10)
@@ -610,10 +660,14 @@ cannot be found.
       fill is. The HDF5 reader reads its metadata by ranges into pieces kept for the read, a dataset is a
       region read as it is used; a Zarr store needs its consolidated metadata; a `.zip` is refused, as the
       reference refuses it. The URL, without its query, is the store's base. A block that cannot be read
-      after every attempt panics the reading thread: the readers take values without a `Result`.
-      `-src http://...` for `-query` and `-export`. `tests/remote.rs`: every container from our
-      endpoint, the same exports as local; retries, redirects, a server without ranges, a store replaced
-      while it is read) without a C library, or behind a feature that is off by default if none is good enough
+      after every attempt is an error: the readers take values without a `Result`, so the failure
+      unwinds, carrying the error, to `remote::caught` at each entry point that returns one - opening a
+      store, a query and each of its results, `quads_matching`, `count`, the exports - and is that
+      `Err` (a query's last result); the panic hook is kept quiet for it. The id-level calls
+      (`quad_ids`, `count_ids`, the index and dictionary readers) still panic on one, unless run inside
+      `remote::caught`. `-src http://...` for `-query` and `-export`. `tests/remote.rs`: every
+      container from our endpoint, the same exports as local; retries, redirects, a server without
+      ranges, a store replaced while it is read and one whose server stops answering, each an error) without a C library, or behind a feature that is off by default if none is good enough
 - [x] `-endpoint <store>`: SPARQL 1.1 Protocol at `/rdf`, read-only, `-port`, `-base`, `-timeout`,
       dataset parameters, a query page at `/sparql`
       (`endpoint/`, feature `endpoint`, on an HTTP/1.1 server of its own over the standard library: a
@@ -625,8 +679,23 @@ cannot be found.
       a status, streamed in chunks past that and cut off by a failure, JSON-LD and RDF/XML held whole to
       a million triples and refused for triple terms; errors as Jetty writes them, HTML or text as
       `Accept` allows. `-timeout` throws spareval's cancellation token: 503, or a cut-off transfer once
-      streaming. Where it differs: JSON-LD in expanded form and RDF/XML one `rdf:Description` a subject,
-      not Jena's text; a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
+      streaming. `CONSTRUCT` builds its triples as Jena's `TemplateLib` does - each solution's in the
+      template's order, a triple two solutions make given twice - and `DESCRIBE` gives Jena's order:
+      the resources in the order of a `java.util.HashSet`, each one's closure depth first, the
+      statements as Jena's `GraphMemFast` gives them back. JSON-LD is the reference's to the byte
+      (`export::write_graph_jsonld`: Jena's `GraphMemValue` order, Titanium compaction against the
+      query's prefixes in `java.util.HashMap` order, the empty prefix as `@vocab`, the context last;
+      16 of 17 probes the same, the other one's blank nodes Jena's random labels), and so is a data
+      resource's description. Turtle is the reference's to the byte too (`export::write_turtle_stream`:
+      Jena's streaming blocks writer, given the query's prefixes first, as `PREFIX` lines in the order
+      Jena gives them back, and its prefix map, a namespace's prefix before the first that starts the
+      IRI, a prefixed name only where both parts pass `NodeFormatterTTL`'s test, `rdf:type` written `a`
+      unless a prefix names the RDF namespace). A template's triples come in the order Jena's parser
+      gives them (`syntax::template_order`: a triple, then what its `[ ... ]` or `( ... )` holds, then
+      its annotations). `tests/graph_answers.rs`: 41 answers in N-Triples, Turtle and, but where Jena's
+      random blank labels order it, JSON-LD. Where it differs: RDF/XML is not Jena's pretty writer's
+      text (one `rdf:Description` a subject; Jena's `Unparser` makes typed nodes, nests blank nodes, numbers
+      namespaces `j.0` ... by `java.util` hash orders); a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
       the v6 jar at hand answers XML; the query page is ours, not YASGUI; the JSON-LD `user-profile`
       framing is not done)
 - [x] Reader pool, replaced stores reopened, result cache
@@ -649,7 +718,8 @@ cannot be found.
       the same directory and 24 requests get the same statuses, media types, tags, links and bodies, and
       each reads the other's `beakgraph.ttl.gz` as current (by hand). Where it differs: `/rdf` withholds
       the `owl:sameAs` server paths (the defects); media types by extension are the reference's table,
-      without the platform's own guesses past it)
+      without the platform's own guesses past it; Turtle (a container's description, a resource's in
+      Turtle, the metadata) is not the text of Jena's pretty writer, `TurtleShell`)
 - [x] **Gate:** the reference opens a store served by our endpoint's file routes, and ours one served
       by the reference's
       (`testdata/java/RemoteOpen.java`, the reference's `BG.getBeakGraph(URI)`, opens an HDF5 file by
@@ -808,6 +878,13 @@ each needs a decision in the format, not only here; the others are the reference
       withholds those - "server-local URIs must never leave the server" - but `/rdf` serves the same model
       to SPARQL whole: `SELECT ?f { ?r owl:sameAs ?f }` lists the absolute paths. Ours leaves those
       statements out of `/rdf`. *For BeakGraph:* filter them there too.
+- [ ] **SPARQL: `BNODE(str)` is a new node in each expression of a solution.** SPARQL gives one node
+      for one string within a solution; Jena's `E_BNode` keys its map on the identity of the binding
+      it is given, and each expression of `SELECT (BNODE(?s) AS ?a) (BNODE(?s) AS ?b)` is given another.
+      The W3C suite's `bnode01` fails in the reference; here it passes.
+- [ ] **SPARQL: a zero-length path between a term and itself needs the term in a triple.**
+      `ASK { ex:nobody ex:knows* ex:nobody }` is false in Jena where `ex:nobody` is in no triple, though
+      `ex:nobody ex:knows* ?x` gives it (SPARQL 1.1 §18.4: the term is in its own ALP). True here.
 - [ ] **JSON-LD export fails on a list whose element is a list that ends at once.** Titanium's
       `fromRdf` turns each `rdf:nil` it meets into the end of a list, one after the other; a list taken
       into an outer list first has its nodes removed, and the next `rdf:nil` asks a removed node for its

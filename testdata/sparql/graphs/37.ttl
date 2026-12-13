@@ -1,0 +1,29 @@
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+PREFIX ex: <http://ex/>
+
+ex:bob  ex:v    "1.5"^^xsd:double;
+        ex:w    "x\ny";
+        ex:l    "chat"@fr;
+        ex:d    "2020-01-01"^^xsd:date;
+        ex:b    true;
+        ex:n    -5;
+        ex:e    1.5e3;
+        ex:t    <<( ex:bob ex:v "1.5"^^xsd:double )>> .
+
+ex:carol  ex:v  61.5;
+        ex:w    "x\ny";
+        ex:l    "chat"@fr;
+        ex:d    "2020-01-01"^^xsd:date;
+        ex:b    true;
+        ex:n    -5;
+        ex:e    1.5e3;
+        ex:t    <<( ex:carol ex:v 61.5 )>> .
+
+_:b0    ex:v    "0.9"^^xsd:double;
+        ex:w    "x\ny";
+        ex:l    "chat"@fr;
+        ex:d    "2020-01-01"^^xsd:date;
+        ex:b    true;
+        ex:n    -5;
+        ex:e    1.5e3;
+        ex:t    <<( _:b0 ex:v "0.9"^^xsd:double )>> .

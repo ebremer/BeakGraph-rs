@@ -1,0 +1,42 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:knows": {
+                "@id": "ex:carol"
+            },
+            "ex:name": "Bob"
+        },
+        {
+            "@id": "ex:carol",
+            "ex:name": {
+                "@language": "en-gb",
+                "@value": "Carol"
+            }
+        },
+        {
+            "@id": "ex:alice",
+            "ex:knows": [
+                {
+                    "@id": "ex:carol"
+                },
+                {
+                    "@id": "ex:bob"
+                }
+            ]
+        },
+        {
+            "@id": "ex:dave",
+            "ex:knows": {
+                "@id": "_:b00000000000000000002"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "ex:name": "Nobody"
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

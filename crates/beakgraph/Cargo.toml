@@ -24,6 +24,10 @@ oxrdf = { version = "0.3", optional = true, features = ["rdf-12"] }
 # sep-0006 (LATERAL) is what lets the evaluator join by index lookups, row by row.
 spargebra = { version = "0.4.9", optional = true, features = ["sparql-12", "sep-0006"] }
 spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-0002", "sep-0006"] }
+oxsdatatypes = { version = "0.2.5", optional = true }
+# Jena's decimal arithmetic in SPARQL results (num-bigint's own traits).
+num-traits = { version = "0.2", optional = true }
+num-integer = { version = "0.1", optional = true }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 # The results writers, which add RDF-array sequences to what sparesults writes, through the same writers.
 json-event-parser = { version = "0.2.3", optional = true }
@@ -31,7 +35,7 @@ quick-xml = { version = "0.42", optional = true }
 
 [features]
 oxrdf = ["dep:oxrdf"]
-sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:num-integer", "dep:sparesults", "dep:json-event-parser", "dep:quick-xml"]
 # The SPARQL endpoint and the directory as Linked Web Storage, over HTTP on the standard library.
 endpoint = ["sparql"]
 

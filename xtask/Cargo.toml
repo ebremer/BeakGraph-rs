@@ -1,0 +1,11 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "`cargo ci`: the project's checks, run on this machine and offline"
+publish = false
+
+[dependencies]

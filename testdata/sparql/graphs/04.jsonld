@@ -1,0 +1,29 @@
+{
+    "@id": "ex:alice",
+    "ex:age": {
+        "@value": "42",
+        "@type": "http://www.w3.org/2001/XMLSchema#int"
+    },
+    "ex:knows": [
+        {
+            "@id": "ex:bob"
+        },
+        {
+            "@id": "ex:carol"
+        }
+    ],
+    "ex:name": [
+        {
+            "@language": "en-us",
+            "@value": "Alice"
+        },
+        {
+            "@language": "es",
+            "@value": "Alicia"
+        }
+    ],
+    "@type": "ex:Person",
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

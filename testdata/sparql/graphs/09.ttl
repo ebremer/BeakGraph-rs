@@ -1,0 +1,19 @@
+<http://ex/s>  <http://ex/p>  <http://ex/o> .
+
+<http://ex/z>  <http://ex/p>  "in a blank graph" .
+
+<http://ex/alice>  <http://ex/knows>  <http://ex/bob> .
+
+<http://ex/bob>  <http://ex/knows>  <http://ex/alice> .
+
+<http://ex/s>  <http://ex/p>  <http://ex/o> .
+
+<http://ex/alice>  <http://ex/knows>  <http://ex/bob> .
+
+<http://ex/carol>  <http://ex/knows>  <http://ex/dave> .
+
+<http://ex/s>  <http://ex/p>  "o"@en-US .
+
+<http://ex/g1>  <http://ex/about>  "graph one" .
+
+<http://ex/s>  <http://ex/p>  <http://ex/o> .

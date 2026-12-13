@@ -1,0 +1,4 @@
+_:Bb00000000000000000002 <http://ex/aged> "7"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://ex/carol> <http://ex/aged> "29"^^<http://www.w3.org/2001/XMLSchema#long> .
+<http://ex/bob> <http://ex/aged> "37"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/aged> "42"^^<http://www.w3.org/2001/XMLSchema#int> .

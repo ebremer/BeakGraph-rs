@@ -364,11 +364,13 @@ fn same(values: &Values, a: &ox::Term, b: &ox::Term) -> bool {
 }
 
 /// `evaluator` with the sequence functions, over `shared`.
-pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared) -> QueryEvaluator {
+pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &super::stored::Kept) -> QueryEvaluator {
     let function = |name: &str| ox::NamedNode::new_unchecked(name);
     let s = Arc::clone(shared);
+    let kept = kept.clone();
     let evaluator = evaluator.with_custom_function(function(MAKE), move |args| {
-        let elements = args.iter().map(|a| (!matches!(a, ox::Term::NamedNode(n) if n.as_str() == UNDEF)).then(|| a.clone())).collect();
+        // A variable's term comes kept (stored::KEEP), as it is stored.
+        let elements = args.iter().map(|a| (!matches!(a, ox::Term::NamedNode(n) if n.as_str() == UNDEF)).then(|| kept.unkept(a))).collect();
         Some(s.lock().ok()?.make(elements))
     });
     let s = Arc::clone(shared);

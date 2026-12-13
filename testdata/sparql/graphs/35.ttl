@@ -1,0 +1,10 @@
+PREFIX q2: <http://www.w3.org/2001/XMLSchema#>
+PREFIX p5: <http://ex/>
+
+_:b0    p5:age  "7"^^q2:int .
+
+p5:carol  p5:age  "29"^^q2:long .
+
+p5:bob  p5:age  37 .
+
+p5:alice  p5:age  "42"^^q2:int .

@@ -6,16 +6,17 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 |---|---|
 | `src.trig` | people with `xsd:int`, `xsd:long`, `xsd:integer`, `xsd:double` and `xsd:decimal` values, language tags in mixed case, a blank node, an IRI both subject and predicate, triple terms (nested, with `xsd:int` objects), a reified triple, and four named graphs - one named by a blank node - that share triples |
 | `sq.h5` | the reference's store from `src.trig` |
-| `sq.rq` | 105 queries over `sq.h5`: patterns of every shape, `GRAPH`, the union and default graph names, `FROM`, `FROM NAMED`, the protocol's `default-graph-uri` and `named-graph-uri`, triple-term patterns, the SPARQL 1.2 functions, `DESCRIBE`, `CONSTRUCT`, aggregates, paths, `MINUS`, `EXISTS`, `VALUES`, `DATATYPE` and `STR` of stored literals |
+| `sq.rq` | 126 queries over `sq.h5`: patterns of every shape, `GRAPH`, the union and default graph names, `FROM`, `FROM NAMED`, the protocol's `default-graph-uri` and `named-graph-uri`, triple-term patterns, the SPARQL 1.2 functions, `DESCRIBE`, `CONSTRUCT`, aggregates, paths, `MINUS`, `EXISTS`, `VALUES`, `DATATYPE` and `STR` of stored literals; `MIN`, `MAX`, `SAMPLE`, `SUM`, casts and unary `+` of stored terms, `GRAPH` around `VALUES`, a subquery, `MINUS` and another `GRAPH`, zero-length paths from a constant, `GROUP_CONCAT` of numbers and IRIs, `TRUE`, a `SELECT` expression naming an earlier one, a `CONSTRUCT` with `GROUP BY` |
 | `sq.expected.json` | the endpoint's answer to each, in order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
 | `make_expected.py` | writes `<set>.expected.json` from a running endpoint |
+| `graphs/` | the endpoint's `CONSTRUCT` and `DESCRIBE` answers, byte for byte, in N-Triples and JSON-LD (`tests/graph_answers.rs`; see `graphs/README.md`) |
 
 A block of a query set may open with lines that say how it is checked:
 
-- `#known: <why>` - our answer differs from the reference's for a reason given there (Jena keeps the
-  stored term for `MAX`, orders literals of mixed types its own way, ...). The query is run and
+- `#known: <why>` - our answer differs from the reference's for a reason given there (one left: a
+  zero-length path, where Jena is not SPARQL). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#reference-fails: <how>` - the reference answers with an error (`HTTP 500`); ours must answer.
 - `#default-graph-uri: <iri>`, `#named-graph-uri: <iri>` - the protocol's dataset.

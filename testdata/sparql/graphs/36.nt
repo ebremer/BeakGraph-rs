@@ -1,0 +1,4 @@
+_:b1 <http://ex/age> "7"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://ex/carol> <http://ex/age> "29"^^<http://www.w3.org/2001/XMLSchema#long> .
+<http://ex/bob> <http://ex/age> "37"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> .

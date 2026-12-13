@@ -55,14 +55,16 @@ impl BeakGraph {
     /// resolve against where it is served from, as the reference resolves them.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let store = Store::open(path)?;
-        let mut bg = Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &path.display().to_string()))?;
-        if let Some(url) = path.to_str().filter(|p| crate::remote::is_url(p)) {
-            if let Some(parsed) = crate::remote::http::Url::parse(url) {
-                bg.set_base(Some(&parsed.without_query()))?;
+        crate::remote::caught(|| {
+            let store = Store::open(path)?;
+            let mut bg = Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &path.display().to_string()))?;
+            if let Some(url) = path.to_str().filter(|p| crate::remote::is_url(p)) {
+                if let Some(parsed) = crate::remote::http::Url::parse(url) {
+                    bg.set_base(Some(&parsed.without_query()))?;
+                }
             }
-        }
-        Ok(bg)
+            Ok(bg)
+        })
     }
 
     /// Opens the store in `bg`, the `.BG` group of an open container.

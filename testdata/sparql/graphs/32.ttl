@@ -1,0 +1,16 @@
+PREFIX a: <http://ex/a>
+PREFIX b: <http://ex/b>
+PREFIX al: <http://ex/al>
+
+a:lice  <http://ex/knows>  b:ob;
+        <http://ex/knows>  <http://ex/carol>;
+        a                  <http://ex/Person> .
+
+b:ob    <http://ex/knows>  <http://ex/carol>;
+        a                  <http://ex/Person> .
+
+<http://ex/carol>  a  <http://ex/Person> .
+
+<http://ex/dave>  a  <http://ex/Robot> .
+
+<http://ex/knows>  a  <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .

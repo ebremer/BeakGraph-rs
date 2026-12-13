@@ -39,7 +39,7 @@ pub(super) const INTERNAL: &str = "__bg_";
 // Tokens
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Iri,
     PName,
     Var,
@@ -54,9 +54,12 @@ enum Kind {
 }
 
 #[derive(Clone, Debug)]
-struct Tok {
-    kind: Kind,
-    text: String,
+pub(super) struct Tok {
+    pub(super) kind: Kind,
+    pub(super) text: String,
+    /// Where it is in the query, in characters: `from..to`.
+    pub(super) from: usize,
+    pub(super) to: usize,
 }
 
 fn is_name_start(c: char) -> bool {
@@ -67,12 +70,14 @@ fn is_name_char(c: char) -> bool {
     is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '\u{b7}'
 }
 
-fn lex(text: &str) -> std::result::Result<Vec<Tok>, ()> {
+/// The tokens of `text`; `Err` for what is not SPARQL's (an unclosed string, a
+/// stray character).
+pub(super) fn lex(text: &str) -> std::result::Result<Vec<Tok>, ()> {
     let chars: Vec<char> = text.chars().collect();
     let mut toks = Vec::new();
     let mut i = 0;
     let n = chars.len();
-    let tok = |kind: Kind, from: usize, to: usize, chars: &[char]| Tok { kind, text: chars[from..to].iter().collect() };
+    let tok = |kind: Kind, from: usize, to: usize, chars: &[char]| Tok { kind, text: chars[from..to].iter().collect(), from, to };
     while i < n {
         let c = chars[i];
         if c.is_whitespace() {
@@ -1300,6 +1305,18 @@ pub(super) fn finish(query: &mut Query, sequences: bool) -> Result<Vec<Pattern>>
         }
     }
     Ok(f.patterns)
+}
+
+/// A `CONSTRUCT`'s template without the markers of sequence patterns, and
+/// its pattern without the projection around it, which would hide the
+/// variables a template's sequences are bound to: what the template is
+/// filled in from (see `BeakGraph::construct`).
+pub(super) fn construct_parts(template: &mut Vec<TriplePattern>, pattern: GraphPattern) -> GraphPattern {
+    template.retain(|t| !is_marker(t));
+    match pattern {
+        GraphPattern::Project { inner, .. } => *inner,
+        other => other,
+    }
 }
 
 /// Whether `query` makes or reads sequences: its functions, or a pattern.

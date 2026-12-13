@@ -1,0 +1,5 @@
+<http://ex/r6> <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies> <<( <http://ex/alice> <http://ex/age> "42"^^<http://www.w3.org/2001/XMLSchema#int> )>> .
+<http://ex/r6> <http://ex/src> _:b1 .
+_:b1 <http://ex/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/r6> <http://ex/w> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/z> "3"^^<http://www.w3.org/2001/XMLSchema#integer> .

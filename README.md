@@ -38,7 +38,13 @@ of it, step by step.
 ```
 cargo build --release          # target/release/beakgraph
 cargo test                     # reads the reference-built stores under testdata/
+cargo ci                       # every check, offline: fmt, clippy, rustdoc, the tests, cargo deny
 ```
+
+`cargo ci` (`xtask/`) is the project's CI, run on this machine; there is no hosted CI. `cargo ci --help`
+lists its steps and options: `--ref <jar>` runs the reference too, `--fetch` fetches the locked crates
+and the advisory database first (the only step that needs the network), `--linux` runs the same steps
+in WSL's Linux.
 
 Rust 1.87 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
 tests also run the reference over every store they write:
@@ -146,19 +152,20 @@ serves a store or a directory as `-endpoint` does.
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
-- of 121 SPARQL queries (`testdata/sparql`), 112 get the reference endpoint's answers, one is refused
-  by both, two fail in the reference and are answered here, and six differ where Jena's evaluator
-  and spareval part ways, each named there; and on 384 more, the store's own planning - counts off
-  the index, range filters as ranges of ids, its join order - gives what spareval's plan alone gives;
+- of 142 SPARQL queries of our own (`testdata/sparql`), 141 get the reference endpoint's answers - two
+  of them where the reference fails and the answer is ours - and one differs where Jena is not SPARQL,
+  named there; the endpoint's `CONSTRUCT` and `DESCRIBE` answers to 41 more are the reference's bytes
+  in N-Triples and Turtle, and in JSON-LD but where Jena's random blank node labels order it
+  (`testdata/sparql/graphs`); and on 384 more, the store's own planning - counts off the index, range
+  filters as ranges of ids, its join order - gives what spareval's plan alone gives;
 - the rdf-array contrib suite's 197 SPARQL tests (`testdata/sparql-array`) - sequence patterns,
   slots, `UNNEST`, the functions, the results formats - pass over stores built here, as they pass over
   the reference's; every stored sequence is found again by its elements' ids, and the element index
   of `-seqindex` is the transpose of the sequences it indexes;
 - the W3C SPARQL 1.0, 1.1 and 1.2 query suites (`testdata/sparql-suites`) run over stores built here
-  from their datasets: 1,055 of 1,090 tests pass, and the reference endpoint, over its own stores of
-  the same datasets, answers 553 of their 602 queries as we do. Each other test is listed with the
-  reason: the store keeps some numbers by value, a collection is a sequence, spareval's semantics, or
-  Jena's;
+  from their datasets: 1,081 of 1,090 tests pass, and the reference endpoint, over its own stores of
+  the same datasets, answers 582 of their 602 queries as we do. Each other test is listed with the
+  reason: the store keeps some numbers by value, a collection is a sequence, or Jena's ways;
 - the VoID statistics graph is the reference's, blank nodes aside, for a source of every kind of term
   and for one past the sketch's limit, where the HyperLogLog estimates are equal to the unit
   (`testdata/void`);

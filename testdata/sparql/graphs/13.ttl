@@ -1,0 +1,22 @@
+PREFIX ex: <http://ex/>
+
+ex:bob  ex:knows  ex:alice;
+        a         ex:Person;
+        ex:score  "1.5"^^<http://www.w3.org/2001/XMLSchema#double>;
+        ex:name   "Bob";
+        ex:knows  ex:carol;
+        ex:age    37 .
+
+_:b0    ex:name  "Nobody";
+        ex:age   "7"^^<http://www.w3.org/2001/XMLSchema#int> .
+
+ex:dave  a        ex:Robot;
+        ex:name   "Dave";
+        ex:knows  _:b0 .
+
+ex:alice  a       ex:Person;
+        ex:name   "Alicia"@es;
+        ex:name   "Alice"@en-US;
+        ex:knows  ex:carol;
+        ex:knows  ex:bob;
+        ex:age    "42"^^<http://www.w3.org/2001/XMLSchema#int> .

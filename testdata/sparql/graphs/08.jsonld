@@ -1,0 +1,39 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/bob",
+            "x": "Bob"
+        },
+        {
+            "@id": "http://ex/alice",
+            "x": [
+                {
+                    "@language": "es",
+                    "@value": "Alicia"
+                },
+                {
+                    "@language": "en-us",
+                    "@value": "Alice"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/dave",
+            "x": "Dave"
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "x": "Nobody"
+        },
+        {
+            "@id": "http://ex/carol",
+            "x": {
+                "@language": "en-gb",
+                "@value": "Carol"
+            }
+        }
+    ],
+    "@context": {
+        "x": "http://ex/name"
+    }
+}

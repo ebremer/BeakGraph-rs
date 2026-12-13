@@ -1,0 +1,3 @@
+<http://ex/bob> <http://ex/v> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> .
+<http://ex/carol> <http://ex/v> "61.5"^^<http://www.w3.org/2001/XMLSchema#decimal> .
+_:Bb00000000000000000003 <http://ex/v> "0.9"^^<http://www.w3.org/2001/XMLSchema#double> .

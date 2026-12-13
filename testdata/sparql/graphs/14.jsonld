@@ -1,0 +1,73 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:bob",
+            "ex:age": {
+                "@value": "37",
+                "@type": "http://www.w3.org/2001/XMLSchema#integer"
+            },
+            "ex:knows": [
+                {
+                    "@id": "ex:carol"
+                },
+                {
+                    "@id": "ex:alice"
+                }
+            ],
+            "ex:name": "Bob",
+            "ex:score": {
+                "@value": "1.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "@type": "ex:Person"
+        },
+        {
+            "@id": "ex:carol",
+            "ex:age": {
+                "@value": "29",
+                "@type": "http://www.w3.org/2001/XMLSchema#long"
+            },
+            "ex:name": {
+                "@language": "en-gb",
+                "@value": "Carol"
+            },
+            "ex:weight": {
+                "@value": "61.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#decimal"
+            },
+            "@type": "ex:Person",
+            "ex:knows": {
+                "@id": "ex:dave"
+            }
+        },
+        {
+            "@id": "ex:alice",
+            "ex:age": {
+                "@value": "42",
+                "@type": "http://www.w3.org/2001/XMLSchema#int"
+            },
+            "ex:knows": [
+                {
+                    "@id": "ex:bob"
+                },
+                {
+                    "@id": "ex:carol"
+                }
+            ],
+            "ex:name": [
+                {
+                    "@language": "en-us",
+                    "@value": "Alice"
+                },
+                {
+                    "@language": "es",
+                    "@value": "Alicia"
+                }
+            ],
+            "@type": "ex:Person"
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

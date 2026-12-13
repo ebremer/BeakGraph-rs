@@ -1,0 +1,8 @@
+PREFIX ex: <http://ex/>
+
+ex:alice  a       ex:Person;
+        ex:name   "Alicia"@es;
+        ex:name   "Alice"@en-US;
+        ex:knows  ex:carol;
+        ex:knows  ex:bob;
+        ex:age    "42"^^<http://www.w3.org/2001/XMLSchema#int> .

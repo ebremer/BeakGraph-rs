@@ -1,0 +1,10 @@
+PREFIX ex: <http://ex/>
+
+ex:alice  <http://ex/x.>  1;
+        <http://ex/-y>  2;
+        <http://ex/%41>  3;
+        ex:a:b   4;
+        ex:café  5;
+        ex:1a    6;
+        ex:_z    7;
+        ex:      8 .

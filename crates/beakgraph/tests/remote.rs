@@ -1,20 +1,22 @@
 //! Stores read over HTTP by range requests (`beakgraph::remote`): every
 //! container our endpoint serves, read in place and exported to the bytes
 //! of the same store read locally; retries, redirects, a server that
-//! ignores ranges and a store replaced while it is read; and, with
+//! ignores ranges, a store replaced while it is read and one whose server
+//! stops answering, each an error and no panic; and, with
 //! `BEAKGRAPH_REF_JAR` set, stores served by the reference's endpoint.
 #![cfg(feature = "endpoint")]
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use beakgraph::BeakGraph;
 use beakgraph::endpoint::http::{Body, Exchange, Handler, Request, Response, Server};
 use beakgraph::endpoint::{Config, Endpoint};
 use beakgraph::export::write_lines;
+use beakgraph::sparql::QueryResults;
 
 fn testdata(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(path)
@@ -101,6 +103,8 @@ struct Flaky {
     no_ranges: bool,
     /// `/moved.h5` redirects here.
     redirects: AtomicUsize,
+    /// Every request fails with 503.
+    down: AtomicBool,
 }
 
 impl Handler for Flaky {
@@ -110,7 +114,7 @@ impl Handler for Flaky {
             return ex.send(Response::new(302).header("Location", "/store.h5"));
         }
         let n = self.requests.fetch_add(1, Ordering::SeqCst) + 1;
-        if self.fail_every > 0 && n.is_multiple_of(self.fail_every) {
+        if self.down.load(Ordering::SeqCst) || (self.fail_every > 0 && n.is_multiple_of(self.fail_every)) {
             return ex.send(Response::new(503).header("Retry-After", "0"));
         }
         let bytes = self.bytes.lock().unwrap().clone();
@@ -148,6 +152,7 @@ fn flaky(fail_every: usize, no_ranges: bool) -> (Server, Arc<Flaky>) {
         fail_every,
         no_ranges,
         redirects: AtomicUsize::new(0),
+        down: AtomicBool::new(false),
     });
     let server = Server::start("127.0.0.1:0".parse().unwrap(), handler.clone()).unwrap();
     (server, handler)
@@ -189,16 +194,40 @@ fn a_store_replaced_while_it_is_read_is_an_error() {
     let remote = BeakGraph::open(&url).unwrap();
     *handler.etag.lock().unwrap() = "\"v2\"".into();
     // Reading on asks for blocks not read yet: the server's answer is the whole new version.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut out = Vec::new();
-        write_lines(&remote, &mut out, true, Some(&url)).map(|_| ())
-    }));
-    let message = match outcome {
-        Ok(Ok(())) => panic!("a replaced store was read to the end"),
-        Ok(Err(e)) => e.to_string(),
-        Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
-    };
+    let mut out = Vec::new();
+    let message =
+        write_lines(&remote, &mut out, true, Some(&url)).map(|_| ()).expect_err("a replaced store was read to the end").to_string();
     assert!(message.contains("changed while it was read"), "{message}");
+}
+
+#[test]
+fn a_store_whose_server_stops_answering_is_an_error() {
+    let (server, handler) = flaky(0, false);
+    let url = format!("http://127.0.0.1:{}/store.h5", server.addr().port());
+    // Each opened while the server answers, read after it stops: the blocks not read yet fail.
+    let opened = || {
+        handler.down.store(false, Ordering::SeqCst);
+        let bg = BeakGraph::open(&url).unwrap();
+        handler.down.store(true, Ordering::SeqCst);
+        bg
+    };
+    let bg = opened();
+    let message = write_lines(&bg, &mut Vec::new(), true, Some(&url)).map(|_| ()).expect_err("the export ended").to_string();
+    assert!(message.contains("could not be read after"), "{message}");
+    let bg = opened();
+    let failed = match bg.query("SELECT * WHERE { ?s ?p ?o }") {
+        Err(_) => true,
+        Ok(QueryResults::Solutions(solutions)) => solutions.into_iter().any(|s| s.is_err()),
+        Ok(_) => false,
+    };
+    assert!(failed, "the query read to the end");
+    let bg = opened();
+    let failed = match bg.quads_matching(None, None, None, None) {
+        Err(_) => true,
+        Ok(quads) => quads.into_iter().any(|q| q.is_err()),
+    };
+    assert!(failed, "the quads were read to the end");
+    handler.down.store(false, Ordering::SeqCst);
 }
 
 /// A free port: one the system gave and took back.

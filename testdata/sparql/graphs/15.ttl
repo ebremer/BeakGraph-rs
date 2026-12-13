@@ -1,0 +1,15 @@
+PREFIX ex: <http://ex/>
+
+ex:dave  ex:knew  _:b0 .
+
+ex:alice  ex:knew  ex:bob;
+        ex:knew  ex:carol .
+
+ex:bob  ex:knew  ex:carol .
+
+ex:dave  ex:knew  _:b0 .
+
+ex:alice  ex:knew  ex:bob;
+        ex:knew  ex:carol .
+
+ex:bob  ex:knew  ex:carol .

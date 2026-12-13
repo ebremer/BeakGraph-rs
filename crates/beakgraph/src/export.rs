@@ -14,11 +14,14 @@ use crate::store::BeakGraph;
 use crate::term::{Term, has_scheme};
 use crate::{Error, Result, iri};
 
+mod java;
 mod jsonld;
 mod turtle;
 
-pub use jsonld::write_jsonld;
-pub use turtle::write_turtle;
+#[cfg(feature = "sparql")]
+pub(crate) use jsonld::{graph_mem_fast_order, hash_set_order};
+pub use jsonld::{write_graph_jsonld, write_jsonld};
+pub use turtle::{jena_str_of_triple, write_turtle, write_turtle_stream};
 
 /// The graph the writers keep VoID statistics in (SPEC §10.1).
 pub const VOID_GRAPH: &str = "urn:x-beakgraph:void";
@@ -98,7 +101,11 @@ impl TermText<'_> {
 /// Writes the store as N-Quads - as N-Triples when `quads` is false, the
 /// graph names left out. Relative IRIs are resolved against `base`; without
 /// one, a store that holds any cannot be written in these syntaxes.
-pub fn write_lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
+pub fn write_lines(bg: &BeakGraph, out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
+    crate::remote::caught(|| lines(bg, out, quads, base))
+}
+
+fn lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Option<&str>) -> Result<Exported> {
     let text = TermText { iris: Resolver::new(base) };
     let dictionary = bg.dictionary();
     let mut exported = Exported::default();
@@ -153,6 +160,10 @@ pub fn write_lines(bg: &BeakGraph, mut out: impl Write, quads: bool, base: Optio
 /// Whether the store holds any statement outside the default graph and the
 /// derived metadata graphs: what makes an export of triples one of quads.
 pub fn has_named_graphs(bg: &BeakGraph) -> Result<bool> {
+    crate::remote::caught(|| named_graphs(bg))
+}
+
+fn named_graphs(bg: &BeakGraph) -> Result<bool> {
     for graph in bg.graphs() {
         let graph = graph?;
         if !graph.is_default_graph() && !is_metadata_graph(&graph) {

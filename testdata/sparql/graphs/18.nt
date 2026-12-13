@@ -1,0 +1,6 @@
+<http://ex/alice> <http://ex/p> _:b1 .
+_:b1 <http://ex/q> "1"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/p> _:b2 .
+_:b2 <http://ex/q> "2"^^<http://www.w3.org/2001/XMLSchema#integer> .
+<http://ex/alice> <http://ex/z> "42"^^<http://www.w3.org/2001/XMLSchema#int> .
+<http://ex/alice> <http://ex/w> _:b3 .
