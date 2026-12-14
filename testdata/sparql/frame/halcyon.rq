@@ -1,0 +1,10 @@
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+PREFIX hal: <https://halcyon.is/ns/>
+CONSTRUCT WHERE { ?s ?p ?o }
+----
+PREFIX ex: <http://ex/h/>
+DESCRIBE ex:c1
+----
+PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+CONSTRUCT { ?c a geo:FeatureCollection ; rdfs:member ?f . ?f geo:hasGeometry ?g . ?g geo:asWKT ?w } WHERE { ?c rdfs:member ?f . ?f geo:hasGeometry ?g . ?g geo:asWKT ?w }

@@ -1,0 +1,99 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/nuclei",
+            "rdfs:member": [
+                {
+                    "@id": "http://ex/f2"
+                },
+                {
+                    "@id": "http://ex/f1"
+                }
+            ],
+            "dct:title": "Nuclei",
+            "@type": "geo:FeatureCollection"
+        },
+        {
+            "@id": "http://ex/f2",
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            },
+            "http://ex/next": {
+                "@id": "http://ex/f1"
+            },
+            "http://ex/area": {
+                "@value": "1.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            }
+        },
+        {
+            "@id": "http://ex/f1",
+            "rdfs:label": [
+                {
+                    "@language": "en",
+                    "@value": "one"
+                },
+                {
+                    "@language": "de",
+                    "@value": "eins"
+                }
+            ],
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000002"
+            },
+            "http://ex/next": {
+                "@id": "http://ex/f2"
+            }
+        },
+        {
+            "@id": "http://ex/f3",
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            }
+        },
+        {
+            "@id": "http://ex/inner",
+            "rdfs:member": {
+                "@id": "http://ex/f3"
+            },
+            "@type": "geo:FeatureCollection",
+            "dct:title": "Inner",
+            "dct:isPartOf": {
+                "@id": "_:b00000000000000000004"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000004",
+            "rdfs:member": [
+                {
+                    "@id": "http://ex/inner"
+                },
+                {
+                    "@id": "http://ex/f3"
+                },
+                {
+                    "@id": "http://ex/f1"
+                }
+            ],
+            "dct:title": [
+                {
+                    "@language": "en",
+                    "@value": "Second"
+                },
+                {
+                    "@language": "de",
+                    "@value": "Zweite"
+                }
+            ],
+            "@type": "geo:FeatureCollection"
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "dct": "http://purl.org/dc/terms/",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+    }
+}

@@ -1,0 +1,7 @@
+{
+    "@id": "ex:other",
+    "ex:p": "not framed",
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

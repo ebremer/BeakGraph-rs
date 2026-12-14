@@ -146,6 +146,76 @@ impl State {
 
 impl Handler for State {
     fn handle(&self, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()> {
+        if asks_user_profile(req) {
+            return self.framed(req, ex);
+        }
+        self.route(req, ex)
+    }
+}
+
+/// Whether a request asks for its SPARQL answer framed in the JSON-LD
+/// `user-profile` profile (the reference's `ProfileInterceptorFilter`): its
+/// `Accept` names `application/ld+json` and `profile=user-profile`, and it is
+/// a SPARQL request - to `/rdf`, a `application/sparql-query` POST, or a
+/// `query=` parameter.
+fn asks_user_profile(req: &Request) -> bool {
+    let accept = req.header("Accept").unwrap_or("");
+    if !(accept.contains("application/ld+json") && accept.contains("profile=user-profile")) {
+        return false;
+    }
+    let path = req.path.as_str();
+    if path == "/rdf" || path.starts_with("/rdf/") {
+        return true;
+    }
+    if req.method == "POST" && req.header("Content-Type").is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/sparql-query"))
+    {
+        return true;
+    }
+    req.query.as_deref().is_some_and(|q| q.starts_with("query=") || q.contains("&query="))
+}
+
+impl State {
+    /// Answers `req` as for `Accept: application/ld+json`, and frames a JSON-LD
+    /// answer with the `user-profile` frame before it is sent, as the
+    /// reference's filter does: the whole answer held, framed when it succeeded
+    /// and is not empty, its status and header fields kept.
+    fn framed(&self, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()> {
+        let mut headers: Vec<(String, String)> = req.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("Accept")).cloned().collect();
+        headers.push(("Accept".to_owned(), "application/ld+json".to_owned()));
+        let narrowed = Request {
+            method: req.method.clone(),
+            path: req.path.clone(),
+            query: req.query.clone(),
+            http11: req.http11,
+            headers,
+            body: req.body.clone(),
+        };
+        let mut body = Vec::new();
+        let captured = {
+            let mut capture = Exchange::capturing(&mut body);
+            self.route(&narrowed, &mut capture)?;
+            capture.captured()
+        };
+        let Some((status, headers)) = captured else {
+            return Ok(()); // no answer: the server's 500
+        };
+        let json_ld = headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("Content-Type") && v.to_ascii_lowercase().contains("ld+json"));
+        if status < 300 && json_ld && !body.is_empty() {
+            body = match crate::rdf::jsonld::frame::frame_user_profile(&body) {
+                Ok(framed) => framed,
+                Err(e) => {
+                    eprintln!("Failed to apply JSON-LD Frame: {e}");
+                    return ex.send(service::send_error(req, 500, "Failed to apply JSON-LD Frame"));
+                }
+            };
+        }
+        let mut response = http::Response::new(status);
+        response.headers = headers;
+        response.body = http::Body::Bytes(body);
+        ex.send(response)
+    }
+
+    fn route(&self, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()> {
         let path = req.path.as_str();
         if path == "/rdf" || path.starts_with("/rdf/") {
             return match &self.mode {

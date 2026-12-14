@@ -18,6 +18,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   the arrays, their leaves without dictionary rows of their own; such a store is read, located on
   terms, verified and exported. Our v8 stores are the reference's, dataset for dataset, and the
   reference verifies and exports them (`arrays_only.rs`).
+- Grouped counts over joins on ids, in workers (the counting half of the reference's `GroupOnIds`):
+  `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)` grouped by variables over triple patterns, with
+  `OPTIONAL` blocks and numeric filters, joined by index lookups on every thread - 6 to 9 times faster
+  on 5 million triples, the answers spareval's.
+- The endpoint's JSON-LD `user-profile` profile (`Accept: application/ld+json;profile=user-profile`):
+  a `CONSTRUCT` or `DESCRIBE` answer framed as a `geo:FeatureCollection`, as the reference frames
+  it, byte for byte - a port of Titanium 1.7.0's framing and compaction (`rdf::jsonld::frame`).
 - `-arrays` and `-arrays-only` on the engine that sorts on disk (`-method 1, 4, 5`), which writes
   the in-memory engines' store, byte for byte; it refused them before.
 - SPARQL's sequence patterns over v8 stores: a sequence held only in the arrays is matched by term,

@@ -1,0 +1,58 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:f3",
+            "@type": [
+                "geo:Feature",
+                "geo:FeatureCollection"
+            ],
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            }
+        },
+        {
+            "@id": "ex:f1",
+            "http://www.w3.org/2000/01/rdf-schema#label": [
+                {
+                    "@language": "en",
+                    "@value": "one"
+                },
+                {
+                    "@language": "de",
+                    "@value": "eins"
+                }
+            ],
+            "@type": [
+                "geo:Feature",
+                "geo:FeatureCollection"
+            ],
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000002"
+            },
+            "ex:next": {
+                "@id": "ex:f2"
+            }
+        },
+        {
+            "@id": "ex:f2",
+            "@type": [
+                "geo:Feature",
+                "geo:FeatureCollection"
+            ],
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            },
+            "ex:next": {
+                "@id": "ex:f1"
+            },
+            "ex:area": {
+                "@value": "1.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            }
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "ex": "http://ex/"
+    }
+}

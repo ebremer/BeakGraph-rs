@@ -1,0 +1,27 @@
+{
+    "@id": "ex:nuclei",
+    "ex:count": {
+        "@value": "2",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+    },
+    "http://purl.org/dc/terms/created": {
+        "@value": "2026-12-14T10:00:00Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "http://purl.org/dc/terms/publisher": {
+        "@id": "https://halcyon.is/"
+    },
+    "http://purl.org/dc/terms/title": "Nuclei",
+    "@type": "http://www.opengis.net/ont/geosparql#FeatureCollection",
+    "http://www.w3.org/2000/01/rdf-schema#member": [
+        {
+            "@id": "ex:f1"
+        },
+        {
+            "@id": "ex:f2"
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

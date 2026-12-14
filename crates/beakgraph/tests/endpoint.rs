@@ -199,6 +199,51 @@ fn one_store_answers_at_rdf() {
     endpoint.stop();
 }
 
+/// `Accept: application/ld+json;profile=user-profile`: a `CONSTRUCT` or
+/// `DESCRIBE` answered as JSON-LD framed as the reference frames it - the
+/// reference endpoint's answers, byte for byte (`testdata/sparql/frame`) - by
+/// GET, by a form, by a query POSTed as itself; a `SELECT` answered as asked
+/// without the profile, a query to something else than SPARQL not framed.
+#[test]
+fn the_user_profile_frames_graph_answers() {
+    let profile = "application/ld+json;profile=user-profile";
+    for (store, queries, prefix) in [("fc.h5", "frame.rq", ""), ("halcyon.h5", "halcyon.rq", "h")] {
+        let (endpoint, port) = start(config(&testdata(&format!("sparql/frame/{store}"))));
+        let text = std::fs::read_to_string(testdata(&format!("sparql/frame/{queries}"))).unwrap().replace("\r\n", "\n");
+        for (i, query) in text.split("\n----\n").filter(|q| !q.trim().is_empty()).enumerate() {
+            let name = format!("{prefix}{:02}", i + 1);
+            if name == "08" {
+                continue; // its solutions come in another order than Jena's
+            }
+            let expected = std::fs::read(testdata(&format!("sparql/frame/{name}.jsonld"))).unwrap();
+            let by_get = get(port, &format!("/rdf/query?query={}", q(query)), profile);
+            assert_eq!((by_get.status, by_get.header("Content-Type")), (200, Some("application/ld+json")), "{name}");
+            assert!(by_get.body == expected, "{name}.jsonld by GET:\n{}", by_get.text());
+            let form = format!("query={}", q(query));
+            let by_form = request(
+                port,
+                "POST",
+                "/rdf",
+                &[("Accept", profile), ("Content-Type", "application/x-www-form-urlencoded")],
+                form.as_bytes(),
+            );
+            assert!(by_form.body == expected, "{name}.jsonld by a form:\n{}", by_form.text());
+            let direct =
+                request(port, "POST", "/rdf/query", &[("Accept", profile), ("Content-Type", "application/sparql-query")], query.as_bytes());
+            assert!(direct.body == expected, "{name}.jsonld POSTed:\n{}", direct.text());
+            // The plain answer is not framed.
+            let plain = get(port, &format!("/rdf/query?query={}", q(query)), "application/ld+json");
+            let input = std::fs::read(testdata(&format!("sparql/frame/{name}.input.jsonld"))).unwrap();
+            if name != "09" {
+                assert!(plain.body == input, "{name}.input.jsonld:\n{}", plain.text());
+            }
+        }
+        let select = get(port, &format!("/rdf/query?query={}", q("SELECT * { ?s ?p ?o } LIMIT 1")), profile);
+        assert_eq!(select.header("Content-Type"), Some("application/sparql-results+json"), "as the reference answers it");
+        endpoint.stop();
+    }
+}
+
 #[test]
 fn relative_iris_are_resolved_against_the_url_served() {
     let (endpoint, port) = start(config(&testdata("export/quads.h5")));

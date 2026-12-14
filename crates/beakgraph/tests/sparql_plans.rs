@@ -213,3 +213,82 @@ fn joins_in_the_order_the_counts_favour() {
         &[format!("{P}SELECT * WHERE {{ ?s ?p ?o . ?o ?q ?r }}"), format!("{P}SELECT (COUNT(*) AS ?n) WHERE {{ ?s ?p ?o }}")],
     );
 }
+
+/// Grouped counts over joins, `OPTIONAL`s and numeric filters, counted on ids
+/// in workers (`sparql/group.rs`): the answers spareval's plan gives, and the
+/// plan the store's - its reserved pattern - where the shape is one it counts.
+#[test]
+fn grouped_counts_over_joins_on_ids() {
+    let constants = [
+        "0",
+        "-1",
+        "100",
+        "12911",
+        "74457.16",
+        "195.45728e0",
+        "\"3.5\"^^xsd:float",
+        "\"1785\"^^xsd:int",
+        "\"-723356020332\"^^xsd:long",
+        "1e3",
+        "0.5",
+    ];
+    let mut counted = vec![
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value0 ?v } GROUP BY ?o".to_owned(),
+        "SELECT (COUNT(*) AS ?n) (COUNT(?v) AS ?c) (COUNT(DISTINCT ?v) AS ?d) WHERE { ?s p:value1 ?o . ?o ?p ?v }".to_owned(),
+        "SELECT ?p (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o ?p ?v } GROUP BY ?p".to_owned(),
+        "SELECT ?p (COUNT(DISTINCT ?o) AS ?n) WHERE { ?s p:value1 ?o . ?o ?p ?v } GROUP BY ?p HAVING (?n > 3) ORDER BY DESC(?n) ?p".to_owned(),
+        "SELECT ?s (COUNT(?w) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:weight0 ?w } } GROUP BY ?s HAVING (?n > 0)".to_owned(),
+        "SELECT ?w (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:weight0 ?w } } GROUP BY ?w".to_owned(),
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:weight0 ?w } OPTIONAL { ?s p:name0 ?x } }".to_owned(),
+        "SELECT ?x (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:name0 ?x . ?s p:name1 ?y } } GROUP BY ?x ORDER BY DESC(?n) ?x LIMIT 5".to_owned(),
+        "SELECT ?s (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value1 ?s } GROUP BY ?s".to_owned(),
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { _:b p:value1 ?o . ?o p:value0 ?v } GROUP BY ?o".to_owned(),
+        "SELECT (COUNT(?nothing) AS ?n) (COUNT(*) AS ?m) WHERE { ?s p:value1 ?o . ?o p:name0 ?v }".to_owned(),
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:nothing ?o . ?o ?p ?v }".to_owned(),
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:nothing ?o . ?o ?p ?v } GROUP BY ?o".to_owned(),
+        "SELECT ?o WHERE { ?s p:value1 ?o . ?o p:value0 ?v } GROUP BY ?o".to_owned(),
+        "SELECT ?v ?w (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v . ?s p:link0 ?w } GROUP BY ?v ?w".to_owned(),
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value0 ?v FILTER(?v > 100) FILTER(?v < 1000) }".to_owned(),
+    ];
+    for c in constants {
+        for op in [">", ">=", "<", "<="] {
+            counted.push(format!("SELECT (COUNT(*) AS ?n) WHERE {{ ?s p:value0 ?v . ?s ?p ?o FILTER(?v {op} {c}) }}"));
+            counted
+                .push(format!("SELECT ?p (COUNT(DISTINCT ?s) AS ?n) WHERE {{ ?s ?p ?o . ?s p:note0 ?x FILTER({c} {op} ?x) }} GROUP BY ?p"));
+            counted.push(format!(
+                "SELECT ?o (COUNT(?w) AS ?n) WHERE {{ ?s p:score0 ?x . ?s p:value1 ?o OPTIONAL {{ ?o p:weight0 ?w }} FILTER(?x {op} {c}) }} GROUP BY ?o"
+            ));
+        }
+    }
+    // Shapes left to the evaluator: around them, or inside them, all as before.
+    let others = [
+        "SELECT * WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value0 ?v } GROUP BY ?o } ?o p:value0 ?v2 }",
+        "CONSTRUCT { ?o p:count ?n } WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value0 ?v } GROUP BY ?o } }",
+        "SELECT ?o (SUM(?v) AS ?n) WHERE { ?s p:value1 ?o . ?o p:note0 ?v } GROUP BY ?o",
+        "SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s p:value1 ?o . ?o ?p ?v } } GROUP BY ?g",
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:weight0 ?w } ?s p:name0 ?x }",
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v OPTIONAL { ?s p:weight0 ?w } FILTER(?w > 3) }",
+        "SELECT (COUNT(*) AS ?n) WHERE { ?s p:value0 ?v FILTER(STR(?v) > \"5\") }",
+        "SELECT (COUNT(DISTINCT *) AS ?n) WHERE { ?s p:value1 ?o . ?o p:value0 ?v }",
+        "SELECT (COUNT(*) AS ?n) FROM <http://example.org/graph/4> FROM <http://example.org/graph/5> WHERE { ?s ?p ?o . ?o ?q ?v }",
+    ];
+    let queries: Vec<String> =
+        counted.iter().chain(others.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>().iter()).map(|q| format!("{P}{q}")).collect();
+    same("gen/gen.h5", &queries);
+    // The counted shapes take the store's path.
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    for q in &counted {
+        let plan = bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
+        assert!(plan.contains("urn:x-beakgraph:fast#"), "not counted on ids: {q}\n{plan}");
+    }
+    // And over a store of mixed numeric types, triple terms and named graphs.
+    same(
+        "sparql/sq.h5",
+        &[
+            format!("{P}SELECT ?p (COUNT(*) AS ?n) WHERE {{ ?s ex:knows ?o . ?o ?p ?v }} GROUP BY ?p"),
+            format!("{P}SELECT ?o (COUNT(?a) AS ?n) WHERE {{ ?s ex:knows ?o OPTIONAL {{ ?o ex:age ?a }} }} GROUP BY ?o"),
+            format!("{P}SELECT (COUNT(*) AS ?n) WHERE {{ ?s ex:knows ?o . ?o ex:age ?a FILTER(?a > 30) }}"),
+            format!("{P}SELECT (COUNT(*) AS ?n) WHERE {{ ?s ex:knows ?o . ?o ex:age ?a FILTER(?a >= \"7\"^^xsd:int) }}"),
+        ],
+    );
+}

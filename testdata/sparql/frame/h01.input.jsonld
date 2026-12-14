@@ -1,0 +1,772 @@
+{
+    "@graph": [
+        {
+            "@id": "_:b00000000000000000038",
+            "hal:value": {
+                "@value": "132.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000046",
+            "hal:value": {
+                "@value": "137.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c1f6",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000038"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000039"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000039",
+            "geo:asWKT": {
+                "@value": "POLYGON ((106 18, 107 18, 107 19, 106 18))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f0",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000002"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "hal:value": {
+                "@value": "0.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000003",
+            "geo:asWKT": {
+                "@value": "POLYGON ((0 0, 1 0, 1 1, 0 0))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000009",
+            "geo:asWKT": {
+                "@value": "POLYGON ((3 9, 4 9, 4 10, 3 9))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000017",
+            "geo:asWKT": {
+                "@value": "POLYGON ((7 21, 8 21, 8 22, 7 21))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000025",
+            "geo:asWKT": {
+                "@value": "POLYGON ((11 33, 12 33, 12 34, 11 33))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000033",
+            "geo:asWKT": {
+                "@value": "POLYGON ((103 9, 104 9, 104 10, 103 9))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000041",
+            "geo:asWKT": {
+                "@value": "POLYGON ((107 21, 108 21, 108 22, 107 21))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f1",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000028"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000029"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000028",
+            "hal:value": {
+                "@value": "126.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000029",
+            "geo:asWKT": {
+                "@value": "POLYGON ((101 3, 102 3, 102 4, 101 3))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000004",
+            "hal:value": {
+                "@value": "1.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000012",
+            "hal:value": {
+                "@value": "6.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000020",
+            "hal:value": {
+                "@value": "11.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c0f7",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000016"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000017"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000016",
+            "hal:value": {
+                "@value": "8.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000048",
+            "hal:value": {
+                "@value": "138.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c1f8",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000042"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000043"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000042",
+            "hal:value": {
+                "@value": "135.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000043",
+            "geo:asWKT": {
+                "@value": "POLYGON ((108 24, 109 24, 109 25, 108 24))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f2",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000006"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000007"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000006",
+            "hal:value": {
+                "@value": "2.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000007",
+            "geo:asWKT": {
+                "@value": "POLYGON ((2 6, 3 6, 3 7, 2 6))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000019",
+            "geo:asWKT": {
+                "@value": "POLYGON ((8 24, 9 24, 9 25, 8 24))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000027",
+            "geo:asWKT": {
+                "@value": "POLYGON ((100 0, 101 0, 101 1, 100 0))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000035",
+            "geo:asWKT": {
+                "@value": "POLYGON ((104 12, 105 12, 105 13, 104 12))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f3",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000032"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000033"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000032",
+            "hal:value": {
+                "@value": "128.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000014",
+            "hal:value": {
+                "@value": "7.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000022",
+            "hal:value": {
+                "@value": "12.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000030",
+            "hal:value": {
+                "@value": "127.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c0f9",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000020"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000021"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000021",
+            "geo:asWKT": {
+                "@value": "POLYGON ((9 27, 10 27, 10 28, 9 27))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f11",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000024"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000025"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000024",
+            "hal:value": {
+                "@value": "13.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c1",
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "http://ex/h/c1f9"
+                },
+                {
+                    "@id": "http://ex/h/c1f5"
+                },
+                {
+                    "@id": "http://ex/h/c1f11"
+                },
+                {
+                    "@id": "http://ex/h/c1f1"
+                },
+                {
+                    "@id": "http://ex/h/c1f6"
+                },
+                {
+                    "@id": "http://ex/h/c1f2"
+                },
+                {
+                    "@id": "http://ex/h/c1f7"
+                },
+                {
+                    "@id": "http://ex/h/c1f3"
+                },
+                {
+                    "@id": "http://ex/h/c1f8"
+                },
+                {
+                    "@id": "http://ex/h/c1f4"
+                },
+                {
+                    "@id": "http://ex/h/c1f10"
+                },
+                {
+                    "@id": "http://ex/h/c1f0"
+                }
+            ],
+            "http://purl.org/dc/terms/title": "Collection 1",
+            "http://purl.org/dc/terms/publisher": {
+                "@id": "https://halcyon.is/"
+            },
+            "@type": "geo:FeatureCollection"
+        },
+        {
+            "@id": "http://ex/h/c1f9",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000044"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000045"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f5",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000036"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000037"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f11",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000048"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000049"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f2",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000030"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000031"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f7",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000040"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000041"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f4",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000034"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000035"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f10",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000046"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000047"
+            }
+        },
+        {
+            "@id": "http://ex/h/c1f0",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000026"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000027"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000049",
+            "geo:asWKT": {
+                "@value": "POLYGON ((111 33, 112 33, 112 34, 111 33))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f4",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000010"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000011"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000010",
+            "hal:value": {
+                "@value": "5.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000011",
+            "geo:asWKT": {
+                "@value": "POLYGON ((4 12, 5 12, 5 13, 4 12))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000037",
+            "geo:asWKT": {
+                "@value": "POLYGON ((105 15, 106 15, 106 16, 105 15))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000045",
+            "geo:asWKT": {
+                "@value": "POLYGON ((109 27, 110 27, 110 28, 109 27))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000036",
+            "hal:value": {
+                "@value": "131.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000008",
+            "hal:value": {
+                "@value": "3.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000040",
+            "hal:value": {
+                "@value": "133.75",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000026",
+            "hal:value": {
+                "@value": "125.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c0f6",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000014"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000015"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000015",
+            "geo:asWKT": {
+                "@value": "POLYGON ((6 18, 7 18, 7 19, 6 18))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000047",
+            "geo:asWKT": {
+                "@value": "POLYGON ((110 30, 111 30, 111 31, 110 30))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f1",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000004"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000005"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000005",
+            "geo:asWKT": {
+                "@value": "POLYGON ((1 3, 2 3, 2 4, 1 3))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000018",
+            "hal:value": {
+                "@value": "10.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000034",
+            "hal:value": {
+                "@value": "130.0",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "_:b00000000000000000031",
+            "geo:asWKT": {
+                "@value": "POLYGON ((102 6, 103 6, 103 7, 102 6))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000013",
+            "geo:asWKT": {
+                "@value": "POLYGON ((5 15, 6 15, 6 16, 5 15))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f8",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000018"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000019"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f10",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000022"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000023"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000023",
+            "geo:asWKT": {
+                "@value": "POLYGON ((10 30, 11 30, 11 31, 10 30))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000044",
+            "hal:value": {
+                "@value": "136.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            },
+            "hal:name": "area"
+        },
+        {
+            "@id": "http://ex/h/c0",
+            "http://purl.org/dc/terms/title": "Collection 0",
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "http://ex/h/c0f1"
+                },
+                {
+                    "@id": "http://ex/h/c0f6"
+                },
+                {
+                    "@id": "http://ex/h/c0f11"
+                },
+                {
+                    "@id": "http://ex/h/c0f2"
+                },
+                {
+                    "@id": "http://ex/h/c0f7"
+                },
+                {
+                    "@id": "http://ex/h/c0f3"
+                },
+                {
+                    "@id": "http://ex/h/c0f8"
+                },
+                {
+                    "@id": "http://ex/h/c0f4"
+                },
+                {
+                    "@id": "http://ex/h/c0f9"
+                },
+                {
+                    "@id": "http://ex/h/c0f0"
+                },
+                {
+                    "@id": "http://ex/h/c0f5"
+                },
+                {
+                    "@id": "http://ex/h/c0f10"
+                }
+            ],
+            "http://purl.org/dc/terms/publisher": {
+                "@id": "https://halcyon.is/"
+            },
+            "@type": "geo:FeatureCollection"
+        },
+        {
+            "@id": "http://ex/h/c0f3",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000008"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000009"
+            }
+        },
+        {
+            "@id": "http://ex/h/c0f5",
+            "hal:measurement": {
+                "@id": "_:b00000000000000000012"
+            },
+            "hal:classification": {
+                "@id": "hal:Nucleus"
+            },
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000013"
+            }
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "hal": "https://halcyon.is/ns/"
+    }
+}

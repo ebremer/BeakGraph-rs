@@ -1,0 +1,184 @@
+{
+    "@graph": [
+        {
+            "@id": "http://ex/nuclei",
+            "@type": "geo:FeatureCollection",
+            "title": "Nuclei",
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "http://ex/f2",
+                    "@type": "geo:Feature",
+                    "http://ex/area": {
+                        "@value": "1.5",
+                        "@type": "http://www.w3.org/2001/XMLSchema#double"
+                    },
+                    "http://ex/next": {
+                        "@id": "http://ex/f1",
+                        "@type": "geo:Feature",
+                        "http://ex/next": {
+                            "@id": "http://ex/f2"
+                        },
+                        "geo:hasGeometry": {
+                            "@id": "_:b1"
+                        },
+                        "http://www.w3.org/2000/01/rdf-schema#label": [
+                            {
+                                "@language": "en",
+                                "@value": "one"
+                            },
+                            {
+                                "@language": "de",
+                                "@value": "eins"
+                            }
+                        ]
+                    },
+                    "geo:hasGeometry": {
+                        "@id": "_:b0"
+                    }
+                },
+                {
+                    "@id": "http://ex/f1"
+                }
+            ]
+        },
+        {
+            "@id": "http://ex/inner",
+            "@type": "geo:FeatureCollection",
+            "dct:isPartOf": {
+                "@id": "_:b2",
+                "@type": "geo:FeatureCollection",
+                "title": [
+                    {
+                        "@language": "en",
+                        "@value": "Second"
+                    },
+                    {
+                        "@language": "de",
+                        "@value": "Zweite"
+                    }
+                ],
+                "http://www.w3.org/2000/01/rdf-schema#member": [
+                    {
+                        "@id": "http://ex/inner"
+                    },
+                    {
+                        "@id": "http://ex/f3",
+                        "@type": "geo:Feature",
+                        "geo:hasGeometry": {
+                            "@id": "_:b0"
+                        }
+                    },
+                    {
+                        "@id": "http://ex/f1",
+                        "@type": "geo:Feature",
+                        "http://ex/next": {
+                            "@id": "http://ex/f2",
+                            "@type": "geo:Feature",
+                            "http://ex/area": {
+                                "@value": "1.5",
+                                "@type": "http://www.w3.org/2001/XMLSchema#double"
+                            },
+                            "http://ex/next": {
+                                "@id": "http://ex/f1"
+                            },
+                            "geo:hasGeometry": {
+                                "@id": "_:b0"
+                            }
+                        },
+                        "geo:hasGeometry": {
+                            "@id": "_:b1"
+                        },
+                        "http://www.w3.org/2000/01/rdf-schema#label": [
+                            {
+                                "@language": "en",
+                                "@value": "one"
+                            },
+                            {
+                                "@language": "de",
+                                "@value": "eins"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "title": "Inner",
+            "http://www.w3.org/2000/01/rdf-schema#member": {
+                "@id": "http://ex/f3"
+            }
+        },
+        {
+            "@id": "_:b2",
+            "@type": "geo:FeatureCollection",
+            "title": [
+                {
+                    "@language": "en",
+                    "@value": "Second"
+                },
+                {
+                    "@language": "de",
+                    "@value": "Zweite"
+                }
+            ],
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "http://ex/inner",
+                    "@type": "geo:FeatureCollection",
+                    "dct:isPartOf": {
+                        "@id": "_:b2"
+                    },
+                    "title": "Inner",
+                    "http://www.w3.org/2000/01/rdf-schema#member": {
+                        "@id": "http://ex/f3",
+                        "@type": "geo:Feature",
+                        "geo:hasGeometry": {
+                            "@id": "_:b0"
+                        }
+                    }
+                },
+                {
+                    "@id": "http://ex/f3"
+                },
+                {
+                    "@id": "http://ex/f1",
+                    "@type": "geo:Feature",
+                    "http://ex/next": {
+                        "@id": "http://ex/f2",
+                        "@type": "geo:Feature",
+                        "http://ex/area": {
+                            "@value": "1.5",
+                            "@type": "http://www.w3.org/2001/XMLSchema#double"
+                        },
+                        "http://ex/next": {
+                            "@id": "http://ex/f1"
+                        },
+                        "geo:hasGeometry": {
+                            "@id": "_:b0"
+                        }
+                    },
+                    "geo:hasGeometry": {
+                        "@id": "_:b1"
+                    },
+                    "http://www.w3.org/2000/01/rdf-schema#label": [
+                        {
+                            "@language": "en",
+                            "@value": "one"
+                        },
+                        {
+                            "@language": "de",
+                            "@value": "eins"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "dct": "http://purl.org/dc/terms/",
+        "title": "dct:title",
+        "publisher": {
+            "@id": "dct:publisher",
+            "@type": "@id"
+        }
+    }
+}

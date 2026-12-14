@@ -61,6 +61,13 @@ pub fn is_keyword(word: &str) -> bool {
     KEYWORDS.contains(&word)
 }
 
+/// Whether `word` has the form of a keyword: `@` and letters (Titanium's
+/// `Keywords.matchForm`, Java's `Character.isAlphabetic` each).
+pub fn is_keyword_form(word: &str) -> bool {
+    let mut chars = word.chars();
+    chars.next() == Some('@') && word.len() >= 2 && chars.all(char::is_alphabetic)
+}
+
 /// An object that is neither a value, nor a list, nor a set - or that holds only a context and a graph.
 pub fn is_node_object(value: &Json) -> bool {
     value.as_object().is_some_and(|o| {
@@ -210,6 +217,51 @@ struct Positions {
 const INDEXED_FROM: usize = 32;
 
 impl NodeMap {
+    /// The node map of an expanded document: Titanium's `NodeMapBuilder` over a new `NodeMap`.
+    pub fn of(expanded: &Json) -> Result<NodeMap> {
+        let mut map = NodeMap::new();
+        walk(&mut map, expanded, At { graph: "@default", subject: None, property: None, referenced: None }, None)?;
+        Ok(map)
+    }
+
+    /// The graphs, by name, each its subjects' nodes in the order the map met them.
+    pub fn graphs(&self) -> &IndexMap<String, IndexMap<String, Object>> {
+        &self.graphs
+    }
+
+    /// The node `subject` of `graph`.
+    pub fn node(&self, graph: &str, subject: &str) -> Option<&Object> {
+        self.graphs.get(graph)?.get(subject)
+    }
+
+    /// Adds the graph `@merged`, every graph's nodes merged (Titanium's
+    /// `NodeMap.merge`): a node's keyword entries but `@type` are the last
+    /// graph's, its other entries every graph's values, one after another.
+    pub fn merge(&mut self) {
+        let mut merged: IndexMap<String, Object> = IndexMap::new();
+        for nodes in self.graphs.values() {
+            for (subject, node) in nodes {
+                let target = merged.entry(subject.clone()).or_insert_with(|| {
+                    let mut o = Object::new();
+                    o.insert("@id".to_owned(), Json::string(subject.as_str()));
+                    o
+                });
+                for (property, value) in node {
+                    if property != "@type" && is_keyword_form(property) {
+                        target.insert(property.clone(), value.clone());
+                    } else {
+                        let mut values = target.get(property).map(|v| v.items().to_vec()).unwrap_or_default();
+                        values.extend(value.items().iter().cloned());
+                        target.insert(property.clone(), Json::Array(values));
+                    }
+                }
+            }
+        }
+        if !merged.is_empty() {
+            self.graphs.insert("@merged".to_owned(), merged);
+        }
+    }
+
     fn new() -> Self {
         let mut graphs = IndexMap::new();
         graphs.insert("@default".to_owned(), IndexMap::new());
@@ -514,8 +566,7 @@ impl<F: FnMut(&str, &str, Value, Option<&str>) -> Result<()>> Emitter<'_, F> {
 /// `sink` - subject, predicate, object, graph name - in the order Titanium
 /// states them.
 pub fn to_rdf(expanded: &Json, sink: impl FnMut(&str, &str, Value, Option<&str>) -> Result<()>) -> Result<()> {
-    let mut map = NodeMap::new();
-    walk(&mut map, expanded, At { graph: "@default", subject: None, property: None, referenced: None }, None)?;
+    let mut map = NodeMap::of(expanded)?;
     // The map is read while lists take new blank nodes from it: its content is taken out first.
     let graphs = std::mem::take(&mut map.graphs);
     let mut emitter = Emitter { map: &mut map, sink };

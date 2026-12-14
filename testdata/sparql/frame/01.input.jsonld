@@ -1,0 +1,161 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:other",
+            "ex:p": "not framed"
+        },
+        {
+            "@id": "ex:nuclei",
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "ex:f2"
+                },
+                {
+                    "@id": "ex:f1"
+                }
+            ],
+            "@type": "http://www.opengis.net/ont/geosparql#FeatureCollection",
+            "http://purl.org/dc/terms/title": "Nuclei",
+            "http://purl.org/dc/terms/publisher": {
+                "@id": "https://halcyon.is/"
+            },
+            "http://purl.org/dc/terms/created": {
+                "@value": "2026-12-14T10:00:00Z",
+                "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+            },
+            "ex:count": {
+                "@value": "2",
+                "@type": "http://www.w3.org/2001/XMLSchema#integer"
+            }
+        },
+        {
+            "@id": "ex:f2",
+            "@type": "http://www.opengis.net/ont/geosparql#Feature",
+            "http://www.opengis.net/ont/geosparql#hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            },
+            "ex:next": {
+                "@id": "ex:f1"
+            },
+            "ex:area": {
+                "@value": "1.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            }
+        },
+        {
+            "@id": "ex:f1",
+            "http://www.w3.org/2000/01/rdf-schema#label": [
+                {
+                    "@language": "en",
+                    "@value": "one"
+                },
+                {
+                    "@language": "de",
+                    "@value": "eins"
+                }
+            ],
+            "@type": "http://www.opengis.net/ont/geosparql#Feature",
+            "http://www.opengis.net/ont/geosparql#hasGeometry": {
+                "@id": "_:b00000000000000000002"
+            },
+            "ex:next": {
+                "@id": "ex:f2"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000003",
+            "@type": "http://www.opengis.net/ont/geosparql#Geometry",
+            "http://www.opengis.net/ont/geosparql#asWKT": {
+                "@value": "POINT (1 1)",
+                "@type": "http://www.opengis.net/ont/geosparql#wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@type": "http://www.opengis.net/ont/geosparql#Geometry",
+            "http://www.opengis.net/ont/geosparql#asWKT": {
+                "@value": "POLYGON ((0 0, 1 0, 1 1, 0 0))",
+                "@type": "http://www.opengis.net/ont/geosparql#wktLiteral"
+            }
+        },
+        {
+            "@id": "ex:f3",
+            "@type": "http://www.opengis.net/ont/geosparql#Feature",
+            "http://www.opengis.net/ont/geosparql#hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000004",
+            "http://www.w3.org/2000/01/rdf-schema#member": [
+                {
+                    "@id": "ex:inner"
+                },
+                {
+                    "@id": "ex:f3"
+                },
+                {
+                    "@id": "ex:f1"
+                }
+            ],
+            "@type": [
+                "http://www.opengis.net/ont/geosparql#FeatureCollection",
+                "ex:Layer"
+            ],
+            "http://purl.org/dc/terms/title": [
+                {
+                    "@language": "en",
+                    "@value": "Second"
+                },
+                {
+                    "@language": "de",
+                    "@value": "Zweite"
+                }
+            ],
+            "http://purl.org/dc/terms/publisher": "Halcyon"
+        },
+        {
+            "@id": "ex:inner",
+            "http://www.w3.org/2000/01/rdf-schema#member": {
+                "@id": "ex:f3"
+            },
+            "@type": "http://www.opengis.net/ont/geosparql#FeatureCollection",
+            "http://purl.org/dc/terms/title": "Inner",
+            "http://purl.org/dc/terms/isPartOf": {
+                "@id": "_:b00000000000000000004"
+            }
+        },
+        {
+            "@id": "ex:values",
+            "@type": "http://www.opengis.net/ont/geosparql#FeatureCollection",
+            "ex:ratio": {
+                "@value": "0.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#decimal"
+            },
+            "ex:note": [
+                {
+                    "@value": "direction",
+                    "@type": "https://www.w3.org/ns/i18n#ar_rtl"
+                },
+                "plain"
+            ],
+            "ex:json": {
+                "@value": {
+                    "b": 1,
+                    "a": [
+                        true,
+                        null
+                    ]
+                },
+                "@type": "@json"
+            },
+            "ex:flag": {
+                "@value": "true",
+                "@type": "http://www.w3.org/2001/XMLSchema#boolean"
+            }
+        }
+    ],
+    "@context": {
+        "ex": "http://ex/"
+    }
+}

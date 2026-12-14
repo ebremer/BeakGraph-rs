@@ -610,6 +610,78 @@ pub fn parse(text: &str) -> Result<Json> {
     parser.value()
 }
 
+/// `value` as Parsson's pretty printer writes it (the Jakarta JSON writer with
+/// `PRETTY_PRINTING`): four spaces an indent, a space after a colon, no line
+/// break after the last bracket.
+pub fn pretty(value: &Json) -> String {
+    let mut out = String::new();
+    pretty_into(value, 0, &mut out);
+    out
+}
+
+fn pretty_into(value: &Json, indent: usize, out: &mut String) {
+    let pad = |n: usize, out: &mut String| {
+        for _ in 0..n {
+            out.push_str("    ");
+        }
+    };
+    match value {
+        Json::Null => out.push_str("null"),
+        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Json::Number(n) => out.push_str(&n.parsson_text()),
+        Json::String(s) => escaped(s, out),
+        Json::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('\n');
+                pad(indent + 1, out);
+                pretty_into(item, indent + 1, out);
+            }
+            out.push('\n');
+            pad(indent, out);
+            out.push(']');
+        }
+        Json::Object(members) => {
+            out.push('{');
+            for (i, (key, item)) in members.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push('\n');
+                pad(indent + 1, out);
+                escaped(key, out);
+                out.push_str(": ");
+                pretty_into(item, indent + 1, out);
+            }
+            out.push('\n');
+            pad(indent, out);
+            out.push('}');
+        }
+    }
+}
+
+/// A string as Parsson writes one.
+fn escaped(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 /// `value` as Titanium's canonicalizer writes it - the lexical form of an
 /// `rdf:JSON` literal in the reference: no white space, members in the order
 /// of their names' UTF-16 code units, numbers by [`Number::titanium_canonical`].

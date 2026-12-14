@@ -51,6 +51,8 @@ pub(super) enum Fast {
     Distinct { graphs: Vec<Named>, of: Key },
     /// One row: (unit, how many distinct values).
     CountDistinct { graphs: Vec<Named>, of: Key },
+    /// Rows found already: (unit, a group's values) - see `group`.
+    Rows(std::rc::Rc<Vec<std::rc::Rc<[Option<Node>]>>>),
 }
 
 /// A graph read, by id, with the node it is named by in solutions.
@@ -75,33 +77,63 @@ pub(super) enum Key {
 }
 
 /// Rewrites the shapes a fast path answers; the fast paths, by index.
-pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<Vec<Fast>> {
+pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, cancel: Option<&super::Cancellation>) -> crate::Result<Vec<Fast>> {
     let mut found = Vec::new();
     let pattern = match query {
         Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => {
             pattern
         }
     };
-    rewrite(pattern, dataset, &mut found)?;
+    rewrite(pattern, dataset, cancel, &mut found)?;
     Ok(found)
 }
 
 /// Looks for the shapes in the default graph's part of `pattern`: not under
 /// a `GRAPH` of its own, where the reserved pattern would be asked in a graph.
-fn rewrite(pattern: &mut GraphPattern, dataset: &Dataset<'_>, found: &mut Vec<Fast>) -> crate::Result<()> {
+fn rewrite(
+    pattern: &mut GraphPattern,
+    dataset: &Dataset<'_>,
+    cancel: Option<&super::Cancellation>,
+    found: &mut Vec<Fast>,
+) -> crate::Result<()> {
     match pattern {
-        GraphPattern::Group { inner, variables, aggregates } if aggregates.len() == 1 => {
-            if let Some(fast) = group(inner, variables, &aggregates[0], dataset)? {
-                let (aggregate, _) = &aggregates[0];
-                let subject = match variables.first() {
-                    Some(k) => TermPattern::Variable(k.clone()),
-                    None => TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT)),
-                };
-                *pattern = reserved(subject, found.len(), TermPattern::Variable(aggregate.clone()));
-                found.push(fast);
+        GraphPattern::Group { inner, variables, aggregates } => {
+            if let [only] = aggregates.as_slice() {
+                if let Some(fast) = group(inner, variables, only, dataset)? {
+                    let (aggregate, _) = only;
+                    let subject = match variables.first() {
+                        Some(k) => TermPattern::Variable(k.clone()),
+                        None => TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT)),
+                    };
+                    *pattern = reserved(subject, found.len(), TermPattern::Variable(aggregate.clone()));
+                    found.push(fast);
+                    return Ok(());
+                }
+            }
+            // Counts over a join: on ids, in workers (see `group`). The groups are one
+            // reserved pattern's rows, each a tuple whose values bind the group's variables.
+            if let Some(plan) = super::group::plan(inner, variables, aggregates, dataset)? {
+                let rows = plan.rows(dataset, cancel)?;
+                let tuple = Variable::new_unchecked(format!("{}group{}", super::array::INTERNAL, found.len()));
+                let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
+                let mut rewritten = reserved(unit, found.len(), TermPattern::Variable(tuple.clone()));
+                for (i, v) in variables.iter().chain(aggregates.iter().map(|(v, _)| v)).enumerate() {
+                    rewritten = GraphPattern::Extend {
+                        inner: Box::new(rewritten),
+                        variable: v.clone(),
+                        expression: Expression::FunctionCall(
+                            spargebra::algebra::Function::Custom(NamedNode::new_unchecked(super::seq::GET)),
+                            vec![Expression::Variable(tuple.clone()), Expression::Literal(Literal::from(i as i64 + 1))],
+                        ),
+                    };
+                }
+                // The group's variables alone, as a group has: the tuple is no term to give out.
+                let kept: Vec<Variable> = variables.iter().chain(aggregates.iter().map(|(v, _)| v)).cloned().collect();
+                *pattern = GraphPattern::Project { inner: Box::new(rewritten), variables: kept };
+                found.push(Fast::Rows(std::rc::Rc::new(rows)));
                 return Ok(());
             }
-            rewrite(inner, dataset, found)
+            rewrite(inner, dataset, cancel, found)
         }
         GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => {
             if let GraphPattern::Project { inner: projected, variables } = inner.as_mut() {
@@ -114,7 +146,7 @@ fn rewrite(pattern: &mut GraphPattern, dataset: &Dataset<'_>, found: &mut Vec<Fa
                     }
                 }
             }
-            rewrite(inner, dataset, found)
+            rewrite(inner, dataset, cancel, found)
         }
         // A GRAPH of its own: its inside is not the default graph's.
         GraphPattern::Graph { .. } | GraphPattern::Service { .. } => Ok(()),
@@ -123,15 +155,14 @@ fn rewrite(pattern: &mut GraphPattern, dataset: &Dataset<'_>, found: &mut Vec<Fa
         | GraphPattern::Union { left, right }
         | GraphPattern::Minus { left, right }
         | GraphPattern::Lateral { left, right } => {
-            rewrite(left, dataset, found)?;
-            rewrite(right, dataset, found)
+            rewrite(left, dataset, cancel, found)?;
+            rewrite(right, dataset, cancel, found)
         }
         GraphPattern::Filter { inner, .. }
         | GraphPattern::Extend { inner, .. }
         | GraphPattern::OrderBy { inner, .. }
         | GraphPattern::Project { inner, .. }
-        | GraphPattern::Slice { inner, .. }
-        | GraphPattern::Group { inner, .. } => rewrite(inner, dataset, found),
+        | GraphPattern::Slice { inner, .. } => rewrite(inner, dataset, cancel, found),
         GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => Ok(()),
     }
 }
@@ -391,6 +422,7 @@ impl Fast {
                 let values = distinct_values(dataset, graphs, *of)?;
                 values.into_iter().map(|v| (v, unit.clone())).collect()
             }
+            Fast::Rows(rows) => rows.iter().map(|r| (unit.clone(), Node::Tuple(std::rc::Rc::clone(r)))).collect(),
             Fast::CountDistinct { graphs, of } => {
                 let n = match (graphs.as_slice(), of) {
                     // One graph: the length of a run.

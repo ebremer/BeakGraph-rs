@@ -26,6 +26,7 @@
 
 pub mod context;
 pub mod expand;
+pub mod frame;
 pub mod json;
 pub mod nodemap;
 pub mod uri;

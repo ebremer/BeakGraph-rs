@@ -1,0 +1,32 @@
+@prefix geo: <http://www.opengis.net/ont/geosparql#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix hal: <https://halcyon.is/ns/> .
+@prefix ex: <http://ex/h/> .
+
+ex:c0 a geo:FeatureCollection ; dct:title "Collection 0" ; dct:publisher <https://halcyon.is/> ; rdfs:member ex:c0f0 , ex:c0f1 , ex:c0f2 , ex:c0f3 , ex:c0f4 , ex:c0f5 , ex:c0f6 , ex:c0f7 , ex:c0f8 , ex:c0f9 , ex:c0f10 , ex:c0f11 .
+ex:c0f0 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 0.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((0 0, 1 0, 1 1, 0 0))"^^geo:wktLiteral ] .
+ex:c0f1 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 1.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((1 3, 2 3, 2 4, 1 3))"^^geo:wktLiteral ] .
+ex:c0f2 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 2.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((2 6, 3 6, 3 7, 2 6))"^^geo:wktLiteral ] .
+ex:c0f3 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 3.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((3 9, 4 9, 4 10, 3 9))"^^geo:wktLiteral ] .
+ex:c0f4 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 5.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((4 12, 5 12, 5 13, 4 12))"^^geo:wktLiteral ] .
+ex:c0f5 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 6.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((5 15, 6 15, 6 16, 5 15))"^^geo:wktLiteral ] .
+ex:c0f6 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 7.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((6 18, 7 18, 7 19, 6 18))"^^geo:wktLiteral ] .
+ex:c0f7 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 8.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((7 21, 8 21, 8 22, 7 21))"^^geo:wktLiteral ] .
+ex:c0f8 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 10.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((8 24, 9 24, 9 25, 8 24))"^^geo:wktLiteral ] .
+ex:c0f9 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 11.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((9 27, 10 27, 10 28, 9 27))"^^geo:wktLiteral ] .
+ex:c0f10 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 12.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((10 30, 11 30, 11 31, 10 30))"^^geo:wktLiteral ] .
+ex:c0f11 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 13.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((11 33, 12 33, 12 34, 11 33))"^^geo:wktLiteral ] .
+ex:c1 a geo:FeatureCollection ; dct:title "Collection 1" ; dct:publisher <https://halcyon.is/> ; rdfs:member ex:c1f0 , ex:c1f1 , ex:c1f2 , ex:c1f3 , ex:c1f4 , ex:c1f5 , ex:c1f6 , ex:c1f7 , ex:c1f8 , ex:c1f9 , ex:c1f10 , ex:c1f11 .
+ex:c1f0 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 125.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((100 0, 101 0, 101 1, 100 0))"^^geo:wktLiteral ] .
+ex:c1f1 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 126.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((101 3, 102 3, 102 4, 101 3))"^^geo:wktLiteral ] .
+ex:c1f2 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 127.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((102 6, 103 6, 103 7, 102 6))"^^geo:wktLiteral ] .
+ex:c1f3 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 128.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((103 9, 104 9, 104 10, 103 9))"^^geo:wktLiteral ] .
+ex:c1f4 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 130.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((104 12, 105 12, 105 13, 104 12))"^^geo:wktLiteral ] .
+ex:c1f5 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 131.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((105 15, 106 15, 106 16, 105 15))"^^geo:wktLiteral ] .
+ex:c1f6 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 132.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((106 18, 107 18, 107 19, 106 18))"^^geo:wktLiteral ] .
+ex:c1f7 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 133.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((107 21, 108 21, 108 22, 107 21))"^^geo:wktLiteral ] .
+ex:c1f8 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 135.0e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((108 24, 109 24, 109 25, 108 24))"^^geo:wktLiteral ] .
+ex:c1f9 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 136.25e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((109 27, 110 27, 110 28, 109 27))"^^geo:wktLiteral ] .
+ex:c1f10 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 137.5e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((110 30, 111 30, 111 31, 110 30))"^^geo:wktLiteral ] .
+ex:c1f11 a geo:Feature ; hal:classification hal:Nucleus ; hal:measurement [ hal:name "area" ; hal:value 138.75e0 ] ; geo:hasGeometry [ geo:asWKT "POLYGON ((111 33, 112 33, 112 34, 111 33))"^^geo:wktLiteral ] .

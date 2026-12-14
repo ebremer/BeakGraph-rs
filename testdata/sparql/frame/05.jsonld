@@ -1,0 +1,11 @@
+{
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "dct": "http://purl.org/dc/terms/",
+        "title": "dct:title",
+        "publisher": {
+            "@id": "dct:publisher",
+            "@type": "@id"
+        }
+    }
+}

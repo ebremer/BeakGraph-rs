@@ -1,0 +1,49 @@
+{
+    "@id": "ex:c1",
+    "http://www.w3.org/2000/01/rdf-schema#member": [
+        {
+            "@id": "ex:c1f9"
+        },
+        {
+            "@id": "ex:c1f5"
+        },
+        {
+            "@id": "ex:c1f11"
+        },
+        {
+            "@id": "ex:c1f1"
+        },
+        {
+            "@id": "ex:c1f6"
+        },
+        {
+            "@id": "ex:c1f2"
+        },
+        {
+            "@id": "ex:c1f7"
+        },
+        {
+            "@id": "ex:c1f3"
+        },
+        {
+            "@id": "ex:c1f8"
+        },
+        {
+            "@id": "ex:c1f4"
+        },
+        {
+            "@id": "ex:c1f10"
+        },
+        {
+            "@id": "ex:c1f0"
+        }
+    ],
+    "http://purl.org/dc/terms/title": "Collection 1",
+    "http://purl.org/dc/terms/publisher": {
+        "@id": "https://halcyon.is/"
+    },
+    "@type": "http://www.opengis.net/ont/geosparql#FeatureCollection",
+    "@context": {
+        "ex": "http://ex/h/"
+    }
+}

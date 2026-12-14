@@ -441,7 +441,13 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
         let values = s.lock().ok()?;
         Some(boolean(same(&values, a, b)))
     });
-    evaluator.with_custom_function(function(GET), move |args| {
+    with_get(evaluator)
+}
+
+/// `evaluator` with [`GET`], which gives out the values of a tuple - a
+/// sequence pattern's match, or a group's (see `group`) - one by one.
+pub(super) fn with_get(evaluator: QueryEvaluator) -> QueryEvaluator {
+    evaluator.with_custom_function(ox::NamedNode::new_unchecked(GET), move |args| {
         let [tuple, i] = args else { return None };
         let ox::Term::Literal(mask) = tuple else { return None };
         if mask.datatype().as_str() != TUPLE {

@@ -104,8 +104,7 @@ fn write_document(array: Vec<Json>, context: &Context, out: &mut impl Write) -> 
     let runtime = Runtime { loader: &NoContexts, context_cache: Default::default() };
     let expanded = expand_document(&runtime, &Json::Object(document), None::<JavaUri>)?;
     let compacted = compact_document(expanded.into_array(), context)?;
-    let mut text = String::new();
-    pretty(&compacted, 0, &mut text);
+    let mut text = crate::rdf::jsonld::json::pretty(&compacted);
     text.push('\n');
     out.write_all(text.as_bytes())?;
     out.flush()?;
@@ -1047,70 +1046,6 @@ fn compact(element: &Json, active_property: Option<&str>, context: &Context) -> 
         }
         other => other.clone(),
     })
-}
-
-/// Parsson's pretty printer: four spaces an indent, a space after a colon.
-fn pretty(value: &Json, indent: usize, out: &mut String) {
-    let pad = |n: usize, out: &mut String| {
-        for _ in 0..n {
-            out.push_str("    ");
-        }
-    };
-    match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Json::Number(n) => out.push_str(&n.parsson_text()),
-        Json::String(s) => escaped(s, out),
-        Json::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push('\n');
-                pad(indent + 1, out);
-                pretty(item, indent + 1, out);
-            }
-            out.push('\n');
-            pad(indent, out);
-            out.push(']');
-        }
-        Json::Object(members) => {
-            out.push('{');
-            for (i, (key, item)) in members.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push('\n');
-                pad(indent + 1, out);
-                escaped(key, out);
-                out.push_str(": ");
-                pretty(item, indent + 1, out);
-            }
-            out.push('\n');
-            pad(indent, out);
-            out.push('}');
-        }
-    }
-}
-
-/// A string as Parsson writes one.
-fn escaped(s: &str, out: &mut String) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 #[cfg(test)]

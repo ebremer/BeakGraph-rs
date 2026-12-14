@@ -1,0 +1,25 @@
+{
+    "@graph": [
+        {
+            "@id": "_:b5771e65-6c0f-408d-8d5f-fe267810fc97",
+            "dct:title": "anonymous"
+        },
+        {
+            "@id": "_:38b1627c-7dec-40c7-bc84-e5c8a2330fa1",
+            "dct:publisher": [
+                {
+                    "@id": "_:b5771e65-6c0f-408d-8d5f-fe267810fc97"
+                },
+                {
+                    "@id": "https://halcyon.is/"
+                }
+            ],
+            "dct:title": "made",
+            "@type": "geo:FeatureCollection"
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "dct": "http://purl.org/dc/terms/"
+    }
+}

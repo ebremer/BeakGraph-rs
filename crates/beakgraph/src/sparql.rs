@@ -91,6 +91,7 @@ use crate::{Error, Result};
 
 mod array;
 mod fast;
+mod group;
 mod numeric;
 mod order;
 mod range;
@@ -312,7 +313,7 @@ impl BeakGraph {
         *dataset.state.patterns.borrow_mut() = compiled;
         if !options.plain {
             // Fast paths first: a pattern they answer is no other's.
-            *dataset.state.fast.borrow_mut() = fast::query(&mut query, &dataset)?;
+            *dataset.state.fast.borrow_mut() = fast::query(&mut query, &dataset, options.cancellation.as_ref())?;
             for (predicate, values) in range::ranges(&query) {
                 let numbers = self.dictionary().numbers_within(values.low.as_ref(), values.high.as_ref())?;
                 let node = node_of(self, predicate.into())?;
@@ -349,6 +350,9 @@ impl BeakGraph {
         }
         if let Some(shared) = &dataset.state.seq {
             evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
+        } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_))) {
+            // A group's values are given out of its tuple as a match's are.
+            evaluator = seq::with_get(evaluator);
         }
         Ok((query, dataset, evaluator))
     }
@@ -1566,13 +1570,14 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
                 }
             }
         }
+        // A value of the tuple last given to an expression: a sequence pattern's match, or a group's.
+        if let ExpressionTerm::NamedNode(n) = &term {
+            if let Some(node) = self.part(n.as_str()) {
+                return node;
+            }
+        }
         if let Some(shared) = &self.state.seq {
             match &term {
-                ExpressionTerm::NamedNode(n) => {
-                    if let Some(node) = self.part(n.as_str()) {
-                        return node;
-                    }
-                }
                 ExpressionTerm::OtherTypedLiteral { datatype, .. } if datatype.as_str() == seq::VALUE => {
                     return self.handle_node(shared, &ox::Term::from(term));
                 }

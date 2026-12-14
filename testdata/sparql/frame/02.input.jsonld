@@ -1,0 +1,164 @@
+{
+    "@graph": [
+        {
+            "@id": "ex:other",
+            "ex:p": "not framed"
+        },
+        {
+            "@id": "ex:nuclei",
+            "rdfs:member": [
+                {
+                    "@id": "ex:f2"
+                },
+                {
+                    "@id": "ex:f1"
+                }
+            ],
+            "@type": "geo:FeatureCollection",
+            "dct:title": "Nuclei",
+            "dct:publisher": {
+                "@id": "https://halcyon.is/"
+            },
+            "dct:created": {
+                "@value": "2026-12-14T10:00:00Z",
+                "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+            },
+            "ex:count": {
+                "@value": "2",
+                "@type": "http://www.w3.org/2001/XMLSchema#integer"
+            }
+        },
+        {
+            "@id": "ex:f2",
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            },
+            "ex:next": {
+                "@id": "ex:f1"
+            },
+            "ex:area": {
+                "@value": "1.5",
+                "@type": "http://www.w3.org/2001/XMLSchema#double"
+            }
+        },
+        {
+            "@id": "ex:f1",
+            "rdfs:label": [
+                {
+                    "@language": "en",
+                    "@value": "one"
+                },
+                {
+                    "@language": "de",
+                    "@value": "eins"
+                }
+            ],
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000002"
+            },
+            "ex:next": {
+                "@id": "ex:f2"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000003",
+            "@type": "geo:Geometry",
+            "geo:asWKT": {
+                "@value": "POINT (1 1)",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000002",
+            "@type": "geo:Geometry",
+            "geo:asWKT": {
+                "@value": "POLYGON ((0 0, 1 0, 1 1, 0 0))",
+                "@type": "geo:wktLiteral"
+            }
+        },
+        {
+            "@id": "ex:f3",
+            "@type": "geo:Feature",
+            "geo:hasGeometry": {
+                "@id": "_:b00000000000000000003"
+            }
+        },
+        {
+            "@id": "_:b00000000000000000004",
+            "rdfs:member": [
+                {
+                    "@id": "ex:inner"
+                },
+                {
+                    "@id": "ex:f3"
+                },
+                {
+                    "@id": "ex:f1"
+                }
+            ],
+            "@type": [
+                "geo:FeatureCollection",
+                "ex:Layer"
+            ],
+            "dct:title": [
+                {
+                    "@language": "en",
+                    "@value": "Second"
+                },
+                {
+                    "@language": "de",
+                    "@value": "Zweite"
+                }
+            ],
+            "dct:publisher": "Halcyon"
+        },
+        {
+            "@id": "ex:inner",
+            "rdfs:member": {
+                "@id": "ex:f3"
+            },
+            "@type": "geo:FeatureCollection",
+            "dct:title": "Inner",
+            "dct:isPartOf": {
+                "@id": "_:b00000000000000000004"
+            }
+        },
+        {
+            "@id": "ex:values",
+            "@type": "geo:FeatureCollection",
+            "ex:ratio": {
+                "@value": "0.25",
+                "@type": "http://www.w3.org/2001/XMLSchema#decimal"
+            },
+            "ex:note": [
+                {
+                    "@value": "direction",
+                    "@type": "https://www.w3.org/ns/i18n#ar_rtl"
+                },
+                "plain"
+            ],
+            "ex:json": {
+                "@value": {
+                    "b": 1,
+                    "a": [
+                        true,
+                        null
+                    ]
+                },
+                "@type": "@json"
+            },
+            "ex:flag": {
+                "@value": "true",
+                "@type": "http://www.w3.org/2001/XMLSchema#boolean"
+            }
+        }
+    ],
+    "@context": {
+        "geo": "http://www.opengis.net/ont/geosparql#",
+        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+        "ex": "http://ex/",
+        "dct": "http://purl.org/dc/terms/"
+    }
+}

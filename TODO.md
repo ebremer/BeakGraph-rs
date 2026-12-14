@@ -754,11 +754,30 @@ cannot be found.
       graph by graph, and a lookup in a graph without the predicate is one search.
       `sparql_plans.rs`: 56 shapes, the answers of spareval's own plan; the division among threads
       counts as one thread does)
-- [ ] Aggregates over joins, filters and optionals on ids, in workers (the reference's `GroupOnIds`:
+- [~] Aggregates over joins, filters and optionals on ids, in workers (the reference's `GroupOnIds`:
       the group found by the key variables' ids, counts from ids, `SUM`/`AVG`/`MIN`/`MAX` by Jena's
-      accumulators in each worker, the workers' groups put together in the order of the work). Here
-      such a query is spareval's on one thread: a join of three patterns counted, a filtered count, an
-      optional counted cost what reading their rows through spareval costs
+      accumulators in each worker, the workers' groups put together in the order of the work)
+      (the counts, 2026-12-14: `sparql/group.rs`. A `GROUP BY` of variables, or none, whose aggregates
+      are `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, over triple patterns in the active graph
+      with `OPTIONAL` blocks after them and filters comparing a variable with a number: the first
+      pattern's rows read in batches, each divided among the threads, every thread joining by index
+      lookups and counting on ids with groups of its own, the parts put together in row order - the
+      groups one thread finds, in its order, on any number of threads; a filter compares as spareval
+      does, the stored term made the expression term the dataset gives it, once a value; the groups one
+      reserved pattern's rows, tuples whose values `GET` binds, so `HAVING`, `ORDER BY` and what is
+      around run as before; a cancelled query stops between batches and rows. On 5,018,340 triples of a
+      social graph, process start included: a grouped count over a join 1.33 s to 0.21 s, a filtered
+      count over a join 1.04 s to 0.15 s, a grouped count of an `OPTIONAL` 1.54 s to 0.17 s - the
+      reference endpoint, warm: 0.49, 0.105 and 0.11 s. `sparql_plans.rs`: 161 queries answered as
+      spareval's plan answers them, and each counted shape taking this path. Still spareval's: `SUM`,
+      `AVG`, `MIN`, `MAX`, a key that is an expression, `GRAPH`, `UNION`, a merged default graph, a
+      pattern after an `OPTIONAL`, a filter on what an `OPTIONAL` binds)
+- [ ] The reference's join order where a pattern of three triples meets an `OPTIONAL`
+      (found 2026-12-14, `testdata/sparql/frame/frame.rq` query 8: `?c a geo:FeatureCollection ;
+      rdfs:member ?f . OPTIONAL { ?c dct:title ?t } ?f ?p ?o`). The same 132 solutions, in another
+      order: after a collection's first member the reference goes on to its other members, ours to the
+      same member of the next collection - the first pattern chosen is not the reference's. The answer is
+      the same; a graph built from it is written in another order
 - [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
       (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
       pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,
@@ -936,7 +955,17 @@ cannot be found.
       sparesults writes them - compact, blank nodes by their stored labels - where Jena pretty-prints
       JSON and XML and labels blank nodes `b0`, `b1`, ... in each answer (`_:B` and the stored label in
       TSV, which the v7 reference answers as the v6 build did not), and compared by their terms; the query
-      page is ours, not YASGUI; the JSON-LD `user-profile` framing is not done)
+      page is ours, not YASGUI. `Accept: application/ld+json;profile=user-profile` frames a graph
+      answer as the reference's `ProfileInterceptorFilter` does (2026-12-14): the request answered as for
+      plain JSON-LD, held, and a JSON-LD answer that succeeded framed with its one constant frame, a
+      `geo:FeatureCollection` with `title` and `publisher` terms, by a port of Titanium 1.7.0's
+      `JsonLd.frame` (`rdf/jsonld/frame.rs`: `FramingProcessor`, `Framing`, `FrameMatcher`, `Frame`,
+      `ValuePatternMatcher`, and the whole compaction - `Compaction`, `UriCompaction`, `ValueCompaction`,
+      the inverse context - but for what no frame of the reference's holds: scoped contexts, `@nest`,
+      reverse terms and map containers, `@reverse` frames, frame expansion). `graph_answers.rs`: the
+      reference's framed answers to 12 queries over two stores of feature collections, byte for byte,
+      from its own JSON-LD and through our store; `endpoint.rs`: by GET, a form and a direct POST.
+      One of them, a join with `OPTIONAL`, comes in another order than Jena's: see Phase 13)
 - [x] Reader pool, replaced stores reopened, result cache
       (an open store a file and base, shared by every request, reopened when its file's size or time
       changes, 64 kept; answers kept under the opening, the query as sent, the base and the format -

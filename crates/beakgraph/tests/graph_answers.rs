@@ -125,3 +125,68 @@ fn rdfxml_is_written_as_the_reference_writes_it() {
     }
     assert_eq!(checked, 15);
 }
+
+/// The queries of one fixture of `testdata/sparql/frame`: its store, its
+/// queries and the prefix of its answers' names.
+const FRAME_SETS: [(&str, &str, &str); 2] = [("fc.h5", "frame.rq", ""), ("halcyon.h5", "halcyon.rq", "h")];
+
+fn frame_queries(file: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(testdata(&format!("sparql/frame/{file}"))).unwrap().replace("\r\n", "\n");
+    text.split("\n----\n").filter(|q| !q.trim().is_empty()).map(str::to_owned).collect()
+}
+
+/// The reference endpoint's answers in the JSON-LD `user-profile` profile
+/// (`Accept: application/ld+json;profile=user-profile`): its JSON-LD answer
+/// framed as a `geo:FeatureCollection` with `title` and `publisher` terms, byte
+/// for byte (`testdata/sparql/frame`): `NN.input.jsonld` is the reference's
+/// plain JSON-LD answer to query `NN` of a fixture's queries, `NN.jsonld` its
+/// framed one.
+#[test]
+fn user_profile_frames_are_the_references() {
+    let mut checked = 0;
+    for (_, queries, prefix) in FRAME_SETS {
+        for n in 1..=frame_queries(queries).len() {
+            let input = std::fs::read(testdata(&format!("sparql/frame/{prefix}{n:02}.input.jsonld"))).unwrap();
+            let framed = String::from_utf8(beakgraph::rdf::jsonld::frame::frame_user_profile(&input).unwrap()).unwrap();
+            let expected = std::fs::read_to_string(testdata(&format!("sparql/frame/{prefix}{n:02}.jsonld"))).unwrap();
+            assert_eq!(framed, expected, "{prefix}{n:02}.jsonld, the user-profile frame of {prefix}{n:02}.input.jsonld");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 12);
+}
+
+/// The same answers through the store and the JSON-LD writer: the plain answer
+/// the reference's (but where a template's blank nodes are labelled, which
+/// Jena labels at random), framed as the reference frames it. Query 8 of
+/// `frame.rq` is left out: its solutions come in another order than Jena's, so
+/// its graph is written in another order.
+#[test]
+fn user_profile_frames_through_the_store() {
+    for (store, queries, prefix) in FRAME_SETS {
+        let bg = BeakGraph::open(testdata(&format!("sparql/frame/{store}"))).unwrap();
+        for (i, query) in frame_queries(queries).iter().enumerate() {
+            let (n, name) = (i + 1, format!("{prefix}{:02}", i + 1));
+            if prefix.is_empty() && n == 8 {
+                continue;
+            }
+            let QueryResults::Graph(answer) = bg.query(query).unwrap() else { panic!("not a graph: {query}") };
+            let triples: Vec<(Term, Term, Term)> = answer
+                .map(|t| {
+                    let t = t.unwrap();
+                    let object = sequence_of(&t.object).unwrap_or_else(|| Term::from_oxrdf(&t.object));
+                    (Term::from_oxrdf(&t.subject.into()), Term::iri(t.predicate.as_str()), object)
+                })
+                .collect();
+            let mut jsonld = Vec::new();
+            write_graph_jsonld(&triples, &prefixes(query), &mut jsonld).unwrap();
+            if !(prefix.is_empty() && n == 9) {
+                let input = std::fs::read_to_string(testdata(&format!("sparql/frame/{name}.input.jsonld"))).unwrap();
+                assert_eq!(String::from_utf8(jsonld.clone()).unwrap(), input, "{name}.input.jsonld, the JSON-LD of\n{query}");
+            }
+            let framed = String::from_utf8(beakgraph::rdf::jsonld::frame::frame_user_profile(&jsonld).unwrap()).unwrap();
+            let expected = std::fs::read_to_string(testdata(&format!("sparql/frame/{name}.jsonld"))).unwrap();
+            assert_eq!(framed, expected, "{name}.jsonld, the user-profile frame of\n{query}");
+        }
+    }
+}

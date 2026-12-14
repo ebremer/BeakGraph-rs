@@ -1,0 +1,51 @@
+@prefix geo:  <http://www.opengis.net/ont/geosparql#> .
+@prefix dct:  <http://purl.org/dc/terms/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix ex:   <http://ex/> .
+
+# A collection named by an IRI: a title, a publisher that is an IRI, two features.
+ex:nuclei a geo:FeatureCollection ;
+    dct:title "Nuclei" ;
+    dct:publisher <https://halcyon.is/> ;
+    dct:created "2026-12-14T10:00:00Z"^^xsd:dateTime ;
+    ex:count 2 ;
+    rdfs:member ex:f1 , ex:f2 .
+
+# Features: a geometry each, a blank node used once; one geometry shared by two features.
+ex:f1 a geo:Feature ;
+    rdfs:label "eins"@de , "one"@en ;
+    geo:hasGeometry [ a geo:Geometry ; geo:asWKT "POLYGON ((0 0, 1 0, 1 1, 0 0))"^^geo:wktLiteral ] ;
+    ex:next ex:f2 .
+ex:f2 a geo:Feature ;
+    geo:hasGeometry _:shared ;
+    ex:area 1.5e0 ;
+    ex:next ex:f1 .
+ex:f3 a geo:Feature ;
+    geo:hasGeometry _:shared .
+_:shared a geo:Geometry ;
+    geo:asWKT "POINT (1 1)"^^geo:wktLiteral .
+
+# A collection that is a blank node: titles in two languages, a publisher that is a literal,
+# a feature it shares with the first, a nested collection.
+_:c2 a geo:FeatureCollection , ex:Layer ;
+    dct:title "Second"@en , "Zweite"@de ;
+    dct:publisher "Halcyon" ;
+    rdfs:member ex:f1 , ex:f3 , ex:inner .
+
+# Values of several kinds. (No subject has more than nine statements: past nine, Jena's
+# in-memory graph orders them by a hash that differs from one run of the reference to the next.)
+ex:values a geo:FeatureCollection ;
+    ex:flag true ;
+    ex:ratio 0.25 ;
+    ex:note "plain" , "direction"@ar--rtl ;
+    ex:json "{\"b\":1,\"a\":[true,null]}"^^rdf:JSON .
+
+ex:inner a geo:FeatureCollection ;
+    dct:title "Inner"^^xsd:string ;
+    rdfs:member ex:f3 ;
+    dct:isPartOf _:c2 .
+
+# Not a collection.
+ex:other ex:p "not framed" .

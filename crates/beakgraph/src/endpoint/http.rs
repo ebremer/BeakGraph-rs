@@ -247,17 +247,38 @@ fn with_inferred_charset(content_type: String) -> String {
     format!("{content_type};charset={charset}")
 }
 
+/// A response's status and header fields.
+pub type Head = (u16, Vec<(String, String)>);
+
 /// One request's exchange: the response is sent through it, whole or streamed.
 pub struct Exchange<'a> {
-    out: &'a mut BufWriter<TcpStream>,
+    out: &'a mut dyn Write,
     head: bool,
     http11: bool,
     keep_alive: bool,
     sent: bool,
     close: bool,
+    /// A capturing exchange keeps the status and header fields here, and writes the body to `out`.
+    captured: Option<Option<Head>>,
 }
 
 impl<'a> Exchange<'a> {
+    fn new(out: &'a mut dyn Write, head: bool, http11: bool, keep_alive: bool, close: bool) -> Self {
+        Exchange { out, head, http11, keep_alive, sent: false, close, captured: None }
+    }
+
+    /// An exchange that keeps the response rather than sending it: the body is
+    /// written to `out`, whole and unchunked, and [`Exchange::captured`] gives
+    /// the status and header fields - for a response that is to be rewritten.
+    pub fn capturing(out: &'a mut dyn Write) -> Self {
+        Exchange { out, head: false, http11: false, keep_alive: false, sent: false, close: false, captured: Some(None) }
+    }
+
+    /// The status and header fields of a capturing exchange's response, if one was made.
+    pub fn captured(self) -> Option<Head> {
+        self.captured.flatten()
+    }
+
     /// Whether a response has been sent, or begun.
     pub fn committed(&self) -> bool {
         self.sent
@@ -307,6 +328,10 @@ impl<'a> Exchange<'a> {
     }
 
     fn write_head(&mut self, status: u16, headers: &[(String, String)], len: Option<u64>) -> io::Result<()> {
+        if let Some(captured) = &mut self.captured {
+            *captured = Some((status, headers.to_vec()));
+            return Ok(());
+        }
         let mut head = format!("HTTP/1.1 {status} {}\r\nDate: {}\r\n", reason(status), http_date(SystemTime::now()));
         for (name, value) in headers {
             // A value with a line break would be a header of the client's making.
@@ -535,14 +560,14 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler) -> io::Result<()> 
             Ok(r) => r,
             Err(Refused::Gone) => return Ok(()),
             Err(Refused::Status(status, message)) => {
-                let mut ex = Exchange { out: &mut out, head: false, http11: true, keep_alive: false, sent: false, close: true };
+                let mut ex = Exchange::new(&mut out, false, true, false, true);
                 let _ = ex.send(Response::error(status, message));
                 return Ok(());
             }
         };
         let connection = request.header("Connection").map(str::to_ascii_lowercase).unwrap_or_default();
         let keep_alive = if request.http11 { !connection.contains("close") } else { connection.contains("keep-alive") };
-        let mut ex = Exchange { out: &mut out, head: request.is_head(), http11: request.http11, keep_alive, sent: false, close: false };
+        let mut ex = Exchange::new(&mut out, request.is_head(), request.http11, keep_alive, false);
         let result = handler.handle(&request, &mut ex);
         if !ex.sent {
             let failed = result.is_err();
