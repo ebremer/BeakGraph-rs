@@ -64,6 +64,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Changed
+- The endpoint's query page at `/sparql/` is the reference's: YASGUI (`@zazuko/yasgui` 4.3.2 with
+  BeakGraph's edits for sequences and SPARQL-array syntax), its page and logo, served byte for byte
+  as the reference serves them, with the bundle's licences (`assets/sparql/THIRD-PARTY-NOTICES.md`).
+  It was a form of our own.
 - SPARQL: a pattern's triples are joined in the reference's order. In a store without VoID
   statistics, its default build, the reference orders by Jena's fixed weights, not by its counts;
   so does this now. With statistics, the figures are read graph by graph as the reference reads

@@ -195,7 +195,18 @@ fn one_store_answers_at_rdf() {
     let a = request(port, "PUT", "/x", &[], b"");
     assert_eq!((a.status, a.header("Allow")), (405, Some("GET, HEAD, OPTIONS")));
     assert_eq!(get(port, "/sparql", "*/*").header("Location"), Some("/sparql/"));
-    assert!(get(port, "/sparql/", "*/*").text().contains("<title>BeakGraph SPARQL</title>"));
+    // The page is the reference's YASGUI, its files beside it.
+    let page = get(port, "/sparql/", "*/*");
+    assert_eq!(page.header("Content-Type"), Some("text/html;charset=utf-8"));
+    assert!(page.text().contains("<script src=\"yasgui.min.js\"></script>"), "{}", page.text());
+    for (file, media_type) in [("yasgui.min.js", "application/javascript"), ("yasgui.min.css", "text/css"), ("beakgraph.png", "image/png")]
+    {
+        let a = get(port, &format!("/sparql/{file}"), "*/*");
+        assert_eq!((a.status, a.header("Content-Type")), (200, Some(media_type)), "{file}");
+        assert_eq!(a.body, std::fs::read(format!("{}/assets/sparql/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap(), "{file}");
+    }
+    assert!(get(port, "/sparql/yasgui.min.js.LICENSE.txt", "*/*").text().contains("jQuery JavaScript Library"));
+    assert_eq!(get(port, "/sparql/../rdf", "*/*").status, 404);
     endpoint.stop();
 }
 
@@ -516,6 +527,18 @@ fn the_reference_answers_as_ours_does() {
         ("POST", "/readme.txt".into(), "*/*"),
         ("PUT", "/readme.txt".into(), "*/*"),
         ("OPTIONS", "/quads.h5".into(), "*/*"),
+        // The query page, YASGUI, and its files.
+        ("GET", "/sparql".into(), "*/*"),
+        ("GET", "/sparql/".into(), "text/html"),
+        ("GET", "/sparql/index.html".into(), "*/*"),
+        ("GET", "/sparql/yasgui.min.js".into(), "*/*"),
+        ("GET", "/sparql/yasgui.min.css".into(), "*/*"),
+        ("GET", "/sparql/yasgui.min.js.map".into(), "*/*"),
+        ("GET", "/sparql/yasgui.min.css.map".into(), "*/*"),
+        ("GET", "/sparql/beakgraph.png".into(), "*/*"),
+        ("GET", "/sparql/nothing.js".into(), "*/*"),
+        ("HEAD", "/sparql/yasgui.min.js".into(), "*/*"),
+        ("POST", "/sparql/".into(), "*/*"),
     ];
     for (method, path, accept) in &requests {
         let headers: Vec<(&str, &str)> = if accept.is_empty() { vec![] } else { vec![("Accept", accept)] };
@@ -536,8 +559,8 @@ fn the_reference_answers_as_ours_does() {
         let json = ours.header("Content-Type").is_some_and(|c| c.contains("json"));
         if json && ours.status < 300 {
             assert_eq!(ours.json(), theirs.json(), "{what}");
-        } else if ours.status == 200 && !ours.header("Content-Type").is_some_and(|c| c.contains("html")) {
-            assert_eq!(ours.body, theirs.body, "{what}");
+        } else if ours.status == 200 && (path.starts_with("/sparql") || !ours.header("Content-Type").is_some_and(|c| c.contains("html"))) {
+            assert!(ours.body == theirs.body, "{what}: the bodies differ");
         }
     }
 

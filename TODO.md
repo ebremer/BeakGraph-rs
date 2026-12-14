@@ -979,8 +979,11 @@ cannot be found.
       differs: a triple term in CSV as sparesults spells it; results in every format are written as
       sparesults writes them - compact, blank nodes by their stored labels - where Jena pretty-prints
       JSON and XML and labels blank nodes `b0`, `b1`, ... in each answer (`_:B` and the stored label in
-      TSV, which the v7 reference answers as the v6 build did not), and compared by their terms; the query
-      page is ours, not YASGUI. `Accept: application/ld+json;profile=user-profile` frames a graph
+      TSV, which the v7 reference answers as the v6 build did not), and compared by their terms. The
+      query page is the reference's YASGUI (2026-12-14, `endpoint/page.rs`, `assets/sparql`): its files
+      served as it serves them, byte for byte - `@zazuko/yasgui` 4.3.2 with BeakGraph's edits, its
+      page and logo - and the bundle's licences beside them (`THIRD-PARTY-NOTICES.md`, and
+      `yasgui.min.js.LICENSE.txt`, which the bundle names and the reference leaves out). `Accept: application/ld+json;profile=user-profile` frames a graph
       answer as the reference's `ProfileInterceptorFilter` does (2026-12-14): the request answered as for
       plain JSON-LD, held, and a JSON-LD answer that succeeded framed with its one constant frame, a
       `geo:FeatureCollection` with `title` and `publisher` terms, by a port of Titanium 1.7.0's
@@ -1105,7 +1108,8 @@ cannot be found.
 - [x] `CHANGELOG.md`
 - [ ] Publish `beakgraph` and `beakgraph-cli` on crates.io
       (ready but for the publishing: `cargo package --workspace --exclude xtask --offline` packages
-      both and builds each from its package - `beakgraph` 101 files, 503 KiB compressed, without
+      both and builds each from its package - `beakgraph` 115 files, 3.4 MiB compressed (the query
+      page's YASGUI most of it), without
       `tests/`, whose fixtures stay in the repository; `repository` set, so crates.io resolves the
       README's relative links; the license in each crate; docs.rs with every feature. The library needs
       Rust 1.87, its `https` and the command line 1.89 (every graviola 0.3 and 0.4 does). Not checked

@@ -2,3 +2,5 @@
 * text=auto eol=lf
 # Test data is compared byte for byte: stores, archives and sources stay exactly as they are.
 testdata/** -text
+# The query page's files are the reference's, byte for byte (CRLF line ends in some).
+crates/beakgraph/assets/sparql/** -text

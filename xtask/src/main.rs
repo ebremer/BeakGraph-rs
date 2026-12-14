@@ -223,7 +223,8 @@ impl Ci {
         for line in listing.lines() {
             // "i/lf    w/crlf  attr/text=auto eol=lf \tpath"
             let Some((info, path)) = line.split_once('\t') else { continue };
-            if path.starts_with("testdata/") {
+            // Kept byte for byte: test data, and the query page's files, which are the reference's.
+            if path.starts_with("testdata/") || path.starts_with("crates/beakgraph/assets/sparql/") {
                 continue;
             }
             let mut fields = info.split_whitespace();
