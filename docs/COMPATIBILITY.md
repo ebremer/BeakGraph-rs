@@ -12,7 +12,7 @@ Tests marked *ref* also run the reference jar itself when `BEAKGRAPH_REF_JAR` is
 |---|---|---|---|
 | v7, the canonical format (SPECIFICATIONS.md of 0.20.0) | yes | yes | `reference_export.rs`: our N-Quads of the reference's stores are its own export's bytes, from every container. `writer_parity.rs` (*ref*): our store of a source is the reference's store of it, dataset for dataset and attribute for attribute, and the reference's `-verify -deep` and `-export` pass on ours. `suite_stores.rs`: 2,914 stores built from the W3C suites' documents are the reference's |
 | v6, the reference's main line | yes | no (stores are written as v7; the v6 jar refuses them) | `turtle_export.rs`, `jsonld_export.rs`, `sparql.rs`, `graph_answers.rs` read the main line's stores (`testdata/export`, `testdata/sparql`) |
-| v7 with native arrays (`-arrays`), v8 (`-arrays-only`) | no | no | - (TODO.md, Phase 11) |
+| v7 with native arrays (`-arrays`), v8 (`-arrays-only`, §7.6e) | yes | yes, by every engine (`-method 0` to `5`) | `arrays.rs`: the arrays of the reference's own writers, raw byte for byte, compressed by value. `arrays_only.rs` (*ref*): four v8 stores built here are the reference's, dataset for dataset, the arrays by value; its `-verify -deep` and `-export` pass on ours, in every container; ours read its v8 stores as it does. `sparql_array.rs`: the rdf-array suite over v8 stores |
 | v3, v4, v5: id sequences single-width | yes | no | `older_versions.rs`: the reference's stores rewritten in that layout (`testdata/v3-v5`), which the reference verifies and exports as it exports the originals; ours the same |
 | Stores of BeakGraph 0.18.0 and before | not tested | - | - (no fixtures yet) |
 
@@ -36,7 +36,7 @@ the reference's size.
 | Dictionaries: IRIs, blank nodes, literals of every value space (§7) | yes | yes | `reference_order.rs`, `reference_pairs.rs`: the term order, against the reference's dictionaries and its comparator on 217,470 pairs; `writer_parity.rs` on `testdata/rich` and `testdata/stress` |
 | The quad indexes `GSPO`, `GPOS`, every access path (§8) | yes | yes | `patterns.rs`, `find.rs` |
 | RDF 1.2 triple terms (§7.6a), base directions | yes | yes | `composites.rs`, `suite_stores.rs` |
-| RDF-array sequences (§7.6b-§7.6d), `-seqindex` | yes | yes | `sequences.rs`, `sparql_array.rs` |
+| RDF-array sequences (§7.6b-§7.6d), `-seqindex` | yes | yes | `sequences.rs`, `sparql_array.rs`; `writer_parity.rs` (*ref*) and `arrays_only.rs`: the element index, the reference's bytes |
 | VoID statistics, `-void`, `-voidsketch`, `-voidbase` (§10.1) | yes | yes | `void.rs`: the reference's graph, blank nodes aside; its HyperLogLog estimates to the unit |
 | Spatial index: Hilbert cells (§10.2) | yes | yes | `spatial.rs`: the reference's cells, quad for quad |
 | Spatial index: the viewer's pyramid and grid tiles | yes | yes | `spatial.rs`: 57,323 of the reference's 57,329 quads; the 6 others are levels it repairs with JTS's `buffer(0)` |
@@ -57,7 +57,7 @@ the reference's size.
 | | Tested |
 |---|---|
 | SPARQL 1.1 and 1.2 over a store | `sparql.rs` (235 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order), `sparql_suites.rs` (the W3C suites: 1,081 of 1,090 pass), `sparql_plans.rs` (the store's planning against spareval's) |
-| SPARQL-array | `sparql_array.rs`: the rdf-array contrib suite's 197 tests |
+| SPARQL-array | `sparql_array.rs`: the rdf-array contrib suite's 197 tests, and its 91 evaluation tests again over stores that hold their numeric sequences only in the arrays (v8), with and without the element index |
 | `CONSTRUCT` / `DESCRIBE` answers | `graph_answers.rs`, `turtle_pretty.rs`: Jena's writers' bytes |
 | `-endpoint`: one store, or a directory as Linked Web Storage | `endpoint.rs` (*ref*): request for request the reference's statuses, media types, tags and listings |
 

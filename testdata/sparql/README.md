@@ -25,8 +25,11 @@ A block of a query set may open with lines that say how it is checked:
 An answer the reference refused and no line explains (a query that is not SPARQL) must be refused here too.
 Blank nodes are compared without their labels, rows as a multiset unless the query orders them.
 
-**Which reference.** As for `../export`: the main line of BeakGraph 0.20.0 (`6d58aa2`, Jena 6.2.0,
-format v6), since the v7 build needs a Jena snapshot not at hand. Nothing here has a sequence.
+**Which reference.** Recorded with the main line of BeakGraph 0.20.0 (`6d58aa2`, Jena 6.2.0, format
+v6), and checked again on 2026-12-14 with the v7 reference (the `rdfarray` branch on Jena 6.3.0's
+`rdf-array` fork) serving the same stores: every answer the same, `graphs/` byte for byte, but the
+nested triple-term pattern of five variables, which the main line failed (HTTP 500) and the v7
+reference answers - its answer is the one here now. Nothing here has a sequence.
 
 To rebuild (with that jar as `$JAR`):
 

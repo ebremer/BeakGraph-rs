@@ -14,7 +14,7 @@ use std::process::Command;
 
 use beakgraph::BeakGraph;
 use beakgraph::container::{Array, Group, Store};
-use beakgraph::convert::convert;
+use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::write_lines;
 
 fn testdata(name: &str) -> PathBuf {
@@ -121,12 +121,18 @@ fn reference(args: &[&str], dir: &Path) -> Option<String> {
 /// Builds `src` here and compares the result with `reference_store`.
 /// `identical` says the Zarr trees must be the same files, byte for byte.
 fn build(name: &str, src: &str, reference_store: &str, identical: bool) {
+    build_with(name, src, reference_store, identical, &BuildOptions::default());
+}
+
+/// [`build`] with `options`, which the reference's store was built with too.
+fn build_with(name: &str, src: &str, reference_store: &str, identical: bool, options: &BuildOptions) {
+    let convert = |src: &[&Path], dest: &Path| convert_with(src, None, dest, None, options);
     let dir = scratch(name);
     let src = source(src, &dir);
     let theirs = testdata(reference_store);
 
     let zarr = dir.join(format!("{name}.zarr"));
-    convert(&[&src], None, &zarr, None).unwrap_or_else(|e| panic!("{name}: {e}"));
+    convert(&[&src], &zarr).unwrap_or_else(|e| panic!("{name}: {e}"));
     let by_content = same_store(&zarr, &theirs);
     if identical {
         assert_eq!(by_content, 0, "{name} has no compressed fragment");
@@ -143,7 +149,7 @@ fn build(name: &str, src: &str, reference_store: &str, identical: bool) {
     // The other two containers hold the same store.
     for other in [format!("{name}.h5"), format!("{name}.zarr.zip")] {
         let dest = dir.join(&other);
-        convert(&[&src], None, &dest, None).unwrap();
+        convert(&[&src], &dest).unwrap();
         assert_eq!(same_store(&dest, &theirs), by_content, "{other}");
         assert_eq!(nquads(&dest), expected, "{other}");
     }
@@ -180,6 +186,13 @@ fn rich_fixture() {
 }
 
 #[test]
+fn rich_fixture_with_the_element_index() {
+    // `-seqindex` (SPEC §7.6d): the transpose of the sequences, after `sequenceElements`.
+    let options = BuildOptions { sequence_index: true, ..BuildOptions::default() };
+    build_with("rich-seqindex", "write/rich.src.nq", "write/rich-seqindex.zarr", false, &options);
+}
+
+#[test]
 fn generated() {
     // 40,000 quads in 12 graphs, blank nodes among them.
     build("gen", "gen/gen.src.nq.gz", "gen/gen.zarr", false);
@@ -204,7 +217,7 @@ fn an_empty_source_is_an_empty_store() {
     let src = dir.join("empty.nt");
     std::fs::write(&src, "# nothing\n").unwrap();
     let zarr = dir.join("empty.zarr");
-    convert(&[&src], None, &zarr, None).unwrap();
+    convert_with(&[&src], None, &zarr, None, &BuildOptions::default()).unwrap();
     let (ours, theirs) = (files(&zarr), files(&testdata("write/empty.zarr")));
     assert_eq!(ours.keys().collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
     for (key, bytes) in &theirs {

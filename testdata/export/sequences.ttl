@@ -1,0 +1,24 @@
+<http://ex.org/b1>  <http://ex.org/flags>  ( true false true ) .
+
+<http://ex.org/m1>  <http://ex.org/matrix>  ( ( 1 2 3 ) ( 4 5 6 ) ) .
+
+<http://ex.org/m2>  <http://ex.org/matrix>  ( ( 7 8 9 ) ) .
+
+<http://ex.org/p1>  <http://ex.org/points>  ( ( "0.0"^^<http://www.w3.org/2001/XMLSchema#double> "0.0"^^<http://www.w3.org/2001/XMLSchema#double> ) ( "3.0"^^<http://www.w3.org/2001/XMLSchema#double> "0.0"^^<http://www.w3.org/2001/XMLSchema#double> ) ( "3.0"^^<http://www.w3.org/2001/XMLSchema#double> "4.0"^^<http://www.w3.org/2001/XMLSchema#double> ) ) .
+
+<http://ex.org/p2>  <http://ex.org/points>  ( ( "-0.0"^^<http://www.w3.org/2001/XMLSchema#double> "1.5"^^<http://www.w3.org/2001/XMLSchema#double> ) ) .
+
+<http://ex.org/w1>  <http://ex.org/hours>  ( 8 8 7 0 9 0 0 ) .
+
+<http://ex.org/w2>  <http://ex.org/hours>  ( 6 undef 7 7 8 0 0 ) .
+
+<http://ex.org/w3>  <http://ex.org/hours>  ( 9 9 9 9 9 0 0 ) .
+
+<http://ex.org/x>  <http://ex.org/decimals>  ( 0.5 1.5 );
+        <http://ex.org/empty>     ();
+        <http://ex.org/lexical>   ( 05 6 );
+        <http://ex.org/mixed>     ( 1 "two" 3 );
+        <http://ex.org/one>       ( 5 );
+        <http://ex.org/outer>     ( <http://ex.org/iri> ( 1 2 ) );
+        <http://ex.org/ragged>    ( ( 1 2 ) ( 3 ) );
+        <http://ex.org/slotrow>   ( ( 1 2 ) undef ) .

@@ -14,6 +14,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use beakgraph::arrays::ArrayOptions;
 use beakgraph::ingest::Normalizer;
 use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
 use beakgraph::writer::StoreBuilder;
@@ -446,10 +447,24 @@ fn tests(suite: &str) -> Vec<Test> {
         .collect()
 }
 
+/// How the stores of a run are written: as the reference writes them by
+/// default, or with their numeric sequences held only in the arrays
+/// (`-arrays-only`, format v8), with or without the element index.
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Plain,
+    ArraysOnly { seqindex: bool },
+}
+
 /// A store of `data`; the refusal when ingest refuses it.
-fn build(data: &[(Option<String>, PathBuf)], dest: &Path) -> Result<(), String> {
+fn build(data: &[(Option<String>, PathBuf)], dest: &Path, layout: Layout) -> Result<(), String> {
     let mut normalizer = Normalizer::new();
     let mut builder = StoreBuilder::new();
+    if let Layout::ArraysOnly { seqindex } = layout {
+        // Every numeric sequence its own class's row, however few share its shape.
+        let options = ArrayOptions { min_rows: 1, min_leaves: 1, only: true, ..ArrayOptions::default() };
+        builder = builder.arrays(Some(options)).sequence_index(seqindex);
+    }
     for (graph, path) in data {
         normalizer.new_document();
         beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
@@ -466,7 +481,9 @@ fn orders(text: &str) -> bool {
     text.to_ascii_uppercase().contains("ORDER BY")
 }
 
-fn run(dir: &Path, n: usize, test: &Test) -> Result<(), String> {
+/// Runs `test`; with a store, counts its sequences held only in its arrays,
+/// and those of them whose class shares no value with the dictionary.
+fn run(dir: &Path, n: usize, test: &Test, layout: Layout, held: &mut [usize; 2]) -> Result<(), String> {
     let text = std::fs::read_to_string(&test.query).unwrap();
     match test.kind.as_str() {
         "PositiveSyntaxTest11" | "NegativeSyntaxTest11" => {
@@ -486,8 +503,12 @@ fn run(dir: &Path, n: usize, test: &Test) -> Result<(), String> {
         other => return Err(format!("a test of kind {other}")),
     }
     let store = dir.join(format!("{n}.h5"));
-    build(&test.data, &store).map_err(|e| format!("data refused: {e}"))?;
+    build(&test.data, &store, layout).map_err(|e| format!("data refused: {e}"))?;
     let mut bg = BeakGraph::open(&store).unwrap();
+    for &id in bg.dictionary().held_sequences().unwrap() {
+        held[0] += 1;
+        held[1] += usize::from(!bg.dictionary().held_shares_dictionary(id).unwrap());
+    }
     bg.set_base(Some(&url_of(&test.query))).unwrap();
     let query = bg.parse_query(&text).map_err(|e| format!("query refused: {e}"))?;
     let result = test.result.as_ref().expect("a result");
@@ -531,22 +552,46 @@ fn run(dir: &Path, n: usize, test: &Test) -> Result<(), String> {
     }
 }
 
-#[test]
-fn rdf_array_contrib_sparql_suite() {
-    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("sparql-array-{}", std::process::id()));
+/// Runs the suites over stores of `layout`: the failures, the tests run, and
+/// the sequences held only in the arrays, all and unshared.
+fn run_suites(layout: Layout, suites: &[&str], tag: &str) -> (Vec<String>, usize, [usize; 2]) {
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("sparql-array-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let mut failures = Vec::new();
-    let mut count = 0;
-    for suite in ["syntax-query", "eval", "results"] {
+    let (mut failures, mut count, mut held) = (Vec::new(), 0, [0; 2]);
+    for suite in suites {
         for (n, test) in tests(suite).iter().enumerate() {
             count += 1;
-            if let Err(e) = run(&dir, count * 1000 + n, test) {
+            if let Err(e) = run(&dir, count * 1000 + n, test, layout, &mut held) {
                 failures.push(format!("{} ({}): {e}", test.name, test.kind));
             }
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+    (failures, count, held)
+}
+
+#[test]
+fn rdf_array_contrib_sparql_suite() {
+    let (failures, count, _) = run_suites(Layout::Plain, &["syntax-query", "eval", "results"], "plain");
     eprintln!("{count} tests, {} failed", failures.len());
     assert!(failures.is_empty(), "{} of {count} tests failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The same answers over stores that hold their numeric sequences only in
+/// `/.BG/arrays` (format v8, SPEC §7.6e): matched by term, their prefixes
+/// found by terms, their leaves bound by id only where a class shares values
+/// with the dictionary, and the element index's candidates joined by the
+/// sequences it has no entries for.
+#[test]
+fn rdf_array_contrib_sparql_suite_over_arrays_only_stores() {
+    for (layout, tag) in [(Layout::ArraysOnly { seqindex: false }, "v8"), (Layout::ArraysOnly { seqindex: true }, "v8-seqindex")] {
+        let (failures, count, [held, unshared]) = run_suites(layout, &["eval", "results"], tag);
+        eprintln!("{tag}: {count} tests, {} failed, {held} sequences held only in the arrays, {unshared} of them unshared", failures.len());
+        assert!(
+            held >= 100 && unshared >= 10 && held - unshared >= 10,
+            "{tag}: {held} sequences held only in the arrays, {unshared} unshared"
+        );
+        assert!(failures.is_empty(), "{tag}: {} of {count} tests failed:\n{}", failures.len(), failures.join("\n"));
+    }
 }

@@ -4,9 +4,10 @@
 //!
 //! The stores under `testdata/export/` were built by the reference from the
 //! sources beside them, and the expected files are its exports of them, with
-//! and without `-base` (`testdata/export/README.md` says how). The reference
-//! that built them is BeakGraph 0.20.0's main line, format v6: its export
-//! code is the v7 reference's, but for JSON-LD.
+//! and without `-base` (`testdata/export/README.md` says how). Most were made
+//! by BeakGraph 0.20.0's main line, format v6, whose export code is the v7
+//! reference's but for JSON-LD; those with RDF-array sequences by the v7
+//! reference itself.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -114,10 +115,23 @@ fn gen_fixture_as_trig() {
 }
 
 #[test]
+fn sequences_as_the_v7_reference_writes_them() {
+    // RDF-array sequences - nested, of booleans, doubles, integers and
+    // strings, with slots - in Turtle; and the rich fixture's, among triple
+    // terms, base directions and named graphs, in TriG, with and without a base.
+    let (ours, written) = exported("export/sequences.h5", false, None);
+    assert_same(&ours, &expected("export/sequences.ttl"), "export/sequences.ttl");
+    assert!(!written.named_graphs);
+    for (base, file) in [(None, "export/rich.trig"), (Some(BASE), "export/rich.base.trig")] {
+        let (ours, written) = exported("rich/rich.h5", true, base);
+        assert_same(&ours, &expected(file), file);
+        assert!(written.named_graphs);
+    }
+}
+
+#[test]
 fn rich_fixture_reads_back() {
-    // Sequences have no oracle here (the reference that writes them is not at
-    // hand): what is written must at least read back, through the Turtle
-    // parser, as the statements of the store.
+    // What is written reads back, through the Turtle parser, as the statements of the store.
     let bg = BeakGraph::open(testdata("rich/rich.h5")).unwrap();
     let mut trig = Vec::new();
     write_turtle(&bg, &mut trig, true, Some("http://example.org/base/dir/doc.trig")).unwrap();

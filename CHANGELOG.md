@@ -16,7 +16,18 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   their arrays, and `-verify -deep` checks every row against its canonical elements.
 - `-arrays-only` (format v8, SPEC §7.6e), in the in-memory engines: those sequences held only in
   the arrays, their leaves without dictionary rows of their own; such a store is read, located on
-  terms, verified and exported.
+  terms, verified and exported. Our v8 stores are the reference's, dataset for dataset, and the
+  reference verifies and exports them (`arrays_only.rs`).
+- `-arrays` and `-arrays-only` on the engine that sorts on disk (`-method 1, 4, 5`), which writes
+  the in-memory engines' store, byte for byte; it refused them before.
+- SPARQL's sequence patterns over v8 stores: a sequence held only in the arrays is matched by term,
+  as the reference's `SequenceMatcher` matches it - its prefix found by terms, its leaves bound by id
+  only where its class shares values with the dictionary, the element index's candidates joined by
+  the held sequences. Before, such a sequence read as empty, and 52 of the rdf-array suite's 91
+  evaluation tests failed over v8 stores.
+- Tests against the v7 reference, which turned out to be at hand: Turtle and TriG exports of
+  sequences, the element index's bytes (`-seqindex`), the W3C SPARQL suites' answers recorded again
+  (592 of 602 the same, none it fails), the query corpus and its graph answers checked again.
 - Typed arrays in both containers (`container::typed`): every element type of `/.BG/arrays`,
   contiguous or chunked by rows with shuffle and deflate and a fixed-array index in HDF5, strings in
   the global heap; raw chunks or zstd shards in Zarr.

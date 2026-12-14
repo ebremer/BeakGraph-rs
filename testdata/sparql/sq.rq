@@ -143,7 +143,6 @@ PREFIX ex: <http://ex/> SELECT * WHERE { GRAPH ?g { ?s ex:p ?o } GRAPH ?g { ?s2 
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says ?t . BIND(SUBJECT(?t) AS ?sub) ?sub a ?type }
 ----
-#reference-fails: HTTP 500
 PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>> }
 ----
 PREFIX ex: <http://ex/> SELECT * WHERE { ?r ex:says ?t FILTER(?t = <<( ex:alice ex:knows ex:bob )>>) }

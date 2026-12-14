@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::Result;
 use crate::container::Container;
 use crate::ingest::Normalizer;
 use crate::iri;
@@ -9,7 +10,6 @@ use crate::rdf;
 use crate::term::Quad;
 use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
 use crate::writer::{DiskOptions, DiskStoreBuilder, StoreBuilder};
-use crate::{Error, Result};
 
 /// What a conversion read and wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,11 +150,6 @@ pub fn convert_with(
     container: Option<Container>,
     options: &BuildOptions,
 ) -> Result<Converted> {
-    if options.disk.is_some() && options.arrays.is_some() {
-        return Err(Error::unsupported(
-            "-arrays is written by the in-memory engines (-method 0, 2, 3); the disk engine (-method 1, 4, 5) does not write it yet",
-        ));
-    }
     // On disk, a document's table of blank nodes may go to disk too.
     let mut normalizer = match &options.disk {
         None => Normalizer::new(),
@@ -171,7 +166,9 @@ pub fn convert_with(
         Some(disk) => {
             let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             std::fs::create_dir_all(near)?;
-            Builder::Disk(Box::new(DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?))
+            Builder::Disk(Box::new(
+                DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?.arrays(options.arrays.clone()),
+            ))
         }
     };
     let mut stats = options.void.map(|mode| VoidStats::new(mode, options.void_base.as_deref().unwrap_or(VOID_DATASET_IRI)));

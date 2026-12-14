@@ -37,6 +37,8 @@ use oxrdf as ox;
 use spareval::{ExpressionTerm, QueryEvaluator};
 
 use super::{Dataset, Node, node_of, stored};
+use crate::dict::IdSpace;
+use crate::interop::Mode;
 use crate::term::Term;
 use crate::{Error, Result};
 
@@ -562,20 +564,85 @@ impl Dataset<'_> {
         Ok(Node::Seq(nodes.into()))
     }
 
-    /// The elements of `node`, if it is a sequence: stored, by id, or not.
+    /// The elements of `node`, if it is a sequence: stored, by id, or not. A
+    /// sequence held only in `/.BG/arrays` (format v8) has no element ids: its
+    /// elements are read from its class, a leaf or an inner sequence its id
+    /// when its class shares values with the dictionary and the dictionary
+    /// holds it, else the term itself (SPEC §7.6e).
     pub(super) fn elements_of(&self, node: &Node) -> Result<Option<Row>> {
         Ok(match node {
             Node::Object(id) => {
-                self.bg.dictionary().sequence_ids(*id)?.map(|ids| ids.into_iter().map(|e| (e != 0).then_some(Node::Object(e))).collect())
+                let d = self.bg.dictionary();
+                if d.held_only_in_arrays(*id)? {
+                    let Term::Sequence(elements) = d.term_raw(IdSpace::Object, *id)? else {
+                        return Err(Error::format(format!("Corrupt store: held sequence {id} is not a sequence")));
+                    };
+                    let shared = d.held_shares_dictionary(*id)?;
+                    return Ok(Some(elements.iter().map(|e| self.held_node(e.as_ref(), shared)).collect::<Result<_>>()?));
+                }
+                d.sequence_ids(*id)?.map(|ids| ids.into_iter().map(|e| (e != 0).then_some(Node::Object(e))).collect())
             }
             Node::Seq(elements) => Some(elements.to_vec()),
             _ => None,
         })
     }
 
+    /// The node of `element`, a leaf or an inner sequence of a sequence held
+    /// only in the arrays (`None` a slot): looked up only when its class
+    /// `shared`s values with the dictionary, since otherwise no term with an
+    /// id is equal to it.
+    fn held_node(&self, element: Option<&Term>, shared: bool) -> Result<Option<Node>> {
+        let Some(term) = element else { return Ok(None) };
+        if shared {
+            if let Some(id) = self.bg.dictionary().locate(IdSpace::Object, term)? {
+                return Ok(Some(Node::Object(id)));
+            }
+        }
+        Ok(Some(match term {
+            Term::Sequence(inner) => {
+                Node::Seq(inner.iter().map(|e| self.held_node(e.as_ref(), shared)).collect::<Result<Vec<_>>>()?.into())
+            }
+            leaf => Node::Other(Rc::new(leaf.to_oxrdf_with(Mode::AsJena)?)),
+        }))
+    }
+
+    /// `node` as the store would hold it, for a search by terms; `None` for a
+    /// node no stored sequence can hold (an IRI held only as a predicate, a match).
+    fn stored_form(&self, node: &Node) -> Result<Option<Term>> {
+        Ok(match node {
+            Node::Object(id) => Some(self.bg.dictionary().term_raw(IdSpace::Object, *id)?),
+            Node::Other(term) => Some(Term::from_oxrdf(term)),
+            Node::Seq(elements) => {
+                let mut terms = Vec::with_capacity(elements.len());
+                for e in elements.iter() {
+                    terms.push(match e {
+                        None => None,
+                        Some(n) => match self.stored_form(n)? {
+                            Some(t) => Some(t),
+                            None => return Ok(None),
+                        },
+                    });
+                }
+                Some(Term::Sequence(terms))
+            }
+            Node::Predicate(_) | Node::Tuple(_) => None,
+        })
+    }
+
     /// The node of a sequence of element nodes: the stored one when the store
-    /// holds it, so that equal sequences are one node.
+    /// holds it, so that equal sequences are one node. In a store that holds
+    /// sequences only in its arrays (format v8) it is found by terms.
     pub(super) fn seq_node(&self, elements: Row) -> Result<Node> {
+        let d = self.bg.dictionary();
+        if d.arrays_only() {
+            let seq = Node::Seq(elements.into());
+            if let Some(term) = self.stored_form(&seq)? {
+                if let Some(id) = d.locate(IdSpace::Object, &term)? {
+                    return Ok(Node::Object(id));
+                }
+            }
+            return Ok(seq);
+        }
         let ids: Option<Vec<u64>> = elements
             .iter()
             .map(|e| match e {
@@ -724,38 +791,66 @@ impl Dataset<'_> {
     /// The sequences that can match `pattern` when nothing names one: those
     /// with its leading constants, narrowed by the element index to those
     /// holding a constant or `undef` after them when the store has the index.
+    /// In a store that holds sequences only in its arrays (format v8) the
+    /// prefix is found by terms, a constant the dictionary lacks may still be a
+    /// leaf of a held sequence, and the held sequences, which the index has no
+    /// entries for, are candidates whatever it names (SPEC §7.6e).
     pub(super) fn candidates(&self, pattern: &Compiled) -> Result<Vec<u64>> {
         let d = self.bg.dictionary();
-        let mut prefix = Vec::new();
-        for step in &pattern.steps {
-            match step {
-                Step::Constant(Node::Object(id)) => prefix.push(*id),
-                Step::Constant(_) => return Ok(Vec::new()),
-                Step::Undef => prefix.push(0),
-                _ => break,
+        let held_only = d.arrays_only();
+        let (range, prefix) = if held_only {
+            let mut prefix = Vec::new();
+            for step in &pattern.steps {
+                match step {
+                    Step::Constant(node) => match self.stored_form(node)? {
+                        Some(term) => prefix.push(Some(term)),
+                        None => return Ok(Vec::new()),
+                    },
+                    Step::Undef => prefix.push(None),
+                    _ => break,
+                }
             }
-        }
-        let range = d.sequences_with_prefix(&prefix)?;
+            (d.sequences_with_prefix_terms(&prefix)?, prefix.len())
+        } else {
+            let mut prefix = Vec::new();
+            for step in &pattern.steps {
+                match step {
+                    Step::Constant(Node::Object(id)) => prefix.push(*id),
+                    Step::Constant(_) => return Ok(Vec::new()),
+                    Step::Undef => prefix.push(0),
+                    _ => break,
+                }
+            }
+            (d.sequences_with_prefix(&prefix)?, prefix.len())
+        };
         let first = d.first_sequence_id();
         let mut best: Option<Vec<u64>> = None;
         if d.has_sequence_index() {
-            for step in &pattern.steps[prefix.len()..] {
-                let element = match step {
-                    Step::Constant(Node::Object(id)) => *id,
+            for step in &pattern.steps[prefix..] {
+                let holding = match step {
+                    Step::Constant(Node::Object(id)) => d.sequences_holding_raw(*id).unwrap_or_default(),
+                    // A term the dictionary lacks: only a held sequence can hold it.
+                    Step::Constant(_) if held_only => Vec::new(),
                     Step::Constant(_) => return Ok(Vec::new()),
-                    Step::Undef => 0,
+                    Step::Undef => d.sequences_holding_raw(0).unwrap_or_default(),
                     _ => continue,
                 };
-                let holding = d.sequences_holding_raw(element).unwrap_or_default();
                 if best.as_ref().is_none_or(|b| holding.len() < b.len()) {
                     best = Some(holding);
                 }
             }
         }
-        Ok(match best {
-            Some(ordinals) => ordinals.into_iter().map(|k| first + k).filter(|id| range.contains(id)).collect(),
-            None => range.collect(),
-        })
+        let Some(ordinals) = best else { return Ok(range.collect()) };
+        let mut ids: Vec<u64> = ordinals.into_iter().map(|k| first + k).filter(|id| range.contains(id)).collect();
+        if held_only {
+            let held = d.held_sequences()?;
+            let (from, to) = (held.partition_point(|&id| id < range.start), held.partition_point(|&id| id < range.end));
+            if from < to {
+                ids.extend_from_slice(&held[from..to]);
+                ids.sort_unstable();
+            }
+        }
+        Ok(ids)
     }
 
     /// The node of index `i`, an `xsd:integer`, as the store holds it if it does.

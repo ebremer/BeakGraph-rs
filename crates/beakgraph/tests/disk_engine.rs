@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use beakgraph::arrays::ArrayOptions;
 use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::void::VoidMode;
@@ -115,6 +116,36 @@ fn sequences_and_an_empty_store_are_the_in_memory_ones() {
     let empty = scratch("empty-source").join("empty.nt");
     std::fs::write(&empty, "").unwrap();
     same_as_in_memory("empty", &[empty], None, 1, BuildOptions::default());
+}
+
+#[test]
+fn native_arrays_are_the_in_memory_ones() {
+    // `-arrays` (v7) and `-arrays-only` (v8, SPEC §7.6e): numeric tensors and ragged arrays, records,
+    // nested sequences, slots, a sequence held back by one stored with its elements, leaves that
+    // other quads use too (a class that shares values) and leaves no other quad uses.
+    let sources = [testdata("arrays/sequences.ttl"), testdata("arrays/records.ttl"), testdata("rich/rich.trig")];
+    let shared = scratch("arrays-src").join("shared.ttl");
+    std::fs::write(
+        &shared,
+        "@prefix : <http://ex.org/> .\n\
+         :a :v ( 1 2 3 ) . :b :v ( 4 5 6 ) . :c :v ( 7 8 9 ) . :d :n 5 .\n\
+         :e :m ( ( 1 2 ) ( 3 4 ) ) . :f :m ( ( 5 6 ) ( 7 8 ) ) . :g :w ( ( 1 2 ) \"x\" ) .\n\
+         :h :f ( 1.5e0 2.5e0 ) . :i :f ( 3.5e0 undef ) .\n",
+    )
+    .unwrap();
+    let mut all: Vec<PathBuf> = sources.to_vec();
+    all.push(shared);
+    for (tag, only, compress, seqindex) in
+        [("arrays", false, false, false), ("arrays-only", true, false, true), ("arrays-only-compressed", true, true, false)]
+    {
+        let arrays = ArrayOptions { min_rows: 2, min_leaves: 2, compress, only, ..ArrayOptions::default() };
+        let options = BuildOptions { arrays: Some(arrays), sequence_index: seqindex, ..Default::default() };
+        for source in &all {
+            let name = format!("{tag}-{}", source.file_stem().unwrap().to_string_lossy());
+            same_as_in_memory(&name, std::slice::from_ref(source), None, 400, options.clone());
+        }
+        same_as_in_memory(&format!("{tag}-all"), &all, None, 400, options);
+    }
 }
 
 #[test]

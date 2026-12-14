@@ -30,6 +30,9 @@ pub(crate) struct PackedClass {
     starts: Option<TypedArray>,
     /// Each row's sequence object id, ascending.
     seq: Vec<i64>,
+    /// Whether a leaf or inner sequence of a row may have a dictionary row
+    /// (`shared`, SPEC §7.6e): true where the attribute is absent.
+    shared: bool,
 }
 
 impl PackedClass {
@@ -67,6 +70,7 @@ impl PackedClass {
             mask: typed("mask")?,
             starts,
             seq,
+            shared: !g.has_attr("shared") || g.int_attr("shared")? != 0,
         }))
     }
 
@@ -153,6 +157,8 @@ pub(crate) struct PackedSequences {
     names: Vec<String>,
     groups: Vec<Group>,
     opened: Vec<OnceLock<std::result::Result<Option<PackedClass>, String>>>,
+    /// The object ids of the sequences a tensor or ragged class holds, ascending, once asked for.
+    numeric: OnceLock<Vec<u64>>,
 }
 
 impl std::fmt::Debug for PackedSequences {
@@ -170,7 +176,7 @@ impl PackedSequences {
         let names = class_order(arrays.groups().map(|(n, _)| n.to_owned()));
         let groups: Vec<Group> = names.iter().map(|n| arrays.group(n).expect("listed").clone()).collect();
         let opened = names.iter().map(|_| OnceLock::new()).collect();
-        Ok(PackedSequences { class_of, first, names, groups, opened })
+        Ok(PackedSequences { class_of, first, names, groups, opened, numeric: OnceLock::new() })
     }
 
     /// The class number of sequence ordinal `k`, 0 when it did not pack.
@@ -207,6 +213,29 @@ impl PackedSequences {
     pub(crate) fn numeric_holds(&self, k: u64) -> Result<bool> {
         let c = self.class_number(k);
         Ok(c != 0 && self.class(c)?.is_some())
+    }
+
+    /// Whether the class holding sequence ordinal `k` shares values with the
+    /// dictionary (`shared`, SPEC §7.6e): true for a sequence no tensor or
+    /// ragged class holds, and for a class without the attribute.
+    pub(crate) fn shares(&self, k: u64) -> Result<bool> {
+        let c = self.class_number(k);
+        Ok(c == 0 || self.class(c)?.is_none_or(|class| class.shared))
+    }
+
+    /// The object ids of the sequences a tensor or ragged class holds,
+    /// ascending: from `sequenceArrays` and each class's `kind`, read once.
+    pub(crate) fn numeric_ids(&self) -> &[u64] {
+        self.numeric.get_or_init(|| {
+            let numeric: Vec<bool> = self.groups.iter().map(|g| g.str_attr("kind").is_some_and(|k| k != "record")).collect();
+            (0..self.class_of.len())
+                .filter(|&k| {
+                    let c = self.class_of.get(k);
+                    c != 0 && numeric.get(c as usize - 1).copied().unwrap_or(false)
+                })
+                .map(|k| self.first + k)
+                .collect()
+        })
     }
 }
 

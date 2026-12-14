@@ -9,7 +9,7 @@ here, and every store written here is read by the Java reference, answers the sa
 its `-verify -deep`.
 
 - Written: 2026-12-11
-- Status (2026-12-13): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
+- Status (2026-12-14): Phases 1-4 and 6 done; the containers, the reader, the term order. Phase 8, the
   in-memory writer, done, on every processor (the same bytes on any number of threads), and Phase 12,
   the engine that sorts on disk with bounded memory (`-method 1/4/5`), which writes the same store byte
   for byte. Phase 7, the sources, done: Turtle, TriG, N-Triples, N-Quads, RDF/XML and
@@ -24,7 +24,7 @@ its `-verify -deep`.
   reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
   off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
   lookups in the order its counts favour. The W3C SPARQL 1.0, 1.1 and 1.2 query suites run over
-  stores built here, 1,081 of 1,090 tests passing, and the reference endpoint answers 582 of their 602
+  stores built here, 1,081 of 1,090 tests passing, and the reference endpoint answers 592 of their 602
   queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`): spareval's
   semantics are brought to SPARQL's where they differ (`GRAPH` scoping, zero-length paths, `BNODE`,
   `GROUP_CONCAT`, seven parser verdicts), and stored terms kept where Jena keeps them (`MIN`, `MAX`,
@@ -46,6 +46,10 @@ its `-verify -deep`.
   `MAX`, decimal arithmetic, casts and `STR` answer as Jena's do. A remote read that fails is an error,
   not a panic, at every level, ids included. Every reader that takes bytes is fuzzed. The read path is
   benchmarked against the reference's JMH benchmarks on the same file, and keeps the reference's caches.
+  Native arrays (`-arrays`) and format v8 (`-arrays-only`) are written as the reference writes them,
+  and it reads ours; SPARQL matches the sequences a v8 store holds only in its arrays by term, as it
+  does. The jar at hand proved to be the v7 reference (v7 and v8), not the v6 build it was taken for:
+  the fixtures and answers once recorded with the v6 build were checked against it again.
   `-spatial` writes the Hilbert cell index as the reference writes it, cell for cell, and its viewer
   pyramid and grid tiles, `-features` its shape features, and `geof:sfIntersects` answers as the
   reference's, seeded from the index. The checks run offline, on this machine (`cargo ci`), libhdf5
@@ -507,12 +511,13 @@ cannot be found.
       sequence is `()`; `-seqindex` on the command line; read by `sequences_holding`, which the matcher
       uses to narrow a pattern's candidates to those holding a constant or `undef`; checked by
       `-verify -deep` as the transpose it is. `tests/sequences.rs`: against a scan of every sequence, in
-      30 stores. Not compared with the reference's bytes: the v7 jar was not at hand; the index is a
-      function of the sequences alone)
-- [~] Export of sequences in NT, NQ, TTL, TRIG
+      30 stores. The reference's, byte for byte (2026-12-14): `writer_parity.rs` holds the rich fixture
+      built with `-seqindex` to the reference's store of it, `arrays_only.rs` four v8 stores)
+- [x] Export of sequences in NT, NQ, TTL, TRIG
       (NT and NQ against the reference; TTL and TRIG written as the N-Triples spell a sequence, elements in
-      Turtle's forms, and read back to the same statements - not yet compared with the v7 reference, whose
-      Jena fork was not at hand: `testdata/export/README.md`)
+      Turtle's forms: the v7 reference's `-export TTL` of a store of nested sequences, booleans, doubles
+      and slots, and its `-export TRIG` of the rich fixture with and without `-base`, byte for byte
+      (`turtle_export.rs`, `testdata/export/README.md`); and read back to the same statements)
 - [x] **Gate:** the rdf-array contrib suites' documents build stores equal to the reference's
       (its Turtle, TriG, N-Triples and N-Quads documents, in `tests/syntax_suites.rs`)
 
@@ -532,15 +537,33 @@ cannot be found.
       `sequenceArrays`, masks (`arrays`, a port of the reference's classification)
 - [x] Reading packed sequences from `values` and `mask` (`arrays::read`; `-verify -deep` reads the
       canonical elements and checks every row of every class against them)
-- [~] v8: `arraysOnly`, empty `sequenceStarts` ranges, `shared`, locating by terms
-      (written by the in-memory engines, read, located on terms, verified, exported. Not yet: SPARQL's
-      sequence matching still narrows its candidates on ids, which misses sequences held only in the
-      arrays; `shared` is written but not yet used to bind leaves without a lookup)
-- [~] `-arrays`, `-arrays-min`, `-arrays-min-rows`, `-arrays-time-unit`, `-arrays-compress`,
-      `-arrays-only` (the in-memory engines, `-method 0, 2, 3`; the disk engine refuses them)
+- [x] v8: `arraysOnly`, empty `sequenceStarts` ranges, `shared`, locating by terms
+      (written by the in-memory engines, read, located on terms, verified, exported. SPARQL's sequence
+      patterns match a held sequence by term, as the reference's `SequenceMatcher.matchHeld`: its elements
+      read from its class, a leaf or inner sequence bound by id only when the class is `shared` and the
+      dictionary holds it, else as the term itself, with no lookup; a prefix found by terms
+      (`Dictionary::sequences_with_prefix_terms`), a named gap's run located by term, a constant the
+      dictionary lacks kept as a leaf a held sequence may have, and the element index's candidates joined
+      by the held sequences, which it has no entries for. `sparql_array.rs`: the rdf-array suite's 91
+      evaluation tests over v8 stores, with and without the element index, 142 sequences held only in
+      the arrays, 118 of them in unshared classes - 52 of the 91 failed before)
+- [x] `-arrays`, `-arrays-min`, `-arrays-min-rows`, `-arrays-time-unit`, `-arrays-compress`,
+      `-arrays-only`, on every engine
+      (the in-memory engines, `-method 0, 2, 3`, and the disk engine, `-method 1, 4, 5`, which writes the
+      same store byte for byte: the suffix classified as the literals' merge meets it, each sequence's
+      records saying whether it is a quad's object and whether a sequence stored with its elements holds
+      it - a held sequence's leaves never sent to the sorters, as the in-memory engine never interns
+      them - and a class's `shared` found by looking its rows' parts up among the literals. The arrays
+      are held in memory, as the in-memory engine holds them: the reference's disk engines spill their
+      rows. `disk_engine.rs`: v7 and v8, raw and compressed, with and without the element index, shared
+      and unshared classes, at budgets that spill forty runs; `arrays_only.rs`: the reference's stores)
 - [~] **Gate:** h5py, zarr-python, pandas and xarray read our arrays as they read the reference's
       (h5py 3.16 and zarr-python 3.2 read them, raw and compressed; pandas and xarray are not installed here)
-- [ ] **Gate:** the reference reads our v8 stores (the v7 reference's Jena fork is not at hand)
+- [x] **Gate:** the reference reads our v8 stores
+      (`arrays_only.rs`, `testdata/arrays-only`: four stores the reference built with `-arrays-only` -
+      sequences, records, the rich fixture, compressed - and ours from the same sources in HDF5, Zarr and
+      a Zarr archive, dataset for dataset, the Zarr trees file for file but the zstd frames, the arrays by
+      value; the reference's `-verify -deep` of each of ours (format v8) and its export, its own N-Quads)
 
 ## Phase 12 - The external-memory writer (`-method 1/4/5`)
 
@@ -763,7 +786,7 @@ cannot be found.
       and a number computed is written as Jena writes it, `6.0`, `3.0e0`. Each other test has a line in
       `expected.txt` saying why: 7 the store's numbers by value, which the reference shares; 1 a cast
       to a literal's own type, the literal as in Jena; 1 a collection, a sequence in rdf-array, as a
-      template's subject; 15 Jena's ways where ours are the suites'. None is spareval's or spargebra's
+      template's subject; 10 Jena's ways where ours are the suites'. None is spareval's or spargebra's
       any longer; a query's absolute IRI with dot segments is looked up as a parser stores it)
 - [x] **Gate:** a query corpus answered identically by the reference endpoint and ours
       (two corpora. `testdata/sparql`: 224 queries of our own over a store with `xsd:int`, language
@@ -772,13 +795,12 @@ cannot be found.
       and another `GRAPH`, zero-length paths, the parser's cases, Jena's orders and comparisons of dates,
       times and durations, sorted subqueries, casts read as text - 223 answered as the reference does,
       the other `#known`, and a `#known` query that answers as the reference fails the test.
-      `testdata/sparql-suites/reference.json`: the reference endpoint's answer to each of the 602 W3C
-      queries, over its own store of the same dataset - 582 the same, and each of the other 20 a line of
-      `expected.txt`: 14 answered otherwise (13 where ours is the suites' answer and the reference's is
-      not, or is written otherwise; a collection as a template's subject), 6 the reference fails (4 of
-      them over data with sequences, which the v6 build cannot read). Of the suites' queries the
-      reference answers 577 of 598 as they say, ours 593 of 602. With the v6 reference: the v7 build
-      needs a Jena fork not at hand)
+      `testdata/sparql-suites/reference.json`: the v7 reference endpoint's answer to each of the 602 W3C
+      queries, over its own store of the same dataset - 592 the same, and each of the other 10 a line of
+      `expected.txt`, where ours is the suites' answer and the reference's is not, or is written
+      otherwise; it fails none. Of the suites' queries but the CSV tests the reference answers 586 of
+      598 as they say, ours 593 of 602. Recorded again on 2026-12-14 with the v7 reference (before, with
+      a v6 build on Jena 6.2.0, which could not read the four datasets with a sequence))
 
 ## Phase 14 - Statistics and spatial (SPEC §10)
 
@@ -910,9 +932,11 @@ cannot be found.
       500, as the reference sends it). `tests/graph_answers.rs`: 41 answers in N-Triples, Turtle, JSON-LD
       but where Jena's random blank labels order it, and RDF/XML but where they do; and 15 more in RDF/XML
       over a store of what the pretty writer treats apart (`testdata/sparql/graphs/rdfxml`). Where it
-      differs: a triple term in CSV as sparesults spells it; TSV follows the v7 source, where
-      the v6 jar at hand answers XML; the query page is ours, not YASGUI; the JSON-LD `user-profile`
-      framing is not done)
+      differs: a triple term in CSV as sparesults spells it; results in every format are written as
+      sparesults writes them - compact, blank nodes by their stored labels - where Jena pretty-prints
+      JSON and XML and labels blank nodes `b0`, `b1`, ... in each answer (`_:B` and the stored label in
+      TSV, which the v7 reference answers as the v6 build did not), and compared by their terms; the query
+      page is ours, not YASGUI; the JSON-LD `user-profile` framing is not done)
 - [x] Reader pool, replaced stores reopened, result cache
       (an open store a file and base, shared by every request, reopened when its file's size or time
       changes, 64 kept; answers kept under the opening, the query as sent, the base and the format -
@@ -1145,15 +1169,16 @@ the first, a format v9 whose order puts these kinds on a timeline.
       blank node, and asks the dataset for the graph named null: `ARQException: null for graph name`,
       HTTP 500. *Here:* the resource is described in that graph too. *For Jena:* the handler would
       take the graph by its node.
-- [ ] **SPARQL: a triple pattern with more than four variables fails.** A nested triple-term pattern,
-      `?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>>`, binds five in one pattern; the reference's
-      `BindingNodeId` holds four (`IllegalStateException`, HTTP 500). *Here:* answered.
-- [ ] **SPARQL: where Jena 6.2.0 does not answer as the W3C suites say** (`testdata/sparql-suites/expected.txt`;
+- [x] **SPARQL: a triple pattern with more than four variables fails.** A nested triple-term pattern,
+      `?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>>`, binds five in one pattern; the main line's
+      `BindingNodeId` holds four (`IllegalStateException`, HTTP 500). *Fixed in the v7 reference*, which
+      answers it as we do (`testdata/sparql/sq.rq`, 2026-12-14).
+- [ ] **SPARQL: where Jena 6.3.0 does not answer as the W3C suites say** (`testdata/sparql-suites/expected.txt`;
       ours do). `HAVING (COUNT(*) > 1) (COUNT(*) < 3)` applies the first condition only
       (`agg-multiple-having`). `!!"a"@en` is `true`, where a language-tagged string has no effective
-      boolean value (`not-not`). `TRIPLE()` makes a triple term with a literal or a triple term as its
-      subject (`triple-on-literals`). A `VALUES` variable in the `SELECT` of a grouped query is refused,
-      HTTP 400 (`values-group-by-projection`). `"1" + "2"` is `"12"` (ARQ's string `+`,
+      boolean value (`not-not`). (Jena 6.2.0 also made a triple term with a literal or a triple term as its
+      subject in `TRIPLE()`, and refused a `VALUES` variable in the `SELECT` of a grouped query: the v7
+      reference, on Jena 6.3.0, does neither.) `"1" + "2"` is `"12"` (ARQ's string `+`,
       `plus-2-corrected`). `MINUTES`, `HOURS`, `DAY`, `MONTH`, `SECONDS` keep the digits the dateTime
       has, `"02"^^xsd:integer` - the right value, not the canonical form. *For Jena:* each a test of
       rdf-tests to run.
@@ -1207,6 +1232,12 @@ Building the reference: BeakGraph 0.20.0 with format v7 is the `rdfarray` branch
 `6.3.0-array-SNAPSHOT`, which is on no public repository. Without that Jena, the `master` branch builds
 with stock Jena 6.2.0 and writes format v6 with no sequences: an oracle for everything else, as
 `testdata/export/` uses it (the export code is the same).
+
+On this machine (2026-12-14) the jar at hand is the v7 reference, formats v7 and v8: built from the
+`rdfarray` branch on 2026-11-25, after its format-v8 work (`-arrays-only`, sequence patterns matched by
+term), with the Jena fork inside it (`jena-arq` 6.3.0-array-SNAPSHOT, installed in the local Maven
+repository). Some fixtures and answers were recorded with a v6 build of the main line before this was
+noticed; each says which reference made it.
 
 ## Out of scope
 

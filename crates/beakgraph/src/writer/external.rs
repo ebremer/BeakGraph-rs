@@ -14,6 +14,16 @@
 //! Every dataset goes through the encoders the in-memory engine uses, from
 //! columns kept in the workspace, and in the same order: the store is the
 //! one that engine writes from the same quads, byte for byte.
+//!
+//! With `-arrays` the sequence suffix is classified as the merge meets it,
+//! and with `-arrays-only` (format v8, SPEC §7.6e) each sequence held only in
+//! the arrays is decided there too, from what its records say: a quad's
+//! object, packing as numbers, and held by no sequence stored with its
+//! elements. Such a sequence's leaves were never sent to the sorters, as the
+//! in-memory engine never interns them, and whether a class shares values
+//! with the dictionary is found by looking its leaves up, as the composites'
+//! parts are. The arrays themselves are held in memory, as that engine holds
+//! them.
 
 use std::cmp::Ordering;
 use std::fs::File;
@@ -24,6 +34,7 @@ use std::sync::Arc;
 use super::emit::{Composites, IndexBuilder, Resolve, SectionBuilder, Smalls};
 use super::spill::{Budget, Bytes, Column, Record, Sorter, Workspace, put_term, term_bytes};
 use super::{Plan, rank_error};
+use crate::arrays::{ArrayOptions, ArraysBuilder, packs_as_numbers};
 use crate::container::{Container, StoreWriter};
 use crate::order::{self, Value};
 use crate::store::{DICTIONARY, FORMAT_VERSION};
@@ -54,6 +65,11 @@ impl Default for DiskOptions {
 
 /// The tag of a term that is no quad's: one inside a triple term or a sequence.
 const INSIDE: u64 = u64::MAX;
+
+/// With `-arrays-only`, the tag of a sequence that is an element of a
+/// sequence stored with its elements: no such sequence is held only in the
+/// arrays (SPEC §7.6e). The smallest tag that is no quad's.
+const NESTED: u64 = u64::MAX - 1;
 
 /// A term met in a quad (its row and place, `4 * row + place`) or inside a
 /// composite term (`INSIDE`), with its value when it is a literal.
@@ -189,6 +205,8 @@ pub struct DiskStoreBuilder {
     smalls: Smalls,
     rows: u64,
     source_quads: u64,
+    /// The native arrays (`-arrays` and its settings, SPEC §7.6c, §7.6e).
+    arrays: Option<ArrayOptions>,
 }
 
 impl DiskStoreBuilder {
@@ -211,7 +229,15 @@ impl DiskStoreBuilder {
             smalls: Smalls::default(),
             rows: 0,
             source_quads: 0,
+            arrays: None,
         })
+    }
+
+    /// Writes the native arrays too (`-arrays`), and with `only` in the
+    /// options holds the numeric sequences only there (`-arrays-only`).
+    pub fn arrays(mut self, options: Option<ArrayOptions>) -> Self {
+        self.arrays = options;
+        self
     }
 
     /// How many quads were added, duplicates and derived ones included.
@@ -241,7 +267,32 @@ impl DiskStoreBuilder {
         self.entities.push(TermRecord::new(quad.graph.clone(), 4 * row + GRAPH))?;
         self.entities.push(TermRecord::new(quad.subject.clone(), 4 * row + SUBJECT))?;
         self.predicates.push(TermRecord::new(quad.predicate.clone(), 4 * row + PREDICATE))?;
-        self.object(&quad.object, 4 * row + OBJECT)
+        match (&quad.object, self.arrays.as_ref().filter(|a| a.only)) {
+            (Term::Sequence(elements), Some(options)) => {
+                // `-arrays-only`: a sequence that packs as numbers may be held only in the
+                // arrays, so its elements are not sent; another's are, its sequences marked.
+                if !packs_as_numbers(elements, options.min_leaves) {
+                    self.walk(elements)?;
+                }
+                self.literals.push(TermRecord::new(quad.object.clone(), 4 * row + OBJECT))
+            }
+            _ => self.object(&quad.object, 4 * row + OBJECT),
+        }
+    }
+
+    /// `-arrays-only`: the elements of a sequence stored with its elements,
+    /// a sequence among them tagged [`NESTED`] and its own elements sent too.
+    fn walk(&mut self, elements: &[Option<Term>]) -> Result<()> {
+        for e in elements.iter().flatten() {
+            match e {
+                Term::Sequence(inner) => {
+                    self.walk(inner)?;
+                    self.literals.push(TermRecord::new(e.clone(), NESTED))?;
+                }
+                other => self.object(other, INSIDE)?,
+            }
+        }
+        Ok(())
     }
 
     /// An object, or a term inside one, to its section, and through a triple
@@ -276,7 +327,11 @@ impl DiskStoreBuilder {
     }
 
     fn write_to(self, w: &mut StoreWriter) -> Result<()> {
-        let DiskStoreBuilder { ws, options, threads, sequence_index, entities, predicates, literals, smalls, rows, source_quads } = self;
+        let DiskStoreBuilder { ws, options, threads, sequence_index, entities, predicates, literals, smalls, rows, source_quads, arrays } =
+            self;
+        if let Some(a) = &arrays {
+            a.check()?;
+        }
         let id_budget = Budget { records: options.id_batch, bytes: usize::MAX, fan_in: options.fan_in };
         let term_budget = Budget { records: options.term_batch, bytes: options.spill_bytes, fan_in: options.fan_in };
         let bg = ".BG";
@@ -300,17 +355,17 @@ impl DiskStoreBuilder {
                 let (mut graphs, mut subjects, mut objects) =
                     (Column::new(wsr, "graphs")?, Column::new(wsr, "subjects")?, Column::new(wsr, "objects")?);
                 let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
-                let count = merge_section("entities", entities, &entity_terms, &mut builder, &mut placed, |_, id, places| {
-                    if places & 1 << GRAPH != 0 {
+                let count = merge_section("entities", entities, &entity_terms, &mut builder, &mut placed, |_, id, met| {
+                    if met.places & 1 << GRAPH != 0 {
                         graphs.push(id)?;
                     }
-                    if places & 1 << SUBJECT != 0 {
+                    if met.places & 1 << SUBJECT != 0 {
                         subjects.push(id)?;
                     }
-                    if places & 1 << OBJECT != 0 {
+                    if met.places & 1 << OBJECT != 0 {
                         objects.push(id)?;
                     }
-                    Ok(())
+                    Ok(false)
                 })?;
                 let mut plan = Plan::default();
                 builder.finish(&mut plan, &format!("{dictionary}/entities"), count, None)?;
@@ -318,7 +373,7 @@ impl DiskStoreBuilder {
             });
             let predicates_job = scope.spawn(|| -> Result<_> {
                 let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
-                merge_section("predicates", predicates, &predicate_terms, &mut builder, &mut placed, |_, _, _| Ok(()))?;
+                merge_section("predicates", predicates, &predicate_terms, &mut builder, &mut placed, |_, _, _| Ok(false))?;
                 Ok((builder, placed))
             });
             // The literals, here; the ids of the terms inside composites are looked up after.
@@ -329,8 +384,14 @@ impl DiskStoreBuilder {
                 let mut objects = Column::new(wsr, "literal-objects")?;
                 let (mut builder, mut placed) = (section(true, smalls)?, placed());
                 let (mut triples, mut sequences) = (0u64, 0u64);
-                merge_section("literals", literals, &literal_terms, &mut builder, &mut placed, |term, id, places| {
-                    if places & 1 << OBJECT != 0 {
+                // -arrays: the suffix classified as it comes; -arrays-only: which sequences are
+                // held only in the arrays, and their parts, to find which classes share values.
+                let mut classified = arrays.as_ref().map(ArraysBuilder::new);
+                let only = arrays.as_ref().filter(|a| a.only).map(|a| a.min_leaves);
+                let (mut held, mut probes) = (Vec::new(), lookups());
+                let count = merge_section("literals", literals, &literal_terms, &mut builder, &mut placed, |term, id, met| {
+                    let object = met.places & 1 << OBJECT != 0;
+                    if object {
                         objects.push(id)?;
                     }
                     let to_entities = |t: &Term| matches!(t, Term::Iri(_) | Term::Blank(_));
@@ -354,29 +415,43 @@ impl DiskStoreBuilder {
                             triples += 1;
                         }
                         Term::Sequence(elements) => {
-                            for (slot, e) in elements.iter().enumerate() {
-                                match e {
-                                    // 0 is an empty slot (SPEC §7.6b).
-                                    None => element_ids.push(Ids([sequences, slot as u64, 0]))?,
-                                    Some(t) => {
-                                        let lookup = Lookup {
-                                            value: t.as_literal().map(order::value_of),
-                                            term: t.clone(),
-                                            kind: 1,
-                                            ordinal: sequences,
-                                            slot: slot as u64,
-                                        };
-                                        if to_entities(t) { entity_lookups.push(lookup)? } else { literal_lookups.push(lookup)? }
+                            // Held only in the arrays: a quad's object that packs as numbers, held
+                            // by no sequence stored with its elements (SPEC §7.6e).
+                            let candidate = only.is_some_and(|min| object && packs_as_numbers(elements, min));
+                            let held_only = candidate && !met.nested;
+                            if let Some(c) = &mut classified {
+                                c.push(object, candidate && met.nested, elements);
+                            }
+                            if held_only {
+                                held.push(sequences);
+                                probe_parts(&mut probes, elements, sequences)?;
+                            } else {
+                                for (slot, e) in elements.iter().enumerate() {
+                                    match e {
+                                        // 0 is an empty slot (SPEC §7.6b).
+                                        None => element_ids.push(Ids([sequences, slot as u64, 0]))?,
+                                        Some(t) => {
+                                            let lookup = Lookup {
+                                                value: t.as_literal().map(order::value_of),
+                                                term: t.clone(),
+                                                kind: 1,
+                                                ordinal: sequences,
+                                                slot: slot as u64,
+                                            };
+                                            if to_entities(t) { entity_lookups.push(lookup)? } else { literal_lookups.push(lookup)? }
+                                        }
                                     }
                                 }
                             }
                             sequences += 1;
+                            return Ok(held_only);
                         }
                         _ => {}
                     }
-                    Ok(())
+                    Ok(false)
                 })?;
-                Ok((builder, placed, objects, [entity_lookups, predicate_lookups, literal_lookups], element_ids))
+                let arrays_part = (classified, held, probes, count);
+                Ok((builder, placed, objects, [entity_lookups, predicate_lookups, literal_lookups], element_ids, arrays_part))
             };
             let literals = literals_job();
             fn joined<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
@@ -386,8 +461,14 @@ impl DiskStoreBuilder {
         });
         let (entities_plan, num_entities, placed_entities, [mut graphs, mut subjects, mut objects]) = merged_entities?;
         let (predicates_builder, placed_predicates) = merged_predicates?;
-        let (literals_builder, placed_literals, literal_objects, [entity_lookups, predicate_lookups, literal_lookups], mut element_ids) =
-            merged_literals?;
+        let (
+            mut literals_builder,
+            placed_literals,
+            literal_objects,
+            [entity_lookups, predicate_lookups, literal_lookups],
+            mut element_ids,
+            (classified, held, probes, num_literals),
+        ) = merged_literals?;
         entities_plan.apply(w)?;
         predicates_builder.finish(w, &format!("{dictionary}/predicates"), num_entities, None)?;
 
@@ -434,6 +515,30 @@ impl DiskStoreBuilder {
         } else {
             None
         };
+        // The native arrays (SPEC §7.6c), and with -arrays-only (§7.6e) the classes that share
+        // values with the dictionary: those of a row one of whose parts the literals hold.
+        let arrays = match (classified, &arrays) {
+            (Some(classified), Some(options)) => {
+                let first_object_id = num_entities + num_literals - classified.len() as u64 + 1;
+                let mut a = classified.finish(first_object_id, !held.is_empty());
+                if let Some(&k) = held.iter().find(|&&k| !a.numeric_class_holds(k as usize)) {
+                    return Err(Error::invalid(format!(
+                        "-arrays-only left sequence {} without its elements, but no tensor or ragged class holds it: an internal error",
+                        first_object_id + k
+                    )));
+                }
+                if !held.is_empty() {
+                    let sharing = probe(probes, &literal_terms)?;
+                    a.mark_shared(|id| sharing.contains(&(id - first_object_id)));
+                    w.attr(bg, "formatVersion", crate::store::MAX_FORMAT_VERSION as i32)?;
+                }
+                (!a.is_empty()).then_some((a, options.compress))
+            }
+            _ => None,
+        };
+        if let Some((a, _)) = &arrays {
+            literals_builder.sequence_arrays(a.classes().to_vec(), !held.is_empty());
+        }
         literals_builder.finish(w, &format!("{dictionary}/literals"), num_entities, Some(Composites { triple_terms, elements, index }))?;
 
         // The role lists (SPEC §7.8): the literals' objects after the entities'.
@@ -485,15 +590,62 @@ impl DiskStoreBuilder {
         let (gspo, gpos) = crate::par::join(threads, || index("GSPO", gspo, ['s', 'p', 'o']), || index("GPOS", gpos, ['p', 'o', 's']));
         gspo?.apply(w)?;
         gpos?.apply(w)?;
+        // The arrays last, after the indexes, as the reference writes them.
+        if let Some((a, compress)) = &arrays {
+            a.write(w, bg, *compress)?;
+        }
         Ok(())
     }
+}
+
+/// `-arrays-only`: every leaf and inner sequence of the held sequence with
+/// ordinal `ordinal`, at every depth, to be looked for among the literals.
+fn probe_parts(probes: &mut LookupSorter, elements: &[Option<Term>], ordinal: u64) -> Result<()> {
+    for e in elements.iter().flatten() {
+        probes.push(Lookup { value: e.as_literal().map(order::value_of), term: e.clone(), kind: 2, ordinal, slot: 0 })?;
+        if let Term::Sequence(inner) = e {
+            probe_parts(probes, inner, ordinal)?;
+        }
+    }
+    Ok(())
+}
+
+/// The ordinals of the sequences one of whose probed parts is among the
+/// section's terms at `terms`: both in the section's order, merged.
+fn probe(sorter: LookupSorter, terms: &Path) -> Result<std::collections::HashSet<u64>> {
+    let mut merged = sorter.finish()?;
+    let mut file = TermFile::open(terms)?;
+    let with_value = |t: Term| {
+        let value = t.as_literal().map(order::value_of);
+        (t, value)
+    };
+    let mut current = file.next()?.map(with_value);
+    let mut found = std::collections::HashSet::new();
+    while let Some(l) = merged.next()? {
+        while let Some((t, v)) = &current {
+            let order = match (t, v, &l.term, &l.value) {
+                (Term::Literal(x), Some(vx), Term::Literal(y), Some(vy)) => order::compare_valued(x, vx, y, vy),
+                _ => order::compare(t, &l.term),
+            };
+            match order {
+                Ordering::Less => current = file.next()?.map(with_value),
+                Ordering::Equal => {
+                    found.insert(l.ordinal);
+                    break;
+                }
+                Ordering::Greater => break,
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The nodes a section builder takes at once.
 const NODE_BATCH: usize = 1 << 16;
 
-/// The resolver of a section whose composites' parts are looked up after it.
-struct Later;
+/// The resolver of a batch of a section whose composites' parts are looked
+/// up after it: the sequences of the batch held only in the arrays, by address.
+struct Later(std::collections::HashSet<usize>);
 
 impl Resolve for Later {
     fn triple(&self, _: &TripleTerm) -> Result<Option<[u64; 3]>> {
@@ -503,61 +655,81 @@ impl Resolve for Later {
     fn element(&self, _: &Term) -> Result<Option<u64>> {
         Ok(None)
     }
+
+    fn held_only(&self, t: &Term) -> bool {
+        !self.0.is_empty() && self.0.contains(&(t as *const Term as usize))
+    }
+}
+
+/// What the records of one term said: the places of the quads it is in, and
+/// whether a sequence stored with its elements holds it (`-arrays-only`).
+#[derive(Clone, Copy, Default)]
+struct Met {
+    places: u8,
+    nested: bool,
 }
 
 /// Merges a section's runs: each new term, the next id, goes to `section`,
-/// to the file `terms` (for the lookups) and to `each` with the places of
-/// the quads it is in; each of its places, with its id in the section, to
-/// `placed`. The section's size.
+/// to the file `terms` (for the lookups) and to `each` with what its records
+/// said, which answers whether the term is a sequence held only in the
+/// arrays; each of its places, with its id in the section, to `placed`. The
+/// section's size.
 fn merge_section(
     name: &str,
     sorter: TermSorter,
     terms: &Path,
     section: &mut SectionBuilder,
     placed: &mut IdSorter<2>,
-    mut each: impl FnMut(&Term, u64, u8) -> Result<()>,
+    mut each: impl FnMut(&Term, u64, Met) -> Result<bool>,
 ) -> Result<u64> {
     let mut merged = sorter.finish()?;
     let mut out = BufWriter::with_capacity(1 << 16, File::create(terms)?);
     let mut buf = Vec::new();
-    let mut batch: Vec<Term> = Vec::with_capacity(NODE_BATCH);
-    let flush = |batch: &mut Vec<Term>, section: &mut SectionBuilder| -> Result<()> {
-        let nodes: Vec<&Term> = batch.iter().collect();
-        section.push_batch(&nodes, &Later)?;
+    let mut batch: Vec<(Term, bool)> = Vec::with_capacity(NODE_BATCH);
+    let flush = |batch: &mut Vec<(Term, bool)>, section: &mut SectionBuilder| -> Result<()> {
+        let nodes: Vec<&Term> = batch.iter().map(|(t, _)| t).collect();
+        let held = batch.iter().filter(|(_, held)| *held).map(|(t, _)| t as *const Term as usize).collect();
+        section.push_batch(&nodes, &Later(held))?;
         batch.clear();
         Ok(())
     };
-    let (mut id, mut places) = (0u64, 0u8);
+    // A term is handed on once its records are read: what they say decides how it is stored.
+    let mut done = |term: Term, id: u64, met: Met, batch: &mut Vec<(Term, bool)>, section: &mut SectionBuilder| -> Result<()> {
+        let held = each(&term, id, met)?;
+        buf.clear();
+        put_term(&mut buf, &term);
+        out.write_all(&(buf.len() as u32).to_le_bytes())?;
+        out.write_all(&buf)?;
+        batch.push((term, held));
+        if batch.len() == NODE_BATCH {
+            flush(batch, section)?;
+        }
+        Ok(())
+    };
+    let (mut id, mut met) = (0u64, Met::default());
     let mut prev: Option<TermRecord> = None;
     while let Some(rec) = merged.next()? {
         let same = prev.as_ref().is_some_and(|p| p.term == rec.term);
         if !same {
-            if let Some(p) = &prev {
-                each(&p.term, id, places)?;
-                match term_order(p, &rec) {
+            if let Some(p) = prev.take() {
+                match term_order(&p, &rec) {
                     Ordering::Less => {}
                     other => return Err(rank_error(name, &p.term, &rec.term, other)),
                 }
+                done(p.term, id, met, &mut batch, section)?;
             }
             id += 1;
-            places = 0;
-            buf.clear();
-            put_term(&mut buf, &rec.term);
-            out.write_all(&(buf.len() as u32).to_le_bytes())?;
-            out.write_all(&buf)?;
-            batch.push(rec.term.clone());
-            if batch.len() == NODE_BATCH {
-                flush(&mut batch, section)?;
-            }
+            met = Met::default();
         }
-        if rec.tag != INSIDE {
-            places |= 1 << (rec.tag & 3);
+        if rec.tag < NESTED {
+            met.places |= 1 << (rec.tag & 3);
             placed.push(Ids([rec.tag, id]))?;
         }
+        met.nested |= rec.tag == NESTED;
         prev = Some(rec);
     }
-    if let Some(p) = &prev {
-        each(&p.term, id, places)?;
+    if let Some(p) = prev {
+        done(p.term, id, met, &mut batch, section)?;
     }
     flush(&mut batch, section)?;
     out.flush()?;

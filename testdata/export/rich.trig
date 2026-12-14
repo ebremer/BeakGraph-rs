@@ -1,0 +1,158 @@
+<urn:x-arq:DefaultGraph> {
+    _:b0    <http://ex/label>  "the blank inside the triple term" .
+    _:b1    <http://ex/certainty>  "0.9"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies>  <<( <http://ex/a> <http://ex/b> <http://ex/c> )>> .
+    <>      <http://ex/rel>  <#frag>;
+            <http://ex/rel>  <../../upup>;
+            <http://ex/rel>  <../up.png>;
+            <http://ex/rel>  </abs>;
+            <http://ex/rel>  <?q=1>;
+            <http://ex/rel>  <sib.png>;
+            <http://ex/rel>  <sub/x> .
+    <http://ex/n>  <http://ex/bool>  "0"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/bool>     false;
+            <http://ex/bool>     "1"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/bool>     true;
+            <http://ex/bool>     "TRUE"^^<http://www.w3.org/2001/XMLSchema#boolean>;
+            <http://ex/decimal>  -0.0;
+            <http://ex/decimal>  0.0;
+            <http://ex/decimal>  .5;
+            <http://ex/decimal>  "1."^^<http://www.w3.org/2001/XMLSchema#decimal>;
+            <http://ex/decimal>  1.5;
+            <http://ex/decimal>  1.50;
+            <http://ex/decimal>  100.000;
+            <http://ex/double>   "-INF"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "-0.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "0.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   4.9E-324;
+            <http://ex/double>   2.0E-5;
+            <http://ex/double>   9.99E-4;
+            <http://ex/double>   "0.001"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "0.1"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "0.30000000000000004"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "1.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "5.5"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "9999999.0"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   1.0E7;
+            <http://ex/double>   1.2345678901234568E17;
+            <http://ex/double>   1.0E23;
+            <http://ex/double>   1.7976931348623157E308;
+            <http://ex/double>   "INF"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/double>   "NaN"^^<http://www.w3.org/2001/XMLSchema#double>;
+            <http://ex/float>    "-INF"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "-0.0"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "0.0"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.4E-45"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.0E-4"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "0.001"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "0.1"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.0"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "3.1415927"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1234567.0"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.2345678E7"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.6777216E7"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "1.0E10"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "3.4028235E38"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "INF"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "NaN"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/float>    "x"^^<http://www.w3.org/2001/XMLSchema#float>;
+            <http://ex/int>      "-2147483648"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "0"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "17"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "2147483647"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "2147483648"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/int>      "abc"^^<http://www.w3.org/2001/XMLSchema#int>;
+            <http://ex/integer>  -1;
+            <http://ex/integer>  0;
+            <http://ex/integer>  1;
+            <http://ex/integer>  +5;
+            <http://ex/integer>  " 6 "^^<http://www.w3.org/2001/XMLSchema#integer>;
+            <http://ex/integer>  007;
+            <http://ex/integer>  123456789012345678901234567890;
+            <http://ex/long>     "-9223372036854775808"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/long>     "0"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/long>     "42"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/long>     "9223372036854775807"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/long>     "1e3"^^<http://www.w3.org/2001/XMLSchema#long>;
+            <http://ex/other>    "1"^^<http://www.w3.org/2001/XMLSchema#byte>;
+            <http://ex/other>    "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger>;
+            <http://ex/other>    "1"^^<http://www.w3.org/2001/XMLSchema#positiveInteger>;
+            <http://ex/other>    "1"^^<http://www.w3.org/2001/XMLSchema#short>;
+            <http://ex/other>    "1"^^<http://www.w3.org/2001/XMLSchema#unsignedInt>;
+            <http://ex/other>    "-1"^^<http://www.w3.org/2001/XMLSchema#unsignedInt>;
+            <http://ex/other>    "0"^^<http://www.w3.org/2001/XMLSchema#positiveInteger>;
+            <http://ex/other>    "300"^^<http://www.w3.org/2001/XMLSchema#byte> .
+    <http://ex/onlyInside>
+            <http://ex/marker>  <http://ex/yes> .
+    <http://ex/q>  <http://ex/seq>  ();
+            <http://ex/seq>  ( "a"@en _:b0 );
+            <http://ex/seq>  ( 1 2 3 );
+            <http://ex/seq>  ( 1 ( 2 3 ) "x" <http://ex/a> );
+            <http://ex/seq>  ( "1.5"^^<http://www.w3.org/2001/XMLSchema#double> "2.5"^^<http://www.w3.org/2001/XMLSchema#double> ) .
+    <http://ex/r>  <http://ex/says>  <<( _:b0 <http://ex/b> "7"^^<http://www.w3.org/2001/XMLSchema#int> )>>;
+            <http://ex/says>  <<( <http://ex/a> <http://ex/b> <http://ex/c> )>>;
+            <http://ex/says>  <<( <http://ex/a> <http://ex/b> "lit"@en--rtl )>>;
+            <http://ex/says>  <<( <http://ex/a> <http://ex/b> <<( <http://ex/x> <http://ex/y> 42 )>> )>> .
+    <http://ex/s>  <http://ex/cdt>  "[1, 2]"^^<http://w3id.org/awslabs/neptune/SPARQL-CDTs/List>;
+            <http://ex/cdt>   "[1,2]"^^<http://w3id.org/awslabs/neptune/SPARQL-CDTs/List>;
+            <http://ex/cdt>   "{\"a\": 1}"^^<http://w3id.org/awslabs/neptune/SPARQL-CDTs/Map>;
+            <http://ex/long>  "0123456789012345678901234567890123456789012345678901234567890123";
+            <http://ex/long>  "0123456789012345678901234567890123456789012345678901234567890123 and a tail that shares the long prefix";
+            <http://ex/long>  "POLYGON ((0 0, 0 100, 100 100, 100 0, 0 0), (10 10, 10 20, 20 20, 20 10, 10 10), (30 30, 30 40, 40 40, 40 30, 30 30))"^^<http://www.opengis.net/ont/geosparql#wktLiteral>;
+            <http://ex/v>     "";
+            <http://ex/v>     "A";
+            <http://ex/v>     "a";
+            <http://ex/v>     "a\nb\t\"q\"\\";
+            <http://ex/v>     "b";
+            <http://ex/v>     "plain";
+            <http://ex/v>     "é";
+            <http://ex/v>     "😀";
+            <http://ex/v>     "";
+            <http://ex/v>     "！";
+            <http://ex/v>     "apfel"@de-Latn-DE;
+            <http://ex/v>     "zebra"@en;
+            <http://ex/v>     "zebra"@en--ltr;
+            <http://ex/v>     "zebra"@en--rtl;
+            <http://ex/v>     "zebra"@en-GB;
+            <http://ex/v>     "zebra"@fr;
+            <http://ex/v>     "http://ex/x"^^<http://www.w3.org/2001/XMLSchema#anyURI>;
+            <http://ex/v>     "tok"^^<http://www.w3.org/2001/XMLSchema#token>;
+            <http://ex/v>     "u"^^<http://ex/unknownType>;
+            <http://ex/v>     "u"^^<relType> .
+    <http://ex/t>  <http://ex/v>  "---02"^^<http://www.w3.org/2001/XMLSchema#gDay>;
+            <http://ex/v>  "--01"^^<http://www.w3.org/2001/XMLSchema#gMonth>;
+            <http://ex/v>  "--01-02"^^<http://www.w3.org/2001/XMLSchema#gMonthDay>;
+            <http://ex/v>  "2024"^^<http://www.w3.org/2001/XMLSchema#gYear>;
+            <http://ex/v>  "2024-01"^^<http://www.w3.org/2001/XMLSchema#gYearMonth>;
+            <http://ex/v>  "2024-01-02T03:04:05"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+            <http://ex/v>  "2024-01-02T03:04:05+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+            <http://ex/v>  "2024-01-02T03:04:05Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+            <http://ex/v>  "2024-01-02T05:04:05+02:00"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+            <http://ex/v>  "2024-01-02T03:04:05.5Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+            <http://ex/v>  "2024-01-02"^^<http://www.w3.org/2001/XMLSchema#date>;
+            <http://ex/v>  "2024-01-02Z"^^<http://www.w3.org/2001/XMLSchema#date>;
+            <http://ex/v>  "03:04:05"^^<http://www.w3.org/2001/XMLSchema#time>;
+            <http://ex/v>  "03:04:05Z"^^<http://www.w3.org/2001/XMLSchema#time>;
+            <http://ex/v>  "-P1D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+            <http://ex/v>  "PT1.5S"^^<http://www.w3.org/2001/XMLSchema#dayTimeDuration>;
+            <http://ex/v>  "P1D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+            <http://ex/v>  "PT24H"^^<http://www.w3.org/2001/XMLSchema#duration>;
+            <http://ex/v>  "P1M"^^<http://www.w3.org/2001/XMLSchema#duration>;
+            <http://ex/v>  "P1Y2M"^^<http://www.w3.org/2001/XMLSchema#yearMonthDuration>;
+            <http://ex/v>  "2024-13-45"^^<http://www.w3.org/2001/XMLSchema#date>;
+            <http://ex/v>  "not a date"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+}
+
+_:b2 {
+    <http://ex/s9>  <http://ex/p>  "in a blank graph" .
+}
+
+<http://ex/g1> {
+    <http://ex/s1>  <http://ex/p>  <http://ex/o1>;
+            <http://ex/p>  <http://ex/o2> .
+    <http://ex/s2>  <http://ex/p>  <http://ex/o1> .
+}
+
+<http://ex/g2> {
+    <http://ex/s1>  <http://ex/p>  <http://ex/o1> .
+}

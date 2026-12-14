@@ -501,6 +501,27 @@ impl Dictionary {
         }
     }
 
+    /// The object ids of the sequences held only in `/.BG/arrays` (format v8),
+    /// ascending; none in any other store. The element index has no entries
+    /// for them (SPEC §7.6e), so a reader narrowing by it adds these.
+    pub fn held_sequences(&self) -> Result<&[u64]> {
+        match &self.packed {
+            Some(p) if self.arrays_only() => crate::remote::caught(|| Ok(p.numeric_ids())),
+            _ => Ok(&[]),
+        }
+    }
+
+    /// Whether a leaf or inner sequence of the sequence with object id `id`,
+    /// at any depth, may have a dictionary row: false only for a sequence held
+    /// only in `/.BG/arrays` whose class says it shares none (`shared = 0`,
+    /// SPEC §7.6e), whose leaves no term with an id is equal to.
+    pub fn held_shares_dictionary(&self, id: u64) -> Result<bool> {
+        match &self.packed {
+            Some(p) if self.held_only_in_arrays(id)? => p.shares(id - self.first_sequence_id()),
+            _ => Ok(true),
+        }
+    }
+
     /// The packed sequences, when the store has `/.BG/arrays`.
     pub(crate) fn packed(&self) -> Option<&crate::arrays::read::PackedSequences> {
         self.packed.as_ref()
@@ -785,6 +806,54 @@ impl Dictionary {
             let end = self.first_sequence_where(prefix, true, |o| o == Ordering::Greater)?;
             let first = self.first_sequence_id();
             Ok(first + start..first + end.max(start))
+        })
+    }
+
+    /// The object ids of the sequences whose first elements are the terms
+    /// `prefix` (`None` an empty slot), found by comparing terms (SPEC §6.1),
+    /// as a store holding sequences only in its arrays must be searched
+    /// (format v8, SPEC §7.6e): its held sequences have no element ids, and
+    /// their leaves may have no dictionary rows. The suffix is in the order of
+    /// the terms, so they are contiguous. Every sequence for an empty prefix.
+    pub fn sequences_with_prefix_terms(&self, prefix: &[Option<Term>]) -> Result<Range<u64>> {
+        crate::remote::caught(|| {
+            let first = self.first_sequence_id();
+            let end = self.num_objects() + 1;
+            if prefix.is_empty() || first >= end {
+                return Ok(first..end.max(first));
+            }
+            let order = |id: u64| -> Result<Ordering> {
+                let Term::Sequence(row) = self.extract_kept(IdSpace::Object, id)? else {
+                    return Err(Error::format(format!("Corrupt store: object {id} of the sequence suffix is not a sequence")));
+                };
+                for (e1, e2) in row.iter().zip(prefix) {
+                    let c = match (e1, e2) {
+                        (None, None) => Ordering::Equal,
+                        (None, Some(_)) => Ordering::Less,
+                        (Some(_), None) => Ordering::Greater,
+                        (Some(t1), Some(t2)) => crate::order::compare(t1, t2),
+                    };
+                    if c != Ordering::Equal {
+                        return Ok(c);
+                    }
+                }
+                Ok(if row.len() < prefix.len() { Ordering::Less } else { Ordering::Equal })
+            };
+            let partition = |after: &dyn Fn(Ordering) -> bool| -> Result<u64> {
+                let (mut low, mut high) = (first, end);
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if after(order(mid)?) {
+                        high = mid;
+                    } else {
+                        low = mid + 1;
+                    }
+                }
+                Ok(low)
+            };
+            let start = partition(&|o| o != Ordering::Less)?;
+            let stop = partition(&|o| o == Ordering::Greater)?;
+            Ok(start..stop.max(start))
         })
     }
 

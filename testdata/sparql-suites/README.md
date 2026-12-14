@@ -31,26 +31,28 @@ the store is asked the query, and the answer is held to three others:
   writes them, language tags in its case.
 
 `expected.txt` lists every test whose outcome is not a pass that the reference shares, with the
-reason. As of this writing there are 28:
+reason. As of this writing there are 19:
 
 - 7 the store's keeping of numbers by value, which the reference shares;
 - 1 a cast to the datatype a literal has, which gives the literal itself, as in the reference;
-- 5 collections, sequences in rdf-array: 4 tests over data the v6 reference cannot read, which pass
-  here, and a collection as a template's subject, which a sequence may not be;
-- 15 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
+- 1 a collection as a template's subject: a sequence in rdf-array, which may not be a subject, so no
+  triple, in the reference too;
+- 10 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
   `TODO.md`; the others are values it writes another way.
 
 None is spareval's any longer: where its semantics or spargebra's verdicts differ from SPARQL's, the
 query is rewritten (`crates/beakgraph/src/sparql/scope.rs`, `syntax.rs`).
 
-Of the 602 queries, 582 are answered as the reference answers them, 14 otherwise; the reference fails 6
-that are answered here. Held to the suites themselves, the reference answers 577 of the 598 it has
-stores for as they say; this repository, 593 of 602.
+Of the 602 queries, 592 are answered as the reference answers them and 10 otherwise; the reference
+fails none. Held to the suites themselves, the reference answers 586 of the 598 that are not CSV
+tests as they say; this repository, 593 of 602.
 
-**Which reference.** As for `../sparql` and `../export`: the main line of BeakGraph 0.20.0
-(`6d58aa2`, Jena 6.2.0, format v6), since the v7 build needs a Jena snapshot not at hand. A v6
-build does not read the v7 stores written here, so it builds its own, from each test's dataset as
-N-Quads written by our export. It cannot read the four datasets that hold a sequence.
+**Which reference.** The v7 reference, recorded on 2026-12-14: BeakGraph 0.20.0's `rdfarray` branch
+(built 2026-11-25) on Jena's `rdf-array` branch, `6.3.0-array-SNAPSHOT`. It builds its own store from
+each test's dataset, as N-Quads written by our export, and reads all 602. (Recorded before with the
+main line, `6d58aa2`, Jena 6.2.0, format v6, which could not read the four datasets with a sequence,
+refused a `VALUES` variable in a grouped `SELECT` and took a literal as `TRIPLE()`'s subject: Jena
+6.3.0 does neither.)
 
 To record `reference.json` again (with that jar as `$JAR`, `$OUT` an empty directory):
 

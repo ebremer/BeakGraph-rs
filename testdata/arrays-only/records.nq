@@ -1,0 +1,17 @@
+<http://ex.org/e1> <http://ex.org/emb> ( "first" ( "1.0"^^<http://www.w3.org/2001/XMLSchema#double> "2.0"^^<http://www.w3.org/2001/XMLSchema#double> "3.0"^^<http://www.w3.org/2001/XMLSchema#double> ) ) .
+<http://ex.org/e2> <http://ex.org/emb> ( "second" ( "4.0"^^<http://www.w3.org/2001/XMLSchema#double> undef "6.0"^^<http://www.w3.org/2001/XMLSchema#double> ) ) .
+<http://ex.org/l1> <http://ex.org/link> ( ( <http://ex.org/a> "label a" ) ( <http://ex.org/b> "label b" ) ) .
+<http://ex.org/n1> <http://ex.org/names> ( "chat"@fr "cat"@en ) .
+<http://ex.org/n2> <http://ex.org/names> ( "dog"@en undef ) .
+<http://ex.org/obs1> <http://ex.org/component> ( ( "8480-6" "systolic" ( "120"^^<http://www.w3.org/2001/XMLSchema#integer> "mm[Hg]" ) ) ( "8462-4" "diastolic" ( "80"^^<http://www.w3.org/2001/XMLSchema#integer> "mm[Hg]" ) ) ) .
+<http://ex.org/obs2> <http://ex.org/component> ( ( "8480-6" "systolic" ( "150"^^<http://www.w3.org/2001/XMLSchema#integer> "mm[Hg]" ) ) ( "8462-4" "diastolic" ( "95"^^<http://www.w3.org/2001/XMLSchema#integer> "mm[Hg]" ) ) ) .
+<http://ex.org/obs3> <http://ex.org/component> ( ( "8480-6" "systolic" ( "high" "mm[Hg]" ) ) ) .
+<http://ex.org/r1> <http://ex.org/reading> ( "2024-01-01T10:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> "5.5"^^<http://www.w3.org/2001/XMLSchema#double> ) .
+<http://ex.org/r2> <http://ex.org/reading> ( "1969-12-31T23:59:59.25Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> "-1.0"^^<http://www.w3.org/2001/XMLSchema#double> ) .
+<http://ex.org/u1> <http://ex.org/bnode> ( "a" _:Bb00000000000000000002 ) .
+<http://ex.org/u2> <http://ex.org/decimal> ( "a" "0.5"^^<http://www.w3.org/2001/XMLSchema#decimal> ) .
+<http://ex.org/u3> <http://ex.org/untyped> ( ( "a" undef ) ( "b" undef ) ) .
+<http://ex.org/u4> <http://ex.org/padded> ( "2024-01-01T10:00:00.50Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> "1.0"^^<http://www.w3.org/2001/XMLSchema#double> ) .
+<http://ex.org/u5> <http://ex.org/zero> ( "2024-01-01T10:00:00+00:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> "1.0"^^<http://www.w3.org/2001/XMLSchema#double> ) .
+<http://ex.org/v1> <http://ex.org/vector> ( "1"^^<http://www.w3.org/2001/XMLSchema#integer> "2"^^<http://www.w3.org/2001/XMLSchema#integer> "3"^^<http://www.w3.org/2001/XMLSchema#integer> ) .
+<http://ex.org/z1> <http://ex.org/local> ( "2024-01-01T10:00:00.123456+05:00"^^<http://www.w3.org/2001/XMLSchema#dateTime> "2024-02-29"^^<http://www.w3.org/2001/XMLSchema#date> ) .

@@ -1,0 +1,18 @@
+@prefix : <http://ex.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+:w1 :hours ( 8 8 7 0 9 0 0 ) .
+:w2 :hours ( 6 undef 7 7 8 0 0 ) .
+:w3 :hours ( 9 9 9 9 9 0 0 ) .
+:m1 :matrix ( ( 1 2 3 ) ( 4 5 6 ) ) .
+:m2 :matrix ( ( 7 8 9 ) ) .
+:p1 :points ( ( 0.0E0 0.0E0 ) ( 3.0E0 0.0E0 ) ( 3.0E0 4.0E0 ) ) .
+:p2 :points ( ( -0.0E0 1.5E0 ) ) .
+:b1 :flags ( true false true ) .
+:x  :mixed ( 1 "two" 3 ) .
+:x  :decimals ( 0.5 1.5 ) .
+:x  :lexical ( "05"^^xsd:integer 6 ) .
+:x  :ragged ( ( 1 2 ) ( 3 ) ) .
+:x  :one ( 5 ) .
+:x  :slotrow ( ( 1 2 ) undef ) .
+:x  :empty ( ) .
+:x  :outer ( :iri ( 1 2 ) ) .

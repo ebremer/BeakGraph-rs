@@ -331,6 +331,13 @@ impl AnyRow {
             AnyRow::Rec(r) => r.object_id,
         }
     }
+
+    fn shift_object_id(&mut self, by: u64) {
+        match self {
+            AnyRow::Num(r) => r.object_id += by,
+            AnyRow::Rec(r) => r.object_id += by,
+        }
+    }
 }
 
 /// A top-level sequence as the row it packs as: numeric when a tensor or
@@ -570,6 +577,71 @@ impl Classifier {
     }
 }
 
+/// The classification of a sequence suffix met one sequence at a time, in id
+/// order, as an engine that streams its sequences meets them: each row is
+/// probed as it comes, and the classes are decided at the end, when the
+/// object id of the first sequence is known.
+pub(crate) struct ArraysBuilder<'o> {
+    options: &'o ArrayOptions,
+    count: usize,
+    /// The rows that pack, by sequence ordinal, each with whether it is held
+    /// back (see [`ArraysBuilder::push`]).
+    rows: Vec<(AnyRow, bool)>,
+}
+
+impl<'o> ArraysBuilder<'o> {
+    /// An empty classification.
+    pub(crate) fn new(options: &'o ArrayOptions) -> Self {
+        ArraysBuilder { options, count: 0, rows: Vec::new() }
+    }
+
+    /// The next sequence of the suffix: its elements, whether it is a quad's
+    /// object (top-level), and whether it is held back - a top-level one that
+    /// `-arrays-only` would hold only in the arrays but a canonically stored
+    /// sequence holds, which no class takes when some sequence is held there
+    /// (SPEC §7.6e).
+    pub(crate) fn push(&mut self, top: bool, held_back: bool, seq: &[Option<Term>]) {
+        let k = self.count as u64;
+        self.count += 1;
+        if top {
+            if let Some(row) = probe_any(k, seq, self.options) {
+                self.rows.push((row, held_back));
+            }
+        }
+    }
+
+    /// How many sequences were met.
+    pub(crate) fn len(&self) -> usize {
+        self.count
+    }
+
+    /// The arrays of a suffix whose first sequence has the object id
+    /// `first_object_id`, the held-back rows left out when `drop_held_back`.
+    pub(crate) fn finish(self, first_object_id: u64, drop_held_back: bool) -> SequenceArrays {
+        let mut classifier = Classifier::default();
+        let rows: Vec<(usize, AnyRow)> = self
+            .rows
+            .into_iter()
+            .filter(|(_, held_back)| !(drop_held_back && *held_back))
+            .map(|(mut row, _)| {
+                row.shift_object_id(first_object_id);
+                (classifier.add(&row), row)
+            })
+            .collect();
+        let (classes, class_of_bucket) = classifier.decide(self.options.min_rows);
+        let mut rows_of_class = vec![Vec::new(); classes.len()];
+        let mut class_of_sequence = vec![0u64; self.count];
+        for (bucket, row) in rows {
+            let c = class_of_bucket[bucket];
+            if c > 0 {
+                class_of_sequence[(row.object_id() - first_object_id) as usize] = c;
+                rows_of_class[c as usize - 1].push(row);
+            }
+        }
+        SequenceArrays { classes, rows_of_class, class_of_sequence, unit: self.options.time_unit, shared: None }
+    }
+}
+
 /// The arrays of a store's sequences: the classes, their rows in id order,
 /// and each sequence row's class (`sequenceArrays`).
 pub struct SequenceArrays {
@@ -591,30 +663,11 @@ impl SequenceArrays {
         first_object_id: u64,
         options: &ArrayOptions,
     ) -> SequenceArrays {
-        let mut classifier = Classifier::default();
-        let mut rows = Vec::new();
-        let mut count = 0;
-        for (k, (top, seq)) in sequences.enumerate() {
-            count = k + 1;
-            if !top {
-                continue;
-            }
-            if let Some(row) = probe_any(first_object_id + k as u64, seq, options) {
-                let bucket = classifier.add(&row);
-                rows.push((bucket, row));
-            }
+        let mut builder = ArraysBuilder::new(options);
+        for (top, seq) in sequences {
+            builder.push(top, false, seq);
         }
-        let (classes, class_of_bucket) = classifier.decide(options.min_rows);
-        let mut rows_of_class = vec![Vec::new(); classes.len()];
-        let mut class_of_sequence = vec![0u64; count];
-        for (bucket, row) in rows {
-            let c = class_of_bucket[bucket];
-            if c > 0 {
-                class_of_sequence[(row.object_id() - first_object_id) as usize] = c;
-                rows_of_class[c as usize - 1].push(row);
-            }
-        }
-        SequenceArrays { classes, rows_of_class, class_of_sequence, unit: options.time_unit, shared: None }
+        builder.finish(first_object_id, false)
     }
 
     /// The arrays of an open store's sequences, as a writer with `options`

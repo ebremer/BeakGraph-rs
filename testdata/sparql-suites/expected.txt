@@ -25,12 +25,9 @@ sparql11/csv-tsv-res#csv04                                   FAIL   SAME       #
 sparql11/cast#cast-bool                                      FAIL   SAME       # a cast to the datatype a literal has is the literal itself, as in Jena: "0"^^xsd:boolean stays "0", where the suite wants "false"
 
 # A Turtle collection is one RDF-array sequence (format v7, SPEC §7.6b), as the v7 reference's parser reads it,
-# and so is a query's ( ... ), a sequence pattern (SPARQL-array). The v6 reference at hand cannot read a sequence.
-sparql10/basic#list-1                                        PASS   REF-FAILS  # the collections are sequences in data and query alike; the v6 reference cannot read a sequence
-sparql10/basic#list-2                                        PASS   REF-FAILS  # the collections are sequences in data and query alike; the v6 reference cannot read a sequence
-sparql10/basic#list-3                                        PASS   REF-FAILS  # the collections are sequences in data and query alike; the v6 reference cannot read a sequence
-sparql10/basic#list-4                                        PASS   REF-FAILS  # the collections are sequences in data and query alike; the v6 reference cannot read a sequence
-sparql11/construct#constructlist                             ARRAY  DIFF       # a template's collection is a sequence, which may not be a subject (SPEC §9.5): no triple; the v6 reference writes rdf:first and rdf:rest
+# and so is a query's ( ... ), a sequence pattern (SPARQL-array): basic#list-1 to list-4 pass so, as the
+# reference's answers do.
+sparql11/construct#constructlist                             ARRAY  SAME       # a template's collection is a sequence, which may not be a subject (SPEC §9.5): no triple, in the reference too
 
 # Jena's ways, where ours are the suites'. The reference's answers differ; each is in TODO.md, "Defects found in
 # the reference", or is a value written another way.
@@ -43,9 +40,4 @@ sparql11/functions#month                                     PASS   DIFF       #
 sparql11/functions#day                                       PASS   DIFF       # Jena keeps the digits the dateTime has: "01"^^xsd:integer
 sparql11/functions#seconds                                   VALUE  DIFF       # Jena keeps the digits the dateTime has: "01"^^xsd:decimal
 sparql12/expression#not-not                                  PASS   DIFF       # Jena gives a language-tagged string an effective boolean value, an error in SPARQL 1.2
-sparql12/expression#triple-on-literals                       PASS   DIFF       # Jena's TRIPLE() takes a literal as the subject, an error in SPARQL 1.2
-sparql12/expression#triple-on-str-literals                   PASS   DIFF       # Jena's TRIPLE() takes a literal as the subject, an error in SPARQL 1.2
-sparql12/expression#triple-on-triple-terms                   PASS   DIFF       # Jena's TRIPLE() takes a triple term as the subject, an error in SPARQL 1.2
-sparql11/bindings#values-group-by-projection                 PASS   REF-FAILS  # Jena refuses a VALUES variable in the SELECT of a grouped query (HTTP 400)
-sparql11/bindings#values-group-by-select-expression          PASS   REF-FAILS  # Jena refuses a VALUES variable in the SELECT of a grouped query (HTTP 400)
 sparql11/functions#bnode01                                   PASS   DIFF       # Jena gives BNODE(str) a new node in each expression of a solution (E_BNode keys on the binding object, another for each)
