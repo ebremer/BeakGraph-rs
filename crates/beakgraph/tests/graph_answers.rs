@@ -158,18 +158,13 @@ fn user_profile_frames_are_the_references() {
 
 /// The same answers through the store and the JSON-LD writer: the plain answer
 /// the reference's (but where a template's blank nodes are labelled, which
-/// Jena labels at random), framed as the reference frames it. Query 8 of
-/// `frame.rq` is left out: its solutions come in another order than Jena's, so
-/// its graph is written in another order.
+/// Jena labels at random), framed as the reference frames it.
 #[test]
 fn user_profile_frames_through_the_store() {
     for (store, queries, prefix) in FRAME_SETS {
         let bg = BeakGraph::open(testdata(&format!("sparql/frame/{store}"))).unwrap();
         for (i, query) in frame_queries(queries).iter().enumerate() {
             let (n, name) = (i + 1, format!("{prefix}{:02}", i + 1));
-            if prefix.is_empty() && n == 8 {
-                continue;
-            }
             let QueryResults::Graph(answer) = bg.query(query).unwrap() else { panic!("not a graph: {query}") };
             let triples: Vec<(Term, Term, Term)> = answer
                 .map(|t| {

@@ -298,7 +298,9 @@ pub(super) fn plan(
     // The patterns in the order the planner chains them (`reorder`): the rows come in the
     // order the evaluator's lookups give them, which is the order totals are added in.
     if let Some(g) = graph {
-        let order = super::reorder::order_of(dataset, &block.required, &[g])?;
+        // The filters cut the pattern where they are placed, as the planner cuts it, unless an OPTIONAL is between.
+        let filters: &[Expression] = if block.optional.is_empty() { &block.filters } else { &[] };
+        let order = super::reorder::order_of(dataset, &block.required, &[g], filters)?;
         block.required = order.into_iter().map(|i| block.required[i].clone()).collect();
     }
     let Some(required) = triples(&block.required, &mut slots, true)? else { return Ok(None) };

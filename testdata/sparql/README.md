@@ -8,9 +8,12 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `sq.h5` | the reference's store from `src.trig` |
 | `sq.rq` | 219 queries over `sq.h5`: patterns of every shape, `GRAPH`, the union and default graph names, `FROM`, `FROM NAMED`, the protocol's `default-graph-uri` and `named-graph-uri`, triple-term patterns, the SPARQL 1.2 functions, `DESCRIBE`, `CONSTRUCT`, aggregates, paths, `MINUS`, `EXISTS`, `VALUES`, `DATATYPE` and `STR` of stored literals; `MIN`, `MAX`, `SAMPLE`, `SUM`, casts and unary `+` of stored terms, `GRAPH` around `VALUES`, a subquery, `MINUS` and another `GRAPH`, zero-length paths from a constant, `GROUP_CONCAT` of numbers and IRIs, `TRUE`, a `SELECT` expression naming an earlier one, a `CONSTRUCT` with `GROUP BY`; dates, times, `g*` values and durations sorted, compared, `MIN` and `MAX` (sorts of 120 values, which Jena's comparator does not order, and Java's sort leaves); sub-SELECTs sorted, limited, joined, under `GRAPH ?g`; casts read through `IF`, `COALESCE`, `+` and `xsd:string`, constants' `STR`; `ORDER BY` under a `LIMIT` of less than 1000, which Jena sorts as a top N (`REDUCED` made `DISTINCT` there, times and `gDay`s in several time zones, where the top N is not a full sort's first N) |
 | `sq.expected.json` | the endpoint's answer to each, in order |
+| `sq-void.h5` | the reference's store from `src.trig` built with `-void`: VoID statistics, by which the reference orders a pattern's triples by its counts (without them, by Jena's fixed weights) |
+| `order.rq` | 47 queries whose rows the reference gives in an order its join order decides: patterns the two rules order apart, filters placed between triples, a filter equating a variable with a term, `OPTIONAL` with and without a condition, `BIND`, `VALUES` before and after a pattern, `LATERAL`, `MINUS` before a pattern, `UNION`, `GRAPH`, blank nodes, triple terms |
+| `order.expected.json`, `order-void.expected.json` | the endpoint's answers over `sq.h5` and over `sq-void.h5`, rows in the order it gave them (`tests/sparql.rs` holds ours to that order) |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
-| `make_expected.py` | writes `<set>.expected.json` from a running endpoint |
+| `make_expected.py` | writes `<set>.expected.json`, or the file named third, from a running endpoint |
 | `graphs/` | the endpoint's `CONSTRUCT` and `DESCRIBE` answers, byte for byte, in N-Triples and JSON-LD (`tests/graph_answers.rs`; see `graphs/README.md`) |
 
 A block of a query set may open with lines that say how it is checked:
@@ -18,6 +21,8 @@ A block of a query set may open with lines that say how it is checked:
 - `#known: <why>` - our answer differs from the reference's for a reason given there (one left: a
   zero-length path, where Jena is not SPARQL). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
+- `#known-order: <why>` (in `order.rq`) - our rows are the reference's, in another order, for a reason
+  given there; rows that have come into the reference's order fail the test, so that the line goes.
 - `#reference-fails: <how>` - the reference answers with an error (`HTTP 500`); ours must answer.
 - `#default-graph-uri: <iri>`, `#named-graph-uri: <iri>` - the protocol's dataset.
 - `#base: <url>` (once, in `relative.rq`) - the base the test gives the store.
@@ -39,6 +44,13 @@ java -jar $JAR -endpoint sq.h5 -port 18431 &
 python make_expected.py sq.rq http://localhost:18431/rdf/query
 java -jar $JAR -endpoint ../export/quads.h5 -port 18432 &
 python make_expected.py relative.rq http://localhost:18432/rdf/query
+python make_expected.py order.rq http://localhost:18431/rdf/query
+java -jar $JAR -src src.trig -dest sq-void.h5 -void
+java -jar $JAR -endpoint sq-void.h5 -port 18433 &
+python make_expected.py order.rq http://localhost:18433/rdf/query order-void.expected.json
 ```
+
+`order.rq`, `sq-void.h5` and their answers were recorded on 2026-12-14 with the v7 reference (the
+`rdfarray` branch, Jena 6.3.0's `rdf-array` fork).
 
 The endpoint writes a `logs/` directory where it is started: start it somewhere else, or remove it.

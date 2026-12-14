@@ -64,6 +64,14 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Changed
+- SPARQL: a pattern's triples are joined in the reference's order. In a store without VoID
+  statistics, its default build, the reference orders by Jena's fixed weights, not by its counts;
+  so does this now. With statistics, the figures are read graph by graph as the reference reads
+  them, its sample and its margin of 1e-9. Either way the pattern is first what Jena's optimizer
+  makes of it - joined patterns merged, cut where a filter is placed, an equated term put in place
+  of its variable, what a row before it binds set - and a `MINUS` followed by a pattern is joined as
+  the reference's `MinusJoin` joins it. Solutions come in the reference's order, and graphs built
+  from them - a `CONSTRUCT`'s, framed JSON-LD - are written in its order.
 - The HDF5 writer lays its object headers out in Falcon's order (a group's subgroups, then its
   datasets, then the group), ends the file where the last header ends, and writes string attributes
   as Falcon does (null-padded, ASCII when they are).

@@ -1,0 +1,141 @@
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p a ex:Person ; ex:knows ?q }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:knows ?q . ?q a ex:Person }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:knows ?q . ?q ex:name ?n }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?q ex:name ?n . ?p ex:knows ?q }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?s ?p ?o . ?s a ex:Person }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?s ex:age ?a . ?s ?p ?o }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x ex:knows ex:carol . ?x a ?t . ?x ex:name ?n }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ?t . ?x ex:knows ?y }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x ex:knows ?y . ?y a ?t . ?x a ?u }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?c a ex:Person ; ex:knows ?f . OPTIONAL { ?c ex:age ?a } ?f ?p ?o }
+----
+PREFIX ex: <http://ex/>
+SELECT ?n WHERE { _:x ex:knows _:y . _:y ex:name ?n }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?r ex:says <<( ?a ex:knows ?b )>> . ?a a ex:Person . ?a ex:name ?n }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ex:alice ?p ?o . ?o ?q ?v }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?o ?q ?v . ex:alice ?p ?o }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?a ex:age ?x . ?b ex:weight ?y }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?b ex:name ?y . ?a a ex:Person }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:age ?a . ?p a ex:Person . ?p ex:name ?n }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ?k ?q . ?q ex:name ?n . ?p ex:name ?m }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p a ex:Person . OPTIONAL { ?q ex:age ?a . ?p ex:knows ?q } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:knows ?q . { ?y ex:name ?n . ?q ex:knows ?y } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { BIND(ex:alice AS ?p) ?q ex:name ?n . ?p ex:knows ?q }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { VALUES ?p { ex:bob ex:alice } ?q ex:name ?n . ?p ex:knows ?q }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:name ?n . ?p ex:knows ?q . FILTER(?q != ex:bob) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { GRAPH ex:g1 { ?s ex:knows ?o . ?o ex:knows ?x } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { GRAPH ex:g2 { ?s ?p ?o . ?s ex:knows ?x } }
+----
+PREFIX ex: <http://ex/>
+SELECT DISTINCT ?q WHERE { ?p ex:knows ?q . ?p a ex:Person }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x ex:age ?a . ?x a ex:Person . FILTER(?a > 30) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?y ex:age ?a . ?x ex:knows ?y . FILTER(?x = ex:alice) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?y ex:age ?a . ?x ex:knows ?y . FILTER(sameTerm(ex:alice, ?x)) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?y ex:age ?a . ?x ex:knows ?y . FILTER(?x != ex:bob) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { BIND(ex:alice AS ?x) ?y ex:age ?a . ?x ex:knows ?y }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { VALUES ?x { ex:alice ex:bob } ?y ex:age ?a . ?x ex:knows ?y }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?y ex:age ?a . ?x ex:knows ?y VALUES ?x { ex:alice ex:bob } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person OPTIONAL { ?y ex:age ?a . ?x ex:knows ?y FILTER(?a > 1) } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person OPTIONAL { ?y ex:age ?a . ?x ex:knows ?y } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person . { ?y ex:age ?a . ?x ex:knows ?y FILTER(?x != ex:bob) } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x ex:age ?a . ?x ex:name ?n . ?x a ex:Person . FILTER(?a > 1 && ?n != "") }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x ex:age ?a . ?x a ex:Person . FILTER(STRLEN(STR(?a)) < RAND() + 10) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person LATERAL { ?y ex:age ?a . ?x ex:knows ?y } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person . ?x ex:knows ?y OPTIONAL { ?z ex:age ?a . ?y ex:knows ?z } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person MINUS { ?x ex:weight ?w } ?y ex:age ?a . ?x ex:knows ?y }
+----
+#known-order: spareval's optimizer puts a UNION's branches in the order of their hashes (sparopt's `union_all`), not as written
+PREFIX ex: <http://ex/>
+SELECT * WHERE { { ?x a ex:Person } UNION { ?x a ex:Robot } ?y ex:name ?n . ?x ex:knows ?y }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ?k ?o . ?o ex:age ?a . FILTER(?k = ex:knows) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { GRAPH ?g { ?s ?p ?o . ?s ex:knows ?y } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { GRAPH ?g { ?x ex:knows ?y . ?y ex:knows ?z } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { GRAPH ex:g2 { ?s ?p ?o . ?s ex:knows ?y } }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?x a ex:Person . GRAPH ?g { ?s ?p ?o . ?x ex:knows ?s } }

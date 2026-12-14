@@ -1,10 +1,10 @@
 """Record the reference's answers to a set of SPARQL queries.
 
-    python make_expected.py <queries.rq> <endpoint query URL>
+    python make_expected.py <queries.rq> <endpoint query URL> [<answers.json>]
 
 The endpoint is the reference's (`java -jar BeakGraph-0.20.0.jar -endpoint
 <store> -port <n>`, URL http://localhost:<n>/rdf/query). Writes
-<queries>.expected.json: one entry a query, in order - {"srj": ...} for the
+<queries>.expected.json, or the file named third: one entry a query, in order - {"srj": ...} for the
 results of SELECT and ASK (application/sparql-results+json), {"nt": "..."} for
 CONSTRUCT and DESCRIBE (application/n-triples), {"error": "..."} when the
 endpoint refused the query. See sq.rq for the format of a query set.
@@ -59,7 +59,7 @@ def answer(url, query, found):
 def main():
     path, url = sys.argv[1], sys.argv[2]
     entries = [answer(url, block, directives(block)) for block in blocks(path)]
-    out = re.sub(r'\.rq$', '', path) + '.expected.json'
+    out = sys.argv[3] if len(sys.argv) > 3 else re.sub(r'\.rq$', '', path) + '.expected.json'
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         f.write('[\n' + ',\n'.join(json.dumps(e, ensure_ascii=False, separators=(',', ':')) for e in entries) + '\n]\n')
     print(f'{len(entries)} answers -> {out}')

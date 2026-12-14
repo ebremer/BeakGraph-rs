@@ -169,8 +169,10 @@ compare against them:
   of them where the reference fails and the answer is ours - and one differs where Jena is not SPARQL,
   named there; the endpoint's `CONSTRUCT` and `DESCRIBE` answers to 41 more are the reference's bytes
   in N-Triples and Turtle, and in JSON-LD but where Jena's random blank node labels order it
-  (`testdata/sparql/graphs`); and on 384 more, the store's own planning - counts off the index, range
-  filters as ranges of ids, its join order - gives what spareval's plan alone gives;
+  (`testdata/sparql/graphs`); 47 more give the reference's rows in the reference's order, over a store
+  without VoID statistics and one with them, but for one whose `UNION` spareval reorders; and on 384
+  more, the store's own planning - counts off the index, range filters as ranges of ids, its join
+  order - gives what spareval's plan alone gives;
 - the rdf-array contrib suite's 197 SPARQL tests (`testdata/sparql-array`) - sequence patterns,
   slots, `UNNEST`, the functions, the results formats - pass over stores built here, as they pass over
   the reference's; every stored sequence is found again by its elements' ids, and the element index

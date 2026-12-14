@@ -20,6 +20,8 @@ fn testdata(path: &str) -> PathBuf {
 struct Case {
     text: String,
     known: Option<String>,
+    /// Rows that come in another order than the reference's, and why.
+    known_order: Option<String>,
     reference_fails: bool,
     options: QueryOptions,
 }
@@ -29,12 +31,14 @@ fn cases(set: &str) -> (Vec<Case>, Option<String>) {
     let mut base = None;
     let mut cases = Vec::new();
     for block in text.split("\n----\n").filter(|b| !b.trim().is_empty()) {
-        let mut case = Case { text: block.to_owned(), known: None, reference_fails: false, options: QueryOptions::default() };
+        let mut case =
+            Case { text: block.to_owned(), known: None, known_order: None, reference_fails: false, options: QueryOptions::default() };
         for line in block.lines().map(str::trim) {
             let Some((key, value)) = line.strip_prefix('#').and_then(|l| l.split_once(':')) else { continue };
             let value = value.trim().to_owned();
             match key {
                 "known" => case.known = Some(value),
+                "known-order" => case.known_order = Some(value),
                 "reference-fails" => case.reference_fails = true,
                 "default-graph-uri" => case.options.default_graphs.push(value),
                 "named-graph-uri" => case.options.named_graphs.push(value),
@@ -192,8 +196,63 @@ fn relative_iris_as_the_reference_serves_them() {
     against_reference("relative", "export/quads.h5");
 }
 
+/// Our rows of each query of `order.rq` over `store`, in the order they come
+/// in, held to the reference's in `expected`, in the order it gave them - but
+/// for a query whose block says why they come in another (`#known-order`),
+/// which must give the same rows, in another order.
+fn in_the_references_order(store: &str, expected: &str) {
+    let (cases, _) = cases("sparql/order.rq");
+    let expected: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(testdata(expected)).unwrap()).unwrap();
+    assert_eq!(cases.len(), expected.len(), "{store}: one recorded answer a query");
+    let bg = BeakGraph::open(testdata(store)).unwrap();
+    let (mut same, mut known) = (0, 0);
+    let mut failures = Vec::new();
+    for (i, (case, expected)) in cases.iter().zip(&expected).enumerate() {
+        let n = i + 1;
+        let want = from_srj(&expected["srj"], true);
+        let query = bg.parse_query(&case.text).unwrap();
+        let mut out = Vec::new();
+        write_results(bg.evaluate(&query, &case.options).unwrap(), QueryResultsFormat::Json, &mut out).unwrap();
+        let got = from_srj(&serde_json::from_slice(&out).unwrap(), true);
+        let sorted = |a: &Answer| match a {
+            Answer::Rows(vars, rows) => {
+                let mut rows = rows.clone();
+                rows.sort();
+                (vars.clone(), rows)
+            }
+            _ => unreachable!("rows"),
+        };
+        match (&case.known_order, got == want) {
+            (None, true) => same += 1,
+            (Some(_), false) if sorted(&got) == sorted(&want) => known += 1,
+            (Some(why), true) => failures.push(format!("{store} #{n}: known to come in another order ({why}), and in the reference's")),
+            _ => failures.push(format!("{store} #{n}:\n{}\nreference: {want:?}\nours:      {got:?}", case.text)),
+        }
+    }
+    eprintln!("{store}: {same} in the reference's order, {known} known in another, {} not", failures.len());
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Patterns joined as the reference joins them: a store without VoID
+/// statistics in the order of Jena's fixed weights, as the reference falls
+/// back to them; one with statistics in the order of its counts - each
+/// after Jena's optimizer has merged the patterns joined, cut them where
+/// a filter is placed, put an equated term in place of its variable, and set
+/// what a row before an `OPTIONAL`, a `BIND`, a `VALUES`, a `LATERAL` or (the
+/// reference's own `MinusJoin`) a `MINUS` binds.
+#[test]
+fn rows_come_in_the_references_order() {
+    in_the_references_order("sparql/sq.h5", "sparql/order.expected.json");
+    in_the_references_order("sparql/sq-void.h5", "sparql/order-void.expected.json");
+}
+
 fn rows(bg: &BeakGraph, query: &str) -> Vec<Vec<String>> {
-    match ours(bg, &Case { text: query.to_owned(), known: None, reference_fails: false, options: QueryOptions::default() }).unwrap() {
+    match ours(
+        bg,
+        &Case { text: query.to_owned(), known: None, known_order: None, reference_fails: false, options: QueryOptions::default() },
+    )
+    .unwrap()
+    {
         Answer::Rows(_, rows) => rows,
         other => panic!("rows expected: {other:?}"),
     }

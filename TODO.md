@@ -726,14 +726,17 @@ cannot be found.
       filters, constants of every numeric datatype on the edges promotion rounds across, the same
       rows as spareval's own plan)
 - [x] Join reordering from VoID statistics when present, a fixed heuristic otherwise
-      (`sparql/reorder.rs`, the reference's `BGReorderTransform` on figures read from the index - a
-      predicate's rows and distinct objects from `GPOS`, its distinct subjects counted up to 65,536
-      rows and sampled from the (subject, predicate) pairs past that, a predicate and object's exact
-      count - which the reference prefers to VoID statistics wherever it can count, as here it always
-      can. A pattern of several triples goes to spareval as a chain of `LATERAL` joins in that order:
-      an index lookup a row, as the reference evaluates a pattern (D11). Orders within 1% of each
-      other keep the order as written, where the reference's margin is 1e-9: a sampled count is
-      that far off, and broke ties against the order whose lookups ran in subject order)
+      (`sparql/reorder.rs`. With statistics, the reference's `BGReorderTransform` on figures read
+      from the index graph by graph as its `PredicateFigures` reads them - a predicate's rows and
+      distinct objects from `GPOS`, its distinct subjects counted up to 65,536 rows and estimated
+      past that from its sample of the graph's (subject, predicate) pairs, a predicate and object's
+      exact count - and its margin of 1e-9; without them, as the reference falls back to
+      `ReorderLib.fixed()`, Jena's fixed weights. Either way after what Jena's optimizer makes of
+      the pattern: joined patterns merged, a filter's conjuncts cutting it where they are placed, a
+      variable equated with an IRI or a string made that term, what a row before an `OPTIONAL`, a
+      `BIND`, a `VALUES`, a `LATERAL` or - the reference's own `MinusJoin` - a `MINUS` binds set. A
+      pattern of several triples goes to spareval as a chain of `LATERAL` joins in that order: an
+      index lookup a row, as the reference evaluates a pattern (D11))
 - [x] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
       ids, parallel scans, the graph-variable walk
       (`sparql/fast.rs`: `COUNT(*)` and `COUNT(?x)` of one pattern; grouped by the graph, by the
@@ -781,12 +784,25 @@ cannot be found.
 - [ ] The rest of `GroupOnIds`: aggregates under `GRAPH ?g` and `GRAPH <iri>`, over a `UNION`, by a
       key that is an expression, `SAMPLE` and `GROUP_CONCAT` (the reference leaves the last two, and
       keys that are expressions, to Jena's group too). Here those are the evaluator's, as before
-- [ ] The reference's join order where a pattern of three triples meets an `OPTIONAL`
+- [x] The reference's join order where a pattern of three triples meets an `OPTIONAL`
       (found 2026-12-14, `testdata/sparql/frame/frame.rq` query 8: `?c a geo:FeatureCollection ;
-      rdfs:member ?f . OPTIONAL { ?c dct:title ?t } ?f ?p ?o`). The same 132 solutions, in another
-      order: after a collection's first member the reference goes on to its other members, ours to the
-      same member of the next collection - the first pattern chosen is not the reference's. The answer is
-      the same; a graph built from it is written in another order
+      rdfs:member ?f . OPTIONAL { ?c dct:title ?t } ?f ?p ?o`; the same 132 solutions came in another
+      order. The store has no VoID statistics, and the reference then orders by Jena's fixed weights -
+      `?c a <class>` 5, `?c <p> ?f` 30 - not by its counts, which we had used for every store. Query 8
+      now comes in the reference's order, its framed JSON-LD byte for byte. `tests/sparql.rs`: 47
+      queries of `testdata/sparql/order.rq` - filters placed, equalities, `OPTIONAL` with and without
+      a condition, `BIND`, `VALUES` before and after, `LATERAL`, `MINUS`, `GRAPH`, blank nodes, triple
+      terms - give the reference's rows in its order over the store without statistics and over one
+      with them, but for one `UNION`; before, 7 of them came in another order)
+- [ ] Solutions in the reference's order where it is not the order of a pattern's triples: of the 115
+      answers of several rows in `testdata/sparql/sq.rq`, 94 come in the reference's order, and the
+      other 21 are, as far as told so far, a `UNION`'s branches (spareval's optimizer orders them by
+      their hashes, sparopt's `union_all`; also alternative paths), the groups of `GROUP BY`, property
+      paths (and the reference's `PathMerge`, which moves triples across a path), and the graphs of
+      `FROM` with several graphs and of `GRAPH ?g`. Not done either: Jena's `TransformFilterImplicitJoin`
+      and `TransformFilterDisjunction`, a filter placed into a join or an `OPTIONAL` rather than over a
+      pattern, and, in a store with statistics, the values of the row a pattern after another is
+      ordered against - set here, but not known. The answers are the same
 - [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
       (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
       pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,

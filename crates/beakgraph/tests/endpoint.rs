@@ -212,9 +212,6 @@ fn the_user_profile_frames_graph_answers() {
         let text = std::fs::read_to_string(testdata(&format!("sparql/frame/{queries}"))).unwrap().replace("\r\n", "\n");
         for (i, query) in text.split("\n----\n").filter(|q| !q.trim().is_empty()).enumerate() {
             let name = format!("{prefix}{:02}", i + 1);
-            if name == "08" {
-                continue; // its solutions come in another order than Jena's
-            }
             let expected = std::fs::read(testdata(&format!("sparql/frame/{name}.jsonld"))).unwrap();
             let by_get = get(port, &format!("/rdf/query?query={}", q(query)), profile);
             assert_eq!((by_get.status, by_get.header("Content-Type")), (200, Some("application/ld+json")), "{name}");
