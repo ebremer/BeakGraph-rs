@@ -172,6 +172,27 @@ impl Index {
         self.scan_within(graph, bound.map(Bound::from))
     }
 
+    /// The first level's rows of graph `graph`, which [`Index::scan_rows`]
+    /// scans a part of at a time.
+    #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+    pub(crate) fn graph_run(&self, graph: u64) -> Range<u64> {
+        match &self.levels {
+            Some(levels) if graph != 0 => levels[0].run(graph),
+            _ => 0..0,
+        }
+    }
+
+    /// [`Index::scan`] of a graph with nothing bound, from the first-level
+    /// rows `rows` only (a part of [`Index::graph_run`]): the parts of a
+    /// division of the run read the graph's rows, each once, in order.
+    #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+    pub(crate) fn scan_rows(&self, rows: Range<u64>) -> Scan<'_> {
+        let Some(levels) = &self.levels else {
+            return Scan::empty();
+        };
+        Scan { levels: Some(levels), bound: [Bound::Any; 3], rows: [rows, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
+    }
+
     /// [`Index::scan`], a level bound to an id, to a range of ids, or to none.
     pub(crate) fn scan_within(&self, graph: u64, bound: [Bound; 3]) -> Scan<'_> {
         let Some(levels) = &self.levels else {

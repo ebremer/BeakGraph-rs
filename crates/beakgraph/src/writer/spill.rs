@@ -426,7 +426,9 @@ pub(crate) struct Sorter<R: Record, F: Fn(&R, &R) -> Ordering + Sync> {
     runs: Vec<PathBuf>,
     count: u64,
     /// The run being sorted and written on another thread while records
-    /// come in: at most one, so a sorter holds at most twice its budget.
+    /// come in: at most one. A run is spilled at half the budget, so the run
+    /// filling and the run being written hold no more than the budget - what
+    /// the reference's sorter, which writes as it stops, holds.
     writing: Option<std::thread::JoinHandle<Result<PathBuf>>>,
 }
 
@@ -459,7 +461,7 @@ impl<R: Record + 'static, F: Fn(&R, &R) -> Ordering + Sync + Send + Clone + 'sta
         self.held_bytes += r.weight();
         self.held.push(r);
         self.count += 1;
-        if self.held.len() >= self.budget.records.max(1) || self.held_bytes >= self.budget.bytes {
+        if self.held.len() >= (self.budget.records / 2).max(1) || self.held_bytes >= self.budget.bytes / 2 {
             self.spill()?;
         }
         Ok(())

@@ -145,6 +145,27 @@ fn aggregates_and_distinct_off_the_index() {
         "SELECT (COUNT(DISTINCT ?g) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }",
         "SELECT (COUNT(DISTINCT ?o) AS ?n) WHERE { ?s p:link1 ?o }",
         "SELECT ?n WHERE { { SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o } } FILTER(?n > 0) }",
+        // Counted and listed by any other place of one pattern, row by row.
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?o",
+        "SELECT ?o (COUNT(?s) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?o ORDER BY DESC(?n) ?o LIMIT 10",
+        "SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s p:link0 ?o } GROUP BY ?s",
+        "SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p <http://example.org/item/00042> } GROUP BY ?s",
+        "SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p <http://example.org/item/00042> } GROUP BY ?p",
+        "SELECT ?p (COUNT(*) AS ?n) WHERE { <http://example.org/item/00042> ?p ?o } GROUP BY ?p",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { <http://example.org/item/00042> ?p ?o } GROUP BY ?o",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { _:b ?p ?o } GROUP BY ?o",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?o",
+        "SELECT ?s (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s p:value0 ?o } } GROUP BY ?s HAVING (?n > 1)",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { GRAPH <http://example.org/graph/3> { ?s ?p ?o } } GROUP BY ?o",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { ?s ex:says ?o } GROUP BY ?o",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?o HAVING (?n > 2) ORDER BY ?n ?o",
+        "SELECT DISTINCT ?o WHERE { ?s ?p ?o }",
+        "SELECT DISTINCT ?o WHERE { GRAPH ?g { ?s ?p ?o } }",
+        "SELECT DISTINCT ?s WHERE { ?s p:tag0 ?o }",
+        "SELECT DISTINCT ?o WHERE { <http://example.org/item/00042> ?p ?o }",
+        "SELECT (COUNT(DISTINCT ?o) AS ?n) WHERE { ?s ?p ?o }",
+        "SELECT (COUNT(DISTINCT ?s) AS ?n) WHERE { GRAPH ?g { ?s p:value1 ?o } }",
+        "SELECT (COUNT(DISTINCT ?o) AS ?n) WHERE { ?s ex:says ?o }",
         "SELECT ?p ?n (COUNT(*) AS ?pairs) WHERE { ?x p:link0 ?y { SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p } } GROUP BY ?p ?n",
         // Not fast paths: repeated variables, two aggregates, a merged default graph.
         "SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?s }",
@@ -152,6 +173,9 @@ fn aggregates_and_distinct_off_the_index() {
         "SELECT (COUNT(*) AS ?n) FROM <http://example.org/graph/3> FROM <http://example.org/graph/4> WHERE { ?s ?p ?o }",
         "SELECT DISTINCT ?p FROM <http://example.org/graph/3> FROM <http://example.org/graph/4> WHERE { ?s ?p ?o }",
         "SELECT ?p (COUNT(*) AS ?n) FROM NAMED <http://example.org/graph/5> WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?p",
+        "SELECT ?o (COUNT(*) AS ?n) WHERE { GRAPH <urn:x-arq:UnionGraph> { ?s ?p ?o } } GROUP BY ?o",
+        "SELECT ?o (COUNT(*) AS ?n) FROM <http://example.org/graph/3> FROM <http://example.org/graph/4> WHERE { ?s ?p ?o } GROUP BY ?o",
+        "SELECT ?o (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?o",
     ];
     let queries: Vec<String> = shapes.iter().map(|q| format!("{P}{q}")).collect();
     same("gen/gen.h5", &queries);

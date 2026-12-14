@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use crate::Result;
 use crate::container::Container;
 use crate::ingest::Normalizer;
 use crate::iri;
@@ -10,6 +9,7 @@ use crate::rdf;
 use crate::term::Quad;
 use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
 use crate::writer::{DiskOptions, DiskStoreBuilder, StoreBuilder};
+use crate::{Error, Result};
 
 /// What a conversion read and wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +93,11 @@ pub struct BuildOptions {
     /// The spatial index of the WKT literals (`-spatial`, SPEC §10.2):
     /// their Hilbert cells, in the graph `urn:x-beakgraph:Spatial`.
     pub spatial: bool,
+    /// With `spatial`, the 2-D shape features of each polygon (`-features`,
+    /// SPEC §10 (D)), in the default graph: informational.
+    pub features: bool,
+    /// The native arrays (`-arrays` and its settings, SPEC §7.6c, §7.6e).
+    pub arrays: Option<crate::arrays::ArrayOptions>,
 }
 
 /// One engine or the other, behind the calls a build makes.
@@ -145,6 +150,11 @@ pub fn convert_with(
     container: Option<Container>,
     options: &BuildOptions,
 ) -> Result<Converted> {
+    if options.disk.is_some() && options.arrays.is_some() {
+        return Err(Error::unsupported(
+            "-arrays is written by the in-memory engines (-method 0, 2, 3); the disk engine (-method 1, 4, 5) does not write it yet",
+        ));
+    }
     // On disk, a document's table of blank nodes may go to disk too.
     let mut normalizer = match &options.disk {
         None => Normalizer::new(),
@@ -155,7 +165,9 @@ pub fn convert_with(
         }
     };
     let mut builder = match &options.disk {
-        None => Builder::Memory(Box::new(StoreBuilder::new().sequence_index(options.sequence_index).threads(options.threads))),
+        None => Builder::Memory(Box::new(
+            StoreBuilder::new().sequence_index(options.sequence_index).threads(options.threads).arrays(options.arrays.clone()),
+        )),
         Some(disk) => {
             let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             std::fs::create_dir_all(near)?;
@@ -178,6 +190,11 @@ pub fn convert_with(
         if options.spatial {
             for derived in crate::spatial::index_quads(&quad) {
                 builder.add_derived(&derived)?;
+            }
+            if options.features {
+                for derived in crate::spatial::features::feature_quads(&quad) {
+                    builder.add_derived(&derived)?;
+                }
             }
         }
         Ok(())

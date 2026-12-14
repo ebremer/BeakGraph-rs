@@ -518,8 +518,8 @@ impl AggregateFunctionAccumulator for Chooser {
         let better = match (&self.chosen, self.choose) {
             (None, _) => true,
             (Some(_), Choose::First) => false,
-            (Some((best, _)), Choose::Least) => best.compare(&key) == Ordering::Greater,
-            (Some((best, _)), Choose::Greatest) => best.compare(&key) == Ordering::Less,
+            (Some((best, kept)), Choose::Least) => best.compare(kept, &key, &term) == Ordering::Greater,
+            (Some((best, kept)), Choose::Greatest) => best.compare(kept, &key, &term) == Ordering::Less,
         };
         if better {
             self.chosen = Some((key, term));

@@ -194,13 +194,26 @@ pub struct NodeMap {
     /// Blank node identifiers given so far, by the label the document used.
     labels: HashMap<String, String>,
     counter: u64,
+    /// For each property of many values, where each of them is, by hash: a
+    /// value is added once without being compared with all those before it.
+    index: HashMap<String, HashMap<String, HashMap<String, Positions>>>,
 }
+
+/// The values of a property up to `indexed`, by [`Json::equality_hash`].
+#[derive(Default)]
+struct Positions {
+    indexed: usize,
+    by_hash: HashMap<u64, Vec<usize>>,
+}
+
+/// A property of fewer values than this is searched value by value.
+const INDEXED_FROM: usize = 32;
 
 impl NodeMap {
     fn new() -> Self {
         let mut graphs = IndexMap::new();
         graphs.insert("@default".to_owned(), IndexMap::new());
-        NodeMap { graphs, labels: HashMap::new(), counter: 0 }
+        NodeMap { graphs, labels: HashMap::new(), counter: 0, index: HashMap::new() }
     }
 
     /// A blank node identifier no node has yet.
@@ -231,6 +244,9 @@ impl NodeMap {
     }
 
     fn set(&mut self, graph: &str, subject: &str, property: &str, value: Json) {
+        if let Some(properties) = self.index.get_mut(graph).and_then(|g| g.get_mut(subject)) {
+            properties.remove(property);
+        }
         self.graphs.entry(graph.to_owned()).or_default().entry(subject.to_owned()).or_default().insert(property.to_owned(), value);
     }
 
@@ -239,13 +255,40 @@ impl NodeMap {
         let (Some(subject), Some(property)) = (subject, property) else {
             return;
         };
-        match self.get_mut(graph, subject, property) {
-            Some(Json::Array(values)) => {
-                if !(unique && values.contains(&value)) {
-                    values.push(value);
-                }
+        let values = self.graphs.get_mut(graph).and_then(|g| g.get_mut(subject)).and_then(|s| s.get_mut(property));
+        let Some(Json::Array(values)) = values else {
+            return self.set(graph, subject, property, Json::Array(vec![value]));
+        };
+        if unique && values.len() < INDEXED_FROM {
+            if !values.contains(&value) {
+                values.push(value);
             }
-            _ => self.set(graph, subject, property, Json::Array(vec![value])),
+        } else if unique {
+            // As Titanium does, a value equal to one before is left out - found by its hash.
+            if !self.index.get(graph).and_then(|g| g.get(subject)).is_some_and(|s| s.contains_key(property)) {
+                self.index
+                    .entry(graph.to_owned())
+                    .or_default()
+                    .entry(subject.to_owned())
+                    .or_default()
+                    .insert(property.to_owned(), Positions::default());
+            }
+            let positions =
+                self.index.get_mut(graph).and_then(|g| g.get_mut(subject)).and_then(|s| s.get_mut(property)).expect("just made");
+            if positions.indexed > values.len() {
+                *positions = Positions::default();
+            }
+            for (i, v) in values.iter().enumerate().skip(positions.indexed) {
+                positions.by_hash.entry(v.equality_hash()).or_default().push(i);
+            }
+            let hash = value.equality_hash();
+            if !positions.by_hash.get(&hash).is_some_and(|at| at.iter().any(|&i| values[i] == value)) {
+                positions.by_hash.entry(hash).or_default().push(values.len());
+                values.push(value);
+            }
+            positions.indexed = values.len();
+        } else {
+            values.push(value);
         }
     }
 }
@@ -532,6 +575,22 @@ mod tests {
         })
         .unwrap();
         out
+    }
+
+    #[test]
+    fn a_value_equal_to_one_before_is_left_out_however_many_there_are() {
+        // Past the values searched one by one: the same value object again, its members in
+        // another order, and 1.0 and 1.00 (not equal, as `BigDecimal.equals` has them).
+        let mut values: Vec<String> = (0..40).map(|i| format!(r#"{{"@value": "v{}"}}"#, i % 35)).collect();
+        values.push(r#"{"@value": "x", "@language": "en"}"#.into());
+        values.push(r#"{"@language": "en", "@value": "x"}"#.into());
+        values.extend([r#"{"@value": 1.0}"#, r#"{"@value": 1.00}"#, r#"{"@value": 1.0}"#].map(String::from));
+        let got = quads(&format!(r#"[{{"@id": "http://ex/s", "http://ex/p": [{}]}}]"#, values.join(", ")));
+        let mut want: Vec<String> = (0..35).map(|i| format!(r#"http://ex/s http://ex/p "v{i}"^^xsd:string"#)).collect();
+        want.push(r#"http://ex/s http://ex/p "x"@en"#.into());
+        // Titanium writes both as the integer 1.
+        want.extend([r#"http://ex/s http://ex/p "1"^^xsd:integer"#, r#"http://ex/s http://ex/p "1"^^xsd:integer"#].map(String::from));
+        assert_eq!(got, want);
     }
 
     #[test]

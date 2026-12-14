@@ -1,0 +1,3 @@
+PREFIX : <http://example/>
+:s :p :o .
+_:g { :s :q "in a graph named by a blank node" . }

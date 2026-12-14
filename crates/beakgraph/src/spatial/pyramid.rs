@@ -30,7 +30,7 @@ pub const MAX_TILES: u64 = 65_536;
 pub type Polygon = Vec<Vec<Coord>>;
 
 /// `Math.round` as Java rounds a double: to the nearest, a half upward.
-fn java_round(x: f64) -> f64 {
+pub(crate) fn java_round(x: f64) -> f64 {
     if x.is_nan() {
         return 0.0;
     }

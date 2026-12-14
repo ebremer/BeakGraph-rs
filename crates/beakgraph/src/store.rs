@@ -10,8 +10,12 @@ use crate::index::{Bound, Index, Position, Scan};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Quad, Term, UNION_GRAPH, has_scheme};
 use crate::{Error, Result, iri};
 
-/// The newest format version this build reads (SPEC §4.1).
+/// The format version the writers stamp a store with (SPEC §4.1): 7, or 8
+/// for a store some of whose sequences are held only in `/.BG/arrays`.
 pub const FORMAT_VERSION: u32 = 7;
+
+/// The newest format version this build reads (SPEC §4.1, §7.6e).
+pub const MAX_FORMAT_VERSION: u32 = 8;
 
 /// The name of the dictionary group.
 pub const DICTIONARY: &str = "dictionary";
@@ -57,6 +61,17 @@ impl BeakGraph {
     /// store read in place by range requests ([`crate::remote`]), whose base
     /// is the URL (without its query) unless one is set: its relative IRIs
     /// resolve against where it is served from, as the reference resolves them.
+    ///
+    /// ```
+    /// use beakgraph::BeakGraph;
+    ///
+    /// // One store in each container, as the reference wrote it: the same quads.
+    /// for name in ["appendixA.h5", "appendixA.zarr", "appendixA.zarr.zip"] {
+    ///     let bg = BeakGraph::open(format!("../../testdata/appendix_a/{name}"))?;
+    ///     assert_eq!(bg.num_quads(), 24);
+    /// }
+    /// # Ok::<_, beakgraph::Error>(())
+    /// ```
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         crate::remote::caught(|| {
@@ -82,9 +97,9 @@ impl BeakGraph {
     pub fn from_group(bg: &Group, container: Container) -> Result<Self> {
         // A file with no formatVersion attribute is version 1 (SPEC §4.1).
         let format_version = if bg.has_attr("formatVersion") { bg.int_attr("formatVersion")? } else { 1 };
-        if format_version > FORMAT_VERSION as i64 {
+        if format_version > MAX_FORMAT_VERSION as i64 {
             return Err(Error::unsupported(format!(
-                "format version {format_version} is newer than this build supports ({FORMAT_VERSION}). Upgrade BeakGraph."
+                "format version {format_version} is newer than this build supports ({MAX_FORMAT_VERSION}). Upgrade BeakGraph."
             )));
         }
         if format_version < 1 {
@@ -95,7 +110,7 @@ impl BeakGraph {
         let dictionary_group = bg
             .group(DICTIONARY)
             .ok_or_else(|| Error::format(format!("'{}' has no '{DICTIONARY}' group (SPECIFICATIONS.md §4)", bg.path())))?;
-        let dictionary = Dictionary::open(dictionary_group)?;
+        let dictionary = Dictionary::open_with(dictionary_group, bg.group(crate::arrays::ARRAYS))?;
         let index = |name: &'static str, order: [Position; 3]| -> Result<Index> {
             match bg.group(name) {
                 Some(group) => Index::open(group, name, order, format_version),
@@ -288,6 +303,19 @@ impl BeakGraph {
             self.gspo.scan_within(graph, [subject.into(), predicate.into(), object])
         };
         QuadIdIter { graph, through_gpos, scan }
+    }
+
+    /// The `GSPO` first-level rows of graph `graph`: its subjects' rows.
+    #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+    pub(crate) fn gspo_run(&self, graph: u64) -> std::ops::Range<u64> {
+        self.gspo.graph_run(graph)
+    }
+
+    /// The quads of graph `graph` under the `GSPO` first-level rows `rows`
+    /// (a part of [`BeakGraph::gspo_run`]), nothing bound.
+    #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+    pub(crate) fn quad_ids_rows(&self, graph: u64, rows: std::ops::Range<u64>) -> QuadIdIter<'_> {
+        QuadIdIter { graph, through_gpos: false, scan: self.gspo.scan_rows(rows) }
     }
 
     /// The terms of a quad of ids, resolved against the base if there is one.

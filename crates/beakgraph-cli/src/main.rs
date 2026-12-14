@@ -4,6 +4,7 @@
 //! that a script written for one runs with the other. Exit codes: 0 success,
 //! 1 bad arguments or missing paths, 2 at least one conversion, export,
 //! query or store failed.
+#![forbid(unsafe_code)]
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use beakgraph::BeakGraph;
+use beakgraph::arrays::{ArrayOptions, TimeUnit};
 use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::{Exported, has_named_graphs, write_jsonld, write_lines, write_turtle};
@@ -34,14 +36,33 @@ Usage: beakgraph [options]
     -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
     -seqindex          Also write the element index of the RDF-array sequences: which
                        sequences hold each element
+    -arrays            Also write the RDF-array sequences as native typed arrays under
+                       /.BG/arrays (format v7), which h5py, zarr-python, numpy, pandas and
+                       xarray read directly: numeric tensors and ragged arrays, and record
+                       tables for sequences that mix strings, numbers and dates by position;
+                       a second copy, the canonical store stays complete
+    -arrays-only       As -arrays, but the numeric sequences the arrays hold are stored only
+                       there (format v8): their numbers get no dictionary rows of their own.
+                       Record classes keep their canonical rows
+    -arrays-min-rows <n>  With -arrays: the sequences of one type, inner shape and length it
+                       takes for a tensor class of their own (default 16; the rest of a type
+                       and inner shape share a ragged class)
+    -arrays-min <n>    With -arrays: the fewest leaves a sequence packs with (default 2)
+    -arrays-time-unit <u>  With -arrays: what the xsd:dateTime columns of record classes count
+                       since 1970: s, ms, us (the default) or ns
+    -arrays-compress   With -arrays: compress the arrays (HDF5: chunked, shuffle and
+                       deflate; Zarr: sharded, zstd)
     -void              Also write the VoID/SD statistics graph (urn:x-beakgraph:void),
                        counted exactly
     -voidsketch        The same, exact up to 65536 distinct nodes a counter and estimated
                        past that (HyperLogLog, as the reference estimates)
     -voidbase <iri>    The sd:Dataset the statistics describe (default urn:x-beakgraph:dataset)
     -spatial           Also write the spatial index of the geo:wktLiteral objects: each
-                       geometry's Hilbert cells, in urn:x-beakgraph:Spatial (not the
-                       reference's viewer pyramid and tiles)
+                       geometry's Hilbert cells and the viewer's pyramid, in
+                       urn:x-beakgraph:Spatial, and the pyramid's grid tiles
+    -features          With -spatial: also each polygon's 2-D shape features (area,
+                       perimeter, axes, ...) in the default graph; the ones measured on
+                       pixels are informational, as the reference's are
     -jsonLdRemote      Fetch a JSON-LD document's http(s) @context references (each once);
                        without it a context is read from the source tree only
     -cores <n>         Threads each conversion builds with (default: every processor);
@@ -61,7 +82,8 @@ Usage: beakgraph [options]
                        (default 2097152 with -method 1, else 4194304)
     -mergeFanIn <n>    Disk engine: runs merged at once, at least 2 (default 64 with
                        -method 1, else 128)
-    -status            Accepted for compatibility
+    -status            Number each conversion as it ends (per-file mode), and print the
+                       reference's counters at the end of a run
 
   Export stores back to RDF:
     -src <store|dir|url> -export NT|NQ|TTL|TRIG|JSON-LD
@@ -125,12 +147,20 @@ struct Options {
     zarr: bool,
     zip: bool,
     seqindex: bool,
+    arrays: bool,
+    arrays_only: bool,
+    arrays_compress: bool,
+    arrays_min_rows: Option<String>,
+    arrays_min: Option<String>,
+    arrays_time_unit: Option<String>,
     json_ld_remote: bool,
     void: bool,
     voidsketch: bool,
     voidbase: Option<String>,
     deep: bool,
     spatial: bool,
+    features: bool,
+    status: bool,
     compress: bool,
     version: bool,
     help: bool,
@@ -192,7 +222,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-compress" => o.compress = true,
             "-version" | "-v" => o.version = true,
             "-help" => o.help = true,
-            "-status" => {}
+            "-status" => o.status = true,
             "-huge" => o.huge = true,
             "-cores" => o.cores = at_least_one(arg, &value(&mut i, arg)?)?,
             "-threads" => o.threads = at_least_one(arg, &value(&mut i, arg)?)?,
@@ -214,9 +244,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-idSpillBatch" => o.id_batch = Some(at_least_one(arg, &value(&mut i, arg)?)?),
             "-mergeFanIn" => o.fan_in = Some(at_least_one(arg, &value(&mut i, arg)?)?),
             "-spatial" => o.spatial = true,
-            "-features" | "-arrays" | "-arrays-min-rows" | "-arrays-min" | "-arrays-time-unit" | "-arrays-compress" | "-arrays-only" => {
-                return Err(format!("{arg} is not implemented yet in this build (see TODO.md)"));
-            }
+            "-features" => o.features = true,
+            "-arrays" => o.arrays = true,
+            "-arrays-only" => o.arrays_only = true,
+            "-arrays-compress" => o.arrays_compress = true,
+            "-arrays-min-rows" => o.arrays_min_rows = Some(value(&mut i, arg)?),
+            "-arrays-min" => o.arrays_min = Some(value(&mut i, arg)?),
+            "-arrays-time-unit" => o.arrays_time_unit = Some(value(&mut i, arg)?),
             other => return Err(format!("unknown option {other}")),
         }
         i += 1;
@@ -448,6 +482,7 @@ fn run_export(options: &Options, format: &str) -> u8 {
         }
     };
     let mut failed = 0;
+    let mut tally = Tally { rdf: stores.len() as u64, ..Tally::default() };
     for store in &stores {
         let result = (|| -> beakgraph::Result<PathBuf> {
             let bg = BeakGraph::open(store)?;
@@ -518,6 +553,10 @@ fn run_export(options: &Options, format: &str) -> u8 {
             }
         }
     }
+    if options.status {
+        tally.failed = failed;
+        tally.print();
+    }
     if failed > 0 { 2 } else { 0 }
 }
 
@@ -547,23 +586,89 @@ fn container_of_name(dest: &Path) -> Option<Container> {
 }
 
 /// Every RDF source under `root`, in path order, with its path relative to `root`.
-fn find_sources(root: &Path) -> std::io::Result<Vec<PathBuf>> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+/// The reference's end-of-run counters (`FileCounter`), printed with `-status`.
+#[derive(Default)]
+struct Tally {
+    directories: u64,
+    rdf: u64,
+    other: u64,
+    zero: u64,
+    unreadable: u64,
+    skipped: u64,
+    failed: u64,
+}
+
+impl Tally {
+    /// What a single source counts as.
+    fn of_file(path: &Path) -> Tally {
+        let empty = std::fs::metadata(path).is_ok_and(|m| m.len() == 0);
+        Tally { rdf: u64::from(!empty), zero: u64::from(empty), ..Tally::default() }
+    }
+
+    /// As the reference prints it, a blank line after.
+    fn print(&self) {
+        let successful = self.rdf as i64 - self.failed as i64 - self.skipped as i64;
+        let rule = "================================";
+        println!(
+            "{rule}\nDirectories            : {}\nRDF files              : {}\nOther files            : {}\n{rule}\n\
+             Zero Length files      : {}\nUnreadable (skipped)   : {}\nSkipped (existing)     : {}\n\
+             Failed Conversions     : {}\nSuccessful Conversions : {successful}\n{rule}\n",
+            self.directories, self.rdf, self.other, self.zero, self.unreadable, self.skipped, self.failed
+        );
+    }
+}
+
+/// The sources under `root`, in path order, counted as the reference counts
+/// them: a directory that cannot be read, or that leads back to one it is
+/// in, is passed over and counted unreadable.
+fn find_sources(root: &Path, tally: &mut Tally) -> std::io::Result<Vec<PathBuf>> {
+    fn walk(dir: &Path, ancestors: &mut Vec<PathBuf>, out: &mut Vec<PathBuf>, tally: &mut Tally) -> std::io::Result<()> {
+        let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned());
+        if ancestors.contains(&real) {
+            eprintln!("Skipping {}: it links back to its ancestor {}", dir.display(), real.display());
+            tally.unreadable += 1;
+            return Ok(());
+        }
+        let read = match std::fs::read_dir(dir) {
+            Ok(read) => read,
+            Err(e) if !ancestors.is_empty() => {
+                eprintln!("Skipping unreadable {}: {e}", dir.display());
+                tally.unreadable += 1;
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        tally.directories += 1;
+        ancestors.push(real);
+        let mut entries: Vec<PathBuf> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
         entries.sort();
         for path in entries {
             if path.is_dir() {
                 if !is_zarr_store(&path) {
-                    walk(&path, out)?;
+                    walk(&path, ancestors, out, tally)?;
                 }
-            } else if Syntax::of(&path).is_some() {
+                continue;
+            }
+            let supported = Syntax::of(&path).is_some();
+            match std::fs::metadata(&path) {
+                Ok(m) if m.len() == 0 => tally.zero += 1,
+                Ok(_) if supported => tally.rdf += 1,
+                Ok(_) => tally.other += 1,
+                Err(e) => {
+                    eprintln!("Skipping unreadable {}: {e}", path.display());
+                    tally.unreadable += 1;
+                    continue;
+                }
+            }
+            if supported {
                 out.push(path);
             }
         }
+        ancestors.pop();
         Ok(())
     }
     let mut out = Vec::new();
-    walk(root, &mut out)?;
+    walk(root, &mut Vec::new(), &mut out, tally)?;
     Ok(out)
 }
 
@@ -597,7 +702,40 @@ fn disk_options(options: &Options) -> Option<DiskOptions> {
     })
 }
 
+/// `-arrays` (or `-arrays-only`, which implies it) and its settings, or `None` without either.
+fn array_options(options: &Options) -> Result<Option<ArrayOptions>, String> {
+    if !options.arrays && !options.arrays_only {
+        return Ok(None);
+    }
+    let int = |name: &str, v: &Option<String>, default: u64| -> Result<u64, String> {
+        match v {
+            None => Ok(default),
+            Some(v) => match v.trim().parse::<i32>() {
+                Ok(n) if n >= 1 => Ok(n as u64),
+                Ok(_) => Err("-arrays-min-rows and -arrays-min must be at least 1".into()),
+                Err(_) => Err(format!("Parameter {name} must be a whole number; found \"{v}\"")),
+            },
+        }
+    };
+    let unit = options.arrays_time_unit.as_deref().unwrap_or("us");
+    let time_unit = TimeUnit::of(unit).ok_or_else(|| format!("-arrays-time-unit is s, ms, us or ns, not '{unit}'"))?;
+    Ok(Some(ArrayOptions {
+        min_rows: int("-arrays-min-rows", &options.arrays_min_rows, 16)?,
+        min_leaves: int("-arrays-min", &options.arrays_min, 2)?,
+        compress: options.arrays_compress,
+        time_unit,
+        only: options.arrays_only,
+    }))
+}
+
 fn run_convert(options: &Options) -> u8 {
+    let arrays = match array_options(options) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return 1;
+        }
+    };
     let build = BuildOptions {
         sequence_index: options.seqindex,
         void: if options.void {
@@ -611,7 +749,13 @@ fn run_convert(options: &Options) -> u8 {
         threads: options.cores,
         disk: disk_options(options),
         spatial: options.spatial,
+        features: options.features,
+        arrays,
     };
+    if options.features && !options.spatial {
+        eprintln!("Error: -features needs -spatial\n\n{USAGE}");
+        return 1;
+    }
     let (Some(src), Some(dest)) = (&options.src, &options.dest) else {
         eprintln!("Error: converting needs both -src and -dest\n\n{USAGE}");
         return 1;
@@ -625,8 +769,9 @@ fn run_convert(options: &Options) -> u8 {
     if options.merge {
         // One store from everything under -src. A destination without a store's
         // suffix is a directory that receives "merged".
+        let mut tally = Tally::default();
         let sources = if src.is_dir() {
-            match find_sources(src) {
+            match find_sources(src, &mut tally) {
                 Ok(s) => s,
                 Err(e) => {
                     eprintln!("Error scanning {}: {e}", src.display());
@@ -634,6 +779,7 @@ fn run_convert(options: &Options) -> u8 {
                 }
             }
         } else {
+            tally = Tally::of_file(src);
             vec![src.clone()]
         };
         let (target, container) = match container_of_name(dest).filter(|_| !dest.is_dir() || is_zarr_store(dest)) {
@@ -642,19 +788,25 @@ fn run_convert(options: &Options) -> u8 {
         };
         let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let root = src.is_dir().then_some(src.as_path());
-        return match convert_with(&refs, root, &target, Some(container), &build) {
+        let code = match convert_with(&refs, root, &target, Some(container), &build) {
             Ok(done) => {
                 eprintln!("Merged {} source(s), {} quads -> {}", sources.len(), done.source_quads, target.display());
                 0
             }
             Err(e) => {
                 eprintln!("Failed to merge into {}: {e}", target.display());
+                tally.failed += 1;
                 2
             }
         };
+        if options.status {
+            tally.print();
+        }
+        return code;
     }
 
     // Per-file mode: one store a source.
+    let mut tally = if src.is_file() { Tally::of_file(src) } else { Tally::default() };
     let jobs: Vec<(PathBuf, PathBuf, Container)> = if src.is_file() {
         if dest.is_dir() && !is_zarr_store(dest) {
             vec![(src.clone(), dest.join(format!("{}{}", source_stem(src), named.suffix())), named)]
@@ -662,7 +814,7 @@ fn run_convert(options: &Options) -> u8 {
             vec![(src.clone(), dest.clone(), container_of_name(dest).unwrap_or(named))]
         }
     } else {
-        let sources = match find_sources(src) {
+        let sources = match find_sources(src, &mut tally) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("Error scanning {}: {e}", src.display());
@@ -705,7 +857,8 @@ fn run_convert(options: &Options) -> u8 {
         }
         runnable.push((source, target, container));
     }
-    // `-threads` conversions at once, each reported as it ends.
+    // `-threads` conversions at once, each reported as it ends (numbered, with -status).
+    let total = runnable.len();
     let next = std::sync::Mutex::new(runnable.into_iter());
     let done_ok = std::sync::atomic::AtomicUsize::new(0);
     let done_failed = std::sync::atomic::AtomicUsize::new(0);
@@ -715,14 +868,20 @@ fn run_convert(options: &Options) -> u8 {
                 loop {
                     let job = next.lock().unwrap_or_else(|e| e.into_inner()).next();
                     let Some((source, target, container)) = job else { break };
-                    match convert_with(&[&source], None, &target, Some(container), &build) {
+                    let result = convert_with(&[&source], None, &target, Some(container), &build);
+                    let ended = |counter: &std::sync::atomic::AtomicUsize| {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let n = done_ok.load(std::sync::atomic::Ordering::Relaxed) + done_failed.load(std::sync::atomic::Ordering::Relaxed);
+                        if options.status { format!("[{n}/{total}] ") } else { String::new() }
+                    };
+                    match result {
                         Ok(done) => {
-                            eprintln!("Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
-                            done_ok.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let at = ended(&done_ok);
+                            eprintln!("{at}Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
                         }
                         Err(e) => {
-                            eprintln!("Failed to convert {}: {e}", source.display());
-                            done_failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let at = ended(&done_failed);
+                            eprintln!("{at}Failed to convert {}: {e}", source.display());
                         }
                     }
                 }
@@ -732,5 +891,9 @@ fn run_convert(options: &Options) -> u8 {
     converted += done_ok.into_inner();
     failed += done_failed.into_inner();
     eprintln!("Converted: {converted}   Skipped (existing): {skipped}   Skipped (empty): {empty}   Failed: {failed}");
+    if options.status {
+        (tally.skipped, tally.failed) = (skipped as u64, failed as u64);
+        tally.print();
+    }
     if failed > 0 { 2 } else { 0 }
 }

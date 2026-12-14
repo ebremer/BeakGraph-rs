@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::write::{AttrValue, Node, NodeKind, Sink, publish_file, sibling};
+use super::typed::{Codec, ElementType, Storage, TypedArray, TypedSpec, TypedValues, crc32c, vlen_utf8};
+use super::write::{AttrValue, Node, NodeKind, Sink, TypedPlace, publish_file, sibling};
 use super::{Array, Attr, Attrs, Group, STORE_GROUP};
 use crate::io::{Data, Mapped};
 use crate::{Error, Result};
@@ -164,11 +165,11 @@ fn read_node(
         }
         Some("array") => {
             expect_node(&doc, "array", &shown)?;
-            let bytes = match byte_array(&doc, &shown) {
-                Ok(layout) => Ok(read_chunks(keys, path, &shown, layout)?),
-                Err(why) => Err(why),
+            let (bytes, typed) = match byte_array(&doc, &shown) {
+                Ok(layout) => (Ok(read_chunks(keys, path, &shown, layout)?), Err(format!("'{shown}' is not a typed array"))),
+                Err(why) => (Err(why), typed_array(keys, path, &shown, &doc)?),
             };
-            Ok(ReadNode::Array(Array { path: shown, attrs: attributes(&doc), bytes }))
+            Ok(ReadNode::Array(Array { path: shown, attrs: attributes(&doc), bytes, typed }))
         }
         other => {
             Err(Error::format(format!("'{shown}' has node_type {other:?}; a Zarr v3 node is a group or an array (SPECIFICATIONS.md §3a)")))
@@ -300,9 +301,182 @@ fn read_chunks(keys: &dyn Keys, path: &str, shown: &str, layout: ByteLayout) -> 
     Data::from_chunks(chunks, chunk_len, len)
 }
 
+/// The codecs of a chunk (or of a shard's inner chunk) of a typed array, or why they are not read.
+fn chunk_codec(codecs: &[Value], ty: ElementType) -> std::result::Result<Codec, String> {
+    let name = |c: &Value| c.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+    let little = |c: &Value| c.pointer("/configuration/endian").and_then(Value::as_str).is_none_or(|e| e == "little");
+    let names: Vec<String> = codecs.iter().map(name).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    match (names.as_slice(), ty) {
+        (["vlen-utf8"], ElementType::Str) => Ok(Codec::VlenUtf8 { zstd: false }),
+        (["vlen-utf8", "zstd"], ElementType::Str) => Ok(Codec::VlenUtf8 { zstd: true }),
+        (["bytes"], t) if t != ElementType::Str && little(&codecs[0]) => Ok(Codec::Raw),
+        (["bytes", "zstd"], t) if t != ElementType::Str && little(&codecs[0]) => Ok(Codec::Zstd),
+        _ => Err(format!("codecs {names:?}")),
+    }
+}
+
+/// An array's metadata and chunks as a typed array of `/.BG/arrays` (SPEC
+/// §7.6c): chunked by whole rows, raw or sharded with zstd inside; or why it is not one.
+fn typed_array(keys: &dyn Keys, path: &str, shown: &str, doc: &Value) -> Result<std::result::Result<TypedArray, String>> {
+    let Some(ty) = doc.get("data_type").and_then(Value::as_str).and_then(ElementType::of_zarr) else {
+        return Ok(Err(format!(
+            "'{shown}' holds data_type {}, no element type of a typed array",
+            doc.get("data_type").unwrap_or(&Value::Null)
+        )));
+    };
+    let unsupported = |what: String| Ok(Err(format!("'{shown}' is a typed array {what}, which is not read")));
+    let dims_of = |v: Option<&Value>| -> Option<Vec<u64>> { v?.as_array()?.iter().map(Value::as_u64).collect() };
+    let (Some(shape), Some(chunk)) = (dims_of(doc.get("shape")), dims_of(doc.pointer("/chunk_grid/configuration/chunk_shape"))) else {
+        return unsupported("without a regular chunk grid".into());
+    };
+    if shape.is_empty() || chunk.len() != shape.len() || chunk[1..] != shape[1..] || chunk[0] == 0 {
+        return unsupported(format!("of chunk shape {chunk:?} for its shape {shape:?}"));
+    }
+    let fill_zero = match doc.get("fill_value") {
+        Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+        Some(Value::Bool(b)) => !b,
+        Some(Value::String(s)) => s.is_empty(),
+        _ => false,
+    };
+    if !fill_zero {
+        return unsupported("whose fill value is not 0, false or \"\"".into());
+    }
+    let encoding = doc.get("chunk_key_encoding").unwrap_or(&Value::Null);
+    let v2 = encoding.get("name").and_then(Value::as_str) == Some("v2");
+    let sep = encoding.pointer("/configuration/separator").and_then(Value::as_str).unwrap_or(if v2 { "." } else { "/" });
+    let key = |i: u64| {
+        let coords: Vec<String> = std::iter::once(i.to_string()).chain((1..shape.len()).map(|_| "0".to_owned())).collect();
+        if v2 { format!("{path}/{}", coords.join(sep)) } else { format!("{path}/c{sep}{}", coords.join(sep)) }
+    };
+    let codecs = doc.get("codecs").and_then(Value::as_array).cloned().unwrap_or_default();
+    let count = shape[0].div_ceil(chunk[0]);
+    let dims =
+        doc.get("dimension_names").and_then(Value::as_array).map(|a| a.iter().map(|d| d.as_str().unwrap_or("").to_owned()).collect());
+    let sharding = codecs.first().filter(|c| c.get("name").and_then(Value::as_str) == Some("sharding_indexed"));
+    let storage = if let (Some(sharding), 1) = (sharding, codecs.len()) {
+        let config = sharding.get("configuration").unwrap_or(&Value::Null);
+        let Some(inner) = dims_of(config.get("chunk_shape")) else { return unsupported("sharded without an inner chunk shape".into()) };
+        if inner.len() != shape.len() || inner[1..] != shape[1..] || inner[0] == 0 || chunk[0] % inner[0] != 0 {
+            return unsupported(format!("of inner chunk shape {inner:?} for its shape {shape:?}"));
+        }
+        let inner_codecs = config.get("codecs").and_then(Value::as_array).cloned().unwrap_or_default();
+        let codec = match chunk_codec(&inner_codecs, ty) {
+            Ok(c) => c,
+            Err(why) => return unsupported(format!("with inner {why}")),
+        };
+        let index_names: Vec<&str> = config
+            .get("index_codecs")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|c| c.get("name").and_then(Value::as_str)).collect())
+            .unwrap_or_default();
+        let checked = match index_names.as_slice() {
+            ["bytes", "crc32c"] => true,
+            ["bytes"] => false,
+            other => return unsupported(format!("with index codecs {other:?}")),
+        };
+        let at_start = config.get("index_location").and_then(Value::as_str) == Some("start");
+        let per = (chunk[0] / inner[0]) as usize;
+        let index_len = per * 16 + if checked { 4 } else { 0 };
+        let mut chunks = Vec::with_capacity(count as usize * per);
+        for i in 0..count {
+            let k = key(i);
+            let Some(shard) = keys.get(&k)? else {
+                chunks.extend((0..per).map(|_| None));
+                continue;
+            };
+            let len = shard.len();
+            if len < index_len as u64 {
+                return Err(Error::format(format!("shard '{k}' of '{shown}' is shorter than its index")));
+            }
+            let at = if at_start { 0 } else { len - index_len as u64 };
+            let index = shard.bytes(at..at + index_len as u64)?;
+            if checked {
+                let stored = u32::from_le_bytes(index[per * 16..].try_into().expect("4 bytes"));
+                if crc32c(&index[..per * 16]) != stored {
+                    return Err(Error::format(format!("shard '{k}' of '{shown}': its index's crc32c does not match")));
+                }
+            }
+            for j in 0..per {
+                let offset = u64::from_le_bytes(index[j * 16..j * 16 + 8].try_into().expect("8 bytes"));
+                let n = u64::from_le_bytes(index[j * 16 + 8..j * 16 + 16].try_into().expect("8 bytes"));
+                if offset == u64::MAX && n == u64::MAX {
+                    chunks.push(None);
+                } else {
+                    let end = offset
+                        .checked_add(n)
+                        .filter(|&e| e <= len)
+                        .ok_or_else(|| Error::format(format!("shard '{k}' of '{shown}': inner chunk {j} lies outside it")))?;
+                    chunks.push(Some(shard.slice(offset..end)?));
+                }
+            }
+        }
+        Storage::Chunks { rows: inner[0], chunks, codec }
+    } else {
+        let codec = match chunk_codec(&codecs, ty) {
+            Ok(c) => c,
+            Err(why) => return unsupported(format!("with {why}")),
+        };
+        let chunks = (0..count).map(|i| keys.get(&key(i))).collect::<Result<Vec<_>>>()?;
+        Storage::Chunks { rows: chunk[0], chunks, codec }
+    };
+    Ok(Ok(TypedArray::new(shown.to_owned(), ty, shape, dims, storage, None)))
+}
+
 // ---------------------------------------------------------------------------
 // Writing
 // ---------------------------------------------------------------------------
+
+/// A typed array's raw chunk holds at most this many bytes (the reference's 16 MiB).
+const TYPED_CHUNK_MAX: u64 = 1 << 24;
+
+/// The chunk shape of a typed array as the reference's writer makes it, and
+/// the inner chunk shape when it is sharded (compressed): whole rows; raw, at
+/// most 16 MiB a chunk; sharded, inner chunks of about 1 MiB in shards of about 64 MiB.
+pub(crate) fn typed_chunking(spec: &TypedSpec, chunk_max: u64) -> (Vec<u64>, Option<Vec<u64>>) {
+    let rows = spec.shape[0].max(1);
+    let row_bytes = spec.row_bytes().max(1);
+    let mut chunk = spec.shape.clone();
+    if spec.compress {
+        let sub = rows.min((1 << 20) / row_bytes).max(1);
+        let shard = sub * (rows.min(((1u64 << 26) / row_bytes).max(1)) / sub).max(1);
+        chunk[0] = sub.max(shard);
+        let mut inner = chunk.clone();
+        inner[0] = sub;
+        (chunk, Some(inner))
+    } else {
+        chunk[0] = rows.min(chunk_max.min(TYPED_CHUNK_MAX) / row_bytes).max(1);
+        (chunk, None)
+    }
+}
+
+/// The typed array being written: its rows gather into a chunk (a shard), written once full.
+struct ZarrTyped {
+    path: String,
+    spec: TypedSpec,
+    chunk: Vec<u64>,
+    inner: Option<Vec<u64>>,
+    buffer: TypedValues,
+    rows: u64,
+    next: u64,
+    keys: Vec<String>,
+}
+
+/// Whether `v` holds only the fill value: 0 (as bytes: -0.0 is not), false or `""`.
+fn all_fill(v: &TypedValues) -> bool {
+    match v {
+        TypedValues::Str(s) => s.iter().all(String::is_empty),
+        other => other.le_bytes().iter().all(|&b| b == 0),
+    }
+}
+
+/// The bytes codec's encoding of values, or vlen-utf8's of strings.
+fn encode_values(v: &TypedValues) -> Vec<u8> {
+    match v {
+        TypedValues::Str(s) => vlen_utf8(s),
+        other => other.le_bytes(),
+    }
+}
 
 /// The most bytes one chunk holds: an array of up to this many is one chunk,
 /// a longer one the fewest equal chunks of at most this (SPEC §3a, item 3).
@@ -320,6 +494,7 @@ pub(crate) struct ZarrSink {
     tree: PathBuf,
     zip: bool,
     chunk_max: u64,
+    typed: Option<ZarrTyped>,
 }
 
 impl ZarrSink {
@@ -343,13 +518,62 @@ impl ZarrSink {
             std::fs::remove_dir_all(&tree)?;
         }
         std::fs::create_dir_all(&tree)?;
-        Ok(ZarrSink { dest: dest.to_owned(), tree, zip, chunk_max: CHUNK_MAX })
+        Ok(ZarrSink { dest: dest.to_owned(), tree, zip, chunk_max: CHUNK_MAX, typed: None })
     }
 
     fn file(&self, key: &str) -> PathBuf {
         let mut p = self.tree.clone();
         p.extend(key.split('/'));
         p
+    }
+
+    /// Writes the chunk (or shard) of rows `[next * chunk rows, …)` held in the
+    /// buffer, padded to a whole chunk, unless it holds only the fill value.
+    fn write_block(&mut self, rows: u64) -> Result<()> {
+        let mut t = self.typed.take().expect("a typed array is open");
+        let per = t.spec.row_elements() as usize;
+        let chunk_elements = t.chunk[0] as usize * per;
+        let mut block = t.buffer.slice(0, rows as usize * per);
+        t.buffer = t.buffer.slice(rows as usize * per, t.buffer.len());
+        if block.len() < chunk_elements {
+            block.extend(&TypedValues::zeros(t.spec.ty, chunk_elements - block.len()));
+        }
+        let key = {
+            let coords: Vec<String> = std::iter::once(t.next.to_string()).chain((1..t.spec.shape.len()).map(|_| "0".to_owned())).collect();
+            format!("{}/c/{}", t.path, coords.join("/"))
+        };
+        t.next += 1;
+        if !all_fill(&block) {
+            let bytes = match &t.inner {
+                None => encode_values(&block),
+                Some(inner) => {
+                    let sub = inner[0] as usize * per;
+                    let count = chunk_elements / sub;
+                    let (mut payloads, mut index) = (Vec::new(), Vec::with_capacity(count * 16));
+                    for j in 0..count {
+                        let part = block.slice(j * sub, (j + 1) * sub);
+                        if all_fill(&part) {
+                            index.extend_from_slice(&u64::MAX.to_le_bytes());
+                            index.extend_from_slice(&u64::MAX.to_le_bytes());
+                        } else {
+                            let mut z = Vec::new();
+                            crate::bits::zstd::compress(&encode_values(&part), &mut z);
+                            index.extend_from_slice(&(payloads.len() as u64).to_le_bytes());
+                            index.extend_from_slice(&(z.len() as u64).to_le_bytes());
+                            payloads.extend_from_slice(&z);
+                        }
+                    }
+                    let crc = crc32c(&index);
+                    payloads.extend_from_slice(&index);
+                    payloads.extend_from_slice(&crc.to_le_bytes());
+                    payloads
+                }
+            };
+            self.write(&key, &bytes)?;
+            t.keys.push(key);
+        }
+        self.typed = Some(t);
+        Ok(())
     }
 
     fn write(&self, key: &str, bytes: &[u8]) -> Result<()> {
@@ -392,6 +616,26 @@ fn attributes_json(attrs: &[(String, AttrValue)]) -> String {
     format!("{{{}}}", members.join(","))
 }
 
+/// The `codecs` member of a typed array: its chunks', or its shards' and theirs.
+fn typed_codecs(ty: ElementType, inner: Option<&[u64]>) -> String {
+    let base = match ty {
+        ElementType::Str => r#"{"name":"vlen-utf8","configuration":{}}"#,
+        ElementType::Bool => r#"{"name":"bytes"}"#,
+        _ => r#"{"name":"bytes","configuration":{"endian":"little"}}"#,
+    };
+    match inner {
+        None => format!("[{base}]"),
+        Some(inner) => format!(
+            r#"[{{"name":"sharding_indexed","configuration":{{"chunk_shape":{},"codecs":[{base},{{"name":"zstd","configuration":{{"level":0,"checksum":false}}}}],"index_codecs":[{{"name":"bytes","configuration":{{"endian":"little"}}}},{{"name":"crc32c"}}],"index_location":"end"}}}}]"#,
+            json_list(inner)
+        ),
+    }
+}
+
+fn json_list(v: &[u64]) -> String {
+    format!("[{}]", v.iter().map(u64::to_string).collect::<Vec<_>>().join(","))
+}
+
 /// A node's `zarr.json`, spelled as the reference's library spells it. A
 /// group's document gets `extra` appended as a last member.
 fn document(node: &Node, chunk_max: u64, extra: Option<&str>) -> String {
@@ -403,6 +647,31 @@ fn document(node: &Node, chunk_max: u64, extra: Option<&str>) -> String {
             let (chunk_len, _) = chunking(len, chunk_max);
             format!(
                 r#"{{"zarr_format":3,"node_type":"array","shape":[{len}],"data_type":"uint8","chunk_grid":{{"name":"regular","configuration":{{"chunk_shape":[{chunk_len}]}}}},"chunk_key_encoding":{{"name":"default","configuration":{{"separator":"/"}}}},"fill_value":0,"codecs":[{{"name":"bytes"}}],"attributes":{attributes}}}"#
+            )
+        }
+        NodeKind::Typed(ref typed) => {
+            let (spec, place) = &**typed;
+            let (chunk, inner) = match place {
+                TypedPlace::Zarr { chunk, inner, .. } => (chunk.clone(), inner.clone()),
+                _ => typed_chunking(spec, chunk_max),
+            };
+            let fill = match spec.ty {
+                ElementType::F64 | ElementType::F32 => "0.0",
+                ElementType::Bool => "false",
+                ElementType::Str => r#""""#,
+                _ => "0",
+            };
+            let dims = spec
+                .dims
+                .as_ref()
+                .map(|d| format!(r#","dimension_names":[{}]"#, d.iter().map(|n| json_string(n)).collect::<Vec<_>>().join(",")))
+                .unwrap_or_default();
+            format!(
+                r#"{{"zarr_format":3,"node_type":"array","shape":{},"data_type":"{}","chunk_grid":{{"name":"regular","configuration":{{"chunk_shape":{}}}}},"chunk_key_encoding":{{"name":"default","configuration":{{"separator":"/"}}}},"fill_value":{fill},"codecs":{},"attributes":{attributes}{dims}}}"#,
+                json_list(&spec.shape),
+                spec.ty.zarr_name(),
+                json_list(&chunk),
+                typed_codecs(spec.ty, inner.as_deref())
             )
         }
     }
@@ -469,6 +738,43 @@ impl Sink for ZarrSink {
         Ok(chunk_len)
     }
 
+    fn typed_begin(&mut self, path: &str, spec: &TypedSpec) -> Result<()> {
+        let (chunk, inner) = typed_chunking(spec, self.chunk_max);
+        self.typed = Some(ZarrTyped {
+            path: path.to_owned(),
+            spec: spec.clone(),
+            chunk,
+            inner,
+            buffer: TypedValues::zeros(spec.ty, 0),
+            rows: 0,
+            next: 0,
+            keys: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn typed_append(&mut self, values: &TypedValues) -> Result<()> {
+        let t = self.typed.as_mut().expect("a typed array is open");
+        let per = t.spec.row_elements() as usize;
+        t.buffer.extend(values);
+        t.rows += (values.len() / per) as u64;
+        loop {
+            let t = self.typed.as_ref().expect("open");
+            let held = (t.buffer.len() / per) as u64;
+            let written = t.next * t.chunk[0];
+            let block = t.chunk[0].min(t.spec.shape[0] - written);
+            if held == 0 || held < block {
+                return Ok(());
+            }
+            self.write_block(block)?;
+        }
+    }
+
+    fn typed_end(&mut self) -> Result<TypedPlace> {
+        let t = self.typed.take().expect("a typed array is open");
+        Ok(TypedPlace::Zarr { chunk: t.chunk, inner: t.inner, keys: t.keys })
+    }
+
     fn finish(&mut self, nodes: &[Node]) -> Result<()> {
         let mut keys: Vec<String> = Vec::new();
         let mut below_root: Vec<&Node> = nodes.iter().skip(1).collect();
@@ -476,9 +782,17 @@ impl Sink for ZarrSink {
             let key = format!("{}/{ZARR_JSON}", node.path);
             self.write(&key, document(node, self.chunk_max, None).as_bytes())?;
             keys.push(key);
-            if let NodeKind::Array { len, .. } = node.kind {
-                let (_, count) = chunking(len, self.chunk_max);
-                keys.extend((0..count).map(|i| format!("{}/c/{i}", node.path)));
+            match &node.kind {
+                NodeKind::Array { len, .. } => {
+                    let (_, count) = chunking(*len, self.chunk_max);
+                    keys.extend((0..count).map(|i| format!("{}/c/{i}", node.path)));
+                }
+                NodeKind::Typed(t) => {
+                    if let TypedPlace::Zarr { keys: written, .. } = &t.1 {
+                        keys.extend(written.iter().cloned());
+                    }
+                }
+                NodeKind::Group => {}
             }
         }
         // The root's document carries the metadata of the whole hierarchy (SPEC §3a, item 7).

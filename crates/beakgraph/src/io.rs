@@ -50,6 +50,7 @@ impl Mapped {
         }
         // SAFETY: the mapping is read-only, and the store it belongs to is
         // immutable by contract (see above). Nothing here hands out `&mut`.
+        #[allow(unsafe_code)]
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| io_at(path, e))?;
         Ok(Mapped(Arc::new(Owner::Mmap(map))))
     }
@@ -91,7 +92,7 @@ impl Mapped {
             )));
         }
         let part = &all[range.start as usize..range.end as usize];
-        Ok(Data(Repr::Contiguous(Contiguous { ptr: part.as_ptr(), len: part.len(), _owner: self.0.clone() })))
+        Ok(Data(Repr::Contiguous(Contiguous { start: range.start as usize, len: part.len(), owner: self.0.clone() })))
     }
 }
 
@@ -99,26 +100,18 @@ fn io_at(path: &Path, e: std::io::Error) -> Error {
     Error::Io(std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 
-/// One contiguous region: a pointer into memory the owner keeps alive.
+/// One contiguous region of the memory its owner keeps alive.
 #[derive(Clone)]
 struct Contiguous {
-    ptr: *const u8,
+    start: usize,
     len: usize,
-    _owner: Arc<Owner>,
+    owner: Arc<Owner>,
 }
-
-// SAFETY: the region is immutable and outlives the handle (the `Arc` holds the
-// mapping or the vector, neither of which moves its bytes), so it can be read
-// from any thread.
-unsafe impl Send for Contiguous {}
-unsafe impl Sync for Contiguous {}
 
 impl Contiguous {
     #[inline]
     fn bytes(&self) -> &[u8] {
-        // SAFETY: `ptr..ptr+len` was taken from a live slice of `_owner`, which
-        // this value keeps alive and which is never mutated.
-        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+        &self.owner.bytes()[self.start..self.start + self.len]
     }
 }
 
@@ -336,11 +329,9 @@ impl Data {
         self.check(&range)?;
         match &self.0 {
             Repr::Contiguous(c) => Ok(Data(Repr::Contiguous(Contiguous {
-                // SAFETY: the range was checked against `c.len`, so the new
-                // pointer stays inside the region `_owner` keeps alive.
-                ptr: unsafe { c.ptr.add(range.start as usize) },
+                start: c.start + range.start as usize,
                 len: (range.end - range.start) as usize,
-                _owner: c._owner.clone(),
+                owner: c.owner.clone(),
             }))),
             Repr::Chunked(_) => Ok(Data::from_vec(self.bytes(range)?.into_owned())),
             Repr::Remote(r) => {

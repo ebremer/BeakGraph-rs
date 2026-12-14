@@ -1,0 +1,66 @@
+# Compatibility with the Java reference
+
+What of BeakGraph's file format this implementation reads and writes, and how each line is held to
+the Java reference (BeakGraph 0.20.0 on Falcon 0.3.0). "Tested" names the test under
+`crates/beakgraph/tests/` (or the `cargo ci` step) and the reference-built fixtures under `testdata/`
+it compares against; [`testdata/README.md`](../testdata/README.md) says how each fixture was built.
+Tests marked *ref* also run the reference jar itself when `BEAKGRAPH_REF_JAR` is set (`cargo ci --ref`).
+
+## Format versions
+
+| Format | Read | Written | Tested |
+|---|---|---|---|
+| v7, the canonical format (SPECIFICATIONS.md of 0.20.0) | yes | yes | `reference_export.rs`: our N-Quads of the reference's stores are its own export's bytes, from every container. `writer_parity.rs` (*ref*): our store of a source is the reference's store of it, dataset for dataset and attribute for attribute, and the reference's `-verify -deep` and `-export` pass on ours. `suite_stores.rs`: 2,914 stores built from the W3C suites' documents are the reference's |
+| v6, the reference's main line | yes | no (stores are written as v7; the v6 jar refuses them) | `turtle_export.rs`, `jsonld_export.rs`, `sparql.rs`, `graph_answers.rs` read the main line's stores (`testdata/export`, `testdata/sparql`) |
+| v7 with native arrays (`-arrays`), v8 (`-arrays-only`) | no | no | - (TODO.md, Phase 11) |
+| v3, v4, v5: id sequences single-width | yes | no | `older_versions.rs`: the reference's stores rewritten in that layout (`testdata/v3-v5`), which the reference verifies and exports as it exports the originals; ours the same |
+| Stores of BeakGraph 0.18.0 and before | not tested | - | - (no fixtures yet) |
+
+## Containers
+
+| Container | Read | Written | Tested |
+|---|---|---|---|
+| HDF5 | yes | yes | `containers.rs`: the tree read from the reference's HDF5 file equals the one from its Zarr copy. `libhdf5.rs`: the reference's stores rewritten by libhdf5, in its oldest and newest layouts, read as the reference's. `writer_parity.rs`. `cargo ci readers`: libhdf5 (h5py) reads ours as it reads the reference's - every object, type, shape, chunk layout, filter, attribute and byte, but the zstd frames |
+| Zarr v3 directory | yes | yes | `container_writers.rs`: our Zarr tree is the reference's file for file where no zstd frame is involved. `cargo ci readers`: zarr-python reads ours as it reads the reference's |
+| Zarr in one ZIP archive | yes | yes | `containers.rs`, `container_writers.rs`; `cargo ci zip64`: a store read from past 4 GiB of an archive, by our reader and by Python's `zipfile` |
+| Any of them over `http:` / `https:` | yes, in place by range requests | - | `remote.rs`, `https.rs`; `endpoint.rs` (*ref*): the reference's reader opens stores over HTTP from our endpoint |
+
+A zstd frame is ours, not the reference's: SPEC §5.4 leaves its bytes to the encoder. Ours decode with
+the reference's decoder (aircompressor), checked on 3,000 frames of real strings; the stores come out
+the reference's size.
+
+## What a store holds
+
+| Part (SPEC) | Read | Written | Tested |
+|---|---|---|---|
+| Dictionaries: IRIs, blank nodes, literals of every value space (§7) | yes | yes | `reference_order.rs`, `reference_pairs.rs`: the term order, against the reference's dictionaries and its comparator on 217,470 pairs; `writer_parity.rs` on `testdata/rich` and `testdata/stress` |
+| The quad indexes `GSPO`, `GPOS`, every access path (§8) | yes | yes | `patterns.rs`, `find.rs` |
+| RDF 1.2 triple terms (§7.6a), base directions | yes | yes | `composites.rs`, `suite_stores.rs` |
+| RDF-array sequences (§7.6b-§7.6d), `-seqindex` | yes | yes | `sequences.rs`, `sparql_array.rs` |
+| VoID statistics, `-void`, `-voidsketch`, `-voidbase` (§10.1) | yes | yes | `void.rs`: the reference's graph, blank nodes aside; its HyperLogLog estimates to the unit |
+| Spatial index: Hilbert cells (§10.2) | yes | yes | `spatial.rs`: the reference's cells, quad for quad |
+| Spatial index: the viewer's pyramid and grid tiles | yes | yes | `spatial.rs`: 57,323 of the reference's 57,329 quads; the 6 others are levels it repairs with JTS's `buffer(0)` |
+| Shape features, `-features` (§10 (D)) | yes | yes | `spatial.rs`: what is measured on the polygon is the reference's to the bit; what is measured on its pixels (informational in the spec) is the reference's on `geo.trig`, and on 300 random polygons within 1.9% |
+
+## Sources and exports
+
+| | Tested |
+|---|---|
+| Turtle, TriG, N-Triples, N-Quads, RDF/XML, JSON-LD read | `syntax_suites.rs`: 3,628 documents of the W3C RDF 1.1 / 1.2, rdf-array and JSON-LD API suites, each refused or stored as the reference does, and 489 probes of our own |
+| `-export NT`, `NQ`, `TTL`, `TRIG`, `JSON-LD` | `reference_export.rs`, `turtle_export.rs`, `jsonld_export.rs`: the reference's bytes |
+| Building in memory on N threads, or on disk (`-method 1/4/5`) | `parallel.rs`, `disk_engine.rs`: the same store, byte for byte |
+| The round trip | `round_trip.rs`: eleven fixtures, each the dataset its source states against our export of our store, blank nodes matched by canonicalization |
+| `-verify -deep` | `verify.rs`: the reference's deep checks find what they find in its own store, damaged an attribute at a time |
+
+## SPARQL and the endpoint
+
+| | Tested |
+|---|---|
+| SPARQL 1.1 and 1.2 over a store | `sparql.rs` (235 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order), `sparql_suites.rs` (the W3C suites: 1,081 of 1,090 pass), `sparql_plans.rs` (the store's planning against spareval's) |
+| SPARQL-array | `sparql_array.rs`: the rdf-array contrib suite's 197 tests |
+| `CONSTRUCT` / `DESCRIBE` answers | `graph_answers.rs`, `turtle_pretty.rs`: Jena's writers' bytes |
+| `-endpoint`: one store, or a directory as Linked Web Storage | `endpoint.rs` (*ref*): request for request the reference's statuses, media types, tags and listings |
+
+Where the reference departs from the specifications it implements, this implementation reproduces it
+when a store depends on it, and [`TODO.md`](../TODO.md) lists each case under "Defects found in the
+reference".

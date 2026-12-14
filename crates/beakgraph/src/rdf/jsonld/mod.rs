@@ -295,9 +295,18 @@ fn statements(bytes: &[u8], base: &str, source: &Path) -> Result<Vec<Statement>>
     let base_uri = JavaUri::parse(base).ok_or_else(|| Error::invalid(format!("JSON-LD: the base <{base}> is not a URI")))?;
     let expanded = expand::expand_document(&rt, &document, Some(base_uri))?;
     // As Jena takes Titanium's quads: a blank node by its label; an IRI resolved, and left alone if it is none.
-    let node = |name: &str| match name.strip_prefix("_:") {
-        Some(label) => Term::Blank(label.into()),
-        None => Term::Iri(resolve_lenient(base, &resolve_lenient(base, name)).into()),
+    // A name is made a term once: a document says the same subjects and predicates again and again.
+    let mut terms: HashMap<String, Term> = HashMap::new();
+    let mut node = |name: &str| {
+        if let Some(term) = terms.get(name) {
+            return term.clone();
+        }
+        let term = match name.strip_prefix("_:") {
+            Some(label) => Term::Blank(label.into()),
+            None => Term::Iri(resolve_lenient(base, &resolve_lenient(base, name)).into()),
+        };
+        terms.insert(name.to_owned(), term.clone());
+        term
     };
     let mut statements = Vec::new();
     nodemap::to_rdf(&expanded, |subject, predicate, object, graph| {
@@ -308,7 +317,8 @@ fn statements(bytes: &[u8], base: &str, source: &Path) -> Result<Vec<Statement>>
                 super::rdfxml::language_literal(lexical, language, None).map_err(Error::invalid)?
             }
         };
-        statements.push(Statement { subject: node(subject), predicate: node(predicate), object, graph: graph.map(&node) });
+        let (subject, predicate, graph) = (node(subject), node(predicate), graph.map(&mut node));
+        statements.push(Statement { subject, predicate, object, graph });
         Ok(())
     })?;
     Ok(statements)

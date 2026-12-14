@@ -197,11 +197,16 @@ impl BeakGraph {
 
     /// Parses and evaluates a SPARQL query over the store.
     ///
-    /// ```no_run
+    /// ```
     /// use beakgraph::BeakGraph;
     /// use beakgraph::sparql::{QueryResults, QueryResultsFormat, write_results};
     ///
-    /// let bg = BeakGraph::open("data.h5")?;
+    /// let bg = BeakGraph::open("../../testdata/appendix_a/appendixA.h5")?;
+    /// let QueryResults::Solutions(rows) = bg.query("SELECT ?o WHERE { <http://ex/s1> <http://ex/lang> ?o }")? else {
+    ///     unreachable!("a SELECT")
+    /// };
+    /// assert_eq!(rows.count(), 4);
+    ///
     /// let results = bg.query("SELECT ?s (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?s")?;
     /// write_results(results, QueryResultsFormat::Json, std::io::stdout().lock())?;
     /// # Ok::<_, beakgraph::Error>(())
@@ -933,6 +938,9 @@ struct State {
     /// The stored terms decoded last, by node: an expression reads a node
     /// again soon (the keys of `ORDER BY`, a variable used twice).
     decoded: RefCell<VecDeque<(Node, ox::Term)>>,
+    /// The nodes decoded last that were not kept: a node is kept once it is
+    /// asked for again, so a term asked for once (most of a scan's) costs no copy.
+    missed: RefCell<VecDeque<Node>>,
     /// The last literal given to an expression, as stored, when the query
     /// reads one with `DATATYPE(?v)` or `STR(?v)`.
     exact: Option<ExactSlot>,
@@ -1039,6 +1047,7 @@ impl<'a> Dataset<'a> {
             recent: reads.triple_terms.then(RefCell::default),
             exact: reads.exact.then(ExactSlot::default),
             decoded: RefCell::new(VecDeque::with_capacity(DECODED)),
+            missed: RefCell::new(VecDeque::with_capacity(DECODED)),
             ranges: RefCell::default(),
             fast: RefCell::default(),
             spatial: RefCell::default(),
@@ -1380,11 +1389,20 @@ impl<'a> Dataset<'a> {
                 return Ok(term.clone());
             }
             let term = self.decode(node)?;
-            let mut decoded = self.state.decoded.borrow_mut();
-            if decoded.len() == DECODED {
-                decoded.pop_front();
+            let mut missed = self.state.missed.borrow_mut();
+            if let Some(at) = missed.iter().position(|n| n == node) {
+                missed.remove(at);
+                let mut decoded = self.state.decoded.borrow_mut();
+                if decoded.len() == DECODED {
+                    decoded.pop_front();
+                }
+                decoded.push_back((node.clone(), term.clone()));
+            } else {
+                if missed.len() == DECODED {
+                    missed.pop_front();
+                }
+                missed.push_back(node.clone());
             }
-            decoded.push_back((node.clone(), term.clone()));
             return Ok(term);
         }
         self.decode(node)

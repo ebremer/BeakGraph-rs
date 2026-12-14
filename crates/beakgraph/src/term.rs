@@ -124,6 +124,18 @@ pub enum Term {
 
 impl Term {
     /// An IRI term.
+    ///
+    /// A term prints as N-Quads writes it:
+    ///
+    /// ```
+    /// use beakgraph::{Literal, Term};
+    ///
+    /// assert_eq!(Term::iri("http://ex/s").to_string(), "<http://ex/s>");
+    /// let n = Term::Literal(Literal::typed("42", "http://www.w3.org/2001/XMLSchema#int"));
+    /// assert_eq!(n.to_string(), r#""42"^^<http://www.w3.org/2001/XMLSchema#int>"#);
+    /// let hello = Term::Literal(Literal::lang("hello", "en", None));
+    /// assert_eq!(hello.to_string(), r#""hello"@en"#);
+    /// ```
     pub fn iri(iri: impl Into<Arc<str>>) -> Self {
         Term::Iri(iri.into())
     }

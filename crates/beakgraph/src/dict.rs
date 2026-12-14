@@ -177,9 +177,15 @@ pub struct Section {
     triple_terms: Option<BitPacked>,
     sequence_starts: Option<IdSeq>,
     sequence_elements: Option<IdSeq>,
+    /// `numSlots` of `sequenceElements`: the empty slots the sequences hold, as recorded.
+    num_slots: Option<i64>,
     /// The element index (`-seqindex`, SPEC §7.6d): the distinct element ids,
     /// where each one's sequences start, and the sequences' ordinals.
     sequence_index: Option<[IdSeq; 3]>,
+    /// `sequenceArrays` (`-arrays`, SPEC §7.6c): each sequence's class in `/.BG/arrays`, 0 for none.
+    sequence_arrays: Option<IdSeq>,
+    /// Whether the sequences of the tensor and ragged classes are held only there (`arraysOnly`, format v8).
+    arrays_only: bool,
 }
 
 impl Section {
@@ -214,7 +220,7 @@ impl Section {
                 None => Ok(Vec::new()),
             }
         };
-        Ok(Section {
+        let section = Section {
             len,
             datatypes,
             offsets,
@@ -232,6 +238,10 @@ impl Section {
             triple_terms: bit_packed(group, "tripleTerms")?,
             sequence_starts: id_seq(group, "sequenceStarts")?,
             sequence_elements: id_seq(group, "sequenceElements")?,
+            num_slots: match group.array("sequenceElements") {
+                Some(a) if a.has_attr("numSlots") => Some(a.int_attr("numSlots")?),
+                _ => None,
+            },
             sequence_index: match (
                 id_seq(group, "sequenceIndexElements")?,
                 id_seq(group, "sequenceIndexStarts")?,
@@ -245,7 +255,70 @@ impl Section {
                     )));
                 }
             },
+            sequence_arrays: id_seq(group, "sequenceArrays")?,
+            arrays_only: match group.array("sequenceArrays") {
+                Some(a) if a.has_attr("arraysOnly") => a.int_attr("arraysOnly")? == 1,
+                _ => false,
+            },
             path,
+        };
+        section.check_bands()?;
+        Ok(section)
+    }
+
+    /// The sequence suffix and the triple-term band agree with the `datatypes`
+    /// column (SPEC §7.6a, §7.6b), as the reference checks them when it opens
+    /// a store (`checkSequenceSuffix`, `checkTripleTermBand`): every scan is
+    /// clamped to them by their counts alone, so a store that disagreed would
+    /// read component ids for plain literals without a word. The rows inside
+    /// are `-verify -deep`'s.
+    fn check_bands(&self) -> Result<()> {
+        let path = &self.path;
+        crate::remote::caught(|| {
+            let kind = |row: u64| self.datatypes.get(row);
+            let mut end = self.len;
+            match (&self.sequence_starts, &self.sequence_elements) {
+                (None, Some(_)) => {
+                    return Err(Error::format(format!("'{path}': sequenceElements without sequenceStarts (SPECIFICATIONS.md §7.6b)")));
+                }
+                (None, None) => {}
+                (Some(starts), elements) => {
+                    let (n, count) = (starts.len(), elements.as_ref().map_or(0, IdSeq::len));
+                    let rows = n.saturating_sub(1);
+                    let sequence = DataType::Sequence as u64;
+                    let slots = self.num_slots.unwrap_or(0);
+                    let consistent = rows >= 1
+                        && rows <= self.len
+                        && kind(self.len - rows) == sequence
+                        && (rows == self.len || kind(self.len - rows - 1) != sequence)
+                        && starts.get(0) == 0
+                        && starts.get(rows) == count
+                        && slots >= 0
+                        && slots as u64 <= count;
+                    if !consistent {
+                        return Err(Error::format(format!(
+                            "'{path}': the sequence stores ({n} starts, {count} elements) do not match the SEQUENCE suffix of the datatypes column"
+                        )));
+                    }
+                    end = self.len - rows;
+                }
+            }
+            if let Some(triples) = &self.triple_terms {
+                let (n, triple) = (triples.len(), DataType::TripleTerm as u64);
+                let rows = n / 3;
+                let consistent = n % 3 == 0
+                    && rows >= 1
+                    && rows <= end
+                    && kind(end - rows) == triple
+                    && kind(end - 1) == triple
+                    && (rows == end || kind(end - rows - 1) != triple);
+                if !consistent {
+                    return Err(Error::format(format!(
+                        "'{path}': the tripleTerms store ({n} entries, {rows} terms) does not match the TRIPLE_TERM band of the datatypes column"
+                    )));
+                }
+            }
+            Ok(())
         })
     }
 
@@ -341,6 +414,11 @@ pub struct Dictionary {
     located: [Cache<Term, Option<u64>>; 3],
     /// What `term` made of an id, by id space.
     extracted: [Cache<u64, Term>; 3],
+    /// The packed sequences of `/.BG/arrays` (SPEC §7.6c), when the store has them.
+    packed: Option<crate::arrays::read::PackedSequences>,
+    /// Whether a sequence a tensor or ragged class holds is read from its arrays even when its
+    /// canonical elements are stored too: `-verify` reads the canonical ones, to check the arrays against.
+    packed_reads: std::sync::atomic::AtomicBool,
 }
 
 /// Terms each of a dictionary's caches holds, in weight (a term weighs 1,
@@ -379,13 +457,77 @@ pub enum IdSpace {
 impl Dictionary {
     /// Opens the sections of the `dictionary` group.
     pub fn open(group: &Group) -> Result<Self> {
+        Self::open_with(group, None)
+    }
+
+    /// Opens the sections of the `dictionary` group, its packed sequences in
+    /// `arrays`, the store's `/.BG/arrays` group (SPEC §7.6c), when it has one.
+    pub fn open_with(group: &Group, arrays: Option<&Group>) -> Result<Self> {
         let section = |name: &str| group.group(name).map(Section::open).transpose();
-        Ok(Dictionary {
+        let mut d = Dictionary {
             entities: section("entities")?,
             predicates: section("predicates")?,
             literals: section("literals")?,
             located: std::array::from_fn(|_| Cache::new(CACHED_TERMS)),
             extracted: std::array::from_fn(|_| Cache::new(CACHED_TERMS)),
+            packed: None,
+            packed_reads: std::sync::atomic::AtomicBool::new(true),
+        };
+        if let Some(classes) = d.literals.as_ref().and_then(|s| s.sequence_arrays.clone()) {
+            if classes.len() != d.num_sequences() {
+                return Err(Error::format(format!(
+                    "sequenceArrays holds {} entries for {} sequences (SPECIFICATIONS.md §7.6c)",
+                    classes.len(),
+                    d.num_sequences()
+                )));
+            }
+            d.packed = Some(crate::arrays::read::PackedSequences::new(classes, d.first_sequence_id(), arrays)?);
+        }
+        Ok(d)
+    }
+
+    /// Whether the sequences of the tensor and ragged classes are held only in
+    /// `/.BG/arrays` (format v8, `arraysOnly`, SPEC §7.6e): such a sequence has no
+    /// stored elements, and a sequence is found by comparing terms.
+    pub fn arrays_only(&self) -> bool {
+        self.literals.as_ref().is_some_and(|s| s.arrays_only)
+    }
+
+    /// Whether the sequence with object id `id` is held only in `/.BG/arrays` (format v8).
+    pub fn held_only_in_arrays(&self, id: u64) -> Result<bool> {
+        match &self.packed {
+            Some(p) if self.arrays_only() && self.is_sequence(id) => p.numeric_holds(id - self.first_sequence_id()),
+            _ => Ok(false),
+        }
+    }
+
+    /// The packed sequences, when the store has `/.BG/arrays`.
+    pub(crate) fn packed(&self) -> Option<&crate::arrays::read::PackedSequences> {
+        self.packed.as_ref()
+    }
+
+    /// Reads a sequence a tensor or ragged class holds from its arrays (the
+    /// default), or from its canonical elements when it has them (`false`).
+    pub fn set_packed_reads(&self, on: bool) {
+        self.packed_reads.store(on, std::sync::atomic::Ordering::Relaxed);
+        self.extracted[space_no(IdSpace::Object)].clear();
+    }
+
+    /// The canonical elements of the sequence with object id `id`, never read
+    /// from `/.BG/arrays`: `None` for one held only there (v8) or no sequence.
+    pub fn canonical_sequence(&self, id: u64) -> Result<Option<Term>> {
+        crate::remote::caught(|| {
+            if !self.is_sequence(id) || self.held_only_in_arrays(id)? {
+                return Ok(None);
+            }
+            let section = self.literals.as_ref().expect("a sequence is a literal");
+            let (first, end) = section.sequence_range(id, id - self.first_sequence_id())?;
+            let mut elements = Vec::with_capacity((end - first) as usize);
+            for at in first..end {
+                let element = self.sequence_element_at_raw(at);
+                elements.push(if element == 0 { None } else { Some(self.extract(IdSpace::Object, element, 1)?) });
+            }
+            Ok(Some(Term::Sequence(elements)))
         })
     }
 
@@ -488,8 +630,21 @@ impl Dictionary {
             if space != IdSpace::Object && !in_entities {
                 return Ok(None);
             }
-            // A sequence by its elements' ids, without extracting a candidate (SPEC §7.6b).
+            // A sequence by its elements' ids, without extracting a candidate (SPEC §7.6b);
+            // in a store that holds some only in its arrays, by comparing terms (SPEC §7.6e).
             if let Term::Sequence(elements) = term {
+                if self.arrays_only() {
+                    let (mut low, mut high) = (self.first_sequence_id(), self.num_objects());
+                    while low <= high {
+                        let mid = low + (high - low) / 2;
+                        match crate::order::compare(&self.extract_kept(IdSpace::Object, mid)?, term) {
+                            std::cmp::Ordering::Equal => return Ok(Some(mid)),
+                            std::cmp::Ordering::Less => low = mid + 1,
+                            std::cmp::Ordering::Greater => high = mid - 1,
+                        }
+                    }
+                    return Ok(None);
+                }
                 return match self.element_ids(elements)? {
                     Some(ids) => self.locate_sequence_ids(&ids),
                     None => Ok(None),
@@ -516,6 +671,17 @@ impl Dictionary {
     /// the last rows of the literals section, after the triple terms.
     pub fn num_sequences(&self) -> u64 {
         self.literals.as_ref().and_then(|s| s.sequence_starts.as_ref()).map_or(0, |starts| starts.len().saturating_sub(1))
+    }
+
+    /// How many triple terms the literals section holds (SPEC §7.6a): its
+    /// `tripleTerms` entries over three, the band of rows just before the sequences.
+    pub fn num_triple_terms(&self) -> u64 {
+        self.literals.as_ref().and_then(|s| s.triple_terms.as_ref()).map_or(0, |t| t.len() / 3)
+    }
+
+    /// The empty slots the sequences hold, as `numSlots` records them; `None` where it is not recorded.
+    pub fn recorded_slots(&self) -> Option<i64> {
+        self.literals.as_ref().and_then(|s| s.num_slots)
     }
 
     /// The object id of the first sequence, ordinal 0; the others follow it
@@ -815,6 +981,18 @@ impl Dictionary {
                 )
             }
             DataType::Sequence => {
+                if let Some(packed) = &self.packed {
+                    let held_only = section.arrays_only;
+                    if held_only || self.packed_reads.load(std::sync::atomic::Ordering::Relaxed) {
+                        let (first, end) = section.sequence_range(id, offset)?;
+                        // A row held only in the arrays has an empty range; one with elements may be read either way.
+                        if !held_only || first == end {
+                            if let Some(t) = packed.sequence(offset)? {
+                                return Ok(t);
+                            }
+                        }
+                    }
+                }
                 let (first, end) = section.sequence_range(id, offset)?;
                 let mut elements = Vec::with_capacity((end - first) as usize);
                 for at in first..end {

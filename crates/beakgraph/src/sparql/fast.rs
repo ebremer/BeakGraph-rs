@@ -9,7 +9,11 @@
 //!   (`?class` of `?s a ?class`): the runs of one level of an index;
 //! - `DISTINCT ?x`, and `COUNT(DISTINCT ?x)`, of a level of an index: the
 //!   graphs, the subjects or predicates of `?s ?p ?o`, the objects of
-//!   `?s <p> ?o`, the predicates of `<s> ?p ?o`.
+//!   `?s <p> ?o`, the predicates of `<s> ?p ?o`;
+//! - the same of any other variable of one pattern - the objects of
+//!   `?s ?p ?o`, the subjects of `?s <p> ?o` - and the counts grouped by it:
+//!   the rows read as ids, each counted by the id at that place, in a table
+//!   the ids index where they are few enough ([`Tally`]), no term made.
 //!
 //! The aggregate, or the projection under `DISTINCT`, is replaced by one
 //! triple pattern on a reserved predicate, which the dataset answers from the
@@ -21,6 +25,7 @@
 //! [`BeakGraph::count_ids`]: crate::BeakGraph::count_ids
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::BuildHasherDefault;
 
 use oxrdf::{Literal, NamedNode, Variable};
 use spargebra::Query;
@@ -28,6 +33,7 @@ use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, Gra
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use super::{Dataset, Node, node_of};
+use crate::par::FastHasher;
 
 /// The reserved predicate of a fast path: `FAST_PREDICATE` and its index.
 pub(super) const FAST_PREDICATE: &str = "urn:x-beakgraph:fast#";
@@ -63,6 +69,9 @@ pub(super) enum Key {
     ObjectOf(u64),
     /// The predicates of `<s> ?p ?o`: `GSPO`'s second level under `s`.
     PredicateOf(u64),
+    /// The ids at `place` (0 the subject, 1 the predicate, 2 the object) of
+    /// the rows of `pattern`, read row by row.
+    At { pattern: [Option<u64>; 3], place: usize },
 }
 
 /// Rewrites the shapes a fast path answers; the fast paths, by index.
@@ -293,8 +302,14 @@ fn key(scope: &Scope, t: &TriplePattern, pattern: [Option<u64>; 3], k: &Variable
         (s, NamedNodePattern::Variable(p), o, _) if p == k && is_free(s) && is_free(o) => Some(Key::Predicate),
         (s, NamedNodePattern::Variable(_), o, _) if is_variable(s, k) && is_free(o) => Some(Key::Subject),
         (s, NamedNodePattern::NamedNode(_), o, [None, Some(p), None]) if is_free(s) && is_variable(o, k) => Some(Key::ObjectOf(p)),
-        _ => None,
+        _ => place(t, k).map(|place| Key::At { pattern, place }),
     }
+}
+
+/// Where `k` is in `t`: 0 the subject, 1 the predicate, 2 the object.
+fn place(t: &TriplePattern, k: &Variable) -> Option<usize> {
+    let predicate = matches!(&t.predicate, NamedNodePattern::Variable(x) if x == k);
+    [is_variable(&t.subject, k), predicate, is_variable(&t.object, k)].iter().position(|at| *at)
 }
 
 /// The level whose ids are the distinct values of `x` in `t`.
@@ -307,7 +322,7 @@ fn enumerable(scope: &Scope, t: &TriplePattern, pattern: [Option<u64>; 3], x: &V
         (s, NamedNodePattern::Variable(_), o, _) if is_variable(s, x) && is_free(o) => Some(Key::Subject),
         (s, NamedNodePattern::NamedNode(_), o, [None, Some(p), None]) if is_free(s) && is_variable(o, x) => Some(Key::ObjectOf(p)),
         (_, NamedNodePattern::Variable(p), o, [Some(s), None, None]) if p == x && is_free(o) => Some(Key::PredicateOf(s)),
-        _ => None,
+        _ => place(t, x).map(|place| Key::At { pattern, place }),
     }
 }
 
@@ -328,6 +343,14 @@ impl Fast {
             Fast::Count { graphs, pattern: [s, p, o] } => {
                 let n: u64 = graphs.iter().map(|&g| bg.count_ids_raw(Some(g), *s, *p, *o)).sum();
                 vec![(unit, numbers.node(n)?)]
+            }
+            Fast::CountBy { graphs, by: Key::At { pattern, place } } => {
+                let mut rows = Vec::new();
+                for (id, n) in Tally::of(bg, graphs, *pattern, *place).counts() {
+                    let key = if *place == 1 { dataset.predicate_node(id)? } else { Node::Object(id) };
+                    rows.push((key, numbers.node(n)?));
+                }
+                rows
             }
             Fast::CountBy { graphs, by } => {
                 let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
@@ -350,7 +373,7 @@ impl Fast {
                                 *counts.entry(gpos.id_at(1, row)).or_default() += leaves.end - leaves.start;
                             }
                         }
-                        Key::PredicateOf(_) => {}
+                        Key::PredicateOf(_) | Key::At { .. } => {}
                     }
                 }
                 let mut rows = Vec::with_capacity(counts.len());
@@ -388,6 +411,10 @@ impl Fast {
 /// The distinct values of a level over `graphs`, in the first-seen order.
 fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::Result<Vec<Node>> {
     let bg = dataset.bg;
+    if let Key::At { pattern, place } = of {
+        let ids = Tally::of(bg, graphs, pattern, place).first_seen();
+        return ids.into_iter().map(|id| if place == 1 { dataset.predicate_node(id) } else { Ok(Node::Object(id)) }).collect();
+    }
     let mut seen = HashSet::new();
     let mut values = Vec::new();
     for (g, name) in graphs {
@@ -402,6 +429,7 @@ fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::R
             Key::Predicate => (bg.gpos(), 0, bg.gpos().graph_level(*g, 0)),
             Key::ObjectOf(p) => (bg.gpos(), 1, bg.gpos().second_level_under(*g, p)),
             Key::PredicateOf(s) => (bg.gspo(), 1, bg.gspo().second_level_under(*g, s)),
+            Key::At { .. } => unreachable!("read above"),
         };
         for row in rows {
             let id = index.id_at(depth, row);
@@ -414,6 +442,129 @@ fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::R
         }
     }
     Ok(values)
+}
+
+/// The rows of a pattern counted by the id at one place: in a table the
+/// ids index, where the ids are few enough for one against the rows read,
+/// else in a hash table. Each also keeps the order in which ids were first
+/// met, which is `DISTINCT`'s.
+struct Tally {
+    dense: Vec<u64>,
+    sparse: HashMap<u64, u64, BuildHasherDefault<FastHasher>>,
+    first_seen: Vec<u64>,
+}
+
+/// The largest id space counted in a table the ids index: 8M ids, 64 MiB.
+const DENSE_IDS: u64 = 1 << 23;
+
+/// The rows from which a scan of a graph with nothing bound is divided
+/// among threads, each with its own tally.
+const PARALLEL_ROWS: u64 = 1 << 18;
+
+/// The most the threads' tables may take together: 128 MiB.
+const PARALLEL_TABLES: u64 = 1 << 27;
+
+impl Tally {
+    fn of(bg: &crate::BeakGraph, graphs: &[Named], pattern: [Option<u64>; 3], place: usize) -> Tally {
+        Tally::of_on(bg, graphs, pattern, place, PARALLEL_ROWS, crate::par::threads(0))
+    }
+
+    /// [`Tally::of`], a graph of `parallel_rows` rows or more divided among
+    /// up to `threads` threads.
+    fn of_on(
+        bg: &crate::BeakGraph,
+        graphs: &[Named],
+        [s, p, o]: [Option<u64>; 3],
+        place: usize,
+        parallel_rows: u64,
+        threads: usize,
+    ) -> Tally {
+        let d = bg.dictionary();
+        let ids = match place {
+            0 => d.num_entities(),
+            1 => d.num_predicates(),
+            _ => d.num_objects(),
+        } + 1;
+        let rows: u64 = graphs.iter().map(|(g, _)| bg.count_ids_raw(Some(*g), s, p, o)).sum();
+        // A table no larger than the rows it counts, give or take.
+        let dense = ids <= DENSE_IDS && ids <= rows.saturating_mul(4).max(4096);
+        let new =
+            || Tally { dense: if dense { vec![0; ids as usize] } else { Vec::new() }, sparse: HashMap::default(), first_seen: Vec::new() };
+        let table = if dense { ids * 8 } else { 0 };
+        let threads = threads.min((PARALLEL_TABLES / table.max(1)).max(1) as usize);
+        let mut tally = new();
+        for (g, _) in graphs {
+            let run = bg.gspo_run(*g);
+            if [s, p, o] == [None; 3] && threads > 1 && bg.count_ids_raw(Some(*g), None, None, None) >= parallel_rows {
+                // The graph's subjects' rows in as many parts as threads,
+                // each tallied on its own, put together in their order.
+                let step = (run.end - run.start).div_ceil(threads as u64).max(1);
+                let parts: Vec<std::ops::Range<u64>> =
+                    (run.start..run.end).step_by(step as usize).map(|from| from..(from + step).min(run.end)).collect();
+                let jobs: Vec<Box<dyn FnOnce() -> Tally + Send + '_>> = parts
+                    .into_iter()
+                    .map(|rows| {
+                        let new = &new;
+                        Box::new(move || {
+                            let mut part = new();
+                            for q in bg.quad_ids_rows(*g, rows) {
+                                part.add([q.subject, q.predicate, q.object][place]);
+                            }
+                            part
+                        }) as Box<dyn FnOnce() -> Tally + Send + '_>
+                    })
+                    .collect();
+                for part in crate::par::run_all(threads, jobs) {
+                    tally.merge(part);
+                }
+            } else {
+                for q in bg.quad_ids_raw(*g, s, p, o) {
+                    tally.add([q.subject, q.predicate, q.object][place]);
+                }
+            }
+        }
+        tally
+    }
+
+    /// Adds the tally of rows read after this one's.
+    fn merge(&mut self, part: Tally) {
+        for id in part.first_seen {
+            let n = part.dense.get(id as usize).copied().unwrap_or_else(|| part.sparse[&id]);
+            let total = match self.dense.get_mut(id as usize) {
+                Some(total) => total,
+                None => self.sparse.entry(id).or_default(),
+            };
+            if *total == 0 {
+                self.first_seen.push(id);
+            }
+            *total += n;
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, id: u64) {
+        let n = match self.dense.get_mut(id as usize) {
+            Some(n) => n,
+            None => self.sparse.entry(id).or_default(),
+        };
+        if *n == 0 {
+            self.first_seen.push(id);
+        }
+        *n += 1;
+    }
+
+    /// Each id met with its rows, ascending.
+    fn counts(mut self) -> Vec<(u64, u64)> {
+        self.first_seen.sort_unstable();
+        let dense = &self.dense;
+        let sparse = &self.sparse;
+        self.first_seen.iter().map(|&id| (id, dense.get(id as usize).copied().unwrap_or_else(|| sparse[&id]))).collect()
+    }
+
+    /// The ids met, in the order first met.
+    fn first_seen(self) -> Vec<u64> {
+        self.first_seen
+    }
 }
 
 /// Counts as nodes: the stored `xsd:integer` when the store holds it.
@@ -441,5 +592,28 @@ pub(super) fn index_of(predicate: &Node) -> Option<usize> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_divided_among_threads_counts_as_one_thread_does() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/gen/gen.h5");
+        let bg = crate::BeakGraph::open(path).unwrap();
+        let mut graphs: Vec<Named> = bg.default_graph_id().unwrap().into_iter().map(|g| (g, Node::Object(g))).collect();
+        graphs.extend(bg.named_graph_ids().unwrap().into_iter().map(|g| (g, Node::Object(g))));
+        for place in 0..3 {
+            let one = Tally::of_on(&bg, &graphs, [None; 3], place, u64::MAX, 1);
+            let (seen, counts) = (one.first_seen.clone(), one.counts());
+            assert!(counts.len() > 1, "place {place}: some ids");
+            for threads in [3, 7] {
+                let divided = Tally::of_on(&bg, &graphs, [None; 3], place, 0, threads);
+                assert_eq!(divided.first_seen, seen, "place {place}, {threads} threads: the order first met");
+                assert_eq!(divided.counts(), counts, "place {place}, {threads} threads: the counts");
+            }
+        }
     }
 }

@@ -7,11 +7,13 @@
 //! module knows which container it has.
 
 pub mod hdf5;
+pub mod typed;
 pub mod write;
 pub mod zarr;
 pub mod zip;
 
-pub use write::{AttrValue, StoreWriter, copy_store, integer_attr};
+pub use typed::{ElementType, TypedArray, TypedSpec, TypedValues};
+pub use write::{AttrValue, StoreWriter, TypedArrayWriter, copy_store, integer_attr};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -92,7 +94,7 @@ fn int_attr(attrs: &Attrs, name: &str, path: &str) -> Result<i64> {
 }
 
 /// A group: named child groups and arrays, and attributes.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Group {
     pub(crate) path: String,
     pub(crate) attrs: Attrs,
@@ -151,12 +153,14 @@ impl Group {
 }
 
 /// An array: bytes and attributes.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Array {
     pub(crate) path: String,
     pub(crate) attrs: Attrs,
     /// The array's bytes, or why it is not one the byte profile reads.
     pub(crate) bytes: std::result::Result<Data, String>,
+    /// The array as a typed array of `/.BG/arrays` (SPEC §7.6c), or why it is not one.
+    pub(crate) typed: std::result::Result<TypedArray, String>,
 }
 
 impl Array {
@@ -175,6 +179,26 @@ impl Array {
     /// The array's attributes.
     pub fn attrs(&self) -> &Attrs {
         &self.attrs
+    }
+
+    /// The array as a typed array (SPEC §7.6c): one of the element types of
+    /// `/.BG/arrays`, in any layout and codec the container writes them in.
+    /// `None` for a byte array, or an array of another type.
+    pub fn typed_array(&self) -> Option<&TypedArray> {
+        self.typed.as_ref().ok()
+    }
+
+    /// The array as a typed array; an error naming it and saying why when it is not one.
+    pub fn typed(&self) -> Result<&TypedArray> {
+        self.typed.as_ref().map_err(|why| Error::format(why.clone()))
+    }
+
+    /// The string attribute `name`, if the array has one.
+    pub fn str_attr(&self, name: &str) -> Option<&str> {
+        match self.attrs.get(name) {
+            Some(Attr::Str(s)) => Some(s),
+            _ => None,
+        }
     }
 
     /// Whether the array has the attribute `name`.

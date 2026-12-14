@@ -4,9 +4,9 @@
 //! cargo ci [STEP...] [--fetch] [--ref JAR] [--linux]
 //! ```
 //!
-//! The steps, in their order, are `lines`, `fmt`, `clippy`, `doc`, `test`, `fuzz` and `deny`. Name some to
+//! The steps, in their order, are `lines`, `fmt`, `clippy`, `doc`, `test`, `readers`, `fuzz` and `deny`. Name some to
 //! run only those; name none to run them all. Every step runs even after one fails, and the run
-//! ends with a summary. It fails if any step failed.
+//! ends with a summary. It fails if any step failed. One more step runs only when named, `zip64`.
 //!
 //! - `lines`: no CR in a tracked file outside `testdata/` (`.gitattributes` keeps LF).
 //! - `fmt`: `cargo fmt --check`.
@@ -15,16 +15,23 @@
 //! - `doc`: rustdoc with `-D warnings`, private items included.
 //! - `test`: the workspace's tests, and the library's own without features. With `--ref` (or
 //!   `BEAKGRAPH_REF_JAR` set) the tests also run the reference jar, with `java` from the path.
+//! - `readers`: libhdf5 (through h5py) and zarr-python read our stores of the reference's fixtures as
+//!   they read the reference's stores (`xtask/readers.py`); skipped where Python has not both
+//!   (`$PYTHON`, or `python`).
 //! - `fuzz`: the fuzzer (`crates/beakgraph/examples/fuzz.rs`) over every target, a few hundred
 //!   inputs each from a fixed seed, the same each run: a reader that panics fails it. A longer run,
 //!   or another seed, is `cargo run -p beakgraph --features endpoint --example fuzz -- --help`.
 //! - `deny`: `cargo deny` for bans (no native code: see `deny.toml`), licenses and sources. The
 //!   advisories are checked against the local copy of their database, and left out, with a
 //!   warning, when that copy is older than `deny.toml` allows.
+//! - `zip64` (only when named): a store read from past 4 GiB of a ZIP archive, by our reader and by
+//!   Python's `zipfile` where Python is at hand. It writes 4.5 GiB to the temporary drive, and
+//!   removes it.
 //!
 //! Cargo runs with `--locked --offline`. `--fetch` needs the network: it fetches the crates in
 //! `Cargo.lock` and the advisory database first. `--linux` then runs the same steps in WSL's
 //! Linux, in `target/linux`. That needs Rust installed there, and the crates fetched there once.
+#![forbid(unsafe_code)]
 
 use std::env;
 use std::ffi::OsString;
@@ -32,7 +39,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant, SystemTime};
 
-const STEPS: [&str; 7] = ["lines", "fmt", "clippy", "doc", "test", "fuzz", "deny"];
+const STEPS: [&str; 8] = ["lines", "fmt", "clippy", "doc", "test", "readers", "fuzz", "deny"];
+
+/// Steps run only when named: each costs what a run of every step should not.
+const NAMED_ONLY: [&str; 1] = ["zip64"];
 
 /// The library's feature sets, each checked on its own.
 const FEATURES: [&str; 5] = ["", "oxrdf", "sparql", "endpoint", "https"];
@@ -45,7 +55,7 @@ const FUZZ_SEED: &str = "1";
 const STALE_DAYS: u64 = 90;
 
 const USAGE: &str = "usage: cargo ci [STEP...] [--fetch] [--ref JAR] [--linux]
-steps: lines fmt clippy doc test fuzz deny (default: all)
+steps: lines fmt clippy doc test readers fuzz deny (default: all), and zip64 when named
   --fetch     fetch the locked crates and the advisory database first (needs the network)
   --ref JAR   run the tests against the reference jar too (default: $BEAKGRAPH_REF_JAR)
   --linux     then run the same steps in WSL's Linux, in target/linux";
@@ -81,14 +91,14 @@ fn main() -> ExitCode {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
-            step if STEPS.contains(&step) => steps.push(step.to_string()),
+            step if STEPS.contains(&step) || NAMED_ONLY.contains(&step) => steps.push(step.to_string()),
             other => return usage(&format!("unknown argument {other:?}")),
         }
     }
     if steps.is_empty() {
         steps = STEPS.iter().map(|s| s.to_string()).collect();
     }
-    steps.sort_by_key(|s| STEPS.iter().position(|t| t == s));
+    steps.sort_by_key(|s| STEPS.iter().chain(&NAMED_ONLY).position(|t| t == s));
     steps.dedup();
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask sits in the workspace").to_path_buf();
@@ -115,8 +125,10 @@ fn main() -> ExitCode {
             "clippy" => ci.clippy(),
             "doc" => ci.doc(),
             "test" => ci.test(),
+            "readers" => ci.readers(),
             "fuzz" => ci.fuzz(),
             "deny" => ci.deny(),
+            "zip64" => ci.zip64(),
             _ => unreachable!("steps are checked when read"),
         };
         results.push((step.clone(), outcome, start.elapsed()));
@@ -274,6 +286,27 @@ impl Ci {
         }
         let library = self.cargo(&["test", "--locked", "--offline", "-p", "beakgraph", "--no-default-features", "--lib"]);
         self.all(vec![workspace, library])
+    }
+
+    fn zip64(&self) -> Outcome {
+        let test = self.cargo(&["test", "--locked", "--offline", "-p", "beakgraph", "--lib", "container::zip::tests", "--", "--ignored"]);
+        if self.run(test) { Outcome::Passed } else { Outcome::Failed }
+    }
+
+    fn readers(&self) -> Outcome {
+        let python = env::var_os("PYTHON").unwrap_or_else(|| "python".into());
+        let has = self.command(&python, &["-I", "-c", "import h5py, zarr"]).output().is_ok_and(|o| o.status.success());
+        if !has {
+            return Outcome::Skipped("Python with h5py and zarr is not installed".into());
+        }
+        if !self.run(self.cargo(&["build", "--locked", "--offline", "-q", "-p", "beakgraph-cli"])) {
+            return Outcome::Failed;
+        }
+        let binary = self.root.join("target").join("debug").join(format!("beakgraph{}", env::consts::EXE_SUFFIX));
+        let (testdata, work) = (self.root.join("testdata"), self.root.join("target").join("readers"));
+        let mut command = self.command(&python, &["-I", "xtask/readers.py"]);
+        command.arg(binary).arg(testdata).arg(work);
+        if self.run(command) { Outcome::Passed } else { Outcome::Failed }
     }
 
     fn fuzz(&self) -> Outcome {

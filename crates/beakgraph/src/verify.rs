@@ -71,6 +71,9 @@ fn verified(path: &Path, deep: bool) -> Verdict {
         }
     };
     verdict.format_version = Some(bg.format_version());
+    // The canonical store is what is checked, and /.BG/arrays against it: a reader
+    // that read packed sequences from their arrays would check them against themselves.
+    bg.dictionary().set_packed_reads(false);
     let problems = &mut verdict.problems;
     if let Err(e) = bg.graphs().collect::<Result<Vec<Term>>>() {
         problems.push(format!("graph enumeration: {e}"));
@@ -87,20 +90,106 @@ fn verified(path: &Path, deep: bool) -> Verdict {
         }
     }
     if deep && problems.is_empty() {
+        if let Err(e) = compound_bands(&bg, problems) {
+            problems.push(format!("dictionary literals: {e}"));
+        }
+    }
+    if deep && problems.is_empty() {
         if let Err(e) = deep_scan(&bg, problems) {
             problems.push(format!("scan: {e}"));
         }
         if let Err(e) = sequences(&bg, problems) {
             problems.push(format!("sequences: {e}"));
         }
+        if let Err(e) = arrays(path, &bg, problems) {
+            problems.push(format!("arrays: {e}"));
+        }
     }
     verdict
 }
 
+/// Checks `/.BG/arrays` (SPEC §7.6c, §7.6e): every packed row rebuilds exactly
+/// the canonical elements of the sequence its `seq` names, slots included;
+/// rows ascend by id; and `sequenceArrays` names that class for that sequence,
+/// and 0 for every sequence no class holds.
+fn arrays(path: &Path, bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
+    let store = crate::container::Store::open(path)?;
+    let Some(arrays) = store.store_group()?.group(crate::arrays::ARRAYS) else {
+        return Ok(());
+    };
+    let d = bg.dictionary();
+    let names = crate::arrays::class_order(arrays.groups().map(|(n, _)| n.to_owned()));
+    let mut class_of: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+    for (c, name) in names.iter().enumerate() {
+        let g = arrays.group(name).expect("listed");
+        let problem = crate::arrays::read::verify_class(name, g, &|id| d.is_sequence(id), &|id| d.canonical_sequence(id))?;
+        if let Some(problem) = problem {
+            problems.push(format!("arrays/{name}: {problem}"));
+            return Ok(());
+        }
+        if let Some(crate::container::TypedValues::I64(ids)) =
+            g.array("seq").and_then(|a| a.typed_array()).map(|t| t.values()).transpose()?
+        {
+            for id in ids {
+                class_of.insert(id as u64, c as u64 + 1);
+            }
+        }
+    }
+    let Some(packed) = d.packed() else {
+        problems.push("/.BG/arrays is present but the literals section has no sequenceArrays".into());
+        return Ok(());
+    };
+    for k in 0..d.num_sequences() {
+        let id = d.first_sequence_id() + k;
+        let (recorded, expected) = (packed.class_number(k), class_of.get(&id).copied().unwrap_or(0));
+        if recorded != expected {
+            let does = if expected == 0 {
+                "no class holds it".to_owned()
+            } else {
+                format!("class {expected} ({}) does", names[expected as usize - 1])
+            };
+            problems.push(format!("sequenceArrays gives sequence {id} class {recorded} but {does}"));
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Checks that every row of the literals section is where its kind says
+/// (SPEC §7.6a, §7.6b): a triple term exactly inside the triple-term band, a
+/// sequence exactly inside the sequence suffix (the reference's
+/// `checkCompoundBands`). Opening a store reads only the bands' ends; a stray
+/// row inside would clamp scans wrongly.
+fn compound_bands(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
+    let d = bg.dictionary();
+    let first_sequence = d.first_sequence_id();
+    let first_triple = first_sequence - d.num_triple_terms();
+    for id in d.num_entities() + 1..=d.num_objects() {
+        let term = d.object(id)?;
+        let in_band = (first_triple..first_sequence).contains(&id);
+        if matches!(term, Term::Triple(_)) != in_band {
+            let how = if in_band { "lies inside" } else { "is a triple term outside" };
+            problems.push(format!("dictionary literals: object id {id} ({term}) {how} the triple-term band"));
+            return Ok(());
+        }
+        if matches!(term, Term::Sequence(_)) != d.is_sequence(id) {
+            let how = if d.is_sequence(id) { "lies inside" } else { "is a sequence outside" };
+            problems.push(format!("dictionary literals: object id {id} ({term}) {how} the sequence suffix"));
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// How deep sequences may nest (the reference's `SeqTerms.MAX_DEPTH`, SPEC §9.5).
+const MAX_SEQUENCE_DEPTH: u32 = 1000;
+
 /// Checks the sequences on their ids (SPEC §7.6b): every element a slot or an
 /// object id, none the sequence itself, the suffix strictly ascending as id
-/// arrays; and the element index, when the store has one, the transpose of
-/// the sequences it is a function of (SPEC §7.6d).
+/// arrays, the slots as many as `numSlots` records, none nesting deeper than
+/// the reference allows nor holding itself at any depth; and the element
+/// index, when the store has one, the transpose of the sequences it is a
+/// function of (SPEC §7.6d).
 fn sequences(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
     let d = bg.dictionary();
     let (first, n) = (d.first_sequence_id(), d.num_sequences());
@@ -111,12 +200,62 @@ fn sequences(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
         if let Some(bad) = ids.iter().find(|&&e| e > d.num_objects() || e == id) {
             problems.push(format!("sequence {id} holds {bad}, which is no element it may hold"));
         }
+        if d.held_only_in_arrays(id)? {
+            // Held only in the arrays (v8): no elements here; the term order checked it among the rest.
+            starts.push(elements.len() as u64);
+            continue;
+        }
         if previous.as_ref().is_some_and(|p| p >= &ids) {
             problems.push(format!("sequence {id} is not after the sequence before it, as id arrays"));
         }
         elements.extend_from_slice(&ids);
         starts.push(elements.len() as u64);
         previous = Some(ids);
+    }
+    let slots = elements.iter().filter(|&&e| e == 0).count() as i64;
+    if let Some(recorded) = d.recorded_slots().filter(|&r| r != slots) {
+        problems.push(format!("sequenceElements holds {slots} slots but numSlots records {recorded}"));
+    }
+    // Depth: a sequence is 1, and one more than the deepest sequence it holds.
+    let held = |id: u64| &elements[starts[(id - first) as usize] as usize..starts[(id - first + 1) as usize] as usize];
+    let mut depths: Vec<Option<u32>> = vec![None; n as usize];
+    for top in first..first + n {
+        // An explicit stack: (sequence, next element to look at).
+        let mut stack: Vec<(u64, usize)> = vec![(top, 0)];
+        let mut on_path = std::collections::HashSet::from([top]);
+        while let Some(&(id, at)) = stack.last() {
+            if depths[(id - first) as usize].is_some() {
+                stack.pop();
+                on_path.remove(&id);
+                continue;
+            }
+            match held(id).get(at) {
+                Some(&e) if d.is_sequence(e) && depths[(e - first) as usize].is_none() => {
+                    stack.last_mut().expect("a frame").1 += 1;
+                    if !on_path.insert(e) || stack.len() as u32 >= MAX_SEQUENCE_DEPTH {
+                        problems.push(format!(
+                            "sequence {top} nests deeper than {MAX_SEQUENCE_DEPTH} levels or holds itself (SPECIFICATIONS.md §9.5)"
+                        ));
+                        return Ok(());
+                    }
+                    stack.push((e, 0));
+                }
+                Some(_) => stack.last_mut().expect("a frame").1 += 1,
+                None => {
+                    let deepest = held(id).iter().filter(|&&e| d.is_sequence(e)).filter_map(|&e| depths[(e - first) as usize]).max();
+                    let depth = 1 + deepest.unwrap_or(0);
+                    if depth > MAX_SEQUENCE_DEPTH {
+                        problems.push(format!(
+                            "sequence {top} nests deeper than {MAX_SEQUENCE_DEPTH} levels or holds itself (SPECIFICATIONS.md §9.5)"
+                        ));
+                        return Ok(());
+                    }
+                    depths[(id - first) as usize] = Some(depth);
+                    stack.pop();
+                    on_path.remove(&id);
+                }
+            }
+        }
     }
     if let Some(stored) = d.sequence_index_columns() {
         if stored != crate::writer::sequence_index(&starts, &elements) {

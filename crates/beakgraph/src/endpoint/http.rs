@@ -187,7 +187,14 @@ pub enum Body {
     /// These bytes.
     Bytes(Vec<u8>),
     /// `len` bytes of a file from `start`.
-    File { file: File, start: u64, len: u64 },
+    File {
+        /// The file.
+        file: File,
+        /// Where its bytes begin.
+        start: u64,
+        /// How many.
+        len: u64,
+    },
 }
 
 /// A response to send whole.

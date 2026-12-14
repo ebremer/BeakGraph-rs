@@ -580,6 +580,7 @@ fn run(target: &str, input: &[u8], store: Option<&BeakGraph>) {
                 object: beakgraph::Term::Literal(beakgraph::Literal::typed(&*text, beakgraph::spatial::WKT_LITERAL)),
             };
             let _ = beakgraph::spatial::index_quads(&quad);
+            let _ = beakgraph::spatial::features::feature_quads(&quad);
             let _ = beakgraph::spatial::sf_intersects(&text, "POLYGON ((0 0, 100 0, 100 100, 0 100, 0 0))");
             let _ = beakgraph::spatial::sf_intersects(&text, &text);
         }

@@ -1,0 +1,115 @@
+diff --git a/src/main/java/com/ebremer/beakgraph/hdf5/jena/BGIteratorPOS.java b/src/main/java/com/ebremer/beakgraph/hdf5/jena/BGIteratorPOS.java
+index 85c996f..02f1173 100644
+--- a/src/main/java/com/ebremer/beakgraph/hdf5/jena/BGIteratorPOS.java
++++ b/src/main/java/com/ebremer/beakgraph/hdf5/jena/BGIteratorPOS.java
+@@ -249,6 +249,9 @@ public class BGIteratorPOS implements Iterator<BindingNodeId> {
+                     ok = false;
+                 } else {
+                     result = unified;
++                    // The embedded variables may have filled the layer: the
++                    // subject binds in a new one (a nested pattern binds five).
++                    if (sVar != null && result.isFull()) result = new BindingNodeId(result);
+                 }
+             }
+             if (ok && sFresh) {
+diff --git a/src/test/java/com/ebremer/beakgraph/FiveVariablePatternTest.java b/src/test/java/com/ebremer/beakgraph/FiveVariablePatternTest.java
+new file mode 100644
+index 0000000..491286f
+--- /dev/null
++++ b/src/test/java/com/ebremer/beakgraph/FiveVariablePatternTest.java
+@@ -0,0 +1,95 @@
++package com.ebremer.beakgraph;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++import com.ebremer.beakgraph.core.BeakGraph;
++import java.io.File;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.ArrayList;
++import java.util.List;
++import org.apache.jena.query.Dataset;
++import org.apache.jena.query.QueryExecution;
++import org.apache.jena.query.QueryFactory;
++import org.apache.jena.query.QuerySolution;
++import org.junit.jupiter.api.AfterAll;
++import org.junit.jupiter.api.BeforeAll;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++/**
++ * One triple pattern may bind more than the four variables of a quad's
++ * positions: a nested triple-term pattern binds its embedded variables on top
++ * of the row's own. {@code ?r :says <<( ?s :says <<( ?a ?b ?c )>> )>>} binds
++ * five; every route through the iterators must answer it.
++ */
++class FiveVariablePatternTest {
++
++    private static final String PRE = "PREFIX : <http://ex.org/> ";
++
++    private static final String TRIG = """
++        @prefix : <http://ex.org/> .
++        :r1 :says <<( :alice :knows :bob )>> .
++        :r3 :says <<( :carol :says <<( :x :y "z"@en-US )>> )>> .
++        :g { :r4 :says <<( :dave :says <<( :x2 :y2 :z2 )>> )>> . }
++        """;
++
++    @TempDir
++    static Path dir;
++    static BeakGraph bg;
++    static Dataset ds;
++
++    @BeforeAll
++    static void build() throws Exception {
++        Path src = dir.resolve("five.trig");
++        Files.writeString(src, TRIG);
++        File dest = dir.resolve("five.h5").toFile();
++        WriterEngines.selected().buildStore(src.toFile(), dest);
++        bg = BG.getBeakGraph(dest);
++        ds = bg.getDataset();
++    }
++
++    @AfterAll
++    static void close() throws Exception {
++        if (bg != null) {
++            bg.close();
++        }
++    }
++
++    @Test
++    void fiveVariablesInTheDefaultGraph() {
++        List<QuerySolution> rows = select(PRE + "SELECT * WHERE { ?r :says <<( ?s :says <<( ?a ?b ?c )>> )>> }");
++        assertEquals(1, rows.size());
++        QuerySolution row = rows.get(0);
++        assertEquals("http://ex.org/r3", row.getResource("r").getURI());
++        assertEquals("http://ex.org/carol", row.getResource("s").getURI());
++        assertEquals("http://ex.org/x", row.getResource("a").getURI());
++        assertEquals("http://ex.org/y", row.getResource("b").getURI());
++        assertEquals("z", row.getLiteral("c").getLexicalForm());
++    }
++
++    @Test
++    void sixVariablesWithTheGraph() {
++        List<QuerySolution> rows = select(PRE + "SELECT * WHERE { GRAPH ?g { ?r :says <<( ?s :says <<( ?a ?b ?c )>> )>> } }");
++        assertEquals(1, rows.size());
++        QuerySolution row = rows.get(0);
++        assertEquals("http://ex.org/g", row.getResource("g").getURI());
++        assertEquals("http://ex.org/r4", row.getResource("r").getURI());
++        assertEquals("http://ex.org/z2", row.getResource("c").getURI());
++    }
++
++    @Test
++    void fiveVariablesWithThePredicateFree() {
++        List<QuerySolution> rows = select(PRE + "SELECT * WHERE { ?r ?p <<( ?s :says <<( ?a :y ?c )>> )>> }");
++        assertEquals(1, rows.size());
++        assertEquals("http://ex.org/says", rows.get(0).getResource("p").getURI());
++    }
++
++    private static List<QuerySolution> select(String q) {
++        List<QuerySolution> out = new ArrayList<>();
++        try (QueryExecution qe = QueryExecution.dataset(ds).query(QueryFactory.create(q)).build()) {
++            qe.execSelect().forEachRemaining(out::add);
++        }
++        return out;
++    }
++}

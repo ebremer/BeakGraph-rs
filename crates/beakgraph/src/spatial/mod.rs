@@ -16,6 +16,7 @@
 //! plane: a `<crs>` prefix is read off and compared, never transformed, as
 //! the reference's `turbo.Intersects` does.
 
+pub mod features;
 pub mod geometry;
 pub mod hilbert;
 pub mod pyramid;
@@ -163,6 +164,14 @@ fn prepared(lexical: &str) -> Option<(Option<&str>, wkt::Geometry)> {
 /// `geof:sfIntersects` of two WKT literals' text: whether they share a
 /// point; `None` (an error) when one cannot be read, or both name a CRS and
 /// not the same.
+///
+/// ```
+/// use beakgraph::spatial::sf_intersects;
+///
+/// assert_eq!(sf_intersects("POLYGON ((0 0, 2 0, 2 2, 0 2, 0 0))", "POINT (1 1)"), Some(true));
+/// assert_eq!(sf_intersects("POINT (5 5)", "LINESTRING (0 0, 1 1)"), Some(false));
+/// assert_eq!(sf_intersects("CIRCLE (0 0, 1)", "POINT (0 0)"), None); // not WKT
+/// ```
 pub fn sf_intersects(a: &str, b: &str) -> Option<bool> {
     let (crs_a, ga) = prepared(a)?;
     let (crs_b, gb) = prepared(b)?;

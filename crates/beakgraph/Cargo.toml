@@ -8,7 +8,10 @@ authors.workspace = true
 description.workspace = true
 keywords.workspace = true
 categories.workspace = true
+repository.workspace = true
 readme = "../../README.md"
+# The tests read the fixtures of ../../testdata, which a package does not hold.
+exclude = ["tests/"]
 
 [dependencies]
 memmap2 = "0.9"
@@ -34,7 +37,7 @@ sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 json-event-parser = { version = "0.2.3", optional = true }
 # HTTPS for remote stores and JSON-LD contexts (feature "https"): rustls on graviola's cryptography,
 # pure Rust (with its own assembly, no C compiler; x86_64 and aarch64 with AES and AVX2 or their kin),
-# and Mozilla's root certificates.
+# and Mozilla's root certificates. graviola 0.3 and later need Rust 1.89, so this feature does too.
 rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "tls12"] }
 rustls-graviola = { version = "0.4", optional = true }
 graviola = { version = "0.4", optional = true }
@@ -48,6 +51,9 @@ sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num
 endpoint = ["sparql"]
 # https: URLs for remote stores and JSON-LD contexts.
 https = ["dep:rustls", "dep:rustls-graviola", "dep:graviola", "dep:webpki-roots"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dev-dependencies]
 

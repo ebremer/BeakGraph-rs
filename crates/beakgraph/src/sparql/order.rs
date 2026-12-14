@@ -25,7 +25,12 @@
 //! (`TransformOrderByDistinctApplication`), so do we: then its solutions hold
 //! the selected variables only, and break ties by them alone; and its
 //! `REDUCED`, which drops a solution the same as the one just before
-//! (`QueryIterReduced`), sees them in the order the pattern gave them. An aggregate's variable is named
+//! (`QueryIterReduced`), sees them in the order the pattern gave them. Under
+//! a `LIMIT` that adds to less than 1000 with its `OFFSET`, Jena keeps the
+//! top N as they come (`TransformTopN`, `QueryIterTopN`) - Java's priority
+//! queue, then its sort - with `REDUCED` made `DISTINCT`, and so do we
+//! ([`Top::top_n`]): where the comparator is no order, its N are not a full
+//! sort's first N. An aggregate's variable is named
 //! for the order of names as Jena names it, `.1`, `.2`, ... in the order of
 //! the aggregates (`spareval`'s are random). The solutions are sorted by
 //! Java's sort itself ([`super::timsort`]), comparison for comparison: Jena's
@@ -228,11 +233,120 @@ fn aggregate_names(p: &GraphPattern) -> HashMap<Variable, String> {
     }
 }
 
+/// Jena's `TransformTopN`: an `ORDER BY` under an `OFFSET` and a `LIMIT`
+/// that add to less than this (`ARQ.topNSortingThreshold`) keeps that many
+/// solutions as they come (`QueryIterTopN`), not every one.
+const TOP_N: usize = 1000;
+
 /// A solution as [`Top::apply`] sorts it.
 struct Row {
     keys: Vec<Option<Key>>,
-    ties: Vec<Option<String>>,
-    values: Vec<Option<ox::Term>>,
+    /// The ties' syntax, made the first time the row ties on every condition.
+    ties: std::cell::OnceCell<Vec<Option<String>>>,
+    solution: QuerySolution,
+}
+
+/// What [`Top::apply`] reads of a solution: its variables' places.
+struct Places {
+    conditions: Vec<(Option<usize>, bool)>,
+    ties: Vec<Option<usize>>,
+    selected: Vec<Option<usize>>,
+}
+
+impl Places {
+    fn row(&self, solution: QuerySolution) -> Row {
+        let keys = self.conditions.iter().map(|(i, _)| term(&solution, *i).map(Key::of)).collect();
+        Row { keys, ties: std::cell::OnceCell::new(), solution }
+    }
+
+    /// Jena's `BindingComparator`: each condition, then the ties by syntax.
+    fn compare(&self, a: &Row, b: &Row) -> Ordering {
+        for (k, (at, descending)) in self.conditions.iter().enumerate() {
+            let order = match (&a.keys[k], &b.keys[k]) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(x), Some(y)) => {
+                    x.compare(term(&a.solution, *at).expect("a key's term"), y, term(&b.solution, *at).expect("a key's term"))
+                }
+            };
+            let order = if *descending { order.reverse() } else { order };
+            if order != Ordering::Equal {
+                return order;
+            }
+        }
+        self.ties_of(a).cmp(self.ties_of(b))
+    }
+
+    fn ties_of<'r>(&self, row: &'r Row) -> &'r Vec<Option<String>> {
+        row.ties.get_or_init(|| self.ties.iter().map(|i| term(&row.solution, *i).map(syntax)).collect())
+    }
+
+    /// Whether `a` and `b` bind the selected variables alike (`Binding.equals`
+    /// of the projected solutions).
+    fn same(&self, a: &Row, b: &Row) -> bool {
+        self.selected.iter().all(|i| term(&a.solution, *i) == term(&b.solution, *i))
+    }
+
+    fn values(&self, row: &Row) -> Vec<Option<ox::Term>> {
+        self.selected.iter().map(|i| term(&row.solution, *i).cloned()).collect()
+    }
+}
+
+fn term(solution: &QuerySolution, at: Option<usize>) -> Option<&ox::Term> {
+    at.and_then(|i| solution.values().get(i)).and_then(Option::as_ref)
+}
+
+/// `java.util.PriorityQueue` on `before` reversed, as `QueryIterTopN` keeps
+/// one: the row that sorts last at its head. Each operation makes the
+/// comparisons Java's makes, in its order, so that where `before` is no
+/// order the same rows are kept.
+struct Queue<'p> {
+    rows: Vec<Row>,
+    places: &'p Places,
+}
+
+impl Queue<'_> {
+    /// The reversed comparator: `Collections.reverseOrder(cmp)`.
+    fn after(&self, a: &Row, b: &Row) -> Ordering {
+        self.places.compare(b, a)
+    }
+
+    /// `offer`: `siftUpUsingComparator`.
+    fn offer(&mut self, row: Row) {
+        self.rows.push(row);
+        let mut k = self.rows.len() - 1;
+        while k > 0 {
+            let parent = (k - 1) >> 1;
+            if self.after(&self.rows[k], &self.rows[parent]) != Ordering::Less {
+                break;
+            }
+            self.rows.swap(k, parent);
+            k = parent;
+        }
+    }
+
+    /// `poll`: the last row put at the head, then `siftDownUsingComparator`.
+    fn poll(&mut self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        self.rows.swap_remove(0);
+        let n = self.rows.len();
+        let mut k = 0;
+        while k < n >> 1 {
+            let mut child = 2 * k + 1;
+            let right = child + 1;
+            if right < n && self.after(&self.rows[child], &self.rows[right]) == Ordering::Greater {
+                child = right;
+            }
+            if self.after(&self.rows[k], &self.rows[child]) != Ordering::Greater {
+                break;
+            }
+            self.rows.swap(k, child);
+            k = child;
+        }
+    }
 }
 
 impl Top {
@@ -242,53 +356,30 @@ impl Top {
         let QueryResults::Solutions(solutions) = results else { return Ok(results) };
         let read: Vec<Variable> = solutions.variables().to_vec();
         let at = |v: &Variable| read.iter().position(|w| w == v);
-        let conditions: Vec<(Option<usize>, bool)> = self.conditions.iter().map(|(v, descending)| (at(v), *descending)).collect();
-        let ties: Vec<Option<usize>> = self.ties.iter().map(at).collect();
-        let selected: Vec<Option<usize>> = self.selected.iter().map(at).collect();
-        let mut rows = Vec::new();
-        let mut seen = HashSet::new();
-        for solution in solutions {
-            let solution = solution?;
-            let value = |i: &Option<usize>| i.and_then(|i| solution.values().get(i).cloned().flatten());
-            let values: Vec<Option<ox::Term>> = selected.iter().map(value).collect();
-            if self.early {
-                let fresh =
-                    if self.distinct { seen.insert(values.clone()) } else { rows.last().is_none_or(|last: &Row| last.values != values) };
-                if !fresh {
-                    continue;
-                }
-            }
-            rows.push(Row {
-                keys: conditions.iter().map(|(i, _)| value(i).as_ref().map(Key::of)).collect(),
-                ties: ties.iter().map(|i| value(i).as_ref().map(syntax)).collect(),
-                values,
-            });
-        }
-        // Java's sort (Arrays.sort, as SortedDataBag calls it), comparison for
-        // comparison: Jena's comparator is no total order.
+        let places = Places {
+            conditions: self.conditions.iter().map(|(v, descending)| (at(v), *descending)).collect(),
+            ties: self.ties.iter().map(at).collect(),
+            selected: self.selected.iter().map(at).collect(),
+        };
+        // Jena's top N, where it takes the query: duplicates go before the
+        // sort, as they then do (and REDUCED is DISTINCT to it: TransformTopN
+        // sets one flag for both).
+        let top_n =
+            self.length.and_then(|l| l.checked_add(self.start)).filter(|&n| n < TOP_N && (self.early || !(self.distinct || self.reduced)));
+        let rows = match top_n {
+            Some(n) => self.top_n(solutions, &places, n)?,
+            None => self.every(solutions, &places)?,
+        };
+        // Java's sort (Arrays.sort, as SortedDataBag and QueryIterTopN call
+        // it), comparison for comparison: Jena's comparator is no total order.
         let mut order: Vec<usize> = (0..rows.len()).collect();
-        let sorted = super::timsort::sort(&mut order, &mut |&i: &usize, &j: &usize| {
-            let (a, b) = (&rows[i], &rows[j]);
-            for (k, (_, descending)) in conditions.iter().enumerate() {
-                let order = match (&a.keys[k], &b.keys[k]) {
-                    (None, None) => Ordering::Equal,
-                    (None, Some(_)) => Ordering::Less,
-                    (Some(_), None) => Ordering::Greater,
-                    (Some(x), Some(y)) => x.compare(y),
-                };
-                let order = if *descending { order.reverse() } else { order };
-                if order != Ordering::Equal {
-                    return order;
-                }
-            }
-            a.ties.cmp(&b.ties)
-        });
+        let sorted = super::timsort::sort(&mut order, &mut |&i: &usize, &j: &usize| places.compare(&rows[i], &rows[j]));
         if sorted.is_err() {
             return Err(QueryEvaluationError::Service("Comparison method violates its general contract!".into()));
         }
-        let mut rows: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
-        let mut values: Vec<Vec<Option<ox::Term>>> = order.into_iter().map(|i| rows[i].take().expect("each row once").values).collect();
-        if !self.early {
+        let mut values: Vec<Vec<Option<ox::Term>>> = order.into_iter().map(|i| places.values(&rows[i])).collect();
+        drop(rows);
+        if !self.early && top_n.is_none() {
             if self.distinct {
                 let mut seen = HashSet::new();
                 values.retain(|v| seen.insert(v.clone()));
@@ -301,14 +392,61 @@ impl Top {
         let cut = values.into_iter().skip(self.start).take(self.length.unwrap_or(usize::MAX));
         Ok(QueryResults::Solutions(QuerySolutionIter::new(variables, cut.map(move |v| Ok(QuerySolution::from((Arc::clone(&names), v)))))))
     }
+
+    /// Every solution, for the sort; where duplicates go first, without them.
+    fn every(&self, solutions: QuerySolutionIter<'_>, places: &Places) -> Result<Vec<Row>, QueryEvaluationError> {
+        let mut rows: Vec<Row> = Vec::new();
+        let mut seen = HashSet::new();
+        for solution in solutions {
+            let row = places.row(solution?);
+            if self.early {
+                let fresh =
+                    if self.distinct { seen.insert(places.values(&row)) } else { rows.last().is_none_or(|last| !places.same(last, &row)) };
+                if !fresh {
+                    continue;
+                }
+            }
+            rows.push(row);
+        }
+        Ok(rows)
+    }
+
+    /// `QueryIterTopN`: the first `n` solutions in order, kept in a queue as
+    /// they come; a solution after `n` is put in only where it sorts before
+    /// the last one kept, which then goes. Distinct, a solution the same as
+    /// one kept is not put in (`OpExecutor` gives it the solutions with
+    /// their duplicates, and the flag).
+    fn top_n(&self, solutions: QuerySolutionIter<'_>, places: &Places, n: usize) -> Result<Vec<Row>, QueryEvaluationError> {
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let distinct = self.distinct || self.reduced;
+        let mut queue = Queue { rows: Vec::with_capacity(n), places };
+        for solution in solutions {
+            let row = places.row(solution?);
+            if queue.rows.len() >= n && places.compare(&row, &queue.rows[0]) != Ordering::Less {
+                continue;
+            }
+            if distinct && queue.rows.iter().any(|kept| places.same(kept, &row)) {
+                continue;
+            }
+            if queue.rows.len() >= n {
+                queue.poll();
+            }
+            queue.offer(row);
+        }
+        Ok(queue.rows)
+    }
 }
 
 /// A condition's value as Jena compares it.
 pub(super) struct Key {
     rank: i64,
     value: Value,
-    /// Its syntax (`NodeCmp.compareRDFTerms`), which also tells one term from another.
-    syntax: String,
+    /// Its syntax (`NodeCmp.compareRDFTerms`), made the first time two
+    /// values tie (a lock: `MIN` and `MAX` keep keys where spareval asks
+    /// for `Sync`).
+    syntax: std::sync::OnceLock<String>,
 }
 
 /// The value within a space.
@@ -321,21 +459,23 @@ pub(super) enum Value {
     /// Compared as text: a string, an IRI, a blank node's label, a
     /// language-tagged string's tag (case aside), text and tag.
     Text(String),
-    Triple(Box<[Key; 3]>),
+    Triple(Box<[(Key, ox::Term); 3]>),
     Sequence(crate::Term),
 }
 
 impl Key {
     pub(super) fn of(t: &ox::Term) -> Key {
+        if let Some(key) = Key::of_integer(t) {
+            return key;
+        }
         let rank = rank(t);
         let value = match t {
             ox::Term::BlankNode(b) => Value::Text(units(b.as_str())),
             ox::Term::NamedNode(n) => Value::Text(units(n.as_str())),
-            ox::Term::Triple(triple) => Value::Triple(Box::new([
-                Key::of(&triple.subject.clone().into()),
-                Key::of(&triple.predicate.clone().into()),
-                Key::of(&triple.object),
-            ])),
+            ox::Term::Triple(triple) => {
+                let parts: [ox::Term; 3] = [triple.subject.clone().into(), triple.predicate.clone().into(), triple.object.clone()];
+                Value::Triple(Box::new(parts.map(|t| (Key::of(&t), t))))
+            }
             ox::Term::Literal(l) if rank == SEQUENCE => {
                 super::seq::sequence_of(&ox::Term::Literal(l.clone())).map_or(Value::None, Value::Sequence)
             }
@@ -351,12 +491,36 @@ impl Key {
                 _ => Value::None,
             },
         };
-        Key { rank, value, syntax: syntax(t) }
+        Key { rank, value, syntax: std::sync::OnceLock::new() }
     }
 
-    /// `NVCompare.compareWithOrdering`.
-    pub(super) fn compare(&self, other: &Key) -> Ordering {
-        if self.syntax == other.syntax {
+    /// The key of a literal of an integer type (as [`rank`] tells one), its
+    /// lexical form parsed once for its space and its value.
+    fn of_integer(t: &ox::Term) -> Option<Key> {
+        let ox::Term::Literal(l) = t else { return None };
+        if l.language().is_some() {
+            return None;
+        }
+        let local = l.datatype().as_str().strip_prefix(XSD)?;
+        if NOT_INTEGERS.contains(&local) {
+            return None;
+        }
+        let (rank, value) = match number::parse_integer_of(local, l.value()) {
+            Some(i) => (NUMBER, Value::Number(Number::Integer(i))),
+            None => (UNKNOWN, Value::None),
+        };
+        Some(Key { rank, value, syntax: std::sync::OnceLock::new() })
+    }
+
+    fn syntax_of(&self, t: &ox::Term) -> &str {
+        self.syntax.get_or_init(|| syntax(t))
+    }
+
+    /// `NVCompare.compareWithOrdering` of `a`, whose key this is, and `b`,
+    /// whose key `other` is.
+    pub(super) fn compare(&self, a: &ox::Term, other: &Key, b: &ox::Term) -> Ordering {
+        // One term (one syntax: the syntax spells the term).
+        if a == b {
             return Ordering::Equal;
         }
         let by_rank = self.rank.cmp(&other.rank);
@@ -369,17 +533,42 @@ impl Key {
             (Value::Temporal(a), Value::Temporal(b)) => a.compare(b),
             (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
             (Value::Sequence(a), Value::Sequence(b)) => Some(crate::order::compare(a, b)),
-            (Value::Triple(a), Value::Triple(b)) => {
-                Some(a.iter().zip(b.iter()).map(|(x, y)| x.compare(y)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal))
-            }
+            (Value::Triple(x), Value::Triple(y)) => Some(
+                x.iter()
+                    .zip(y.iter())
+                    .map(|((kx, tx), (ky, ty))| kx.compare(tx, ky, ty))
+                    .find(|o| *o != Ordering::Equal)
+                    .unwrap_or(Ordering::Equal),
+            ),
             _ => None,
         };
         match by_value {
             Some(o @ (Ordering::Less | Ordering::Greater)) => o,
-            _ => self.syntax.cmp(&other.syntax),
+            _ => self.syntax_of(a).cmp(other.syntax_of(b)),
         }
     }
 }
+
+/// The XSD datatypes [`rank`] reads otherwise than as an integer type.
+const NOT_INTEGERS: [&str; 17] = [
+    "string",
+    "decimal",
+    "float",
+    "double",
+    "boolean",
+    "gYear",
+    "gYearMonth",
+    "gMonth",
+    "gMonthDay",
+    "gDay",
+    "dateTime",
+    "dateTimeStamp",
+    "date",
+    "time",
+    "duration",
+    "dayTimeDuration",
+    "yearMonthDuration",
+];
 
 /// `ValueSpace.valueSpace`'s rank of `t`'s space. A literal not in its
 /// datatype's lexical space is of no space Jena knows.
@@ -522,7 +711,7 @@ mod tests {
 
     #[test]
     fn values_compare_as_jenas() {
-        let c = |a: &ox::Term, b: &ox::Term| Key::of(a).compare(&Key::of(b));
+        let c = |a: &ox::Term, b: &ox::Term| Key::of(a).compare(a, &Key::of(b), b);
         // Equal values by their text: "01" before "1" before "1.0".
         assert_eq!(c(&lit("01", "integer"), &lit("1", "integer")), Ordering::Less);
         assert_eq!(c(&lit("1", "integer"), &lit("1.0", "decimal")), Ordering::Less);

@@ -46,12 +46,14 @@ its `-verify -deep`.
   `MAX`, decimal arithmetic, casts and `STR` answer as Jena's do. A remote read that fails is an error,
   not a panic, at every level, ids included. Every reader that takes bytes is fuzzed. The read path is
   benchmarked against the reference's JMH benchmarks on the same file, and keeps the reference's caches.
-  `-spatial` writes the Hilbert cell index as the reference writes it, cell for cell, and
-  `geof:sfIntersects` answers as the reference's, seeded from the index. The checks run offline, on
-  this machine (`cargo ci`).
+  `-spatial` writes the Hilbert cell index as the reference writes it, cell for cell, and its viewer
+  pyramid and grid tiles, `-features` its shape features, and `geof:sfIntersects` answers as the
+  reference's, seeded from the index. The checks run offline, on this machine (`cargo ci`), libhdf5
+  and zarr-python reading our stores among them. `docs/COMPATIBILITY.md` is the matrix of what is read
+  and written, and how each is tested.
 - Measured on 1,000,000 quads (139 MB of N-Quads, one machine, one run - an indication, not a
   benchmark): convert 6.7 s on one thread (reference `-method 0`: 37 s; `-method 3 -cores 8`: 9.0 s),
-  1.8-2.1 s on 24 threads since (2026-12-13), 5.9 s with `-method 1`;
+  1.8-2.1 s on 24 threads since (2026-12-13), 3.3 s with `-method 1`;
   `-verify -deep` 5.8 s (reference: 5.8 s); `-export NQ` 5.7 s (reference: 6.2 s), the same bytes.
 - Measured on 1,000,000 quads in 14 graphs (`make_gen.py` scaled up; one machine, one run, process
   start and store opening included here, HTTP there): `SELECT * WHERE { ?s ?p ?o }`, 214,368 rows as
@@ -106,7 +108,7 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 | D3 | **HDF5 as Falcon writes it**: superblock v3, version-2 object headers, link messages in the header (compact groups). The reader also takes what older stores hold (jHDF and libhdf5 output: superblock v0-v3, version-1 object headers, symbol-table groups, dense groups in a fractal heap). | Phase 2 |
 | D4 | **Our own term model** (`Term`: IRI, blank node, literal, triple term, sequence with slots), converted to and from `oxrdf` at the parser and SPARQL boundaries. `oxrdf` has no sequences. | Phase 6 |
 | D5 | **Parsers of our own**, each the reference's parser followed function by function. N-Triples and N-Quads take RDF 1.2 triple terms and rdf-array sequences (what the reference's exports write). Turtle and TriG need their own: the reference reads a collection `( 1 2 3 )` as ONE sequence term, not as an `rdf:first`/`rdf:rest` ladder, and no parser crate does (`oxttl` cannot be made to). RDF/XML and JSON-LD were to be `oxrdfxml` and `oxjsonld`; they are our own too - an XML reader, `java.net.URI` and Titanium's JSON-LD algorithms included - because a store is the reference's only if the statements leave the parser in the reference's order (blank nodes are numbered in it), and because Jena's RDF/XML parser and Titanium are not their specifications in a dozen small ways each. Where the reference behaves differently from a specification (language-tag case, what an IRI is, a number in an `rdf:JSON` literal), our layer reproduces the reference. | Phase 7, 10 |
-| D6 | **zstd through `ruzstd`** (pure Rust, decoder and encoder). Frames differ from the reference's bytes, which SPEC §5.4 allows. | Phase 1 |
+| D6 | **zstd decoded by `ruzstd`** (pure Rust), and encoded by a compressor of our own (`bits/zstd.rs`, since 2026-12-13: ruzstd's encoder has only its fastest level). Frames differ from the reference's bytes, which SPEC §5.4 allows. | Phase 1 |
 | D7 | **Two writer engines, six method numbers.** An in-memory engine (parallel) and an external-memory engine (spill and merge). `-method 0/2/3` select the first, `1/4/5` the second, so scripts written for the Java CLI keep working. | Phases 8, 12 |
 | D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
 | D9 | **SPARQL through `spargebra` + `spareval`**, evaluating on ids over our indexes. BeakGraph's own fast paths (range pushdown, spatial seeding, grouping on ids) are added on top, measured. | Phase 13 |
@@ -150,8 +152,9 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 - [x] Searches over a block-structured run: `binary_search`, `lower_bound`, `upper_bound`, narrowed by
       the bases of whole blocks (§5.1a, informative)
 - [x] VByte, HDT convention (§5.2)
-- [~] Raw big-endian value sequences: int64, binary32, binary64 (§5.3)
-      (read in the dictionary reader; the writer side comes with Phase 8)
+- [x] Raw big-endian value sequences: int64, binary32, binary64 (§5.3)
+      (read in the dictionary reader, written by the writer of Phase 8: `writer_parity.rs` on
+      `testdata/rich` and `testdata/stress`, whose floats and doubles are stored by value)
 - [x] Compressed fragment: 4-byte length + zstd frame, with a bound on the declared length (§5.4)
 - [x] FCD reader: blocks of 16, UTF-16 prefix lengths, per-entry `compressed` bits, a block cache
       (§5.5)
@@ -167,30 +170,38 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 Reader:
 
 - [x] Superblock v0, v1, v2, v3; base address; the 8-byte offset and length sizes only (others refused)
-- [~] Object headers: version 1 (with continuation blocks) and version 2 (`OHDR`/`OCHK`, checksums
+- [x] Object headers: version 1 (with continuation blocks) and version 2 (`OHDR`/`OCHK`, checksums
       verified)
-      (version 1 is written but has no fixture yet: no store by libhdf5 or jHDF at hand)
-- [~] Messages: dataspace (v1, v2), datatype (fixed-point, floating-point, string, enum,
+      (read from libhdf5's own files since 2026-12-13: `testdata/libhdf5`, made by h5py from the
+      reference's stores in libhdf5's oldest layout - superblock 0, object headers 1 - and its newest -
+      superblock 3, object headers 2; `tests/libhdf5.rs`)
+- [x] Messages: dataspace (v1, v2), datatype (fixed-point, floating-point, string, enum,
       variable-length), fill value, data layout (v3 contiguous; compact and chunked recognised and
       refused by the profile rule), attribute (v1, v2, v3), link, link info, group info, symbol table,
       header continuation, filter pipeline (for `/.BG/arrays`)
-      (chunked and filtered datasets are recognised and refused; reading them is Phase 11)
-- [~] Groups: link messages (compact); symbol tables (B-tree v1, local heap, `SNOD`); dense storage
+      (the byte profile refuses chunked and filtered datasets; the typed arrays of `/.BG/arrays` read
+      them: layout v4 with a single-chunk or fixed-array index, filter pipelines v1 and v2 of shuffle
+      and deflate)
+- [x] Groups: link messages (compact); symbol tables (B-tree v1, local heap, `SNOD`); dense storage
       (fractal heap direct and indirect blocks, B-tree v2 name index)
-      (link messages and dense storage are tested on the reference's files; symbol tables are written and untested)
-- [~] Attributes as integers of any width, and strings (fixed and variable-length through the global
+      (link messages and dense storage on the reference's files and libhdf5's newest layout; symbol
+      tables on libhdf5's oldest (`tests/libhdf5.rs`); what our writer writes, libhdf5 reads
+      (`cargo ci readers`))
+- [x] Attributes as integers of any width, and strings (fixed and variable-length through the global
       heap)
-      (variable-length strings are written and untested)
-- [~] A contiguous dataset as a byte range of the file: memory-mapped locally (`memmap2`), or read by
+      (`testdata/libhdf5/*-odd.h5`: every integer attribute in the narrowest type, big-endian or
+      unsigned, and a fixed and a variable-length string, read back by `tests/libhdf5.rs`)
+- [x] A contiguous dataset as a byte range of the file: memory-mapped locally (`memmap2`), or read by
       ranges through a `RangeRead` trait
-      (memory-mapped; the `RangeRead` trait is Phase 15)
+      (memory-mapped, or read in place over HTTP by range requests: Phase 15, `remote.rs`)
 - [x] Errors that name the object and the profile rule (SPEC §3, items 1-4)
 
 Writer:
 
-- [~] Streaming writer: dataset bytes first as they are given, metadata at the end, superblock patched
+- [x] Streaming writer: dataset bytes first as they are given, metadata at the end, superblock patched
       last; written beside the destination and moved into place (the reference's atomic publish)
-      (an array is given whole; one written a piece at a time is Phase 12)
+      (an array given whole, or, from the engine that sorts on disk, from the file of the workspace it
+      was encoded into, copied in a piece at a time - `ByteSink`, `array_file`)
 - [x] Version-2 object headers with Jenkins lookup3 checksums; groups with link info, group info and
       link messages
 - [x] Datasets: 1-D int8, contiguous, with the fill-value and layout messages the reference writes
@@ -199,9 +210,13 @@ Writer:
       attribute equals the reference's Zarr copy of the same store
 - [x] **Gate:** the reference reads a file our writer wrote (`-verify -deep` over a store copied
       dataset by dataset from a fixture)
-- [~] **Gate:** h5py / libhdf5 opens our files (opt-in Python test), so they are valid HDF5 and not
+- [x] **Gate:** h5py / libhdf5 opens our files (opt-in Python test), so they are valid HDF5 and not
       only Falcon-readable
-      (checked by hand with h5py 3.16 / HDF5 2.0.0: objects, bytes, attribute types equal the reference's; not yet a test)
+      (`cargo ci readers`, `xtask/readers.py`, skipped where Python has not h5py and zarr: our stores of
+      `appendix_a`, `rich`, `gen` and `stress` read by h5py 3.16 / HDF5 2.0.0, and the first three as
+      Zarr by zarr-python 3.2, every object and every byte; objects, types, shapes, chunks, filters,
+      attributes and bytes equal the reference's stores', but the zstd frames of a string buffer and
+      their offsets)
 - [ ] Reads of stores written by BeakGraph <= 0.18.0 (jHDF and libhdf5 output), from fixtures
 
 ## Phase 3 - Container: Zarr v3 (SPEC §3a)
@@ -214,9 +229,13 @@ Writer:
 - [x] Consolidated metadata: read when present, written as the reference writes it
 - [x] Directory store writer: one chunk up to 2^30 bytes, else the fewest equal chunks; a zero-length
       array has no chunk; built beside the destination and moved into place
-- [~] ZIP archive reader: stored entries only, Zip64, chunks mapped where they lie; a compressed entry
+- [x] ZIP archive reader: stored entries only, Zip64, chunks mapped where they lie; a compressed entry
       refused by rule; container detected by content (`PK\x03\x04`), not by name
-      (Zip64 is read and written but has no archive past 4 GiB to test it)
+      (Zip64 past 4 GiB: `cargo ci zip64`, opt-in for the 4.5 GiB it writes to the temporary drive.
+      No store reaches 4 GiB short of some hundreds of millions of quads - its string buffers are
+      compressed - so the reference's `rich` is packed behind an entry of 4.5 GiB that no node
+      names: each of its keys lies past 4 GiB and is read there, as keys and as a store, `-verify
+      -deep` passing; Python's `zipfile` reads the archive too, every entry's CRC checked)
 - [x] ZIP archive writer: root `zarr.json` first, then keys in order, method 0, the 1980 timestamp,
       Zip64 when needed: the same store is the same archive
 - [x] Container abstraction above both: `StoreGroup`, `StoreArray`, attributes; nothing above it knows
@@ -224,8 +243,9 @@ Writer:
 - [x] **Gate:** the reference's `.zarr` and `.zarr.zip` fixtures read identically to its `.h5`
 - [x] **Gate:** a store copied HDF5 -> Zarr -> ZIP -> HDF5 here is unchanged, and the Zarr tree and the
       archive equal the reference's byte for byte
-- [~] **Gate:** zarr-python opens our directory and ZIP stores (opt-in Python test)
-      (checked by hand with zarr-python 3.4.2; not yet a test)
+- [x] **Gate:** zarr-python opens our directory and ZIP stores (opt-in Python test)
+      (`cargo ci readers`: zarr-python 3.2 reads our Zarr stores of `appendix_a`, `rich` and `gen` as
+      it reads the reference's - every array, attribute and byte but the zstd frames)
 
 ## Phase 4 - Reading a store: dictionary and indexes (SPEC §4, §7, §8)
 
@@ -238,8 +258,11 @@ Writer:
       verbatim, canonical lexical forms of the value-typed rows (§7.7)
 - [x] `Float.toString` / `Double.toString` as Java prints them, tested against values printed by a JVM
 - [x] Object id space: entities then literals (§7.1)
-- [~] Role lists `graphs`, `subjects`, `objects`: block-structured (v6+) and single-width (v3-v5) (§7.8)
-      (the single-width form of v3-v5 is read by the same code but has no fixture)
+- [x] Role lists `graphs`, `subjects`, `objects`: block-structured (v6+) and single-width (v3-v5) (§7.8)
+      (`testdata/v3-v5`: the reference's stores with every id sequence written again single-width, at
+      a v5 writer's widths, and stamped 3, 4 and 5 as their features allow - v6 changed only that
+      encoding. The reference verifies them and exports each as it exports the store it was made
+      from, byte for byte; here the same, and the role lists entry for entry: `tests/older_versions.rs`)
 - [x] Index reader: `S<c>`, `B<c>`, `SB<c>`, `BB<c>` for `GSPO` and `GPOS`, both sequence forms,
       padding rows skipped (§8)
 - [x] Traversal on ids for every access path of SPEC §8.5: (G,S,P,?), (G,S,?,?), (G,?,P,O), (G,?,P,?),
@@ -267,10 +290,15 @@ Writer:
 - [x] `beakgraph -verify <store|dir>`: the structural pass (both indexes, equal row counts, declared
       sizes fit the bytes, sampled dictionary order and re-location), the reference's output lines and
       exit codes
-- [~] `-verify -deep`: whole dictionary order, every triple through GSPO, the same rows through GPOS
+- [x] `-verify -deep`: whole dictionary order, every triple through GSPO, the same rows through GPOS
       (the dictionary, GSPO and GPOS; the sequences on ids - elements in range, none itself, the suffix
-      ascending - and the element index against its sequences; not yet the reference's checks of
-      compound bands)
+      ascending - and the element index against its sequences; since 2026-12-13 the reference's other
+      deep checks: every literal row where its kind says - a triple term inside the triple-term band, a
+      sequence inside the sequence suffix (`checkCompoundBands`) - the slots as many as `numSlots`
+      records, no sequence nesting past 1,000 levels or holding itself; and, when a store opens, the
+      bands' counts against the `datatypes` column, as the reference opens one (`checkTripleTermBand`,
+      `checkSequenceSuffix`). `tests/verify.rs` damages the reference's `rich.zarr` an attribute at a
+      time. Not `/.BG/arrays`: Phase 11)
 - [x] Tree walks: `.h5`/`.hdf5`, `*.zarr.zip`, `*.zarr` directories; a store named outright opened by
       what it is
 - [x] `-export JSON-LD` (refused for stores with triple terms or sequences, as the reference does)
@@ -416,16 +444,23 @@ cannot be found.
       below) allocates little, and no allocator of our own is needed. Terms hold their text as
       `Arc<str>`: the writer's interner keeps one copy of a string where it kept two)
 - [x] Triple terms: the `tripleTerms` store and the band (§7.6a)
-- [~] `beakgraph -src <file|dir> -dest <path>`: per-file mode, `-merge`, `-force`, `-threads`,
+- [x] `beakgraph -src <file|dir> -dest <path>`: per-file mode, `-merge`, `-force`, `-threads`,
       `-cores`, `-zarr`, `-zip`, destination naming and skipping rules, `-status`
       (per-file mode, `-merge`, `-force`, `-zarr`, `-zip`, naming and skipping; `-cores` the threads a
-      conversion builds with, `-threads` the per-file conversions at once; `-status` is accepted and does nothing)
+      conversion builds with, `-threads` the per-file conversions at once; `-status` the reference's
+      end-of-run counters - directories, RDF files, other files, zero-length, unreadable, skipped,
+      failed, successful - the same counts on the same tree, and each conversion numbered as it ends in
+      place of its progress bar. A directory that cannot be read, or links back to one it is in, is
+      passed over and counted, where the walk used to stop, or loop)
 - [x] **Gate (milestone M2 - "they read ours"):** the reference's `-verify -deep` passes on stores
       written here in all three containers, and its `-export NQ` equals the source dataset
       (for N-Triples and N-Quads sources: all three containers, fixtures and a store of 1,000,000 quads)
 - [x] **Gate:** dataset-level byte parity with the reference (D8) on the fixtures; Zarr trees equal
-- [~] **Gate:** round-trip isomorphism: source dataset = our export of our store, for every fixture
-      (through the reference's export of our store, which equals its export of its own)
+- [x] **Gate:** round-trip isomorphism: source dataset = our export of our store, for every fixture
+      (through the reference's export of our store, which equals its export of its own; and directly,
+      `tests/round_trip.rs`: eleven fixtures - every syntax, triple terms, sequences, blank nodes in
+      them, relative IRIs - each the dataset its source states, normalized, against our export of our
+      store read back, blank nodes matched by oxrdf's canonicalization)
 
 ## Phase 9 - RDF 1.2 and composite literals, end to end
 
@@ -483,17 +518,29 @@ cannot be found.
 
 ## Phase 11 - Native arrays (format v7 `-arrays`, v8 `-arrays-only`, SPEC §7.6c, §7.6e)
 
-- [ ] HDF5 typed datasets: N-D, float64/float32/int64/int32/uint16, the bool enumeration,
+- [x] HDF5 typed datasets: N-D, float64/float32/int64/int32/uint16, the bool enumeration,
       variable-length strings; chunked with shuffle and deflate (`miniz_oxide`); string attributes
-- [ ] Zarr typed arrays: `data_type`s, `dimension_names`, sharding with zstd, `vlen-utf8`
-- [ ] Packing rules: which sequences pack, tensor, ragged and record classes, class names and numbers,
-      `sequenceArrays`, masks
-- [ ] Reading packed sequences from `values` and `mask`
-- [ ] v8: `arraysOnly`, empty `sequenceStarts` ranges, `shared`, locating by terms
-- [ ] `-arrays`, `-arrays-min`, `-arrays-min-rows`, `-arrays-time-unit`, `-arrays-compress`,
-      `-arrays-only`
-- [ ] **Gate:** h5py, zarr-python, pandas and xarray read our arrays as they read the reference's
-- [ ] **Gate:** the reference reads our v8 stores
+      (`container::typed`, the writer and the reader: contiguous, or chunked by rows under a fixed-array
+      index, strings in global-heap collections placed as Falcon places them. Raw arrays are the
+      reference's byte for byte: `tests/arrays.rs` against `testdata/arrays`, written by the
+      reference's own `SequenceArrays`, `RecordArrays` and container writers on Falcon 0.3.0
+      (`testdata/arrays/oracle`). Compressed ones hold its values: the deflate is not the JDK's zlib)
+- [x] Zarr typed arrays: `data_type`s, `dimension_names`, sharding with zstd, `vlen-utf8`
+      (chunks that hold only the fill value left out, as Falcon leaves them; byte for byte raw, by
+      value sharded, our zstd frames being our own)
+- [x] Packing rules: which sequences pack, tensor, ragged and record classes, class names and numbers,
+      `sequenceArrays`, masks (`arrays`, a port of the reference's classification)
+- [x] Reading packed sequences from `values` and `mask` (`arrays::read`; `-verify -deep` reads the
+      canonical elements and checks every row of every class against them)
+- [~] v8: `arraysOnly`, empty `sequenceStarts` ranges, `shared`, locating by terms
+      (written by the in-memory engines, read, located on terms, verified, exported. Not yet: SPARQL's
+      sequence matching still narrows its candidates on ids, which misses sequences held only in the
+      arrays; `shared` is written but not yet used to bind leaves without a lookup)
+- [~] `-arrays`, `-arrays-min`, `-arrays-min-rows`, `-arrays-time-unit`, `-arrays-compress`,
+      `-arrays-only` (the in-memory engines, `-method 0, 2, 3`; the disk engine refuses them)
+- [~] **Gate:** h5py, zarr-python, pandas and xarray read our arrays as they read the reference's
+      (h5py 3.16 and zarr-python 3.2 read them, raw and compressed; pandas and xarray are not installed here)
+- [ ] **Gate:** the reference reads our v8 stores (the v7 reference's Jena fork is not at hand)
 
 ## Phase 12 - The external-memory writer (`-method 1/4/5`)
 
@@ -523,11 +570,13 @@ cannot be found.
       alike. Blank nodes are relabelled before either engine sees them, so unlike the reference's disk
       engines this one makes the very store)
 - [x] **Gate:** a build larger than RAM completes with bounded memory (measured)
-      (peak working set: 1,000,000 quads 630 MB here, 468 MB in memory, 3.3 s against 2.1 s;
-      5,375,008 triples 600 MB here, 1,732 MB in memory, 14 s against 7.9 s; on one thread about 300 MB
-      for either - flat in the input. The same stores. The three sections are merged at once, each run
-      sorted and written while records go on coming, and both indexes built at once - from 36 s to 14 s,
-      for a peak half again as high. A document's blank nodes are numbered in a table of 128-bit hashes,
+      (peak working set, `-spillMB 64 -termSpillBatch 200000 -idSpillBatch 1000000`: 1,000,000 quads
+      338 MB here, 468 MB in memory, 2.8 s against 2.1 s; 5,375,008 triples 370 MB here, 1,732 MB in
+      memory, 13 s against 7.9 s - flat in the input. The same stores. The three sections are merged at
+      once, each run sorted and written while records go on coming, and both indexes built at once -
+      from 36 s to 14 s. Each run is spilled at half its budget, so the run filling and the run being
+      written hold what the reference's sorter holds, the budget: the peak had been twice it (630 and
+      600 MB), the three term sorters' runs at once while the source was read. A document's blank nodes are numbered in a table of 128-bit hashes,
       24 bytes a label (`labels.rs`), which past the spill budget moves into a file of the workspace,
       mapped: the labels the in-memory engine gives, with memory bounded)
 
@@ -595,7 +644,14 @@ cannot be found.
       and where the conditions tie the whole solution by syntax, variable by variable in the order of
       their names - stable; `DISTINCT` and `REDUCED` (Jena's: a solution the same as the one before)
       before the sort where every condition reads only selected variables, as Jena's optimizer moves them,
-      the slice after. Faster than spareval's own sort where it sorts much: 3.3 s to 1.3 s for 300,000
+      the slice after. Under a `LIMIT` that adds to less than 1000 with its `OFFSET`, Jena's top N
+      (`TransformTopN`, `QueryIterTopN`): Java's `PriorityQueue` of N on the comparator reversed, a
+      solution put in only where it sorts before the head, then Java's sort of what is kept - and
+      `REDUCED` made `DISTINCT` there, as `TransformTopN` sets one flag for both. Where the comparator is
+      no order the kept solutions are not a full sort's first N: of 407 queries drawn at random, the
+      full sort answered 178 otherwise than the reference's endpoint, the queue none; and it is faster -
+      the top 3 of 801,001 groups, 12.9 s to 5.2 s, the top 3 of 400,000 rows 2.2 s to 1.4 s (a key's
+      syntax made only where values tie, an integer parsed once). Faster than spareval's own sort where it sorts much: 3.3 s to 1.3 s for 300,000
       rows sorted by object; a sort of rows the index gives in order costs about 0.2 s more for 100,000.
       `sparql/numeric.rs`: a division of integers or decimals exact where it ends, else 24 digits rounded
       half to even, and the arithmetic over it, where a `BIND`'s or `SELECT`'s result shows it; `SUM` and
@@ -655,17 +711,31 @@ cannot be found.
       an index lookup a row, as the reference evaluates a pattern (D11). Orders within 1% of each
       other keep the order as written, where the reference's margin is 1e-9: a sampled count is
       that far off, and broke ties against the order whose lookups ran in subject order)
-- [~] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
+- [x] Fast paths, each measured before it is kept: `COUNT` off the index, `DISTINCT ?p`, grouping on
       ids, parallel scans, the graph-variable walk
       (`sparql/fast.rs`: `COUNT(*)` and `COUNT(?x)` of one pattern; grouped by the graph, by the
       subject or predicate of `?s ?p ?o`, by the object of `?s <p> ?o`; `DISTINCT` and
       `COUNT(DISTINCT)` of the graphs, those subjects and predicates, those objects, the predicates
       of `<s> ?p ?o` - each the runs of one level of an index, put to spareval as one pattern on a
       reserved predicate the dataset answers, so `HAVING`, `ORDER BY`, `LIMIT` and joins around it
-      run as before. 0.54-0.77 s to 0.01 s on 5.4 M triples. The graph-variable walk is ids already:
-      `GRAPH ?g` reads graph by graph, and a lookup in a graph without the predicate is one search.
-      Open: grouping on ids over more than one pattern, and parallel scans - spareval evaluates on
-      one thread; neither has a measured need yet)
+      run as before. 0.54-0.77 s to 0.01 s on 5.4 M triples. The same of any other variable of one
+      pattern - the objects of `?s ?p ?o`, the subjects of `?s <p> ?o` or of `?s ?p <o>` - and the
+      counts grouped by it: its rows read as ids and counted by the id at that place, in a table the
+      ids index where they are few enough, else a hash table, no term made (`Tally`); a scan of a
+      graph with nothing bound, from 262,144 rows, divided among the threads by its subjects' rows,
+      each with its own table, put together in their order so that `DISTINCT`'s first-met order is
+      one thread's. On 5.4 M triples, the objects counted 2.43 s to 0.35 s on one thread and 0.24 s
+      on all; `COUNT(DISTINCT ?o)` 1.53 s to 0.30 s and 0.18 s. Parallel scans pay only where the
+      workers keep what they read: rows handed on to spareval's one thread gain nothing, as the
+      reference found (PERFORMANCE.md). The graph-variable walk is ids already: `GRAPH ?g` reads
+      graph by graph, and a lookup in a graph without the predicate is one search.
+      `sparql_plans.rs`: 56 shapes, the answers of spareval's own plan; the division among threads
+      counts as one thread does)
+- [ ] Aggregates over joins, filters and optionals on ids, in workers (the reference's `GroupOnIds`:
+      the group found by the key variables' ids, counts from ids, `SUM`/`AVG`/`MIN`/`MAX` by Jena's
+      accumulators in each worker, the workers' groups put together in the order of the work). Here
+      such a query is spareval's on one thread: a join of three patterns counted, a filtered count, an
+      optional counted cost what reading their rows through spareval costs
 - [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
       (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
       pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,
@@ -754,7 +824,16 @@ cannot be found.
       `testdata/spatial/geo.trig`: 57,323 of the reference's 57,329 quads, and none it does not have; the
       6 others are levels it repairs with `buffer(0)` - the bow tie, a hole meeting its shell once halved -
       where the pyramid ends here (`tests/spatial.rs`))
-- [ ] `-features`: 2-D shape features (informational, as in the reference)
+- [x] `-features`: 2-D shape features (informational, as in the reference)
+      (`spatial/features.rs`, the reference's `Gen2DFeatures` and `MajorMinor`, for a polygon or a
+      multi-polygon, in the default graph. On the polygon: JTS's area and length - its `Math.hypot`,
+      fdlibm's, ported: the platform's differed in the last bit on 11,785 of 200,000 pairs - the ratios,
+      the hull's diameter, the centroid and half axes of the second moments written as `%.4f` writes
+      them: the reference's to the bit. On pixels, the polygon as Java2D fills it - fitted on 400 random
+      polygons, a pixel lit whose top left corner is inside, no snapping: on `testdata/spatial/geo.trig`
+      every feature is the reference's; on 300 random polygons the pixel surface and the PCA axes are
+      within 1.9%, a pixel fewer lit there along an edge, Java2D stepping it in fixed point.
+      `tests/spatial.rs`)
 - [x] **Gate:** the Hilbert cell quads of a geometry fixture equal the reference's
       (`tests/spatial.rs`: `testdata/spatial/geo.trig`, 35 geometries - every kind, nested collections,
       Z and M, the old JTS forms, negative space and past 2^31, a CRS, the ones JTS refuses - and the
@@ -888,8 +967,11 @@ cannot be found.
       scan 71 / 24 / 11 ms; `GRAPH ?g` scan 16 / 5.4 / 1.3 ms; `DISTINCT ?s` 33 / 27 / 2.1 ms; full scan
       in SPARQL 242 / 145 / 50 ms, by `find` 110 / 91 / 9.8 ms. Then terms holding `Arc<str>`, the scans
       inside one guard of remote reads: `find` 80 ms (49 ms without hashing the terms), building the store
-      of 5.4 M triples 10.1 s to 7.9 s. What is left is mostly spareval's: its terms hold `String`s, a copy
-      each, and its `DISTINCT` hashes them)
+      of 5.4 M triples 10.1 s to 7.9 s. Measured since, per full scan of 600,000 terms: reading the
+      quads 8 ms, decoding the terms 44 ms, making them `oxrdf`'s 36 ms, the cache of terms decoded last
+      20 ms - it copied every term it kept: a term is kept now when it is asked for again, 146 to 137 ms.
+      Answering the scan without spareval saved 4% more and was not kept. What is left is the terms
+      going out as `oxrdf`'s, each its own `String`s, and its `DISTINCT` hashing them)
 - [x] Caches of the reference where they pay: decoded FCD blocks, located terms, id to term
       (`cache.rs`, a sharded CLOCK cache bounded by weight - a term 1, and 1 a 256 bytes of text, as the
       reference weighs: each dictionary keeps 65,536 located terms and 65,536 made terms an id space, each
@@ -918,20 +1000,38 @@ cannot be found.
       same store is 25.6 MB, as fast to build; every frame decodes with ruzstd, and the reference's own
       decoder (aircompressor) read 3,000 frames of real strings back exactly; fuzzed, compressed and
       decoded again)
-- [ ] JSON-LD: a property with very many values costs the square of their number (each new value is
+- [x] JSON-LD: a property with very many values costs the square of their number (each new value is
       compared with those before it, as Titanium does: 30,000 values take 8 s here, 18 s there); and each
       IRI of each statement is parsed again as a `java.net.URI` and resolved again as Jena resolves
-- [ ] `unsafe` kept to the memory mapping, and audited
+      (past 32 values a property's are found by a hash that agrees with JSON-LD's equality - a number
+      by its digits and scale, an object's members in any order: 30,000 IRIs, 30,000 strings and 3,000
+      objects 43 s to 0.97 s; and each name of a document is made a term once: 240,000 quads of
+      relative IRIs 2.8 s to 1.65 s. The same stores)
+- [x] `unsafe` kept to the memory mapping, and audited
+      (`#![deny(unsafe_code)]` in the library, allowed on the two mappings alone - the store read,
+      `io.rs`, and the blank node labels' spill file, `labels.rs`; `forbid` in the command line and
+      `xtask`. A region of a store was a raw pointer into its owner, the HDF5 reader's arena of remote
+      reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
+      of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release
 
-- [ ] `README.md`: building, the CLI, the library API, what is and is not implemented
-- [ ] rustdoc for the public API, with examples that run as tests
-- [ ] `docs/COMPATIBILITY.md`: the matrix of format versions and features, read and written, and how
+- [x] `README.md`: building, the CLI, the library API, what is and is not implemented
+- [x] rustdoc for the public API, with examples that run as tests
+      (every public item documented - `cargo ci doc` denies a missing doc; examples run on the
+      reference's Appendix A store: reading, building, opening each container, terms, SPARQL,
+      `sfIntersects`)
+- [x] `docs/COMPATIBILITY.md`: the matrix of format versions and features, read and written, and how
       each line is tested against the reference
-- [ ] `CHANGELOG.md`
+- [x] `CHANGELOG.md`
 - [ ] Publish `beakgraph` and `beakgraph-cli` on crates.io
+      (ready but for the publishing: `cargo package --workspace --exclude xtask --offline` packages
+      both and builds each from its package - `beakgraph` 101 files, 503 KiB compressed, without
+      `tests/`, whose fixtures stay in the repository; `repository` set, so crates.io resolves the
+      README's relative links; the license in each crate; docs.rs with every feature. The library needs
+      Rust 1.87, its `https` and the command line 1.89 (every graviola 0.3 and 0.4 does). Not checked
+      offline: whether the names are free)
 
 ---
 
@@ -940,6 +1040,9 @@ cannot be found.
 Found while testing against BeakGraph 0.20.0 (2026-12-11): the first two with the term order, the
 others with the parsers - of Turtle, RDF/XML and JSON-LD in turn - and with SPARQL. The first two make "the same as the reference" undefined for some inputs, so
 each needs a decision in the format, not only here; the others are the reference's, or its Jena's, to fix.
+`docs/reference-patches` holds patches with tests for four of them (against the reference's `master`,
+each failing before its fix and passing after), issue texts for two of Jena's, and draft spec text for
+the first, a format v9 whose order puts these kinds on a timeline.
 
 - [ ] **The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`.**
       Jena's calendar class compares two values with the *same* timezone field by field as they stand,

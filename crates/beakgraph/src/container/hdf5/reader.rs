@@ -5,12 +5,13 @@
 //! 1 and 2; groups as link messages, as symbol tables (B-tree v1 and a local
 //! heap), and as dense link storage (a fractal heap indexed by a B-tree v2).
 
-use std::cell::RefCell;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::checksum::lookup3;
 use super::{SIGNATURE, UNDEFINED};
+use crate::container::typed::{Codec, ElementType, Heap, Storage, TypedArray};
 use crate::container::{Array, Attr, Attrs, Group, STORE_GROUP};
 use crate::io::{Data, Mapped};
 use crate::remote::RemoteFile;
@@ -20,10 +21,22 @@ use crate::{Error, Result};
 const WINDOW: u64 = 64 * 1024;
 
 /// The bytes of a remote file read so far, for the metadata parsed out of
-/// them: pieces that stay where they are until the tree is read.
+/// them: pieces that stay where they are until the tree is read, each in a
+/// cell filled once, after the one before.
 struct Arena {
     file: Arc<RemoteFile>,
-    pieces: RefCell<Vec<(u64, Box<[u8]>)>>,
+    first: Piece,
+}
+
+/// The cell for a piece; empty until it is read.
+#[derive(Default)]
+struct Piece(OnceCell<Box<Read>>);
+
+/// A piece read at an address, and the cell for the next.
+struct Read {
+    start: u64,
+    bytes: Box<[u8]>,
+    next: Piece,
 }
 
 impl Arena {
@@ -34,21 +47,16 @@ impl Arena {
             return Err(truncated());
         }
         let need = len.min(size - pos);
-        for (start, piece) in self.pieces.borrow().iter() {
-            if *start <= pos && pos + need <= *start + piece.len() as u64 {
-                let ptr: *const [u8] = &piece[(pos - start) as usize..];
-                // SAFETY: a piece is never removed nor changed while the arena
-                // lives, and a boxed slice does not move when the vector of
-                // pieces grows, so the bytes outlive the borrow of `self`.
-                return Ok(unsafe { &*ptr });
+        let mut at = &self.first;
+        while let Some(read) = at.0.get() {
+            if read.start <= pos && pos + need <= read.start + read.bytes.len() as u64 {
+                return Ok(&read.bytes[(pos - read.start) as usize..]);
             }
+            at = &read.next;
         }
         let end = pos.saturating_add(len.max(WINDOW)).min(size);
         let piece = self.file.read(pos, end)?.into_boxed_slice();
-        let ptr: *const [u8] = &*piece;
-        self.pieces.borrow_mut().push((pos, piece));
-        // SAFETY: as above - the piece just pushed stays where it is.
-        Ok(unsafe { &*ptr })
+        Ok(&at.0.get_or_init(|| Box::new(Read { start: pos, bytes: piece, next: Piece::default() })).bytes)
     }
 }
 
@@ -684,7 +692,166 @@ impl<'a> File<'a> {
             return Ok(Node::Group(group));
         };
         let bytes = self.dataset_bytes(layout, find(MSG_DATATYPE), find(MSG_DATASPACE), find(MSG_FILTERS).is_some(), path);
-        Ok(Node::Array(Array { path: path.to_owned(), attrs, bytes: bytes? }))
+        let typed = self.typed(layout, find(MSG_DATATYPE), find(MSG_DATASPACE), find(MSG_FILTERS), path)?;
+        Ok(Node::Array(Array { path: path.to_owned(), attrs, bytes: bytes?, typed }))
+    }
+
+    /// The bytes from file address `addr` on, for `len` of them, as a dataset of its own.
+    fn region(&self, addr: u64, len: u64, path: &str) -> Result<Data> {
+        let start = self.base.checked_add(addr).ok_or_else(truncated)?;
+        let end = start.checked_add(len).ok_or_else(truncated)?;
+        let data = match &self.src {
+            Src::Local { mapped, .. } => mapped.slice(start..end),
+            Src::Remote(arena) => Data::remote_range(arena.file.clone(), start..end),
+        };
+        data.map_err(|_| {
+            Error::format(format!(
+                "{}: '{path}' has data at bytes {start}..{end} of a file of {} bytes (truncated?)",
+                self.name,
+                self.len()
+            ))
+        })
+    }
+
+    /// The dataset as a typed array of `/.BG/arrays` (SPEC §7.6c), or why it is not one.
+    fn typed(
+        &self,
+        layout: &Message<'a>,
+        datatype: Option<&Message<'a>>,
+        dataspace: Option<&Message<'a>>,
+        filters: Option<&Message<'a>>,
+        path: &str,
+    ) -> Result<std::result::Result<TypedArray, String>> {
+        let (Some(datatype), Some(dataspace)) = (datatype, dataspace) else {
+            return Ok(Err(format!("'{path}' is not a typed array")));
+        };
+        let ty = match parse_datatype(datatype.data)? {
+            Datatype::Float { size: 8 } => ElementType::F64,
+            Datatype::Float { size: 4 } => ElementType::F32,
+            Datatype::Fixed { size: 8, signed: true, big_endian: false } => ElementType::I64,
+            Datatype::Fixed { size: 4, signed: true, big_endian: false } => ElementType::I32,
+            Datatype::Fixed { size: 2, signed: false, big_endian: false } => ElementType::U16,
+            Datatype::Enum { base } if matches!(*base, Datatype::Fixed { size: 1, .. }) => ElementType::Bool,
+            Datatype::VlenString => ElementType::Str,
+            other => return Ok(Err(format!("'{path}' holds {}, no element type of a typed array", other.describe()))),
+        };
+        let shape = parse_dataspace(dataspace.data)?.unwrap_or_default();
+        let size = ty.bytes();
+        let elements = shape.iter().try_fold(1u64, |n, &d| n.checked_mul(d)).ok_or_else(truncated)?;
+        let unsupported = |what: String| Ok(Err(format!("'{path}' is a typed array {what}, which is not read")));
+        let storage = match parse_layout(layout.data)? {
+            Layout::Contiguous { address, .. } => {
+                if filters.is_some() {
+                    return unsupported("both contiguous and filtered".into());
+                }
+                if address == UNDEFINED || elements == 0 {
+                    Storage::Contiguous(Data::from_vec(vec![0; (elements * size) as usize]))
+                } else {
+                    Storage::Contiguous(self.region(address, elements * size, path)?)
+                }
+            }
+            Layout::Chunked => {
+                let mut r = Rd::new(layout.data);
+                if r.u8()? != 4 {
+                    return unsupported("chunked by a version-1 B-tree".into());
+                }
+                r.skip(1)?; // class
+                let flags = r.u8()?;
+                let rank = r.u8()? as usize;
+                let width = r.u8()? as usize;
+                let dims: Vec<u64> = (0..rank).map(|_| r.uint(width)).collect::<Result<_>>()?;
+                let chunk = &dims[..rank.saturating_sub(1)];
+                if chunk.len() != shape.len() || shape.is_empty() || chunk[1..] != shape[1..] || chunk[0] == 0 {
+                    return unsupported(format!("of chunk shape {chunk:?} for its shape {shape:?}"));
+                }
+                let rows = chunk[0];
+                let count = shape[0].div_ceil(rows) as usize;
+                let codec = match filters {
+                    None => Codec::Raw,
+                    Some(m) => match parse_filters(m.data)? {
+                        Ok((shuffle, deflate)) => Codec::Hdf5 { shuffle, deflate },
+                        Err(why) => return unsupported(why),
+                    },
+                };
+                let chunk_bytes = rows * shape[1..].iter().product::<u64>() * size;
+                let index = r.u8()?;
+                let entries: Vec<(u64, u64, u32)> = match index {
+                    1 => {
+                        // A single chunk: its stored size and filter mask when filtered, then its address.
+                        let (len, mask) = if flags & 0x02 != 0 { (r.u64()?, r.u32()?) } else { (chunk_bytes, 0) };
+                        vec![(r.u64()?, len, mask)]
+                    }
+                    3 => {
+                        let _page_bits = r.u8()?;
+                        let header = r.u64()?;
+                        if header == UNDEFINED { vec![] } else { self.fixed_array(header, chunk_bytes)? }
+                    }
+                    other => return unsupported(format!("whose chunks have index type {other}")),
+                };
+                let mut chunks = Vec::with_capacity(count);
+                for i in 0..count {
+                    match entries.get(i) {
+                        Some(&(address, len, mask)) if address != UNDEFINED => {
+                            if mask != 0 {
+                                return unsupported("with a chunk that skips its filters".into());
+                            }
+                            chunks.push(Some(self.region(address, len, path)?));
+                        }
+                        _ => chunks.push(None),
+                    }
+                }
+                Storage::Chunks { rows, chunks, codec }
+            }
+            Layout::Compact => return unsupported("in compact layout".into()),
+            Layout::Virtual => return unsupported("in virtual layout".into()),
+        };
+        let heap = if ty == ElementType::Str {
+            let all = self.region(0, self.len().saturating_sub(self.base), path)?;
+            Some(Arc::new(Heap::new(all)))
+        } else {
+            None
+        };
+        Ok(Ok(TypedArray::new(path.to_owned(), ty, shape, None, storage, heap)))
+    }
+
+    /// The entries of the fixed-array chunk index at `header`: each chunk's
+    /// address, stored size and filter mask (unfiltered: its full size).
+    fn fixed_array(&self, header: u64, chunk_bytes: u64) -> Result<Vec<(u64, u64, u32)>> {
+        let mut h = self.signed(header, b"FAHD")?;
+        let _version = h.u8()?;
+        let client = h.u8()?;
+        let entry = h.u8()? as usize;
+        let page_bits = h.u8()?;
+        let cells = h.u64()?;
+        let block = h.u64()?;
+        let mut d = self.signed(block, b"FADB")?;
+        d.skip(2 + 8)?;
+        let page = 1u64 << page_bits;
+        let read = |d: &mut Rd<'a>| -> Result<(u64, u64, u32)> {
+            let address = d.u64()?;
+            if client == 1 {
+                let len = d.uint(entry - 12)?;
+                Ok((address, len, d.u32()?))
+            } else {
+                Ok((address, chunk_bytes, 0))
+            }
+        };
+        let mut out = Vec::with_capacity(cells.min(1 << 20) as usize);
+        if cells <= page {
+            for _ in 0..cells {
+                out.push(read(&mut d)?);
+            }
+        } else {
+            let pages = cells.div_ceil(page);
+            d.skip(pages.div_ceil(8) as usize + 4)?; // the page bitmap and its checksum
+            for p in 0..pages {
+                for _ in 0..page.min(cells - p * page) {
+                    out.push(read(&mut d)?);
+                }
+                d.skip(4)?;
+            }
+        }
+        Ok(out)
     }
 
     /// A dataset's bytes when it is in the byte profile (SPEC §3, items 1-3);
@@ -764,6 +931,35 @@ impl<'a> File<'a> {
 enum Node {
     Group(Group),
     Array(Array),
+}
+
+/// A filter pipeline of HDF5's shuffle and deflate filters only: which of the
+/// two it has; or why it is not read.
+fn parse_filters(d: &[u8]) -> Result<std::result::Result<(bool, bool), String>> {
+    let mut r = Rd::new(d);
+    let version = r.u8()?;
+    let n = r.u8()?;
+    if version == 1 {
+        r.skip(6)?;
+    }
+    let (mut shuffle, mut deflate) = (false, false);
+    for _ in 0..n {
+        let id = r.u16()?;
+        let name_len = if version == 1 || id >= 256 { r.u16()? as usize } else { 0 };
+        let _flags = r.u16()?;
+        let values = r.u16()? as usize;
+        r.skip(if version == 1 { pad8(name_len) } else { name_len })?;
+        r.skip(4 * values)?;
+        if version == 1 && values % 2 == 1 {
+            r.skip(4)?;
+        }
+        match id {
+            1 if !shuffle || !deflate => deflate = true,
+            2 if !deflate => shuffle = true,
+            other => return Ok(Err(format!("filtered by filter {other} (only shuffle, then deflate, are read)"))),
+        }
+    }
+    Ok(Ok((shuffle, deflate)))
 }
 
 /// A link message: the name and address of a hard link, `None` for any other kind.
@@ -917,7 +1113,7 @@ pub fn read_tree(mapped: Mapped, name: &str) -> Result<Group> {
 /// Reads the tree of the HDF5 file `file`, read over HTTP: its metadata by
 /// the ranges it lies in, each dataset a region read as it is used.
 pub fn read_tree_remote(file: Arc<RemoteFile>, name: &str) -> Result<Group> {
-    let arena = Arena { file, pieces: RefCell::new(Vec::new()) };
+    let arena = Arena { file, first: Piece::default() };
     read_from(Src::Remote(&arena), name)
 }
 

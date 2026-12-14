@@ -10,6 +10,7 @@ edition = "2024"
 rust-version = "1.87"
 license = "MIT"
 authors = ["Erich Bremer"]
+repository = "https://github.com/ebremer/RustBeakGraph"
 description = "BeakGraph in pure Rust: read-only, indexed RDF datasets (HDT-style succinct structures) in HDF5 and Zarr"
 keywords = ["rdf", "hdt", "hdf5", "zarr", "sparql"]
 categories = ["database-implementations", "encoding", "science"]

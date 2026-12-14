@@ -1,0 +1,254 @@
+diff --git a/src/main/java/com/ebremer/beakgraph/core/lib/NodeComparator.java b/src/main/java/com/ebremer/beakgraph/core/lib/NodeComparator.java
+index 6f1a6b4..45dadc2 100644
+--- a/src/main/java/com/ebremer/beakgraph/core/lib/NodeComparator.java
++++ b/src/main/java/com/ebremer/beakgraph/core/lib/NodeComparator.java
+@@ -51,14 +51,16 @@ public class NodeComparator implements Comparator<Node> {
+     protected NodeComparator() {}
+ 
+     /**
+-     * Node-to-NodeValue conversion hook. {@code NodeValue.makeNode} funnels
+-     * through Jena's ONE global bounded cache; under a multi-threaded sort of
+-     * literal-heavy data that cache's eviction lock becomes the bottleneck
+-     * (Caffeine "excessive wait times" warnings). Subclasses may override with
+-     * a local cache - the ordering semantics must remain exactly makeNode's.
++     * Node-to-NodeValue conversion hook: {@link #keyValue}, the one
++     * classification the writers' sort keys and the reader's searches share.
++     * Subclasses may override with a local cache - the ordering semantics must
++     * remain exactly keyValue's. (This was {@code NodeValue.makeNode}, which
++     * reads as a value some literals {@link NodeValues#of} cannot build - a
++     * fraction of a second past an int - so the reader looked for them where
++     * the writers had not put them.)
+      */
+     protected NodeValue nodeValue(Node n) {
+-        return NodeValue.makeNode(n);
++        return keyValue(n);
+     }
+ 
+     /**
+@@ -83,11 +85,12 @@ public class NodeComparator implements Comparator<Node> {
+     }
+ 
+     /**
+-     * The value of one literal for a sort key: made without Jena's cache
++     * The value one literal is ordered by, for a writer's sort key and for the
++     * reader's comparator alike: made without Jena's cache
+      * ({@link NodeValues#of}), and classified as {@link #valueOf} classifies
+      * it when it cannot be made.
+      */
+-    static NodeValue keyValue(Node n) {
++    public static NodeValue keyValue(Node n) {
+         try {
+             return NodeValues.of(n);
+         } catch (RuntimeException e) {
+diff --git a/src/main/java/com/ebremer/beakgraph/core/lib/NodeSorter.java b/src/main/java/com/ebremer/beakgraph/core/lib/NodeSorter.java
+index d8079d4..f270b68 100644
+--- a/src/main/java/com/ebremer/beakgraph/core/lib/NodeSorter.java
++++ b/src/main/java/com/ebremer/beakgraph/core/lib/NodeSorter.java
+@@ -62,7 +62,7 @@ public class NodeSorter {
+                 if (n == before) {
+                     return beforeValue;
+                 }
+-                NodeValue value = NodeValues.of(n);
++                NodeValue value = keyValue(n);
+                 before = last;
+                 beforeValue = lastValue;
+                 last = n;
+diff --git a/src/main/java/com/ebremer/beakgraph/hdf5/jena/FilterBounds.java b/src/main/java/com/ebremer/beakgraph/hdf5/jena/FilterBounds.java
+index e46be54..586a7c3 100644
+--- a/src/main/java/com/ebremer/beakgraph/hdf5/jena/FilterBounds.java
++++ b/src/main/java/com/ebremer/beakgraph/hdf5/jena/FilterBounds.java
+@@ -1,6 +1,7 @@
+ package com.ebremer.beakgraph.hdf5.jena;
+ 
+ import com.ebremer.beakgraph.core.lib.CdtTerms;
++import com.ebremer.beakgraph.core.lib.NodeComparator;
+ import javax.xml.datatype.DatatypeConstants;
+ import javax.xml.datatype.Duration;
+ import org.apache.jena.graph.Node;
+@@ -13,6 +14,7 @@ import org.apache.jena.sparql.expr.Expr;
+ import org.apache.jena.sparql.expr.ExprFunction2;
+ import org.apache.jena.sparql.expr.ExprList;
+ import org.apache.jena.sparql.expr.NodeValue;
++import org.apache.jena.sparql.expr.nodevalue.NodeValueNode;
+ 
+ /**
+  * Extracts range-pushdown hints ({@code ?var OP constant}) from a FILTER
+@@ -102,7 +104,9 @@ final class FilterBounds {
+      *       dropped such rows. A pure year/month or day/time constant is safe:
+      *       same-class stored values order exactly as XSD does, and ARQ answers
+      *       every cross-class comparison false, so the rows the hint excludes
+-     *       would not survive the filter anyway (BG-326).</li>
++     *       would not survive the filter anyway (BG-326);</li>
++     *   <li><b>a literal the order files as unparseable</b> while ARQ reads it
++     *       as a value ({@link #unvaluedInTheOrderOnly}).</li>
+      * </ul>
+      * Every other space is ordered by value with value-equal terms adjacent
+      * (see {@code NodeComparator}), so the hint is over-inclusive, never lossy.
+@@ -120,9 +124,29 @@ final class FilterBounds {
+         if (lang != null && !lang.isEmpty()) {
+             return false;
+         }
++        if (unvaluedInTheOrderOnly(value)) {
++            return false;
++        }
+         return !isMixedDuration(value);
+     }
+ 
++    /**
++     * A literal whose value the order cannot build ({@code NodeComparator.keyValue}: a
++     * fraction of a second past an int, say), so that the dictionary files it with the
++     * unparseable literals (SPECIFICATIONS.md §6.4), while ARQ reads it as a value: the
++     * ids around it are not the values ARQ compares it with.
++     */
++    static boolean unvaluedInTheOrderOnly(Node value) {
++        if (!(NodeComparator.keyValue(value) instanceof NodeValueNode)) {
++            return false;
++        }
++        try {
++            return !(NodeValue.makeNode(value) instanceof NodeValueNode);
++        } catch (RuntimeException e) {
++            return false;
++        }
++    }
++
+     /** A well-formed xsd:duration with both a year/month and a day/time component set. */
+     static boolean isMixedDuration(Node value) {
+         NodeValue nv;
+diff --git a/src/main/java/com/ebremer/beakgraph/hdf5/readers/MultiTypeDictionaryReader.java b/src/main/java/com/ebremer/beakgraph/hdf5/readers/MultiTypeDictionaryReader.java
+index 0aeb33d..4fd718d 100644
+--- a/src/main/java/com/ebremer/beakgraph/hdf5/readers/MultiTypeDictionaryReader.java
++++ b/src/main/java/com/ebremer/beakgraph/hdf5/readers/MultiTypeDictionaryReader.java
+@@ -230,11 +230,8 @@ public class MultiTypeDictionaryReader extends AbstractDictionary {
+             ids[i] = id;
+             nodes[i] = extract(id);
+             if (nodes[i].isLiteral()) {
+-                try {
+-                    values.put(nodes[i], NodeValue.makeNode(nodes[i]));
+-                } catch (RuntimeException unparseable) {
+-                    // the comparator's own valueOf fallback handles this term
+-                }
++                // The value the comparator orders by (the writers' classification, not makeNode's).
++                values.put(nodes[i], NodeComparator.keyValue(nodes[i]));
+             }
+         }
+         return new TieredIndex(ids, nodes, values);
+diff --git a/src/test/java/com/ebremer/beakgraph/UnvaluedLiteralOrderTest.java b/src/test/java/com/ebremer/beakgraph/UnvaluedLiteralOrderTest.java
+new file mode 100644
+index 0000000..fb1f7d4
+--- /dev/null
++++ b/src/test/java/com/ebremer/beakgraph/UnvaluedLiteralOrderTest.java
+@@ -0,0 +1,114 @@
++package com.ebremer.beakgraph;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++import com.ebremer.beakgraph.core.BeakGraph;
++import com.ebremer.beakgraph.core.lib.NodeComparator;
++import com.ebremer.beakgraph.core.lib.NodeSorter;
++import java.io.File;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.List;
++import java.util.Set;
++import java.util.TreeSet;
++import java.util.stream.Stream;
++import org.apache.jena.graph.Graph;
++import org.apache.jena.graph.Node;
++import org.apache.jena.query.Dataset;
++import org.apache.jena.query.DatasetFactory;
++import org.apache.jena.query.QueryExecution;
++import org.apache.jena.riot.Lang;
++import org.apache.jena.riot.RDFParser;
++import org.apache.jena.sparql.graph.GraphFactory;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++import org.junit.jupiter.params.ParameterizedTest;
++import org.junit.jupiter.params.provider.MethodSource;
++
++/**
++ * Literals whose form Jena's validator accepts but whose numbers its own
++ * date/time parser cannot read into an int: a fraction of a second of more
++ * than nine digits, a duration's seconds past 2^31, seconds written ".5S".
++ * {@code isWellFormed()} throws for them, so the writers' sort keys file them
++ * with the unparseable literals (SPECIFICATIONS.md §6.4: a literal whose value
++ * fails to build is classified so against every partner), while
++ * {@code NodeValue.makeNode} - which the reader's comparator used - reads them
++ * as values. The reader must order them as the writers do, or it searches a
++ * store for them in the wrong place: method 0 then fails its own build
++ * ("Cannot resolve Object") and the other engines write a store in which the
++ * literal cannot be found. And a range filter against such a literal must
++ * not cut an id range around it: ARQ compares it as a value, the dictionary
++ * does not hold it among the values.
++ */
++class UnvaluedLiteralOrderTest {
++
++    private static final String XSD = "http://www.w3.org/2001/XMLSchema#";
++
++    // N-Triples: Jena's Turtle parser checks each literal and fails on these
++    // with the same NumberFormatException; its N-Triples parser does not check.
++    private static final String NT = String.join("\n",
++            "<http://ex.org/a> <http://ex.org/v> \"2020-01-02T03:04:05.12345678912Z\"^^<" + XSD + "dateTime> .",
++            "<http://ex.org/b> <http://ex.org/v> \"2021-06-01T00:00:00Z\"^^<" + XSD + "dateTime> .",
++            "<http://ex.org/c> <http://ex.org/v> \"P1D\"^^<" + XSD + "duration> .",
++            "<http://ex.org/d> <http://ex.org/v> \"x\" .",
++            "<http://ex.org/e> <http://ex.org/v> \"PT.5S\"^^<" + XSD + "duration> .",
++            "<http://ex.org/f> <http://ex.org/v> \"P1DT3000000000S\"^^<" + XSD + "duration> .",
++            "<http://ex.org/g> <http://ex.org/v> \"03:04:05.12345678912Z\"^^<" + XSD + "time> .",
++            "<http://ex.org/h> <http://ex.org/v> \"12:00:00Z\"^^<" + XSD + "time> .",
++            "<http://ex.org/i> <http://ex.org/v> \"7\"^^<" + XSD + "integer> .",
++            "");
++
++    @TempDir
++    static Path dir;
++
++    private static List<Node> literals() {
++        Graph g = GraphFactory.createDefaultGraph();
++        RDFParser.fromString(NT, Lang.NTRIPLES).parse(g);
++        return g.find().mapWith(t -> t.getObject()).toList();
++    }
++
++    static Stream<WriterEngines.Engine> engines() {
++        return WriterEngines.all();
++    }
++
++    @Test
++    void theReadersComparatorAgreesWithTheWritersSort() {
++        Node[] sorted = literals().toArray(Node[]::new);
++        NodeSorter.parallelSort(sorted);
++        for (int i = 0; i + 1 < sorted.length; i++) {
++            assertTrue(NodeComparator.INSTANCE.compare(sorted[i], sorted[i + 1]) < 0,
++                    "the writers put " + sorted[i] + " before " + sorted[i + 1] + "; the reader must too");
++        }
++    }
++
++    @ParameterizedTest(name = "{0}")
++    @MethodSource("engines")
++    void everyLiteralIsFoundInTheStore(WriterEngines.Engine engine) throws Exception {
++        Path src = dir.resolve(engine.name() + ".nt");
++        Files.writeString(src, NT);
++        File dest = dir.resolve(engine.name() + ".h5").toFile();
++        engine.buildStore(src.toFile(), dest);
++        try (BeakGraph bg = BG.getBeakGraph(dest)) {
++            Graph g = bg.getDataset().getDefaultModel().getGraph();
++            for (Node literal : literals()) {
++                assertTrue(g.contains(Node.ANY, Node.ANY, literal), engine + ": " + literal + " is in the store");
++            }
++            Dataset jena = DatasetFactory.create();
++            RDFParser.fromString(NT, Lang.NTRIPLES).parse(jena);
++            for (String op : new String[] {">", ">="}) {
++                String q = "SELECT ?s WHERE { ?s <http://ex.org/v> ?o FILTER(?o " + op
++                        + " \"2020-01-02T03:04:05.12345678912Z\"^^<" + XSD + "dateTime>) }";
++                assertEquals(subjects(jena, q), subjects(bg.getDataset(), q), engine + ": " + q);
++            }
++        }
++    }
++
++    private static Set<String> subjects(Dataset ds, String q) {
++        Set<String> out = new TreeSet<>();
++        try (QueryExecution qe = QueryExecution.dataset(ds).query(q).build()) {
++            qe.execSelect().forEachRemaining(row -> out.add(row.getResource("s").getURI()));
++        }
++        return out;
++    }
++}

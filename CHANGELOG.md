@@ -1,0 +1,98 @@
+# Changelog
+
+Nothing has been released yet: the crates are at 0.1.0 and unpublished. Until a first release, this
+file records what each stage of the work added, newest first. [`TODO.md`](TODO.md) holds the plan, and
+[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) what is read, what is written and how each is tested.
+
+## Unreleased
+
+### Added
+- Native arrays (`-arrays`, `-arrays-compress`, `-arrays-min`, `-arrays-min-rows`,
+  `-arrays-time-unit`, SPEC §7.6c): the numeric sequences as typed tensors and ragged arrays, and
+  those that mix types by position as record tables, in `/.BG/arrays`, written by the in-memory
+  engines. Raw arrays are the reference's byte for byte in HDF5, Zarr and a Zarr archive (checked
+  against its own `SequenceArrays` and writers on Falcon, `testdata/arrays`); compressed ones hold
+  its values. h5py and zarr-python read them. A tensor or ragged class's sequences are read from
+  their arrays, and `-verify -deep` checks every row against its canonical elements.
+- `-arrays-only` (format v8, SPEC §7.6e), in the in-memory engines: those sequences held only in
+  the arrays, their leaves without dictionary rows of their own; such a store is read, located on
+  terms, verified and exported.
+- Typed arrays in both containers (`container::typed`): every element type of `/.BG/arrays`,
+  contiguous or chunked by rows with shuffle and deflate and a fixed-array index in HDF5, strings in
+  the global heap; raw chunks or zstd shards in Zarr.
+- `docs/reference-patches`: patches, with tests, for four of the reference's defects, issue texts
+  for two of Jena's, and draft spec text for a transitive order of timezoned times.
+- `-features`: each polygon's 2-D shape features (MeshSurface, Perimeter, the ratios,
+  Maximum2DDiameter, the pixel surface and axis lengths, Elongation; the centroid and the major and
+  minor axes). Those measured on the polygon are the reference's to the bit, those measured on its
+  pixels close to it.
+- `cargo ci readers`: libhdf5 (through h5py) and zarr-python read our stores of the reference's
+  fixtures as they read the reference's.
+- Examples in the API docs that run as tests; `docs/COMPATIBILITY.md`; this file.
+- `-status`: the reference's end-of-run counters, and each conversion numbered as it ends.
+- `-verify -deep` runs the reference's checks of the triple-term band and the sequence suffix, the
+  slot count and the sequences' depth; a store whose bands do not match its `datatypes` column is
+  refused when it opens, as the reference refuses it.
+- Tests: stores written by libhdf5 in its oldest and newest layouts; the round trip from a source to
+  our export of our store, blank nodes matched by canonicalization.
+- Tests: stores of format versions 3, 4 and 5, their id sequences single-width (`testdata/v3-v5`),
+  which the reference reads as we do.
+- `cargo ci zip64`, a step run only when named: a store read from past 4 GiB of a ZIP archive, by
+  our reader and by Python's `zipfile`.
+- SPARQL: counts grouped by, `DISTINCT` and `COUNT(DISTINCT)` of any variable of one pattern read as
+  ids, no term made, and a scan of a graph divided among the threads: the objects of 5.4 M triples
+  counted in 0.24 s, from 2.43 s.
+- Both crates package and build from their packages (`cargo package`), ready to publish: the
+  repository named, the license in each, docs.rs with every feature.
+
+### Changed
+- The HDF5 writer lays its object headers out in Falcon's order (a group's subgroups, then its
+  datasets, then the group), ends the file where the last header ends, and writes string attributes
+  as Falcon does (null-padded, ASCII when they are).
+- The disk engine spills each run at half its budget: a run filling and a run being written hold
+  the budget together, as the reference's sorter does. Its peak memory on 1,000,000 quads, 608 to
+  338 MB, as fast.
+- A source tree's walk passes over a directory it cannot read, or one that links back to its
+  ancestor, and counts it, where it stopped, or looped.
+- SPARQL: the cache of terms decoded last keeps a term once it is asked for again; a full scan, 146
+  to 137 ms.
+- SPARQL: an `ORDER BY` under a `LIMIT` (and `OFFSET`) of less than 1000 keeps the top N as Jena does,
+  in Java's priority queue, and its `REDUCED` is `DISTINCT`, as Jena's. Where Jena's comparator is no
+  order (times in several time zones), answers are now the reference's where the full sort's were
+  not; the top 3 of 400,000 rows takes 1.4 s, from 2.2 s.
+- `beakgraph-cli` needs Rust 1.89, as the library's `https` does (graviola's minimum); the library
+  without it still needs 1.87.
+- JSON-LD: a property with many values no longer costs the square of their number (30,000 values:
+  43 s to 1 s), and each name of a document is made a term once.
+- `unsafe` is denied in the library outside its two memory mappings, and forbidden in the command
+  line and `xtask`. The read path's region of a store and the HDF5 reader's arena of remote reads
+  are safe code now.
+
+## 2026-12-13
+
+- Compress the dictionaries with a zstd encoder of our own: stores the reference's size (25.6 MB
+  where ruzstd made 29.5 MB on 1,000,000 quads), and no allocator of our own needed.
+- The disk engine merges its sections at once and sorts in the background: 5.4 M triples in 14 s,
+  from 36 s. A document's blank node labels spill to a file past the memory budget.
+- Terms hold their text as `Arc<str>`: faster scans and builds.
+- `-spatial` writes the viewer's pyramid and grid tiles.
+- Build on every processor (`-cores`) or on disk with bounded memory (`-method 1/4/5`), the same
+  store either way; the spatial index's Hilbert cells and `geof:sfIntersects`; caches on the read
+  path; stores and JSON-LD contexts over `https:`.
+- SPARQL answered as Jena answers it; the endpoint's Turtle and RDF/XML as Jena's writers write
+  them; `cargo ci`, the offline CI.
+
+## 2026-12-12
+
+- Stores read over HTTP by range requests; `-export JSON-LD`; composite literals.
+- The VoID statistics (`-void`, `-voidsketch`); the endpoint, for one store or a directory as Linked
+  Web Storage.
+- RDF-array sequences located on their ids, `-seqindex`, SPARQL-array.
+- SPARQL 1.1 and 1.2, planned as the reference plans, held to the W3C suites and to the reference's
+  answers.
+- `-export TTL` and `-export TRIG` as the reference writes them.
+
+## 2026-12-11
+
+- Read and write the reference's stores: HDF5, Zarr v3 and Zarr in a ZIP archive; every syntax the
+  reference reads; N-Triples and N-Quads export; `-verify`.

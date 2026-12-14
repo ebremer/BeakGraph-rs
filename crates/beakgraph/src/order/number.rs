@@ -136,7 +136,12 @@ pub enum Number {
     /// An integer of any size.
     Int(BigInt),
     /// `unscaled / 10^scale`.
-    Dec { unscaled: BigInt, scale: u32 },
+    Dec {
+        /// The digits, as an integer.
+        unscaled: BigInt,
+        /// The power of ten they are divided by.
+        scale: u32,
+    },
     /// A finite float or double: it is exactly this double.
     Bin(f64),
     /// `+INF`.

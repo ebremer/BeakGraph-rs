@@ -12,9 +12,13 @@ use super::wkt::{Coord, Geometry};
 /// A bounding box: `Envelope`, null when it holds no point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Envelope {
+    /// The least x.
     pub min_x: f64,
+    /// The greatest x.
     pub max_x: f64,
+    /// The least y.
     pub min_y: f64,
+    /// The greatest y.
     pub max_y: f64,
 }
 

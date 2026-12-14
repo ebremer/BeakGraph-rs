@@ -1,0 +1,159 @@
+http://example.org/bowtie	Elongation	0.5714285714285713
+http://example.org/bowtie	MajorAxisLength	14.142135623730951
+http://example.org/bowtie	Maximum2DDiameter	14.142135623730951
+http://example.org/bowtie	MeshSurface	0.0
+http://example.org/bowtie	MinorAxisLength	8.081220356417685
+http://example.org/bowtie	Perimeter	48.2842712474619
+http://example.org/bowtie	PixelSurface	50.0
+http://example.org/bowtie	Sphericity	0.0
+http://example.org/crs	centroid	POINT(205.0000 205.0000)
+http://example.org/crs	majorAxis	LINESTRING(199.2265 205.0000, 210.7735 205.0000)
+http://example.org/crs	minorAxis	LINESTRING(205.0000 199.2265, 205.0000 210.7735)
+http://example.org/crs	Elongation	1.0
+http://example.org/crs	MajorAxisLength	11.547005383792516
+http://example.org/crs	Maximum2DDiameter	14.142135623730951
+http://example.org/crs	MeshSurface	100.0
+http://example.org/crs	MinorAxisLength	11.547005383792516
+http://example.org/crs	Perimeter	40.0
+http://example.org/crs	PerimeterSurfaceRatio	0.4
+http://example.org/crs	PixelSurface	100.0
+http://example.org/crs	SphericalDisproportion	1.1283791670955126
+http://example.org/crs	Sphericity	0.886226925452758
+http://example.org/fraction	centroid	POINT(0.5000 0.5000)
+http://example.org/fraction	majorAxis	LINESTRING(0.2113 0.5000, 0.7887 0.5000)
+http://example.org/fraction	minorAxis	LINESTRING(0.5000 0.2113, 0.5000 0.7887)
+http://example.org/fraction	Elongation	0.0
+http://example.org/fraction	MajorAxisLength	0.0
+http://example.org/fraction	Maximum2DDiameter	0.7071067811865476
+http://example.org/fraction	MeshSurface	0.25
+http://example.org/fraction	MinorAxisLength	0.0
+http://example.org/fraction	Perimeter	2.0
+http://example.org/fraction	PerimeterSurfaceRatio	8.0
+http://example.org/fraction	PixelSurface	1.0
+http://example.org/fraction	SphericalDisproportion	1.1283791670955126
+http://example.org/fraction	Sphericity	0.8862269254527579
+http://example.org/holed	centroid	POINT(1050.0000 1050.0000)
+http://example.org/holed	majorAxis	LINESTRING(982.6700 1050.0000, 1117.3300 1050.0000)
+http://example.org/holed	minorAxis	LINESTRING(1050.0000 982.6700, 1050.0000 1117.3300)
+http://example.org/holed	Elongation	1.0
+http://example.org/holed	MajorAxisLength	134.66563617992884
+http://example.org/holed	Maximum2DDiameter	141.4213562373095
+http://example.org/holed	MeshSurface	6400.0
+http://example.org/holed	MinorAxisLength	134.66563617992884
+http://example.org/holed	Perimeter	640.0
+http://example.org/holed	PerimeterSurfaceRatio	0.1
+http://example.org/holed	PixelSurface	6400.0
+http://example.org/holed	SphericalDisproportion	2.256758334191025
+http://example.org/holed	Sphericity	0.443113462726379
+http://example.org/huge	centroid	POINT(1000000000.0000 1000000000.0000)
+http://example.org/huge	majorAxis	LINESTRING(183503419.0723 1816496580.9277, 1816496580.9277 183503419.0723)
+http://example.org/huge	minorAxis	LINESTRING(183503419.0723 183503419.0723, 1816496580.9277 1816496580.9277)
+http://example.org/huge	Elongation	1.0
+http://example.org/huge	MajorAxisLength	2.309401076758503E9
+http://example.org/huge	Maximum2DDiameter	2.82842712474619E9
+http://example.org/huge	MeshSurface	4.0E18
+http://example.org/huge	MinorAxisLength	2.309401076758503E9
+http://example.org/huge	Perimeter	8.0E9
+http://example.org/huge	PerimeterSurfaceRatio	2.0E-9
+http://example.org/huge	PixelSurface	4.0E18
+http://example.org/huge	SphericalDisproportion	1.1283791670955126
+http://example.org/huge	Sphericity	0.886226925452758
+http://example.org/ingraph	centroid	POINT(710.0000 710.0000)
+http://example.org/ingraph	majorAxis	LINESTRING(698.4530 710.0000, 721.5470 710.0000)
+http://example.org/ingraph	minorAxis	LINESTRING(710.0000 698.4530, 710.0000 721.5470)
+http://example.org/ingraph	Elongation	1.0
+http://example.org/ingraph	MajorAxisLength	23.094010767585033
+http://example.org/ingraph	Maximum2DDiameter	28.284271247461902
+http://example.org/ingraph	MeshSurface	400.0
+http://example.org/ingraph	MinorAxisLength	23.094010767585033
+http://example.org/ingraph	Perimeter	80.0
+http://example.org/ingraph	PerimeterSurfaceRatio	0.2
+http://example.org/ingraph	PixelSurface	400.0
+http://example.org/ingraph	SphericalDisproportion	1.1283791670955126
+http://example.org/ingraph	Sphericity	0.886226925452758
+http://example.org/negative	centroid	POINT(-450.0000 -450.0000)
+http://example.org/negative	majorAxis	LINESTRING(-507.7350 -450.0000, -392.2650 -450.0000)
+http://example.org/negative	minorAxis	LINESTRING(-450.0000 -507.7350, -450.0000 -392.2650)
+http://example.org/negative	Elongation	1.0
+http://example.org/negative	MajorAxisLength	115.47005383792515
+http://example.org/negative	Maximum2DDiameter	141.4213562373095
+http://example.org/negative	MeshSurface	10000.0
+http://example.org/negative	MinorAxisLength	115.47005383792515
+http://example.org/negative	Perimeter	400.0
+http://example.org/negative	PerimeterSurfaceRatio	0.04
+http://example.org/negative	PixelSurface	10000.0
+http://example.org/negative	SphericalDisproportion	1.1283791670955126
+http://example.org/negative	Sphericity	0.8862269254527579
+http://example.org/short	Elongation	0.0
+http://example.org/short	MajorAxisLength	0.0
+http://example.org/short	Maximum2DDiameter	1.0
+http://example.org/short	MeshSurface	0.0
+http://example.org/short	MinorAxisLength	0.0
+http://example.org/short	Perimeter	2.0
+http://example.org/short	PixelSurface	0.0
+http://example.org/short	Sphericity	0.0
+http://example.org/small	centroid	POINT(10.5000 10.5000)
+http://example.org/small	majorAxis	LINESTRING(9.9226 10.5000, 11.0774 10.5000)
+http://example.org/small	minorAxis	LINESTRING(10.5000 9.9226, 10.5000 11.0774)
+http://example.org/small	Elongation	0.0
+http://example.org/small	MajorAxisLength	0.0
+http://example.org/small	Maximum2DDiameter	1.4142135623730951
+http://example.org/small	MeshSurface	1.0
+http://example.org/small	MinorAxisLength	0.0
+http://example.org/small	Perimeter	4.0
+http://example.org/small	PerimeterSurfaceRatio	4.0
+http://example.org/small	PixelSurface	1.0
+http://example.org/small	SphericalDisproportion	1.1283791670955126
+http://example.org/small	Sphericity	0.8862269254527579
+http://example.org/square	centroid	POINT(250.0000 250.0000)
+http://example.org/square	majorAxis	LINESTRING(76.7949 250.0000, 423.2051 250.0000)
+http://example.org/square	minorAxis	LINESTRING(250.0000 76.7949, 250.0000 423.2051)
+http://example.org/square	Elongation	1.0
+http://example.org/square	MajorAxisLength	346.41016151377545
+http://example.org/square	Maximum2DDiameter	424.26406871192853
+http://example.org/square	MeshSurface	90000.0
+http://example.org/square	MinorAxisLength	346.41016151377545
+http://example.org/square	Perimeter	1200.0
+http://example.org/square	PerimeterSurfaceRatio	0.013333333333333334
+http://example.org/square	PixelSurface	90000.0
+http://example.org/square	SphericalDisproportion	1.1283791670955123
+http://example.org/square	Sphericity	0.8862269254527582
+http://example.org/straddle	centroid	POINT(0.0000 0.0000)
+http://example.org/straddle	majorAxis	LINESTRING(-11.5470 0.0000, 11.5470 0.0000)
+http://example.org/straddle	minorAxis	LINESTRING(0.0000 -11.5470, 0.0000 11.5470)
+http://example.org/straddle	Elongation	1.0
+http://example.org/straddle	MajorAxisLength	23.094010767585033
+http://example.org/straddle	Maximum2DDiameter	28.284271247461902
+http://example.org/straddle	MeshSurface	400.0
+http://example.org/straddle	MinorAxisLength	23.094010767585033
+http://example.org/straddle	Perimeter	80.0
+http://example.org/straddle	PerimeterSurfaceRatio	0.2
+http://example.org/straddle	PixelSurface	400.0
+http://example.org/straddle	SphericalDisproportion	1.1283791670955126
+http://example.org/straddle	Sphericity	0.886226925452758
+http://example.org/two	centroid	POINT(4004.5000 4004.5000)
+http://example.org/two	majorAxis	LINESTRING(2.4982 2.4982, 8006.5018 8006.5018)
+http://example.org/two	minorAxis	LINESTRING(4000.7361 4008.2639, 4008.2639 4000.7361)
+http://example.org/two	Elongation	5.628174979972353E-4
+http://example.org/two	MajorAxisLength	13597.483088325007
+http://example.org/two	Maximum2DDiameter	7085.209947489207
+http://example.org/two	MeshSurface	125.0
+http://example.org/two	MinorAxisLength	7.6529014108308
+http://example.org/two	Perimeter	60.0
+http://example.org/two	PerimeterSurfaceRatio	0.48
+http://example.org/two	PixelSurface	81.575325
+http://example.org/two	SphericalDisproportion	1.5138795132120961
+http://example.org/two	Sphericity	0.6605545496010018
+_:	centroid	POINT(605.0000 605.0000)
+_:	majorAxis	LINESTRING(599.2265 605.0000, 610.7735 605.0000)
+_:	minorAxis	LINESTRING(605.0000 599.2265, 605.0000 610.7735)
+_:	Elongation	1.0
+_:	MajorAxisLength	11.547005383792516
+_:	Maximum2DDiameter	14.142135623730951
+_:	MeshSurface	100.0
+_:	MinorAxisLength	11.547005383792516
+_:	Perimeter	40.0
+_:	PerimeterSurfaceRatio	0.4
+_:	PixelSurface	100.0
+_:	SphericalDisproportion	1.1283791670955126
+_:	Sphericity	0.886226925452758

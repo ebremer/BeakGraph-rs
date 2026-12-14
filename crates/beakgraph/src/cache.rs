@@ -94,6 +94,17 @@ impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
         self.shard(&k).lock().unwrap_or_else(|e| e.into_inner()).insert(k, v, weight);
     }
 
+    /// Forgets everything kept.
+    pub(crate) fn clear(&self) {
+        for shard in &self.shards {
+            let mut s = shard.lock().unwrap_or_else(|e| e.into_inner());
+            s.map.clear();
+            s.ring.clear();
+            s.hand = 0;
+            s.weight = 0;
+        }
+    }
+
     /// The value for `k`: the kept one, or `make`'s, kept.
     pub(crate) fn get_or_try<E>(&self, k: &K, weight: impl FnOnce(&V) -> u32, make: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
         if let Some(v) = self.get(k) {

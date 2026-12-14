@@ -1,0 +1,126 @@
+diff --git a/src/main/java/com/ebremer/beakgraph/core/fuseki/LWSStorageServlet.java b/src/main/java/com/ebremer/beakgraph/core/fuseki/LWSStorageServlet.java
+index 12a2380..3f1cee1 100644
+--- a/src/main/java/com/ebremer/beakgraph/core/fuseki/LWSStorageServlet.java
++++ b/src/main/java/com/ebremer/beakgraph/core/fuseki/LWSStorageServlet.java
+@@ -902,7 +902,12 @@ public class LWSStorageServlet extends HttpServlet {
+      * those server-local URIs must never leave the server.
+      */
+     static boolean exposableToClient(RDFNode obj) {
+-        return !(obj.isURIResource() && obj.asResource().getURI().startsWith("file:"));
++        return exposableToClient(obj.asNode());
++    }
++
++    /** {@link #exposableToClient(RDFNode)} for a graph-level node: /rdf serves the model's graph. */
++    static boolean exposableToClient(org.apache.jena.graph.Node obj) {
++        return !(obj.isURI() && obj.getURI().startsWith("file:"));
+     }
+ 
+     /**
+diff --git a/src/main/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPoint.java b/src/main/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPoint.java
+index d635e61..e9ecebf 100644
+--- a/src/main/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPoint.java
++++ b/src/main/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPoint.java
+@@ -6,8 +6,11 @@ import com.ebremer.beakgraph.core.BeakGraph;
+ import com.ebremer.beakgraph.lws.LWSMetadataGenerator;
+ import com.ebremer.beakgraph.lws.LWSMetadataRefresher;
+ import com.ebremer.beakgraph.turbo.Spatial;
++import org.apache.jena.atlas.iterator.Iter;
+ import org.apache.jena.fuseki.main.FusekiServer;
+ import org.apache.jena.graph.Graph;
++import org.apache.jena.graph.Node;
++import org.apache.jena.graph.Triple;
+ import org.apache.jena.query.ARQ;
+ import org.apache.jena.sparql.core.DatasetGraphFactory;
+ import org.apache.jena.sparql.graph.GraphWrapper;
+@@ -19,6 +22,7 @@ import org.apache.jena.riot.RDFDataMgr;
+ import org.apache.jena.riot.RDFFormat;
+ import org.apache.jena.sparql.core.DatasetGraph;
+ import org.apache.jena.sys.JenaSystem;
++import org.apache.jena.util.iterator.ExtendedIterator;
+ import org.eclipse.jetty.ee11.servlet.ServletContextHandler;
+ import org.eclipse.jetty.ee11.servlet.ServletHolder;
+ import org.eclipse.jetty.server.Connector;
+@@ -341,7 +345,12 @@ public class SPARQLEndPoint {
+         }
+     }
+ 
+-    /** Graph view that delegates every operation to the refresher's current metadata snapshot. */
++    /**
++     * Graph view that delegates every operation to the refresher's current metadata snapshot,
++     * without the statements whose object is a server-local {@code file:} URI: the servlet
++     * withholds those ({@link LWSStorageServlet#exposableToClient}), and /rdf serves this view
++     * to any client.
++     */
+     private static final class CurrentModelGraph extends GraphWrapper {
+         private final LWSMetadataRefresher refresher;
+ 
+@@ -354,6 +363,36 @@ public class SPARQLEndPoint {
+         public Graph get() {
+             return refresher.current().getGraph();
+         }
++
++        @Override
++        public ExtendedIterator<Triple> find(Triple m) {
++            return super.find(m).filterKeep(t -> LWSStorageServlet.exposableToClient(t.getObject()));
++        }
++
++        @Override
++        public ExtendedIterator<Triple> find(Node s, Node p, Node o) {
++            return super.find(s, p, o).filterKeep(t -> LWSStorageServlet.exposableToClient(t.getObject()));
++        }
++
++        @Override
++        public boolean contains(Triple t) {
++            return contains(t.getSubject(), t.getPredicate(), t.getObject());
++        }
++
++        @Override
++        public boolean contains(Node s, Node p, Node o) {
++            ExtendedIterator<Triple> it = find(s, p, o);
++            try {
++                return it.hasNext();
++            } finally {
++                it.close();
++            }
++        }
++
++        @Override
++        public int size() {
++            return (int) Iter.count(find());
++        }
+     }
+ 
+     public boolean isRunning() { return server != null; }
+diff --git a/src/test/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPointDirectoryModeTest.java b/src/test/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPointDirectoryModeTest.java
+index 18e2480..5bb8713 100644
+--- a/src/test/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPointDirectoryModeTest.java
++++ b/src/test/java/com/ebremer/beakgraph/core/fuseki/SPARQLEndPointDirectoryModeTest.java
+@@ -184,6 +184,28 @@ class SPARQLEndPointDirectoryModeTest {
+         assertTrue(contentType(r).startsWith("application/sparql-results+json"), contentType(r));
+     }
+ 
++    @Test
++    void rdfWithholdsTheServersFilePaths() throws Exception {
++        // The metadata model links each resource to its file with owl:sameAs <file:///...>; the servlet
++        // withholds those, and /rdf serves the same model, so it must withhold them too.
++        String json = "application/sparql-results+json";
++        HttpResponse<String> sameAs = get("rdf?query=" + enc("SELECT ?r ?f WHERE { ?r <http://www.w3.org/2002/07/owl#sameAs> ?f }"), "Accept", json);
++        assertEquals(200, sameAs.statusCode(), sameAs.body());
++        assertFalse(sameAs.body().contains("file:"), "a server path left through /rdf: " + sameAs.body());
++        HttpResponse<String> any = get("rdf?query=" + enc("SELECT ?o WHERE { ?s ?p ?o FILTER(isIRI(?o) && STRSTARTS(STR(?o), \"file:\")) }"), "Accept", json);
++        assertEquals(200, any.statusCode(), any.body());
++        assertFalse(any.body().contains("file:"), any.body());
++        String data = LWSMetadataGenerator.CANONICAL_BASE + "/data.h5";
++        HttpResponse<String> describe = get("rdf?query=" + enc("DESCRIBE <" + data + ">"), "Accept", "application/n-triples");
++        assertEquals(200, describe.statusCode(), describe.body());
++        assertFalse(describe.body().contains("file:"), describe.body());
++        assertTrue(describe.body().contains("DataResource"), "the rest of the description stays: " + describe.body());
++        String path = root.resolve("data.h5").toAbsolutePath().toString().replace("\\", "/");
++        HttpResponse<String> ask = get("rdf?query=" + enc("ASK { <" + data + "> <http://www.w3.org/2002/07/owl#sameAs> <file:///" + path + "> }"), "Accept", json);
++        assertEquals(200, ask.statusCode(), ask.body());
++        assertTrue(ask.body().contains("false"), "a guessed path must not be confirmed: " + ask.body());
++    }
++
+     @Test
+     void sparqlPageRedirectsToItsDirectoryForm() throws Exception {
+         HttpResponse<String> bare = get("sparql");

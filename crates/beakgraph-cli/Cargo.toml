@@ -2,10 +2,15 @@
 name = "beakgraph-cli"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# 1.89, not the workspace's 1.87: on x86_64 and aarch64 it takes the library's "https", whose
+# graviola needs 1.89.
+rust-version = "1.89"
 license.workspace = true
 authors.workspace = true
 description = "Command-line tool for BeakGraph stores: convert, export, query, serve, verify"
+repository.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "database-implementations", "science"]
 readme = "../../README.md"
 
 [[bin]]

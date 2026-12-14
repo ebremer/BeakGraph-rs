@@ -1,0 +1,19 @@
+@prefix : <http://ex.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+:obs1 :component ( ( "8480-6" "systolic" ( 120 "mm[Hg]" ) ) ( "8462-4" "diastolic" ( 80 "mm[Hg]" ) ) ) .
+:obs2 :component ( ( "8480-6" "systolic" ( 150 "mm[Hg]" ) ) ( "8462-4" "diastolic" ( 95 "mm[Hg]" ) ) ) .
+:obs3 :component ( ( "8480-6" "systolic" ( "high" "mm[Hg]" ) ) ) .
+:r1 :reading ( "2024-01-01T10:00:00Z"^^xsd:dateTime 5.5E0 ) .
+:r2 :reading ( "1969-12-31T23:59:59.25Z"^^xsd:dateTime -1.0E0 ) .
+:z1 :local ( "2024-01-01T10:00:00.123456+05:00"^^xsd:dateTime "2024-02-29"^^xsd:date ) .
+:n1 :names ( "chat"@fr "cat"@en ) .
+:n2 :names ( "dog"@en undef ) .
+:l1 :link ( ( :a "label a" ) ( :b "label b" ) ) .
+:e1 :emb ( "first" ( 1.0E0 2.0E0 3.0E0 ) ) .
+:e2 :emb ( "second" ( 4.0E0 undef 6.0E0 ) ) .
+:v1 :vector ( 1 2 3 ) .
+:u1 :bnode ( "a" _:b ) .
+:u2 :decimal ( "a" 0.5 ) .
+:u3 :untyped ( ( "a" undef ) ( "b" undef ) ) .
+:u4 :padded ( "2024-01-01T10:00:00.50Z"^^xsd:dateTime 1.0E0 ) .
+:u5 :zero ( "2024-01-01T10:00:00+00:00"^^xsd:dateTime 1.0E0 ) .

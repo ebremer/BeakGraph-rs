@@ -166,6 +166,7 @@ impl Labels {
             // SAFETY: the file is this table's own, made here with a name no
             // other writer uses and removed with the table; nothing else maps
             // it or changes its length while the mapping lives.
+            #[allow(unsafe_code)]
             let map = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(io)?;
             Table::File(Mapped { map: Some(map), path, slots })
         } else {

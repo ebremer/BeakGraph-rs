@@ -1,7 +1,9 @@
 //! The spatial index and `geof:sfIntersects`, against the reference's:
 //! `testdata/spatial/geo.h5` is the reference's store of `geo.trig`, built
 //! with `-spatial`; `sf.expected.json` its endpoint's answer to each query of
-//! `sf.rq` (see that directory's README).
+//! `sf.rq` (see that directory's README). `features-geo.tsv` and
+//! `features-random.tsv` are the reference's shape features (`-features`) of
+//! `geo.trig` and of `features-random.nt`.
 #![cfg(feature = "sparql")]
 
 use std::path::PathBuf;
@@ -16,12 +18,93 @@ fn testdata(name: &str) -> PathBuf {
 
 /// Our store of `geo.trig`, with its index or without.
 fn ours(name: &str, spatial: bool) -> BeakGraph {
+    built(name, &BuildOptions { spatial, ..Default::default() })
+}
+
+fn built(name: &str, options: &BuildOptions) -> BeakGraph {
     let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("spatial-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let dest = dir.join(format!("geo-{spatial}.h5"));
+    let dest = dir.join("geo.h5");
     let source = testdata("geo.trig");
-    convert_with(&[source.as_path()], None, &dest, None, &BuildOptions { spatial, ..Default::default() }).unwrap();
+    convert_with(&[source.as_path()], None, &dest, None, options).unwrap();
     BeakGraph::open(&dest).unwrap()
+}
+
+const HAL: &str = "https://halcyon.is/ns/";
+
+/// The reference's features of a fixture: subject (`_:` for a blank node), name, lexical form.
+fn reference_features(name: &str) -> Vec<(String, String, String)> {
+    let text = std::fs::read_to_string(testdata(name)).unwrap();
+    let mut out: Vec<(String, String, String)> = text
+        .lines()
+        .map(|l| {
+            let mut f = l.splitn(3, '\t').map(str::to_owned);
+            (f.next().unwrap(), f.next().unwrap(), f.next().unwrap())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Measured on pixels, as Java2D draws them: informational (SPEC §10 (D)).
+const ON_PIXELS: [&str; 4] = ["PixelSurface", "MajorAxisLength", "MinorAxisLength", "Elongation"];
+
+#[test]
+fn the_shape_features_are_the_reference_s() {
+    let bg = built("features", &BuildOptions { spatial: true, features: true, ..Default::default() });
+    let query = format!(
+        "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o FILTER(STRSTARTS(STR(?p), '{HAL}pyr/') || ?p IN (<{HAL}centroid>, <{HAL}majorAxis>, <{HAL}minorAxis>)) }}"
+    );
+    let (_, found) = rows(&bg, &query);
+    let mut mine: Vec<(String, String, String)> = found
+        .into_iter()
+        .map(|row| {
+            let [s, p, o] = [0, 1, 2].map(|i| row[i].clone().unwrap());
+            let subject = if s == "_:" { s } else { s.trim_start_matches('<').trim_end_matches('>').to_owned() };
+            let name = p.trim_end_matches('>').rsplit('/').next().unwrap().to_owned();
+            let quoted = &o[..o.rfind("^^").unwrap()];
+            (subject, name, serde_json::from_str::<String>(quoted).unwrap())
+        })
+        .collect();
+    mine.sort();
+    // Every feature, those on pixels too: the fixture's polygons are small and plain.
+    assert_eq!(mine, reference_features("features-geo.tsv"));
+}
+
+#[test]
+fn shape_features_on_polygons_are_the_reference_s_and_on_pixels_near() {
+    let text = std::fs::read_to_string(testdata("features-random.nt")).unwrap();
+    let mut mine = std::collections::HashMap::new();
+    for line in text.lines() {
+        let subject = &line[1..line.find('>').unwrap()];
+        let wkt = &line[line.find('"').unwrap() + 1..line.find("\"^^").unwrap()];
+        let quad = beakgraph::Quad {
+            graph: beakgraph::Term::iri("urn:x-arq:DefaultGraph"),
+            subject: beakgraph::Term::iri(subject),
+            predicate: beakgraph::Term::iri("http://www.opengis.net/ont/geosparql#asWKT"),
+            object: beakgraph::Term::Literal(beakgraph::Literal::typed(wkt, beakgraph::spatial::WKT_LITERAL)),
+        };
+        for q in beakgraph::spatial::features::feature_quads(&quad) {
+            let (beakgraph::Term::Iri(p), beakgraph::Term::Literal(o)) = (&q.predicate, &q.object) else { panic!("{q:?}") };
+            mine.insert((subject.to_owned(), p.rsplit('/').next().unwrap().to_owned()), o.lexical().to_owned());
+        }
+    }
+    let theirs = reference_features("features-random.tsv");
+    assert_eq!(mine.len(), theirs.len());
+    let (mut exact, mut worst) = (0, 0.0f64);
+    for (s, name, value) in &theirs {
+        let got = &mine[&(s.clone(), name.clone())];
+        if !ON_PIXELS.contains(&name.as_str()) {
+            assert_eq!(got, value, "{s} {name}");
+        } else if got == value {
+            exact += 1;
+        } else {
+            let (a, b): (f64, f64) = (value.parse().unwrap(), got.parse().unwrap());
+            worst = worst.max((a - b).abs() / a.abs());
+        }
+    }
+    // Measured: 266 of the 1,200 the same, the others within 1.9% (a pixel of a small polygon).
+    assert!(exact >= 250 && worst < 0.02, "{exact} the same, worst {worst}");
 }
 
 /// The rows of a SELECT, each term as the expected file writes it.

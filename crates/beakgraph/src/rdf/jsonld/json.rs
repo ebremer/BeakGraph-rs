@@ -35,6 +35,36 @@ pub enum Json {
 }
 
 impl Json {
+    /// A hash that agrees with `==`: values equal as JSON-LD compares them hash
+    /// alike - a number by its digits and scale, an object's members in any order.
+    pub fn equality_hash(&self) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        match self {
+            Json::Null => 0u8.hash(&mut h),
+            Json::Bool(b) => (1u8, b).hash(&mut h),
+            Json::Number(n) => (2u8, n.decimal()).hash(&mut h),
+            Json::String(s) => (3u8, s).hash(&mut h),
+            Json::Array(items) => {
+                4u8.hash(&mut h);
+                for item in items {
+                    item.equality_hash().hash(&mut h);
+                }
+            }
+            Json::Object(members) => {
+                let mut sum = 0u64;
+                for (key, value) in members {
+                    let mut m = DefaultHasher::new();
+                    (key, value.equality_hash()).hash(&mut m);
+                    sum = sum.wrapping_add(m.finish());
+                }
+                (5u8, sum).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     /// A string value.
     pub fn string(s: impl Into<String>) -> Json {
         Json::String(s.into())

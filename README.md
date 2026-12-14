@@ -31,16 +31,17 @@ state of it, step by step.
 | Export | N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export of the same store |
 | SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
-| Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
+| Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `-features`: each polygon's 2-D shape features, those measured on the polygon the reference's to the bit, those on its pixels close; `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
 | Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; a query page at `/sparql/`. HTTP on the standard library |
-| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-cores`, `-method`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
+| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
 
 ```
 cargo build --release          # target/release/beakgraph
 cargo test                     # reads the reference-built stores under testdata/
-cargo ci                       # every check, offline: fmt, clippy, rustdoc, the tests, a fuzz run, cargo deny
+cargo ci                       # every check, offline: fmt, clippy, rustdoc, the tests, what h5py and
+                               # zarr-python read of our stores, a fuzz run, cargo deny
 ```
 
 `cargo ci` (`xtask/`) is the project's CI, run on this machine; there is no hosted CI. `cargo ci --help`
@@ -52,7 +53,8 @@ saves, are `cargo run --release -p beakgraph --features endpoint --example fuzz 
 benchmarks, the operations of the reference's JMH benchmarks on its synthetic store, are
 `cargo run --release -p beakgraph --features sparql --example bench -- --help`.
 
-Rust 1.87 or later. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
+Rust 1.87 or later for the library; 1.89 for the command line and for the library's `https` feature,
+whose graviola needs it. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
 tests also run the reference over every store they write:
 
 ```
@@ -138,21 +140,26 @@ let results = bg.evaluate(&query, &options)?;
 ```
 
 Writing: `beakgraph::convert::convert(&[source], None, dest, None)` (`convert_with` and `BuildOptions`
-for `-seqindex` and the statistics), or a `beakgraph::writer::StoreBuilder` fed with quads normalized
-by `beakgraph::ingest::Normalizer`.
+for `-seqindex`, the statistics, the spatial index and its features, the threads, building on disk),
+or a `beakgraph::writer::StoreBuilder` fed with quads normalized by `beakgraph::ingest::Normalizer`.
+The API docs (`cargo doc --open`) have examples that run as tests.
 
 With the `endpoint` feature (the command line has it), `beakgraph::endpoint::Endpoint::start(Config::new(path))`
 serves a store or a directory as `-endpoint` does.
 
 ## Compatibility is tested, not assumed
 
-`testdata/` holds stores built by the Java reference, and the tests compare against them:
+[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) is the matrix: each format version, container and part
+of a store, read and written, and the test that holds it to the reference. [`CHANGELOG.md`](CHANGELOG.md)
+records what each stage added. `testdata/` holds stores built by the Java reference, and the tests
+compare against them:
 
 - the N-Quads written from our reader are the bytes of the reference's own export, from each container,
   and so are the Turtle and the TriG;
 - a store built here from a source equals the reference's store from the same source, dataset for
   dataset and attribute for attribute (the Zarr tree file for file where no zstd frame is involved,
-  since SPEC §5.4 leaves a frame's bytes to the encoder);
+  since SPEC §5.4 leaves a frame's bytes to the encoder), and libhdf5 and zarr-python read it as they
+  read the reference's;
 - every Turtle, TriG, N-Triples, N-Quads and RDF/XML document of the W3C RDF 1.1 and 1.2 suites, of
   the rdf-array suite, and every JSON-LD document of the W3C JSON-LD API suite - 3,628 in all - is
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are

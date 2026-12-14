@@ -311,3 +311,117 @@ pub(crate) fn pack(tree: &std::path::Path, keys: impl Iterator<Item = String>, a
     file.sync_all()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// 4.5 GiB: past what 32 bits count, so that the entry's own sizes, every
+    /// local header after it and the central directory need Zip64.
+    const PADDING: u64 = 9 << 29;
+    const PADDING_KEY: &str = "padding/c/0";
+
+    fn copy_tree(from: &Path, to: &Path, keys: &mut Vec<String>, root: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let path = entry.unwrap().path();
+            let target = to.join(path.file_name().unwrap());
+            if path.is_dir() {
+                copy_tree(&path, &target, keys, root);
+            } else {
+                std::fs::copy(&path, &target).unwrap();
+                keys.push(path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+
+    fn nquads(store: &Path) -> String {
+        let bg = crate::BeakGraph::open(store).unwrap_or_else(|e| panic!("{}: {e}", store.display()));
+        let mut out = Vec::new();
+        crate::export::write_lines(&bg, &mut out, true, Some("http://example.org/base/doc")).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    /// No store reaches 4 GiB short of some hundreds of millions of quads (its
+    /// string buffers are compressed), so the reference's `rich` store is
+    /// packed behind 4.5 GiB of an entry no node names: each of its keys then
+    /// lies past 4 GiB, and is read there. Python's `zipfile`, where Python
+    /// is at hand, reads the archive too: our reader is not the only judge of
+    /// our writer. Opt-in - `cargo ci zip64` - for the 4.5 GiB of disk it
+    /// takes on the temporary drive while it runs.
+    #[test]
+    #[ignore = "writes a 4.5 GiB archive: cargo ci zip64"]
+    fn a_store_past_4_gib_is_read_where_it_lies() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/rich/rich.zarr");
+        let dir = std::env::temp_dir().join(format!("beakgraph-zip64-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tree = dir.join("tree");
+        let mut keys = Vec::new();
+        copy_tree(&fixture, &tree, &mut keys, &fixture);
+        keys.retain(|k| k != "zarr.json");
+        keys.sort();
+        // The padding: a length set, not written - but for a mark at its start.
+        let padding = tree.join("padding").join("c").join("0");
+        std::fs::create_dir_all(padding.parent().unwrap()).unwrap();
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&padding).unwrap();
+            file.write_all(b"BEAKPAD!").unwrap();
+            file.set_len(PADDING).unwrap();
+        }
+        let archive = dir.join("rich.zarr.zip");
+        let order = ["zarr.json".to_owned(), PADDING_KEY.to_owned()].into_iter().chain(keys.iter().cloned());
+        pack(&tree, order, &archive).unwrap();
+        assert!(std::fs::metadata(&archive).unwrap().len() > PADDING);
+
+        // The directory as written: the padding's sizes and every later
+        // offset in the Zip64 field, the end record pointing at the Zip64 one.
+        let mapped = Mapped::open(&archive).unwrap();
+        let b = mapped.bytes();
+        let entries = central_directory(b).expect("the central directory is read");
+        assert_eq!(entries.len(), keys.len() + 2);
+        let (name, pad) = &entries[1];
+        assert_eq!((name.as_str(), pad.len, pad.compressed_len), (PADDING_KEY, PADDING, PADDING));
+        for (name, entry) in &entries[2..] {
+            assert!(entry.local_header > u32::MAX as u64, "{name} lies past 4 GiB");
+        }
+        let eocd = b.len() - 22;
+        assert_eq!(u32_at(b, eocd), Some(END_OF_CENTRAL_DIRECTORY));
+        assert_eq!(u32_at(b, eocd + 16), Some(u32::MAX), "the directory's offset is in the Zip64 record");
+        assert_eq!(u32_at(b, eocd - 20), Some(ZIP64_LOCATOR));
+
+        // Read as keys, then as a store: the bytes and the statements of the fixture.
+        let zip = ZipKeys::open(mapped, "rich.zarr.zip").unwrap();
+        for key in &keys {
+            let ours = zip.get(key).unwrap().unwrap_or_else(|| panic!("{key} is in the archive"));
+            assert!(ours.as_slice() == Some(std::fs::read(fixture.join(key)).unwrap().as_slice()), "{key}: the fixture's bytes");
+        }
+        let pad = zip.get(PADDING_KEY).unwrap().unwrap();
+        assert_eq!((pad.len(), &pad.as_slice().unwrap()[..8]), (PADDING, &b"BEAKPAD!"[..]));
+        drop((pad, zip));
+        assert_eq!(nquads(&archive), nquads(&fixture));
+        let verdict = crate::verify::verify(&archive, true);
+        assert!(verdict.ok(), "{:?}", verdict.problems);
+
+        // Python's zipfile: every entry but the padding read (its CRC checked),
+        // the padding's size and the last offset as the directory gives them.
+        let python = std::env::var_os("PYTHON").unwrap_or_else(|| "python".into());
+        let script = "import sys, zipfile\n\
+                      z = zipfile.ZipFile(sys.argv[1])\n\
+                      infos = z.infolist()\n\
+                      for i in infos:\n\
+                      \x20   if i.filename != sys.argv[2]: z.read(i)\n\
+                      pad = z.getinfo(sys.argv[2])\n\
+                      print(len(infos), pad.file_size, pad.compress_size, max(i.header_offset for i in infos) > 2**32)\n";
+        match std::process::Command::new(&python).arg("-I").arg("-c").arg(script).arg(&archive).arg(PADDING_KEY).output() {
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                assert!(out.status.success(), "zipfile: {text}{}", String::from_utf8_lossy(&out.stderr));
+                assert_eq!(text.trim(), format!("{} {PADDING} {PADDING} True", keys.len() + 2));
+            }
+            Err(e) => eprintln!("zip64: Python's zipfile not run ({e})"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

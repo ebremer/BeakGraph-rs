@@ -191,6 +191,11 @@ impl Smalls {
 pub(crate) trait Resolve: Sync {
     fn triple(&self, t: &TripleTerm) -> Result<Option<[u64; 3]>>;
     fn element(&self, t: &Term) -> Result<Option<u64>>;
+    /// Whether the sequence `t` is held only in `/.BG/arrays` (`-arrays-only`,
+    /// SPEC §7.6e): its row stays, its elements are not stored.
+    fn held_only(&self, _t: &Term) -> bool {
+        false
+    }
 }
 
 /// The ids of composite terms' parts, worked out after a section was built:
@@ -255,6 +260,8 @@ pub(crate) struct SectionBuilder {
     last_start: u64,
     sequence_starts: Column,
     sequence_elements: Column,
+    /// `sequenceArrays` (`-arrays`), and whether it says `arraysOnly` (format v8).
+    sequence_arrays: Option<(Vec<u64>, bool)>,
 }
 
 impl SectionBuilder {
@@ -300,8 +307,15 @@ impl SectionBuilder {
             last_start: 0,
             sequence_starts,
             sequence_elements: Column::new(w, "sequence-elements")?,
+            sequence_arrays: None,
             ws,
         })
+    }
+
+    /// Each sequence row's array class (`sequenceArrays`, SPEC §7.6c), and
+    /// whether some sequences are held only in the arrays (`arraysOnly`, §7.6e).
+    pub(crate) fn sequence_arrays(&mut self, classes: Vec<u64>, arrays_only: bool) {
+        self.sequence_arrays = Some((classes, arrays_only));
     }
 
     /// Appends the next nodes, in id order: each one's entries worked out on
@@ -342,6 +356,7 @@ impl SectionBuilder {
                     }
                 }
                 Term::Triple(t) => Held::Triple(resolve.triple(t)?),
+                Term::Sequence(_) if resolve.held_only(term) => Held::Sequence(Some(Vec::new()), 0, 0),
                 Term::Sequence(elements) => {
                     // 0 is an empty slot: real ids start at 1 (SPEC §7.6b).
                     let mut ids = Some(Vec::with_capacity(elements.len()));
@@ -478,25 +493,35 @@ impl SectionBuilder {
         }
         if self.sequences > 0 {
             put_blocked(w, ws, &format!("{path}/sequenceStarts"), &mut self.sequence_starts)?;
-            if put_blocked(w, ws, &format!("{path}/sequenceElements"), &mut elements)? {
+            let has_elements = put_blocked(w, ws, &format!("{path}/sequenceElements"), &mut elements)?;
+            if has_elements {
                 w.attr(&format!("{path}/sequenceElements"), "numSlots", (self.slots as i64).into())?;
-                if self.sequence_index {
-                    let [mut ids, mut first, mut ordinals] = match index {
-                        Some(index) => index,
-                        None => {
-                            let starts = self.sequence_starts.as_slice().expect("in memory when the index is not given");
-                            let values = elements.as_slice().expect("in memory when the index is not given");
-                            sequence_index(starts, values).map(|v| {
-                                let mut c = Column::memory();
-                                v.into_iter().for_each(|x| c.push(x).expect("memory"));
-                                c
-                            })
-                        }
-                    };
-                    put_blocked(w, ws, &format!("{path}/sequenceIndexElements"), &mut ids)?;
-                    put_blocked(w, ws, &format!("{path}/sequenceIndexStarts"), &mut first)?;
-                    put_blocked(w, ws, &format!("{path}/sequenceIndexSequences"), &mut ordinals)?;
+            }
+            if let Some((classes, arrays_only)) = self.sequence_arrays.take() {
+                let mut col = Column::memory();
+                classes.into_iter().try_for_each(|c| col.push(c))?;
+                let dataset = format!("{path}/sequenceArrays");
+                put_blocked(w, ws, &dataset, &mut col)?;
+                if arrays_only {
+                    w.attr(&dataset, "arraysOnly", 1i64.into())?;
                 }
+            }
+            if has_elements && self.sequence_index {
+                let [mut ids, mut first, mut ordinals] = match index {
+                    Some(index) => index,
+                    None => {
+                        let starts = self.sequence_starts.as_slice().expect("in memory when the index is not given");
+                        let values = elements.as_slice().expect("in memory when the index is not given");
+                        sequence_index(starts, values).map(|v| {
+                            let mut c = Column::memory();
+                            v.into_iter().for_each(|x| c.push(x).expect("memory"));
+                            c
+                        })
+                    }
+                };
+                put_blocked(w, ws, &format!("{path}/sequenceIndexElements"), &mut ids)?;
+                put_blocked(w, ws, &format!("{path}/sequenceIndexStarts"), &mut first)?;
+                put_blocked(w, ws, &format!("{path}/sequenceIndexSequences"), &mut ordinals)?;
             }
         }
         Ok(())

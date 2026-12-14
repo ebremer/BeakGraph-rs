@@ -12,9 +12,10 @@
 //! same, byte for byte, for every number of threads.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::arrays::{ArrayOptions, SequenceArrays, packs_as_numbers};
 use crate::container::write::AttrValue;
 use crate::container::{Container, StoreWriter};
 use crate::order::{self, Value};
@@ -70,6 +71,23 @@ pub struct StoreBuilder {
     sequence_index: bool,
     /// Threads to build with; 0 for all the processors.
     threads: usize,
+    /// The native arrays (`-arrays`, SPEC §7.6c), when asked for.
+    arrays: Option<ArrayOptions>,
+    /// `-arrays-only`: what the ingest decided of each quad's object that is a sequence.
+    held: Held,
+}
+
+/// What `-arrays-only` (SPEC §7.6e) decides as the quads come, by literal
+/// index: a quad's object that packs as numbers is a candidate, its inside
+/// not walked (its leaves get rows only if something else holds them); any
+/// other sequence is walked at every depth, and a sequence met inside one
+/// walked keeps its elements, whether or not it packs elsewhere.
+#[derive(Default)]
+struct Held {
+    objects: HashSet<u32>,
+    candidates: HashSet<u32>,
+    walked: HashSet<u32>,
+    nested: HashSet<u32>,
 }
 
 /// What a writer writes into: a store, or a [`Plan`] of it.
@@ -233,6 +251,16 @@ impl StoreBuilder {
         self
     }
 
+    /// Writes the native arrays too (`-arrays`, SPEC §7.6c, §7.6e): the
+    /// numeric sequences, and those that mix types by position, laid out a
+    /// second time as typed arrays; with [`ArrayOptions::only`] the sequences
+    /// of the tensor and ragged classes are held only there (format v8). Set
+    /// it before the first quad: `-arrays-only` decides as the quads come.
+    pub fn arrays(mut self, options: Option<ArrayOptions>) -> Self {
+        self.arrays = options;
+        self
+    }
+
     /// Builds on `threads` threads (0, the default: all the processors). The
     /// store is the same, byte for byte, whatever the number.
     pub fn threads(mut self, threads: usize) -> Self {
@@ -266,8 +294,44 @@ impl StoreBuilder {
         let g = self.entities.intern(&quad.graph);
         let s = self.entities.intern(&quad.subject);
         let p = self.predicates.intern(&quad.predicate);
-        let o = self.object(&quad.object);
+        let o = match &quad.object {
+            Term::Sequence(elements) if self.arrays.as_ref().is_some_and(|a| a.only) => self.object_sequence(&quad.object, elements),
+            other => self.object(other),
+        };
         self.quads.push((g, s, p, o));
+    }
+
+    /// `-arrays-only`: a quad's object that is a sequence, by the rule of [`Held`].
+    fn object_sequence(&mut self, term: &Term, elements: &[Option<Term>]) -> ObjectRef {
+        let i = self.literals.intern(term);
+        if self.held.objects.insert(i) {
+            let min_leaves = self.arrays.as_ref().expect("-arrays-only").min_leaves;
+            if packs_as_numbers(elements, min_leaves) {
+                self.held.candidates.insert(i);
+            } else {
+                self.walk_elements(i, elements);
+            }
+        }
+        ObjectRef::Literal(i)
+    }
+
+    /// `-arrays-only`: registers the elements of the sequence `i`, once, and those of the sequences in it.
+    fn walk_elements(&mut self, i: u32, elements: &[Option<Term>]) {
+        if !self.held.walked.insert(i) {
+            return;
+        }
+        for e in elements.iter().flatten() {
+            match e {
+                Term::Sequence(inner) => {
+                    let j = self.literals.intern(e);
+                    self.held.nested.insert(j);
+                    self.walk_elements(j, inner);
+                }
+                other => {
+                    self.object(other);
+                }
+            }
+        }
     }
 
     /// Registers an object and, through a triple term or a sequence, every
@@ -339,6 +403,13 @@ impl StoreBuilder {
         let (entities, predicates, literals) = (entities?, predicates?, literals?);
         let num_entities = self.entities.terms.len() as u64;
 
+        // The native arrays (SPEC §7.6c): the sequence suffix classified, and
+        // with -arrays-only (§7.6e) which sequences are held only there.
+        let (arrays, held_only) = self.classify_arrays(&literals, num_entities)?;
+        if !held_only.is_empty() {
+            w.attr(bg, "formatVersion", crate::store::MAX_FORMAT_VERSION as i32)?;
+        }
+
         // The quads as ids (SPEC §7.1).
         let tuples: Vec<[u64; 4]> = par::map(threads, &self.quads, |&(g, s, p, o)| {
             [
@@ -354,7 +425,10 @@ impl StoreBuilder {
 
         // Every part at once, each into a plan; the plans are written in the
         // order one thread writes the parts.
-        let ids = Ids { builder: &self, entities: &entities, predicates: &predicates, literals: &literals, num_entities };
+        let ids =
+            Ids { builder: &self, entities: &entities, predicates: &predicates, literals: &literals, num_entities, held_only: &held_only };
+        let section_arrays = arrays.as_ref().map(|a| (a.classes().to_vec(), !held_only.is_empty()));
+        let section_arrays = &section_arrays;
         let (ids, tuples, dictionary) = (&ids, &tuples, &dictionary);
         let sequence_index = self.sequence_index;
         type Job<'j> = Box<dyn FnOnce() -> Result<Plan> + Send + 'j>;
@@ -371,6 +445,9 @@ impl StoreBuilder {
                     let mut smalls = Smalls::default();
                     nodes.iter().for_each(|t| smalls.note(t));
                     let mut section = SectionBuilder::new(None, literal, smalls, sequence_index, threads)?;
+                    if let (true, Some((classes, only))) = (literal, section_arrays) {
+                        section.sequence_arrays(classes.clone(), *only);
+                    }
                     section.push_batch(&nodes, ids)?;
                     section.finish(p, &format!("{dictionary}/{name}"), num_entities, None)
                 })
@@ -404,7 +481,66 @@ impl StoreBuilder {
         for plan in par::run_all(threads, jobs) {
             plan?.apply(w)?;
         }
+        // The arrays last, after the indexes, as the reference writes them.
+        if let (Some(arrays), Some(options)) = (&arrays, &self.arrays) {
+            arrays.write(w, bg, options.compress)?;
+        }
         Ok(())
+    }
+
+    /// The arrays of the sequence suffix, when `-arrays` asks for them and a
+    /// sequence packs; and with `-arrays-only`, the literal indices of the
+    /// sequences held only there (empty when none is: the store is then v7).
+    fn classify_arrays(&self, literals: &Ranked, num_entities: u64) -> Result<(Option<SequenceArrays>, HashSet<u32>)> {
+        let Some(options) = &self.arrays else { return Ok((None, HashSet::new())) };
+        options.check()?;
+        let held = &self.held;
+        let packed: HashSet<u32> = held.candidates.difference(&held.nested).copied().collect();
+        let held_back: HashSet<u32> =
+            if packed.is_empty() { HashSet::new() } else { held.candidates.intersection(&held.nested).copied().collect() };
+        let mut is_object = vec![false; self.literals.terms.len()];
+        for &(_, _, _, o) in &self.quads {
+            if let ObjectRef::Literal(i) = o {
+                is_object[i as usize] = true;
+            }
+        }
+        let terms = &self.literals.terms;
+        let first = literals.sorted.iter().rposition(|&i| !matches!(terms[i as usize], Term::Sequence(_))).map_or(0, |p| p + 1);
+        let suffix = &literals.sorted[first..];
+        let first_object_id = num_entities + first as u64 + 1;
+        let mut arrays = SequenceArrays::classify(
+            suffix.iter().map(|&i| {
+                let Term::Sequence(elements) = &terms[i as usize] else { unreachable!("the sequence suffix") };
+                (is_object[i as usize] && !held_back.contains(&i), elements.as_slice())
+            }),
+            first_object_id,
+            options,
+        );
+        // Every sequence held only in the arrays must have a tensor or ragged class: else it would be nowhere.
+        for (k, &i) in suffix.iter().enumerate() {
+            if packed.contains(&i) && !arrays.numeric_class_holds(k) {
+                return Err(Error::invalid(format!(
+                    "-arrays-only left {} without its elements, but no tensor or ragged class holds it: an internal error",
+                    terms[i as usize]
+                )));
+            }
+        }
+        if !packed.is_empty() {
+            // A class is shared when a leaf or inner sequence of a row has a dictionary row.
+            let index = &self.literals.index;
+            fn holds_kept(elements: &[Option<Term>], index: &HashMap<Term, u32, FastBuild>) -> bool {
+                elements.iter().flatten().any(|e| index.contains_key(e) || matches!(e, Term::Sequence(inner) if holds_kept(inner, index)))
+            }
+            let sharing: HashSet<u64> = suffix
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| packed.contains(i))
+                .filter(|(_, i)| matches!(&terms[**i as usize], Term::Sequence(e) if holds_kept(e, index)))
+                .map(|(k, _)| first_object_id + k as u64)
+                .collect();
+            arrays.mark_shared(|id| sharing.contains(&id));
+        }
+        Ok((if arrays.is_empty() { None } else { Some(arrays) }, packed))
     }
 }
 
@@ -440,6 +576,8 @@ struct Ids<'a> {
     predicates: &'a Ranked,
     literals: &'a Ranked,
     num_entities: u64,
+    /// `-arrays-only`: the literal indices of the sequences held only in the arrays.
+    held_only: &'a HashSet<u32>,
 }
 
 impl Ids<'_> {
@@ -475,6 +613,10 @@ impl Resolve for Ids<'_> {
 
     fn element(&self, t: &Term) -> Result<Option<u64>> {
         self.object(t).map(Some)
+    }
+
+    fn held_only(&self, t: &Term) -> bool {
+        !self.held_only.is_empty() && self.builder.literals.index.get(t).is_some_and(|i| self.held_only.contains(i))
     }
 }
 

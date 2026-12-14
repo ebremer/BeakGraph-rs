@@ -1,0 +1,183 @@
+diff --git a/src/main/java/com/ebremer/beakgraph/core/BGDatasetGraph.java b/src/main/java/com/ebremer/beakgraph/core/BGDatasetGraph.java
+index 5add01e..4e9270c 100644
+--- a/src/main/java/com/ebremer/beakgraph/core/BGDatasetGraph.java
++++ b/src/main/java/com/ebremer/beakgraph/core/BGDatasetGraph.java
+@@ -49,6 +49,11 @@ public class BGDatasetGraph extends DatasetGraphBase {
+     // the store is immutable, so the lock only provides honest bookkeeping.
+     private final Transactional txn = TransactionalLock.createMRSW();
+ 
++    static {
++        // Jena's DESCRIBE handler cannot take a graph named by a blank node, which a store may hold.
++        DescribeClosure.install();
++    }
++
+     /**
+      * The global property-function registry minus rdfs:member, consulted LIVE.
+      * BG stores use rdfs:member as a plain stored predicate; Jena's
+diff --git a/src/main/java/com/ebremer/beakgraph/core/DescribeClosure.java b/src/main/java/com/ebremer/beakgraph/core/DescribeClosure.java
+new file mode 100644
+index 0000000..af62087
+--- /dev/null
++++ b/src/main/java/com/ebremer/beakgraph/core/DescribeClosure.java
+@@ -0,0 +1,100 @@
++package com.ebremer.beakgraph.core;
++
++import java.util.ArrayList;
++import java.util.List;
++import org.apache.jena.query.Dataset;
++import org.apache.jena.query.DatasetFactory;
++import org.apache.jena.query.Query;
++import org.apache.jena.query.QueryExecution;
++import org.apache.jena.query.QueryFactory;
++import org.apache.jena.query.QuerySolutionMap;
++import org.apache.jena.query.ResultSet;
++import org.apache.jena.rdf.model.Model;
++import org.apache.jena.rdf.model.Resource;
++import org.apache.jena.sparql.ARQConstants;
++import org.apache.jena.sparql.core.DatasetGraph;
++import org.apache.jena.sparql.core.describe.DescribeBNodeClosureFactory;
++import org.apache.jena.sparql.core.describe.DescribeHandler;
++import org.apache.jena.sparql.core.describe.DescribeHandlerFactory;
++import org.apache.jena.sparql.core.describe.DescribeHandlerRegistry;
++import org.apache.jena.sparql.util.Closure;
++import org.apache.jena.sparql.util.Context;
++
++/**
++ * Jena's DESCRIBE handler ({@code DescribeBNodeClosure}), taking each graph
++ * that holds the resource by its node. Jena's asks the dataset for the graph
++ * named by the graph's URI, which a graph named by a blank node does not
++ * have: {@code ARQException: null for graph name}, and DESCRIBE of any
++ * resource with a statement in such a graph failed. A store may name graphs
++ * so (TriG {@code _:g { ... }}).
++ *
++ * <p>Jena 6.2 reads describe handlers from its global registry only
++ * ({@code QueryExecDataset.describe}), so the replacement is global too: it
++ * describes exactly as Jena's does - the resource's bnode closure in the
++ * default graph and in each named graph it is the subject of a statement in -
++ * for every dataset in the JVM. Remove it once Jena takes the graph by its node.
++ */
++final class DescribeClosure implements DescribeHandler {
++
++    private static final Query GRAPHS = QueryFactory.create("SELECT DISTINCT ?g { GRAPH ?g { ?s ?p ?o } }");
++
++    private Model acc;
++    private Dataset dataset;
++
++    /** Puts this handler in the place of Jena's in the global registry, once. */
++    static void install() {
++        DescribeHandlerRegistry registry = DescribeHandlerRegistry.get();
++        synchronized (registry) {
++            List<DescribeHandlerFactory> jenas = new ArrayList<>();
++            registry.handlers().forEachRemaining(f -> {
++                if (f instanceof DescribeBNodeClosureFactory) {
++                    jenas.add(f);
++                }
++            });
++            if (!jenas.isEmpty()) {
++                jenas.forEach(registry::remove);
++                registry.add(DescribeClosure::new);
++            }
++        }
++    }
++
++    @Override
++    public void start(Model accumulateResultModel, Context cxt) {
++        acc = accumulateResultModel;
++        Object x = cxt.get(ARQConstants.sysCurrentDataset);
++        if (x instanceof Dataset ds) {
++            dataset = ds;
++        } else if (x instanceof DatasetGraph dsg) {
++            dataset = DatasetFactory.wrap(dsg);
++        }
++    }
++
++    @Override
++    public void describe(Resource r) {
++        Closure.closure(otherModel(r, dataset.getDefaultModel()), false, acc);
++        QuerySolutionMap qsm = new QuerySolutionMap();
++        qsm.add("s", r);
++        try (QueryExecution qExec = QueryExecution.dataset(dataset).query(GRAPHS).substitution(qsm).build()) {
++            ResultSet rs = qExec.execSelect();
++            while (rs.hasNext()) {
++                // By the graph's node: getURI() is null for a graph named by a blank node.
++                Model model = dataset.getNamedModel(rs.next().getResource("g"));
++                Closure.closure(otherModel(r, model), false, acc);
++            }
++        }
++        Closure.closure(r, false, acc);
++    }
++
++    private static Resource otherModel(Resource r, Model model) {
++        if (r.isURIResource()) {
++            return model.createResource(r.getURI());
++        }
++        if (r.isAnon()) {
++            return model.createResource(r.getId());
++        }
++        return r;
++    }
++
++    @Override
++    public void finish() {}
++}
+diff --git a/src/test/java/com/ebremer/beakgraph/DescribeInBlankNodeGraphTest.java b/src/test/java/com/ebremer/beakgraph/DescribeInBlankNodeGraphTest.java
+new file mode 100644
+index 0000000..5bb2e2a
+--- /dev/null
++++ b/src/test/java/com/ebremer/beakgraph/DescribeInBlankNodeGraphTest.java
+@@ -0,0 +1,55 @@
++package com.ebremer.beakgraph;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++import com.ebremer.beakgraph.core.BeakGraph;
++import java.io.File;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.util.Set;
++import java.util.TreeSet;
++import org.apache.jena.query.Dataset;
++import org.apache.jena.query.QueryExecution;
++import org.apache.jena.rdf.model.Model;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.io.TempDir;
++
++/**
++ * DESCRIBE of a resource with statements in a graph named by a blank node.
++ * Jena's handler took each graph by its URI - null for a blank node - and the
++ * query failed ({@code ARQException: null for graph name}, HTTP 500 at the
++ * endpoint); the resource is described in that graph too.
++ */
++class DescribeInBlankNodeGraphTest {
++
++    private static final String TRIG = """
++        @prefix ex: <http://ex.org/> .
++        ex:s ex:p ex:o .
++        ex:g { ex:s ex:q "in a named graph" . }
++        _:bg { ex:s ex:r "in a blank graph" . }
++        """;
++
++    @TempDir
++    static Path dir;
++
++    @Test
++    void describeTakesEveryGraphTheResourceIsIn() throws Exception {
++        Path src = dir.resolve("d.trig");
++        Files.writeString(src, TRIG);
++        File dest = dir.resolve("d.h5").toFile();
++        WriterEngines.selected().buildStore(src.toFile(), dest);
++        try (BeakGraph bg = BG.getBeakGraph(dest)) {
++            String q = "DESCRIBE <http://ex.org/s>";
++            assertEquals(Set.of("http://ex.org/o", "in a named graph", "in a blank graph"), objects(bg.getDataset(), q));
++        }
++    }
++
++    static Set<String> objects(Dataset ds, String q) {
++        try (QueryExecution qe = QueryExecution.dataset(ds).query(q).build()) {
++            Model m = qe.execDescribe();
++            Set<String> out = new TreeSet<>();
++            m.listObjects().forEachRemaining(o -> out.add(o.isLiteral() ? o.asLiteral().getLexicalForm() : o.toString()));
++            return out;
++        }
++    }
++}
