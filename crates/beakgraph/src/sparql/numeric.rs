@@ -196,7 +196,7 @@ impl AggregateFunctionAccumulator for Total {
                 self.first = Some(self.slot.as_ref().and_then(|slot| exact_term(slot, &element)).unwrap_or(element));
                 n
             }
-            Some(total) => arithmetic(n, total, |x, y| x + y, |x, y| x + y, Decimal::add, |x, y| x + y),
+            Some(total) => add(n, total),
         });
         self.count += 1;
     }
@@ -207,7 +207,7 @@ impl AggregateFunctionAccumulator for Total {
         }
         let Some(total) = self.total.take() else { return Some(ox::Literal::from(0).into()) };
         if self.average {
-            return Some(divide(total, Number::Integer(BigInt::from(self.count)))?.literal().into());
+            return Some(average(total, self.count)?.literal().into());
         }
         if self.count == 1 {
             return Some(self.kept.keep(self.first.take()?));
@@ -283,9 +283,15 @@ impl Number {
         }
     }
 
+    /// Whether it is exact: an integer or a decimal, whose additions give
+    /// the same total in any order.
+    pub(super) fn is_exact(&self) -> bool {
+        matches!(self, Number::Integer(_) | Number::Decimal(_))
+    }
+
     /// The literal Jena makes of it. A float or a double is written again
     /// when the dataset binds it, the way Jena writes one it computed.
-    fn literal(&self) -> ox::Literal {
+    pub(super) fn literal(&self) -> ox::Literal {
         let (lexical, local) = match self {
             Number::Integer(i) => (i.to_string(), "integer"),
             Number::Decimal(d) => (d.canonical(), "decimal"),
@@ -314,6 +320,16 @@ fn java_compare(a: f64, b: f64) -> std::cmp::Ordering {
     }
     let bits = |x: f64| if x.is_nan() { 0x7ff8_0000_0000_0000_i64 } else { x.to_bits() as i64 };
     bits(a).cmp(&bits(b))
+}
+
+/// `SUM`'s and `AVG`'s addition of `value` to `total`, as [`Total`] adds.
+pub(super) fn add(value: Number, total: Number) -> Number {
+    arithmetic(value, total, |x, y| x + y, |x, y| x + y, Decimal::add, |x, y| x + y)
+}
+
+/// `AVG`'s division of `total` by `count`, as [`Total`] divides.
+pub(super) fn average(total: Number, count: u64) -> Option<Number> {
+    divide(total, Number::Integer(BigInt::from(count)))
 }
 
 /// `+`, `-` or `*` in the type the operands make: double if either is one,

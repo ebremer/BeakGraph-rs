@@ -112,8 +112,10 @@ fn rewrite(
             }
             // Counts over a join: on ids, in workers (see `group`). The groups are one
             // reserved pattern's rows, each a tuple whose values bind the group's variables.
-            if let Some(plan) = super::group::plan(inner, variables, aggregates, dataset)? {
-                let rows = plan.rows(dataset, cancel)?;
+            if let Some(rows) = match super::group::plan(inner, variables, aggregates, dataset)? {
+                Some(plan) => plan.rows(dataset, cancel)?,
+                None => None,
+            } {
                 let tuple = Variable::new_unchecked(format!("{}group{}", super::array::INTERNAL, found.len()));
                 let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
                 let mut rewritten = reserved(unit, found.len(), TermPattern::Variable(tuple.clone()));

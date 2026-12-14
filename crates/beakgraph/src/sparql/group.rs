@@ -1,34 +1,53 @@
-//! Grouped counts over joins, on ids, in workers: the counting half of the
-//! reference's `GroupOnIds`.
+//! Aggregates over joins, on ids, in workers: the reference's `GroupOnIds`.
 //!
-//! A `GROUP BY` of plain variables (or none) whose aggregates are all counts,
-//! `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, over a block of triple
-//! patterns in the active graph, with `OPTIONAL` blocks of triple patterns
-//! after them and filters that compare a variable of the block with a number
-//! (`?v > 5`, `?v <= 2.5e0`, ... and their conjunctions), is answered here
-//! rather than by the evaluator: the rows are read as the ids they are stored
-//! as, joined by index lookups, filtered, and counted, and the groups found are
-//! handed to the evaluator as one reserved pattern whose rows are the groups,
-//! so that `HAVING`, `ORDER BY` and what is around the group run as before.
+//! A `GROUP BY` of plain variables (or none) whose aggregates are counts,
+//! `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, or `SUM`, `AVG`, `MIN`
+//! and `MAX` of a variable, over a block of triple patterns in the active
+//! graph, with `OPTIONAL` blocks of triple patterns after them and filters
+//! that compare a variable of the block with a number (`?v > 5`, `?v <=
+//! 2.5e0`, ... and their conjunctions), is answered here rather than by the
+//! evaluator: the rows are read as the ids they are stored as, joined by index
+//! lookups, filtered, and aggregated, and the groups found are handed to the
+//! evaluator as one reserved pattern whose rows are the groups, so that
+//! `HAVING`, `ORDER BY` and what is around the group run as before.
 //!
 //! - **The group** is found by the ids of the key variables; **the counts**
 //!   are of rows, of rows where a variable is bound, and of a variable's
-//!   distinct ids. No term is made but a filter's values, once each.
+//!   distinct ids.
+//! - **`SUM` and `AVG`** are the evaluator's, Jena's `AccSum` and `AccAvg`
+//!   (`numeric`): each value the number the accumulator would be given, the
+//!   stored term made the expression term the dataset gives the evaluator;
+//!   `SUM` of one value its stored term; the average Jena's division. Exact
+//!   values (integers, decimals) are added in any order; from a group's first
+//!   float or double on, the values are added one by one in the order of the
+//!   rows.
+//! - **`MIN` and `MAX`** are Jena's `AccMin` and `AccMax` (`stored`): the
+//!   stored terms compared by `ORDER BY`'s order, the first of equals kept.
+//! - **A missing value**, or one `SUM` or `AVG` cannot read as a number,
+//!   fails its aggregate, as it fails the evaluator's.
 //! - **A filter** compares as the evaluator compares: the stored term made the
-//!   expression term the dataset gives it (a decimal past 18 digits after the
-//!   point rounded to 18), and the numbers compared in the type the two make,
-//!   by `oxsdatatypes` as `spareval` does; anything not a number fails it.
+//!   expression term the dataset gives it, and the numbers compared in the
+//!   type the two make, by `oxsdatatypes` as `spareval` does; anything not a
+//!   number fails it.
 //! - **Workers.** The rows of the first pattern are read in batches, each
-//!   divided among the threads, every thread joining and counting its part
+//!   divided among the threads, every thread joining and aggregating its part
 //!   with groups of its own; the parts are put together in the order of the
-//!   rows, so that the groups come in the order one thread finds them, on any
-//!   number of threads.
+//!   rows. The patterns are joined in the order the planner chains them
+//!   (`reorder`), so that the rows come in the order the evaluator's lookups
+//!   give them: totals of doubles over a block's patterns are the evaluator's
+//!   to the last digit (an `OPTIONAL`'s rows may come in another order than
+//!   its left join gives them), and the groups come in the order one thread
+//!   finds them, on any number of threads.
 //!
-//! The counts are a function of the set of rows, so this answers what the
-//! evaluator answers. A sum, an average, a minimum or a maximum, a key that
-//! is an expression, a `GRAPH`, a merged default graph, a pattern after an
-//! `OPTIONAL`, a filter over what an `OPTIONAL` binds, a variable both
-//! predicate and subject or object: the evaluator's, as before.
+//! Where the order of the rows could change an answer and the parts cannot be
+//! put together as the rows would - a `MIN` or `MAX` of dates, times or
+//! durations, which Jena's order does not order transitively; two distinct
+//! terms equal in that order; exact values added after a double in a part
+//! that was not the first - the query is left to the evaluator, as are a key
+//! that is an expression, `DISTINCT` in an aggregate but a count, a `GRAPH`,
+//! a `UNION`, a merged default graph, a pattern after an `OPTIONAL`, a filter
+//! over what an `OPTIONAL` binds, and a variable both predicate and subject
+//! or object.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -38,11 +57,13 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 use oxrdf::{Literal, Variable};
 use oxsdatatypes::{Decimal, Double, Float};
-use spareval::ExpressionTerm;
+use spareval::{ExpressionTerm, QueryableDataset};
 use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, GraphPattern};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use super::XSD_DECIMAL;
+use super::numeric::Number;
+use super::order::Key;
 use super::{Dataset, Node, node_of};
 use crate::BeakGraph;
 use crate::par::FastHasher;
@@ -80,15 +101,23 @@ struct Test {
     constant: ExpressionTerm,
 }
 
-/// A count.
+/// An aggregate, of a variable's slot.
 #[derive(Clone, Copy, Debug)]
-enum Count {
+enum Agg {
     /// `COUNT(*)`
     Rows,
     /// `COUNT(?v)`: the rows that bind the slot.
     Bound(usize),
     /// `COUNT(DISTINCT ?v)`
     Distinct(usize),
+    /// `SUM(?v)`, Jena's `AccSum` (`numeric`).
+    Sum(usize),
+    /// `AVG(?v)`, Jena's `AccAvg`.
+    Avg(usize),
+    /// `MIN(?v)`, Jena's `AccMin` (`stored`): the least, the first of equals.
+    Min(usize),
+    /// `MAX(?v)`
+    Max(usize),
 }
 
 /// A grouped count over a join, planned: its graph, its patterns in the order
@@ -103,7 +132,7 @@ pub(super) struct Plan {
     optional: Vec<Vec<[At; 3]>>,
     tests: Vec<Test>,
     keys: Vec<usize>,
-    counts: Vec<Count>,
+    aggs: Vec<Agg>,
 }
 
 /// The slots of a plan's variables, by name.
@@ -266,6 +295,12 @@ pub(super) fn plan(
         }
         Ok(Some(out))
     };
+    // The patterns in the order the planner chains them (`reorder`): the rows come in the
+    // order the evaluator's lookups give them, which is the order totals are added in.
+    if let Some(g) = graph {
+        let order = super::reorder::order_of(dataset, &block.required, &[g])?;
+        block.required = order.into_iter().map(|i| block.required[i].clone()).collect();
+    }
     let Some(required) = triples(&block.required, &mut slots, true)? else { return Ok(None) };
     let required_names: HashSet<String> = slots.names.keys().cloned().collect();
     let mut optional = Vec::new();
@@ -297,30 +332,36 @@ pub(super) fn plan(
         }
     }
     let keys: Vec<usize> = keys.iter().map(|k| slots.slot(k.as_str())).collect();
-    let mut counts = Vec::new();
+    let mut aggs = Vec::new();
     for (_, aggregate) in aggregates {
-        counts.push(match aggregate {
-            AggregateExpression::CountSolutions { distinct: false } => Count::Rows,
+        aggs.push(match aggregate {
+            AggregateExpression::CountSolutions { distinct: false } => Agg::Rows,
             AggregateExpression::FunctionCall { name: AggregateFunction::Count, expr: Expression::Variable(v), distinct } => {
                 let s = slots.slot(v.as_str());
-                if *distinct { Count::Distinct(s) } else { Count::Bound(s) }
+                if *distinct { Agg::Distinct(s) } else { Agg::Bound(s) }
+            }
+            // SUM, AVG, MIN and MAX of a variable, as `numeric` and `stored` made them aggregates of their own.
+            AggregateExpression::FunctionCall { name: AggregateFunction::Custom(f), expr: Expression::Variable(v), distinct: false } => {
+                let s = slots.slot(v.as_str());
+                if slots.predicate[s] {
+                    return Ok(None);
+                }
+                match f.as_str() {
+                    super::numeric::SUM => Agg::Sum(s),
+                    super::numeric::AVG => Agg::Avg(s),
+                    super::stored::MIN => Agg::Min(s),
+                    super::stored::MAX => Agg::Max(s),
+                    _ => return Ok(None),
+                }
             }
             _ => return Ok(None),
         });
     }
     let n = slots.predicate.len();
-    let mut plan = Plan {
-        graph: if empty { None } else { graph },
-        slots: n,
-        predicate_slot: slots.predicate,
-        required,
-        optional,
-        tests,
-        keys,
-        counts,
-    };
+    let mut plan =
+        Plan { graph: if empty { None } else { graph }, slots: n, predicate_slot: slots.predicate, required, optional, tests, keys, aggs };
     if let Some(g) = plan.graph {
-        plan.order(dataset.bg, g);
+        plan.order_optional(dataset.bg, g);
     }
     Ok(Some(plan))
 }
@@ -371,10 +412,10 @@ fn conjunction(e: &Expression, each: &mut dyn FnMut(&Variable, Op, ExpressionTer
 }
 
 impl Plan {
-    /// Orders the patterns to join: first the one of fewest rows, then each
-    /// time one that shares a bound variable - its subject bound before its
-    /// object, and fewer rows before more - and only then one that shares none.
-    fn order(&mut self, bg: &BeakGraph, graph: u64) {
+    /// Orders each `OPTIONAL` block's patterns: each time one that shares a
+    /// bound variable - its subject bound before its object, and fewer rows
+    /// before more - and only then one that shares none.
+    fn order_optional(&mut self, bg: &BeakGraph, graph: u64) {
         let rows = |t: &[At; 3]| {
             let id = |a: At| match a {
                 At::Id(id) => Some(id),
@@ -409,18 +450,25 @@ impl Plan {
                 patterns.push(t);
             }
         };
-        sort(&mut self.required, &mut bound);
+        for t in &self.required {
+            for a in t {
+                if let At::Slot(s) = *a {
+                    bound[s] = true;
+                }
+            }
+        }
         for block in &mut self.optional {
             let mut within = bound.clone();
             sort(block, &mut within);
         }
     }
 
-    /// The groups, each its keys' and its counts' values, in the order a
-    /// thread reading the rows in order finds them.
-    pub(super) fn rows(&self, dataset: &Dataset<'_>, cancel: Option<&super::Cancellation>) -> crate::Result<Vec<Rc<[Option<Node>]>>> {
+    /// The groups, each its keys' and its aggregates' values, in the order a
+    /// thread reading the rows in order finds them; `None` when the evaluator
+    /// must answer after all (see [`Values::refused`]).
+    pub(super) fn rows(&self, dataset: &Dataset<'_>, cancel: Option<&super::Cancellation>) -> crate::Result<Option<Vec<GroupRow>>> {
         let bg = dataset.bg;
-        let groups = crate::remote::caught(|| self.groups(bg, cancel))?;
+        let Some(groups) = crate::remote::caught(|| self.groups(bg, cancel))? else { return Ok(None) };
         let mut numbers: HashMap<u64, Node> = HashMap::new();
         let mut number = |n: u64| -> crate::Result<Node> {
             if let Some(node) = numbers.get(&n) {
@@ -430,9 +478,11 @@ impl Plan {
             numbers.insert(n, node.clone());
             Ok(node)
         };
+        // A value an aggregate computed, bound as the evaluator binds what its accumulator gives.
+        let computed = |literal: Literal| dataset.internalize_expression_term(ExpressionTerm::from(oxrdf::Term::from(literal)));
         let mut rows = Vec::with_capacity(groups.map.len());
         for (key, tallies) in groups.map {
-            let mut values = Vec::with_capacity(key.len() + self.counts.len());
+            let mut values = Vec::with_capacity(key.len() + self.aggs.len());
             for (i, id) in key.iter().enumerate() {
                 values.push(match id {
                     None => None,
@@ -440,22 +490,35 @@ impl Plan {
                     Some(id) => Some(Node::Object(*id)),
                 });
             }
-            for (i, count) in self.counts.iter().enumerate() {
-                let n = match count {
-                    Count::Distinct(_) => tallies.distinct[i].len() as u64,
-                    _ => tallies.counts[i],
-                };
-                values.push(Some(number(n)?));
+            for (agg, tally) in self.aggs.iter().zip(tallies) {
+                values.push(match (agg, tally) {
+                    (_, Tally::Count(n)) => Some(number(n)?),
+                    (_, Tally::Distinct(set)) => Some(number(set.len() as u64)?),
+                    (_, Tally::Total { error: true, .. } | Tally::Pick { error: true, .. }) => None,
+                    // No value: 0, as Jena's AccSum and AccAvg finish.
+                    (_, Tally::Total { total: None, .. }) => Some(computed(Literal::from(0))?),
+                    // SUM of one value is its term.
+                    (Agg::Sum(_), Tally::Total { count: 1, first: Some(id), .. }) => Some(Node::Object(id)),
+                    (Agg::Sum(_), Tally::Total { total: Some(total), .. }) => Some(computed(total.literal())?),
+                    (_, Tally::Total { total: Some(total), count, .. }) => match super::numeric::average(total, count) {
+                        Some(average) => Some(computed(average.literal())?),
+                        None => None,
+                    },
+                    (_, Tally::Pick { best, .. }) => best.map(Node::Object),
+                    (_, Tally::Sum { .. }) => unreachable!("a worker's sum is put together before"),
+                });
             }
             rows.push(values.into());
         }
-        Ok(rows)
+        Ok(Some(rows))
     }
 
     /// The groups the rows make: the first pattern's rows read in batches,
-    /// each divided among the threads, their groups put together in order.
-    fn groups(&self, bg: &BeakGraph, cancel: Option<&super::Cancellation>) -> crate::Result<Groups> {
-        let mut groups = Groups::new(self);
+    /// each divided among the threads, their groups put together in order;
+    /// `None` when the evaluator must answer after all.
+    fn groups(&self, bg: &BeakGraph, cancel: Option<&super::Cancellation>) -> crate::Result<Option<Groups>> {
+        let mut groups = Groups::new(self, true);
+        let mut values = Values::new(bg);
         if let Some(graph) = self.graph {
             let first = self.required[0];
             let id = |a: At| match a {
@@ -471,45 +534,52 @@ impl Plan {
                     break;
                 }
                 let size = batch.len().div_ceil(threads).max(CHUNK);
-                type Job<'j> = Box<dyn FnOnce() -> crate::Result<Groups> + Send + 'j>;
+                type Job<'j> = Box<dyn FnOnce() -> crate::Result<Option<Groups>> + Send + 'j>;
                 let jobs: Vec<Job<'_>> =
                     batch.chunks(size).map(|chunk| Box::new(move || self.work(bg, graph, chunk, cancel)) as Job<'_>).collect();
                 for part in crate::par::run_all(threads, jobs) {
-                    groups.merge(part?);
+                    let Some(part) = part? else { return Ok(None) };
+                    groups.merge(self, part, &mut values)?;
+                    if values.refused {
+                        return Ok(None);
+                    }
                 }
                 if batch.len() < BATCH {
                     break;
                 }
             }
         }
-        // Counts with no key are one group, of zero rows when there is none.
+        // Aggregates with no key are one group, of no row when there is none.
         if self.keys.is_empty() && groups.map.is_empty() {
-            groups.map.insert(Box::from([]), Tallies::new(self));
+            groups.map.insert(Box::from([]), Tally::fresh(self, true));
         }
-        Ok(groups)
+        Ok(Some(groups))
     }
 
-    /// The groups of the rows that begin with `first`, in order.
-    fn work(&self, bg: &BeakGraph, graph: u64, first: &[[u64; 3]], cancel: Option<&super::Cancellation>) -> crate::Result<Groups> {
-        let mut groups = Groups::new(self);
+    /// The groups of the rows that begin with `first`, in order; `None` when
+    /// the evaluator must answer after all.
+    fn work(&self, bg: &BeakGraph, graph: u64, first: &[[u64; 3]], cancel: Option<&super::Cancellation>) -> crate::Result<Option<Groups>> {
+        let mut groups = Groups::new(self, false);
+        let mut values = Values::new(bg);
         let mut memo: Vec<HashMap<u64, bool, FastBuild>> = vec![HashMap::default(); self.tests.len()];
         let mut row = vec![None; self.slots];
         let mut join = Join { plan: self, bg, graph, memo: &mut memo, cancel, steps: 0 };
         for (n, ids) in first.iter().enumerate() {
             if n.is_multiple_of(4096) {
                 cancelled(cancel)?;
+                if values.refused {
+                    return Ok(None);
+                }
             }
             let mut bound = Vec::new();
             if join.bind(&self.required[0], *ids, &mut row, &mut bound)? {
-                join.required(1, &mut row, &mut |row| {
-                    groups.add(self, row);
-                })?;
+                join.required(1, &mut row, &mut |row| groups.add(self, row, &mut values))?;
             }
             for s in bound {
                 row[s] = None;
             }
         }
-        Ok(groups)
+        Ok((!values.refused).then_some(groups))
     }
 }
 
@@ -533,6 +603,9 @@ struct Join<'p> {
 }
 
 type Row = Vec<Option<u64>>;
+
+/// A group as the evaluator is given it: its keys' and its aggregates' values, `None` unbound.
+pub(super) type GroupRow = Rc<[Option<Node>]>;
 
 impl Join<'_> {
     /// Binds the unbound slots of `t` to `ids`; false when a bound slot, or a
@@ -584,7 +657,7 @@ impl Join<'_> {
     }
 
     /// The rows of the required patterns from `k` on, each given to `emit` past the OPTIONALs.
-    fn required(&mut self, k: usize, row: &mut Row, emit: &mut dyn FnMut(&Row)) -> crate::Result<()> {
+    fn required(&mut self, k: usize, row: &mut Row, emit: &mut dyn FnMut(&Row) -> crate::Result<()>) -> crate::Result<()> {
         if k == self.plan.required.len() {
             return self.optionals(0, row, emit);
         }
@@ -593,10 +666,9 @@ impl Join<'_> {
     }
 
     /// The rows of OPTIONAL blocks `i` and on: each block's matches, or the row as it is when there are none.
-    fn optionals(&mut self, i: usize, row: &mut Row, emit: &mut dyn FnMut(&Row)) -> crate::Result<()> {
+    fn optionals(&mut self, i: usize, row: &mut Row, emit: &mut dyn FnMut(&Row) -> crate::Result<()>) -> crate::Result<()> {
         if i == self.plan.optional.len() {
-            emit(row);
-            return Ok(());
+            return emit(row);
         }
         let mut any = false;
         self.block(i, 0, row, &mut |join, row| {
@@ -702,32 +774,155 @@ fn compare_numbers(a: &ExpressionTerm, b: &ExpressionTerm) -> Option<Ordering> {
     }
 }
 
-/// A group's counts: of rows and bound values, and the distinct values.
+/// What one aggregate of one group has so far.
 #[derive(Clone)]
-struct Tallies {
-    counts: Vec<u64>,
-    distinct: Vec<HashSet<u64, FastBuild>>,
+enum Tally {
+    /// `COUNT(*)`, `COUNT(?v)`
+    Count(u64),
+    /// `COUNT(DISTINCT ?v)`: the values.
+    Distinct(HashSet<u64, FastBuild>),
+    /// `SUM` or `AVG` in a worker: the exact values met before the first float
+    /// or double, added (the order of exact additions does not matter); the
+    /// values from that one on, in order, to be added one after another; the
+    /// first value; whether a value was missing or no number.
+    Sum { error: bool, exact: Option<Number>, exact_count: u64, first: Option<u64>, then: Vec<u64> },
+    /// `SUM` or `AVG` put together: the total, the values added, the first.
+    Total { error: bool, total: Option<Number>, count: u64, first: Option<u64> },
+    /// `MIN` or `MAX`: the value chosen so far; whether a value was missing.
+    Pick { error: bool, best: Option<u64> },
 }
 
-impl Tallies {
-    fn new(plan: &Plan) -> Self {
-        Tallies { counts: vec![0; plan.counts.len()], distinct: vec![HashSet::default(); plan.counts.len()] }
+impl Tally {
+    /// A group's tallies before its first row: a worker's (`global` false) or the whole's.
+    fn fresh(plan: &Plan, global: bool) -> Vec<Tally> {
+        plan.aggs
+            .iter()
+            .map(|agg| match agg {
+                Agg::Rows | Agg::Bound(_) => Tally::Count(0),
+                Agg::Distinct(_) => Tally::Distinct(HashSet::default()),
+                Agg::Sum(_) | Agg::Avg(_) if global => Tally::Total { error: false, total: None, count: 0, first: None },
+                Agg::Sum(_) | Agg::Avg(_) => Tally::Sum { error: false, exact: None, exact_count: 0, first: None, then: Vec::new() },
+                Agg::Min(_) | Agg::Max(_) => Tally::Pick { error: false, best: None },
+            })
+            .collect()
     }
+}
+
+/// The values aggregates read, made once each: a number as `SUM` and `AVG`
+/// read it, a term and its key in Jena's order as `MIN` and `MAX` compare it.
+struct Values<'b> {
+    bg: &'b BeakGraph,
+    numbers: HashMap<u64, Option<Number>, FastBuild>,
+    terms: HashMap<u64, Rc<(Key, oxrdf::Term)>, FastBuild>,
+    /// Set when an aggregate meets what it cannot put together exactly: the
+    /// evaluator answers the query, as before.
+    refused: bool,
+}
+
+impl<'b> Values<'b> {
+    fn new(bg: &'b BeakGraph) -> Self {
+        Values { bg, numbers: HashMap::default(), terms: HashMap::default(), refused: false }
+    }
+
+    /// The number the value `id` is to `SUM` and `AVG`: the stored term made
+    /// the expression term the dataset gives the evaluator, and that term the
+    /// one the accumulator is given; `None` for no number.
+    fn number(&mut self, id: u64) -> crate::Result<Option<Number>> {
+        if let Some(n) = self.numbers.get(&id) {
+            return Ok(n.clone());
+        }
+        let n = match expression_term(self.bg, id)? {
+            Some(e) => Number::of(&oxrdf::Term::from(e)),
+            None => None,
+        };
+        self.numbers.insert(id, n.clone());
+        Ok(n)
+    }
+
+    /// The term `MIN` and `MAX` compare, as the dataset gives it, and its key.
+    fn term(&mut self, id: u64) -> crate::Result<Rc<(Key, oxrdf::Term)>> {
+        if let Some(t) = self.terms.get(&id) {
+            return Ok(Rc::clone(t));
+        }
+        let term = self.bg.to_absolute(self.bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?);
+        let ox = term.to_oxrdf_with(crate::interop::Mode::AsJena)?;
+        // Jena's order of dates, times and durations is not transitive: which of
+        // two is kept may depend on the order of the rows, which is the evaluator's.
+        if matches!(&ox, oxrdf::Term::Literal(l) if is_temporal(l.datatype().as_str())) || matches!(term, crate::Term::Sequence(_)) {
+            self.refused = true;
+        }
+        let t = Rc::new((Key::of(&ox), ox));
+        self.terms.insert(id, Rc::clone(&t));
+        Ok(t)
+    }
+
+    /// The value of `candidate` against `best` for `MIN` (`least`) or `MAX`:
+    /// whether it is chosen instead, as `AccMin` and `AccMax` choose.
+    fn better(&mut self, best: u64, candidate: u64, least: bool) -> crate::Result<bool> {
+        if best == candidate {
+            return Ok(false);
+        }
+        let (b, c) = (self.term(best)?, self.term(candidate)?);
+        let order = b.0.compare(&b.1, &c.0, &c.1);
+        if order == Ordering::Equal {
+            // Two terms equal in the order: the one kept would be the first in the rows' order.
+            self.refused = true;
+        }
+        Ok(if least { order == Ordering::Greater } else { order == Ordering::Less })
+    }
+}
+
+/// Whether `datatype` is one of the XSD dates, times and durations.
+fn is_temporal(datatype: &str) -> bool {
+    datatype.strip_prefix("http://www.w3.org/2001/XMLSchema#").is_some_and(|local| {
+        matches!(
+            local,
+            "date"
+                | "dateTime"
+                | "dateTimeStamp"
+                | "time"
+                | "gYear"
+                | "gYearMonth"
+                | "gMonth"
+                | "gMonthDay"
+                | "gDay"
+                | "duration"
+                | "dayTimeDuration"
+                | "yearMonthDuration"
+        )
+    })
+}
+
+/// The expression term the dataset gives the evaluator for the stored term
+/// `id`: a decimal past 18 digits after the point rounded to them.
+fn expression_term(bg: &BeakGraph, id: u64) -> crate::Result<Option<ExpressionTerm>> {
+    let term = bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?;
+    let Ok(ox) = term.to_oxrdf() else { return Ok(None) };
+    Ok(Some(match ExpressionTerm::from(ox) {
+        ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
+            match super::numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<Decimal>().ok()) {
+                Some(d) => ExpressionTerm::DecimalLiteral(d),
+                None => ExpressionTerm::OtherTypedLiteral { value, datatype },
+            }
+        }
+        other => other,
+    }))
 }
 
 /// Groups by their keys' ids, in the order they were found.
 struct Groups {
-    map: IndexMap<Box<[Option<u64>]>, Tallies, FastBuild>,
-    fresh: Tallies,
+    map: IndexMap<Box<[Option<u64>]>, Vec<Tally>, FastBuild>,
+    fresh: Vec<Tally>,
     key: Vec<Option<u64>>,
 }
 
 impl Groups {
-    fn new(plan: &Plan) -> Self {
-        Groups { map: IndexMap::default(), fresh: Tallies::new(plan), key: Vec::with_capacity(plan.keys.len()) }
+    fn new(plan: &Plan, global: bool) -> Self {
+        Groups { map: IndexMap::default(), fresh: Tally::fresh(plan, global), key: Vec::with_capacity(plan.keys.len()) }
     }
 
-    fn add(&mut self, plan: &Plan, row: &Row) {
+    /// A row of the join, to its group.
+    fn add(&mut self, plan: &Plan, row: &Row, values: &mut Values<'_>) -> crate::Result<()> {
         self.key.clear();
         self.key.extend(plan.keys.iter().map(|&s| row[s]));
         let i = match self.map.get_index_of(self.key.as_slice()) {
@@ -735,28 +930,76 @@ impl Groups {
             None => self.map.insert_full(self.key.as_slice().into(), self.fresh.clone()).0,
         };
         let tallies = &mut self.map[i];
-        for (i, count) in plan.counts.iter().enumerate() {
-            match *count {
-                Count::Rows => tallies.counts[i] += 1,
-                Count::Bound(s) => tallies.counts[i] += u64::from(row[s].is_some()),
-                Count::Distinct(s) => {
+        for (agg, tally) in plan.aggs.iter().zip(tallies.iter_mut()) {
+            match (*agg, tally) {
+                (Agg::Rows, Tally::Count(n)) => *n += 1,
+                (Agg::Bound(s), Tally::Count(n)) => *n += u64::from(row[s].is_some()),
+                (Agg::Distinct(s), Tally::Distinct(set)) => {
                     if let Some(id) = row[s] {
-                        tallies.distinct[i].insert(id);
+                        set.insert(id);
                     }
                 }
+                (Agg::Sum(s) | Agg::Avg(s), Tally::Sum { error, exact, exact_count, first, then }) => {
+                    if *error {
+                        continue;
+                    }
+                    // A value missing, or no number, fails the aggregate, as it fails the evaluator's.
+                    let Some(id) = row[s] else {
+                        *error = true;
+                        continue;
+                    };
+                    let Some(n) = values.number(id)? else {
+                        *error = true;
+                        continue;
+                    };
+                    first.get_or_insert(id);
+                    if then.is_empty() && n.is_exact() {
+                        *exact = Some(match exact.take() {
+                            None => n,
+                            Some(total) => super::numeric::add(n, total),
+                        });
+                        *exact_count += 1;
+                    } else {
+                        then.push(id);
+                    }
+                }
+                (Agg::Min(s) | Agg::Max(s), Tally::Pick { error, best }) => {
+                    if *error {
+                        continue;
+                    }
+                    let Some(id) = row[s] else {
+                        *error = true;
+                        continue;
+                    };
+                    let least = matches!(agg, Agg::Min(_));
+                    *best = Some(match *best {
+                        None => {
+                            values.term(id)?;
+                            id
+                        }
+                        Some(b) if values.better(b, id, least)? => id,
+                        Some(b) => b,
+                    });
+                }
+                _ => unreachable!("a tally of its aggregate's kind"),
             }
         }
+        Ok(())
     }
 
-    /// The groups of the rows after these: new keys after the old, counts added, sets put together.
-    fn merge(&mut self, part: Groups) {
+    /// The groups a worker found in the rows after these, put together with
+    /// them: new keys after the old, counts added, sets put together, totals
+    /// added as the rows would have added them, the chosen chosen between.
+    fn merge(&mut self, plan: &Plan, part: Groups, values: &mut Values<'_>) -> crate::Result<()> {
         for (key, tallies) in part.map {
-            match self.map.get_mut(&key) {
-                Some(t) => {
-                    for (a, b) in t.counts.iter_mut().zip(&tallies.counts) {
-                        *a += b;
-                    }
-                    for (a, b) in t.distinct.iter_mut().zip(tallies.distinct) {
+            let i = match self.map.get_index_of(&key) {
+                Some(i) => i,
+                None => self.map.insert_full(key, self.fresh.clone()).0,
+            };
+            for ((agg, into), from) in plan.aggs.iter().zip(self.map[i].iter_mut()).zip(tallies) {
+                match (into, from) {
+                    (Tally::Count(a), Tally::Count(b)) => *a += b,
+                    (Tally::Distinct(a), Tally::Distinct(b)) => {
                         if a.len() < b.len() {
                             let small = std::mem::replace(a, b);
                             a.extend(small);
@@ -764,11 +1007,54 @@ impl Groups {
                             a.extend(b);
                         }
                     }
-                }
-                None => {
-                    self.map.insert(key, tallies);
+                    (Tally::Total { error, total, count, first }, Tally::Sum { error: e, exact, exact_count, first: f, then }) => {
+                        if *error || e {
+                            *error = true;
+                            continue;
+                        }
+                        if first.is_none() {
+                            *first = f;
+                        }
+                        if let Some(sum) = exact {
+                            match total.take() {
+                                None => *total = Some(sum),
+                                Some(t) if t.is_exact() => *total = Some(super::numeric::add(sum, t)),
+                                // After a float or a double, exact values are added one by one;
+                                // a worker's were added together.
+                                Some(t) if exact_count == 1 => *total = Some(super::numeric::add(sum, t)),
+                                Some(_) => {
+                                    values.refused = true;
+                                    return Ok(());
+                                }
+                            }
+                            *count += exact_count;
+                        }
+                        for id in then {
+                            let n = values.number(id)?.expect("a number, as the worker read it");
+                            *total = Some(match total.take() {
+                                None => n,
+                                Some(t) => super::numeric::add(n, t),
+                            });
+                            *count += 1;
+                        }
+                    }
+                    (Tally::Pick { error, best }, Tally::Pick { error: e, best: b }) => {
+                        if *error || e {
+                            *error = true;
+                            continue;
+                        }
+                        let least = matches!(agg, Agg::Min(_));
+                        *best = match (*best, b) {
+                            (None, b) => b,
+                            (a, None) => a,
+                            (Some(a), Some(b)) if values.better(a, b, least)? => Some(b),
+                            (a, Some(_)) => a,
+                        };
+                    }
+                    _ => unreachable!("a tally of its aggregate's kind"),
                 }
             }
         }
+        Ok(())
     }
 }

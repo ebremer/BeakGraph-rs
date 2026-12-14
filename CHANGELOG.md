@@ -18,10 +18,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   the arrays, their leaves without dictionary rows of their own; such a store is read, located on
   terms, verified and exported. Our v8 stores are the reference's, dataset for dataset, and the
   reference verifies and exports them (`arrays_only.rs`).
-- Grouped counts over joins on ids, in workers (the counting half of the reference's `GroupOnIds`):
-  `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)` grouped by variables over triple patterns, with
-  `OPTIONAL` blocks and numeric filters, joined by index lookups on every thread - 6 to 9 times faster
-  on 5 million triples, the answers spareval's.
+- Aggregates over joins on ids, in workers (the reference's `GroupOnIds`): `COUNT(*)`, `COUNT(?v)`,
+  `COUNT(DISTINCT ?v)`, `SUM`, `AVG`, `MIN` and `MAX` grouped by variables over triple patterns, with
+  `OPTIONAL` blocks and numeric filters, joined by index lookups on every thread - 6 to 28 times faster
+  on 5 million triples, the answers the evaluator's, totals of doubles to the last digit.
 - The endpoint's JSON-LD `user-profile` profile (`Accept: application/ld+json;profile=user-profile`):
   a `CONSTRUCT` or `DESCRIBE` answer framed as a `geo:FeatureCollection`, as the reference frames
   it, byte for byte - a port of Titanium 1.7.0's framing and compaction (`rdf::jsonld::frame`).

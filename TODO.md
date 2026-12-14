@@ -754,24 +754,33 @@ cannot be found.
       graph by graph, and a lookup in a graph without the predicate is one search.
       `sparql_plans.rs`: 56 shapes, the answers of spareval's own plan; the division among threads
       counts as one thread does)
-- [~] Aggregates over joins, filters and optionals on ids, in workers (the reference's `GroupOnIds`:
+- [x] Aggregates over joins, filters and optionals on ids, in workers (the reference's `GroupOnIds`:
       the group found by the key variables' ids, counts from ids, `SUM`/`AVG`/`MIN`/`MAX` by Jena's
       accumulators in each worker, the workers' groups put together in the order of the work)
-      (the counts, 2026-12-14: `sparql/group.rs`. A `GROUP BY` of variables, or none, whose aggregates
-      are `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, over triple patterns in the active graph
-      with `OPTIONAL` blocks after them and filters comparing a variable with a number: the first
-      pattern's rows read in batches, each divided among the threads, every thread joining by index
-      lookups and counting on ids with groups of its own, the parts put together in row order - the
-      groups one thread finds, in its order, on any number of threads; a filter compares as spareval
-      does, the stored term made the expression term the dataset gives it, once a value; the groups one
-      reserved pattern's rows, tuples whose values `GET` binds, so `HAVING`, `ORDER BY` and what is
-      around run as before; a cancelled query stops between batches and rows. On 5,018,340 triples of a
-      social graph, process start included: a grouped count over a join 1.33 s to 0.21 s, a filtered
-      count over a join 1.04 s to 0.15 s, a grouped count of an `OPTIONAL` 1.54 s to 0.17 s - the
-      reference endpoint, warm: 0.49, 0.105 and 0.11 s. `sparql_plans.rs`: 161 queries answered as
-      spareval's plan answers them, and each counted shape taking this path. Still spareval's: `SUM`,
-      `AVG`, `MIN`, `MAX`, a key that is an expression, `GRAPH`, `UNION`, a merged default graph, a
-      pattern after an `OPTIONAL`, a filter on what an `OPTIONAL` binds)
+      (2026-12-14: `sparql/group.rs`. A `GROUP BY` of variables, or none, whose aggregates are
+      `COUNT(*)`, `COUNT(?v)`, `COUNT(DISTINCT ?v)`, `SUM`, `AVG`, `MIN` and `MAX` of a variable, over
+      triple patterns in the active graph with `OPTIONAL` blocks after them and filters comparing a
+      variable with a number: the first pattern's rows read in batches, each divided among the threads,
+      every thread joining by index lookups and aggregating on ids with groups of its own, the parts put
+      together in row order; the patterns joined in the order the planner chains them, so the rows
+      come as the evaluator's lookups give them. `SUM` and `AVG` are our `AccSum`/`AccAvg`, each value
+      the number the accumulator would be given, exact values added in any order and, from a group's
+      first float or double on, one by one in row order - totals of doubles the evaluator's to the last
+      digit; `MIN` and `MAX` our `AccMin`/`AccMax` on stored terms. A missing value fails the aggregate,
+      as in the evaluator. What the order of the rows could change and the parts cannot put together
+      as the rows would - dates, times and durations under `MIN`/`MAX`, two terms equal in Jena's
+      order, exact values after a double in a later part - goes back to the evaluator. A filter
+      compares as spareval does; the groups one reserved pattern's rows, tuples whose values `GET`
+      binds, so `HAVING`, `ORDER BY` and what is around run as before; a cancelled query stops between
+      rows. On 5,018,340 triples of a social graph, process start included: a grouped count over a join
+      1.33 s to 0.21 s, a filtered count 1.04 s to 0.15 s, a grouped count of an `OPTIONAL` 1.54 s to
+      0.17 s, a grouped `AVG` 2.68 s to 0.19 s, `SUM`, `MIN` and `MAX` grouped 5.88 s to 0.21 s - the
+      reference endpoint, warm: 0.49, 0.105, 0.11 and 0.115 s. `sparql_plans.rs`: 251 queries answered
+      as spareval's plan answers them, sums of 20,000 doubles in several parts as the planner's
+      evaluation adds them, and the shapes taking this path)
+- [ ] The rest of `GroupOnIds`: aggregates under `GRAPH ?g` and `GRAPH <iri>`, over a `UNION`, by a
+      key that is an expression, `SAMPLE` and `GROUP_CONCAT` (the reference leaves the last two, and
+      keys that are expressions, to Jena's group too). Here those are the evaluator's, as before
 - [ ] The reference's join order where a pattern of three triples meets an `OPTIONAL`
       (found 2026-12-14, `testdata/sparql/frame/frame.rq` query 8: `?c a geo:FeatureCollection ;
       rdfs:member ?f . OPTIONAL { ?c dct:title ?t } ?f ?p ?o`). The same 132 solutions, in another

@@ -63,6 +63,16 @@ pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<(
     planned
 }
 
+/// The order a block of `triples` over `graphs` is joined in: the chain of
+/// lookups [`query`] makes of them, as indexes into `triples`.
+pub(super) fn order_of(dataset: &Dataset<'_>, triples: &[TriplePattern], graphs: &[u64]) -> crate::Result<Vec<usize>> {
+    if triples.len() < 2 {
+        return Ok((0..triples.len()).collect());
+    }
+    let mut planner = Planner { dataset, counts: HashMap::new(), fresh: 0 };
+    planner.order(triples, graphs)
+}
+
 /// Sets of graphs whose counts a store keeps.
 const MEMO_GRAPH_SETS: usize = 256;
 

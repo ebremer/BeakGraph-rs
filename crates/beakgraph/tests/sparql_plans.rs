@@ -292,3 +292,102 @@ fn grouped_counts_over_joins_on_ids() {
         ],
     );
 }
+
+/// `SUM`, `AVG`, `MIN` and `MAX` over joins, on ids in workers: the answers
+/// spareval's plan gives - exact totals, Jena's averages, the stored term
+/// `SUM` of one value and `MIN` and `MAX` give, an unbound value failing the
+/// aggregate - and the store's plan where the values let it put them together
+/// as the rows would.
+#[test]
+fn sums_averages_and_extremes_over_joins_on_ids() {
+    let mut taken = Vec::new();
+    for (agg, var) in [("SUM", "?v"), ("AVG", "?v"), ("MIN", "?v"), ("MAX", "?v")] {
+        for p in ["note0", "note2", "score0", "weight0", "value0", "tag0", "link0", "weight2", "value2"] {
+            taken.push(format!("SELECT ?o ({agg}({var}) AS ?n) WHERE {{ ?s p:value1 ?o . ?o p:{p} ?v }} GROUP BY ?o"));
+            taken.push(format!("SELECT ({agg}({var}) AS ?n) (COUNT(*) AS ?c) WHERE {{ ?s p:value2 ?o . ?o p:{p} ?v }}"));
+        }
+        taken.push(format!("SELECT ?s ({agg}(?w) AS ?n) WHERE {{ ?s p:score0 ?v OPTIONAL {{ ?s p:weight0 ?w }} }} GROUP BY ?s"));
+        taken.push(format!("SELECT ?p ({agg}(?v) AS ?n) WHERE {{ ?s p:value1 ?o . ?o ?p ?v }} GROUP BY ?p"));
+        taken.push(format!(
+            "SELECT ?o ({agg}(?v) AS ?n) (COUNT(?v) AS ?c) WHERE {{ ?s p:value1 ?o . ?o p:note0 ?v FILTER(?v > 1000) }} GROUP BY ?o HAVING (COUNT(*) > 0)"
+        ));
+        taken.push(format!("SELECT ({agg}(?v) AS ?n) WHERE {{ ?s p:nothing ?o . ?o p:note0 ?v }}"));
+    }
+    taken.push("SELECT ?o (SUM(?v) AS ?s) (AVG(?v) AS ?a) (MIN(?v) AS ?lo) (MAX(?v) AS ?hi) (COUNT(DISTINCT ?v) AS ?d) WHERE { ?s p:value1 ?o . ?o ?p ?v } GROUP BY ?o".to_owned());
+    taken.push("SELECT (MIN(?o) AS ?lo) (MAX(?o) AS ?hi) WHERE { ?s p:value1 ?o . ?o p:value1 ?x }".to_owned());
+    let queries: Vec<String> = taken.iter().map(|q| format!("{P}{q}")).collect();
+    same("gen/gen.h5", &queries);
+    // Which the store's plan answers: an exact total or average, or an extreme the order chooses alone.
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    let on_ids = taken
+        .iter()
+        .filter(|q| {
+            bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap().contains("urn:x-beakgraph:fast#")
+        })
+        .count();
+    eprintln!("{on_ids} of {} on ids", taken.len());
+    assert!(on_ids * 2 > taken.len(), "only {on_ids} of {} on ids", taken.len());
+}
+
+/// Sums and averages of doubles over many rows, read in several chunks: the
+/// store's plan adds them in the order the evaluator adds them under it - the
+/// planner's chain of lookups, the rows in their order - so the totals are
+/// the same to the last digit. (The evaluator's own plan, `plain`, may read
+/// the rows in another order, and a floating-point total depends on it.) The
+/// baseline is the query with a `BIND` inside, which the planner chains alike
+/// and the store's plan of aggregates leaves to the evaluator.
+#[test]
+fn double_sums_over_many_rows_add_in_the_rows_order() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-sums-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut nt = String::new();
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    for i in 0..20_000u32 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let v = (x % 1_000_000_007) as f64 / 7919.0 - 50.0;
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/group> <http://ex/g{}> .\n", i % 3));
+        let value = match i % 97 {
+            // A group of exact values among the doubles.
+            0 => format!("\"{}\"^^<http://www.w3.org/2001/XMLSchema#integer>", x % 1000),
+            1 => format!("\"{}.25\"^^<http://www.w3.org/2001/XMLSchema#decimal>", x % 1000),
+            _ => format!("\"{v:e}\"^^<http://www.w3.org/2001/XMLSchema#double>"),
+        };
+        let p = if i % 2 == 0 { "measure" } else { "other" };
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/{p}> {value} .\n"));
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/plain> \"{v:e}\"^^<http://www.w3.org/2001/XMLSchema#double> .\n"));
+    }
+    let source = dir.join("sums.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("sums.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let queries = [
+        "SELECT ?g (SUM(?m) AS ?s) (AVG(?m) AS ?a) WHERE { ?i <http://ex/group> ?g ; <http://ex/plain> ?m } GROUP BY ?g",
+        "SELECT ?g (SUM(?m) AS ?s) (AVG(?m) AS ?a) WHERE { ?i <http://ex/plain> ?m ; <http://ex/group> ?g } GROUP BY ?g",
+        "SELECT (SUM(?m) AS ?s) (AVG(?m) AS ?a) WHERE { ?i <http://ex/group> ?g ; <http://ex/plain> ?m FILTER(?m > 0) }",
+        "SELECT ?g (SUM(?m) AS ?s) (AVG(?m) AS ?a) (MIN(?m) AS ?lo) (MAX(?m) AS ?hi) WHERE { ?i <http://ex/group> ?g ; <http://ex/measure> ?m } GROUP BY ?g",
+    ];
+    let mut on_ids = 0;
+    for q in queries {
+        let evaluated = q.replacen(" }", " BIND(1 AS ?unused) }", 1);
+        let (baseline, planned) = (answer(&bg, &evaluated, false), answer(&bg, q, false));
+        assert_eq!(baseline, planned, "{q}");
+        assert!(!bg.explain(&bg.parse_query(&evaluated).unwrap(), &QueryOptions::default()).unwrap().contains("urn:x-beakgraph:fast#"));
+        on_ids += usize::from(bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap().contains("urn:x-beakgraph:fast#"));
+    }
+    eprintln!("{on_ids} of {} on ids", queries.len());
+    assert!(on_ids >= 3, "{on_ids} on ids");
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
