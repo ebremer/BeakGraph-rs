@@ -1,0 +1,292 @@
+# RustBeakGraph against Java BeakGraph on the OKN and Wikidata store
+
+Measured on 2026-12-14 on vulcan.bmi.stonybrook.edu: the 114 example queries of the NSF Open Knowledge
+Network's registry, asked of both endpoints over the same store, one after the other.
+
+## Summary
+
+- **Both answered 90 of the 114 queries; their answers are the same in all 90.** 84 come in the same order,
+  4 in another order, and in 2 a `GROUP_CONCAT` joins the same values in another order.
+- **Rust is faster on 51 of the 90, Java on 18, and 21 are within 10%.** The median query is 1.17 times
+  faster on Rust.
+- **Where Rust is faster it is typically twice as fast** (median 2.0×, middle half 1.4× to 3.5×). On the
+  10 of those that take Java 100 ms or more, 1.3×: 317 s on Java, 187 s on Rust in all.
+- **Where Java is faster, the 18 queries cost Rust 292 s more than Java**, 242 s of it
+  `scales/booking-to-hearing` (20 s on Java, 262 s on Rust). So over the 90, Rust took 529 s and Java 367 s.
+- **18 queries were answered by Java alone**: 14 that Rust cannot parse, because spargebra 0.4.9 refuses a
+  prefixed name with two dots in its local part (`kwgr:administrativeRegion.USA.13`), and 4 that reached
+  Rust's time limit of 300 s where Java answered in 6 to 100 s.
+- **6 were answered by neither**: five call another endpoint (`SERVICE`), which Rust does not support and
+  vulcan's firewall mostly does not allow Java; one reaches the time limit on both.
+
+## Setup
+
+| | |
+|---|---|
+| Machine | vulcan (an Azure VM, host name vulcan2): 32 cores, 251 GB of memory, Ubuntu 26.04 |
+| Store | `/data/b/okn-beakgraph/okn.h5`: 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, without VoID statistics |
+| Java | BeakGraph 0.20.0 (`/opt/beakgraph/BeakGraph-0.20.0.jar`), GraalVM, `-Xmx32g`, port 8891, its result cache off (`-Dbeakgraph.result.cache.mb=0`), started for the test |
+| Rust | RustBeakGraph at commit `621a2c5` (`/data/a/rustbeakgraph/beakgraph`), the endpoint `rustbeakgraph@okn` serving the store publicly, port 8892 |
+| Both | `-endpoint <store> -base https://vulcan.bmi.stonybrook.edu/beakgraph/okn/ -timeout 300`, run as the `beakgraph` user under the same firewall (its ports reachable on loopback only, outgoing connections only to UniProt's SPARQL endpoint) |
+
+The queries are the registry's examples for 24 of its graphs, as kept on vulcan in
+`/home/erich/plan-harness/q`: each names its graph with `FROM <https://purl.org/okn/frink/kg/<name>>`, or the
+union of the graphs, so that it runs on the combined store as written for the graph's own endpoint.
+
+## How
+
+A client on vulcan (`compare_okn.py`) asked each query of each endpoint over HTTP on loopback - a form POST
+to `/rdf/query`, `Accept: application/sparql-results+json` - twice, the endpoints taking turns and the one
+asked first changing from query to query. A run that failed was not repeated. The client gave each request
+330 s; the endpoints stop a query at 300 s.
+
+- A time is the client's, from the request to the last byte of the answer: it includes HTTP and writing the
+  results, and is measured to the millisecond.
+- **best** is the faster of the two runs, **first** the first. The comparison takes the best: see "How far
+  to trust these".
+- No answer came from a cache. Java's was off; Rust's keeps answers by the query's text, and each request
+  carried a comment of its own.
+- Answers were compared row by row: as a set of rows, and in order, blank nodes without their labels.
+
+## Speed
+
+On the 90 queries both answered, by the ratio of their best times:
+
+| | Queries |
+|---|--:|
+| Rust faster by more than 10% | 51 |
+| Within 10% | 21 |
+| Java faster by more than 10% | 18 |
+
+### Where Rust is faster
+
+| | Queries | Median speed-up | Java | Rust |
+|---|--:|--:|--:|--:|
+| Java takes 100 ms or more | 10 | 1.3× | 317.0 s | 187.3 s |
+| Java takes less than 100 ms | 41 | 2.0× | 0.49 s | 0.20 s |
+
+The ten larger ones:
+
+| Query | Java | Rust | Speed-up |
+|---|--:|--:|--:|
+| `prokn/lincs_kinase_perturbations` | 141.9 s | 40.6 s | 3.5× |
+| `scales/ontology-and-nature-of-suit` | 101.4 s | 89.0 s | 1.1× |
+| `scales/ontology-by-docket-entry` | 64.5 s | 51.0 s | 1.3× |
+| `scales/drug-demographics` | 6.789 s | 5.077 s | 1.3× |
+| `fiokg/fio-facilities-by-NAICS-Subsector` | 0.997 s | 0.683 s | 1.5× |
+| `medical-device-kg/device-profile-by-product-code` | 0.369 s | 0.256 s | 1.4× |
+| `evoweb/group-with-most-connections` | 0.265 s | 0.093 s | 2.8× |
+| `medical-device-kg/510k-records-by-product-code` | 0.265 s | 0.224 s | 1.2× |
+| `nde/dataset-count-by-agent` | 0.257 s | 0.224 s | 1.1× |
+| `nde/nde-influenza-studies` | 0.172 s | 0.136 s | 1.3× |
+
+The 41 small ones mostly take 2 to 8 ms on Java and 1 to 5 ms on Rust; at a resolution of a millisecond
+their ratios (up to 71×) say little more than that.
+
+### Where Java is faster
+
+The 18 cost Rust 292.3 s more than Java, nearly all of it in four:
+
+| Query | Java | Rust | Rust slower by |
+|---|--:|--:|--:|
+| `scales/booking-to-hearing` | 20.2 s | 261.9 s | 13× |
+| `scales/jail-population` | 6.592 s | 48.1 s | 7.3× |
+| `prokn/list_diseases` | 0.557 s | 3.484 s | 6.3× |
+| `prokn/alzheimers_associated_genes` | 0.144 s | 3.371 s | 23× |
+| `spoke-genelab/genes-expression-and-methylation-spaceflight-osd48` | 1.932 s | 3.271 s | 1.7× |
+| `federation/nde-diseases-mondo-parents` | 0.096 s | 0.551 s | 5.7× |
+| `spoke-genelab/human-ortholog-of-model-gene` | 0.157 s | 0.456 s | 2.9× |
+| `ncipidkg/list-all-labeled-interactions` | 0.630 s | 0.852 s | 1.4× |
+| ten more, each under 0.25 s on Rust | | | 1.2× to 3.0× |
+
+## Answers
+
+Of the 90 queries both answered:
+
+- **84: the same rows in the same order.**
+- **4: the same rows in another order**: `scales/booking-to-hearing`, `scales/drug-demographics`,
+  `federation/nde-diseases-mondo-parents`, `sockg/field_location`.
+- **2: the same values, a `GROUP_CONCAT` joining them in another order**:
+  `federation/nde-study-mondo-xrefs` (one row, the same cross-references in another order) and
+  `oard-kg/rank-diseases-given-phenotypes` (100 rows, the same once each concatenation is read as a set; rows
+  of equal score also come in another order).
+
+None of these orders is one SPARQL defines; `TODO.md` lists where Rust's solution order still differs from
+the reference's.
+
+## Not answered
+
+**By Java only (18).**
+
+- **14: Rust cannot parse them.** spargebra 0.4.9's rule for a prefixed name's local part takes one run of
+  dots, so `kwgr:administrativeRegion.USA.13` stops at its second dot ("expected OPTIONAL"). The name is
+  valid SPARQL. Seven of sockg's, three of spatialkg's, three federation queries and one of fiokg's.
+- **4: Rust reached the time limit** where Java answered:
+
+  | Query | Java | Rust |
+  |---|--:|---|
+  | `scales/case-duration` | 100.2 s | its answer cut off at 300 s |
+  | `federation/sawgraph-samples-near-PFAS-facilities` | 46.8 s | 503 at 300 s |
+  | `spoke-genelab/spaceflight-vs-ground-control-60day-deg` | 12.4 s | 503 at 310 s |
+  | `sawgraph/samples_longchain_biota` | 6.008 s | no answer in 330 s |
+
+  `samples_longchain_biota` has a pattern after a `MINUS`. The reference runs it as its `MinusJoin` rewrites
+  it, once a row of the pattern before the `MINUS`; Rust takes that join's order but not its evaluation.
+
+**By neither (6).**
+
+- **5 call another endpoint with `SERVICE`.** Rust does not support it, and says so. Java's firewall lets it
+  reach UniProt only: four `prokn` queries call other OKN endpoints and Java refuses them at once;
+  `evoweb/protein-group-associated-organisms` calls UniProt and reached Java's time limit. Rust refused two
+  at once and two after 2.5 s and 107 s, and reached the time limit on `prokn/protein_variant_sdoh`: it
+  evaluates the rest of the pattern before it comes to the `SERVICE`.
+- **1, `scales/crim-civ-overlap`**, reached the time limit on both, its answer cut off.
+
+## How far to trust these
+
+- **One machine, one pass.** Each query was asked twice of each endpoint, at one sitting. Nothing else used
+  the machine meanwhile: its other processes used about 1% of a core, and nginx logged no public request to
+  the endpoint in the hour checked.
+- **The two endpoints share the operating system's file cache.** They read the same 684 GB file, of which
+  about 163 GB was cached. The first to read a part of it loads it for the other, which is why the order
+  changed from query to query, and why the comparison takes each one's better run.
+- **First runs favour Rust a little.** Java's JVM was started just before the test; Rust's endpoint had been
+  running for half an hour and had answered the first 23 queries in the attempts that were stopped (the
+  first with Java's cache still on).
+- **Small times are at the client's resolution.** Below about 10 ms, ratios are rough.
+- **Rust's timed-out query may have run on.** `samples_longchain_biota` gave the client no answer by 330 s,
+  so it may have overlapped the next query by up to half a minute.
+
+## Every query
+
+Times in seconds; a failure as it happened. **Java ÷ Rust** is the ratio of the best times: above 1, Rust
+is faster.
+
+- *parse error*: Rust cannot parse the query (above).
+- *`SERVICE` refused*: Rust does not support `SERVICE`; Java's connection to that endpoint is not allowed.
+- *time limit*: the endpoint answered 503 at 300 s.
+- *cut off at the limit*: the answer was being sent when the limit came, and ended there.
+- *no answer in 330 s*: the client stopped waiting.
+
+| Query | Java best | Java first | Rust best | Rust first | Java ÷ Rust | Answers |
+|---|--:|--:|--:|--:|--:|---|
+| `biobricks-ice/assays-from-invitrodb` | 0.008 | 0.015 | 0.001 | 0.014 | 8.00× | same |
+| `biobricks-ice/names-of-chemical-entities` | 0.024 | 0.363 | 0.004 | 0.009 | 6.00× | same |
+| `cognitive-kb/citation_identifiers` | 0.005 | 0.022 | 0.001 | 0.001 | 5.00× | same |
+| `cognitive-kb/concept_mappings` | 0.004 | 0.006 | 0.001 | 0.001 | 4.00× | same |
+| `cognitive-kb/cross_graph_obo` | 0.006 | 0.010 | 0.001 | 0.001 | 6.00× | same |
+| `dreamkg/services-available-weekend` | 0.004 | 0.021 | 0.001 | 0.001 | 4.00× | same |
+| `dreamkg/services-in-more-than-one-language` | 0.005 | 0.029 | 0.001 | 0.001 | 5.00× | same |
+| `evoweb/accessions-associated-with-group` | 0.004 | 0.006 | 0.001 | 0.004 | 4.00× | same |
+| `evoweb/connections-to-group` | 0.004 | 0.024 | 0.001 | 0.001 | 4.00× | same |
+| `evoweb/group-associated-with-gene` | 0.032 | 0.508 | 0.011 | 0.012 | 2.91× | same |
+| `evoweb/group-containing-specific-accession` | 0.003 | 0.012 | 0.001 | 0.001 | 3.00× | same |
+| `evoweb/group-with-most-connections` | 0.265 | 0.446 | 0.093 | 0.095 | 2.85× | same |
+| `evoweb/protein-group-associated-organisms` | time limit |  | `SERVICE` refused |  |  |  |
+| `evoweb/second-level-connections-to-group` | 0.003 | 0.007 | 0.001 | 0.001 | 3.00× | same |
+| `federation/articles-about-abdominal-cell-types` | 0.026 | 5.726 | 0.023 | 0.050 | 1.13× | same |
+| `federation/fio-spatial-facilities-in-state` | 0.456 | 2.167 | parse error |  |  |  |
+| `federation/list-things-and-their-labels` | 0.004 | 0.040 | 0.001 | 0.002 | 4.00× | same |
+| `federation/nde-diseases-mondo-parents` | 0.096 | 0.129 | 0.551 | 0.616 | 0.17× | same rows, other order |
+| `federation/nde-study-mondo-xrefs` | 0.005 | 0.036 | 0.002 | 0.002 | 2.50× | same, but `GROUP_CONCAT` order |
+| `federation/one-hundred-triples` | 0.003 | 0.012 | 0.001 | 0.003 | 3.00× | same |
+| `federation/sawgraph-hydrology-spatial-04` | 0.046 | 0.281 | 0.088 | 0.115 | 0.52× | same |
+| `federation/sawgraph-hydrology-spatial_03` | 9.332 | 9.505 | parse error |  |  |  |
+| `federation/sawgraph-samples-near-PFAS-facilities` | 46.8 | 48.2 | time limit |  |  |  |
+| `federation/sawgraph-spatial-hydrology-01` | 11.4 | 11.9 | parse error |  |  |  |
+| `fiokg/fio-NAICS-classification-for-facility` | 0.003 | 0.007 | parse error |  |  |  |
+| `fiokg/fio-facilities-by-NAICS-Subsector` | 0.997 | 1.327 | 0.683 | 0.789 | 1.46× | same |
+| `hydrologykg/sawgraph-hydrology-02` | 0.008 | 0.015 | 0.005 | 0.014 | 1.60× | same |
+| `hydrologykg/sawgraph-hydrology-04` | 0.007 | 0.009 | 0.003 | 0.039 | 2.33× | same |
+| `medical-device-kg/510k-records-by-product-code` | 0.265 | 0.764 | 0.224 | 0.258 | 1.18× | same |
+| `medical-device-kg/device-profile-by-product-code` | 0.369 | 0.412 | 0.256 | 0.286 | 1.44× | same |
+| `medical-device-kg/maude-device-problems-by-product-code` | 0.082 | 0.103 | 0.249 | 0.259 | 0.33× | same |
+| `medical-device-kg/recognized-standards-by-product-code` | 0.079 | 0.108 | 0.214 | 0.222 | 0.37× | same |
+| `nasa-gesdisc-kg/count-publications-use-each-dataset` | 0.010 | 0.021 | 0.011 | 0.015 | 0.91× | same |
+| `nasa-gesdisc-kg/datasets-science-keywords` | 0.002 | 0.016 | 0.001 | 0.006 | 2.00× | same |
+| `nasa-gesdisc-kg/frequent-sciencekeywords-wikidata` | 0.072 | 0.108 | 0.015 | 0.017 | 4.80× | same |
+| `nasa-gesdisc-kg/frequent-sciencekeywords` | 0.071 | 0.071 | 0.001 | 0.001 | 71.00× | same |
+| `nasa-gesdisc-kg/publications-datasets-used` | 0.002 | 0.003 | 0.001 | 0.001 | 2.00× | same |
+| `nasa-gesdisc-kg/publications-using-dataset-wikidata` | 0.002 | 0.002 | 0.001 | 0.013 | 2.00× | same |
+| `nasa-gesdisc-kg/pubs-by-year-title` | 0.004 | 0.027 | 0.006 | 0.008 | 0.67× | same |
+| `ncipidkg/list-all-hdac1-neighbors` | 0.002 | 0.003 | 0.001 | 0.015 | 2.00× | same |
+| `ncipidkg/list-all-labeled-interactions` | 0.630 | 0.892 | 0.852 | 0.977 | 0.74× | same |
+| `ncipidkg/list-all-labeled-proteins` | 0.019 | 0.022 | 0.019 | 0.030 | 1.00× | same |
+| `nde/dataset-count-by-agent` | 0.257 | 0.412 | 0.224 | 0.236 | 1.15× | same |
+| `nde/nde-influenza-studies` | 0.172 | 0.189 | 0.136 | 0.161 | 1.26× | same |
+| `nde/nde-resources-by-count` | 0.049 | 0.080 | 0.024 | 0.024 | 2.04× | same |
+| `nestkg/enriched-systems` | 0.008 | 0.013 | 0.004 | 0.007 | 2.00× | same |
+| `nestkg/subsystems` | 0.004 | 0.006 | 0.003 | 0.006 | 1.33× | same |
+| `nestkg/systems-for-protein` | 0.004 | 0.008 | 0.002 | 0.003 | 2.00× | same |
+| `oard-kg/diseases-associated-with-phenotype` | 0.024 | 0.129 | 0.021 | 0.055 | 1.14× | same |
+| `oard-kg/oard-ubergraph-concordance` | 0.018 | 0.044 | 0.019 | 0.024 | 0.95× | same |
+| `oard-kg/phenotypes-associated-with-disease` | 0.018 | 0.030 | 0.019 | 0.037 | 0.95× | same |
+| `oard-kg/rank-diseases-given-phenotypes` | 0.032 | 0.074 | 0.020 | 0.047 | 1.60× | same, but `GROUP_CONCAT` order |
+| `pankgraph/non-acinar-cell-adhesion-regulation` | 0.002 | 0.003 | 0.001 | 0.002 | 2.00× | same |
+| `prokn/alzheimers_associated_genes` | 0.144 | 0.508 | 3.371 | 3.432 | 0.04× | same |
+| `prokn/gene_properties_relationships` | 0.007 | 0.021 | 0.006 | 0.008 | 1.17× | same |
+| `prokn/kinase_inhibition_phosphosites` | 0.021 | 0.052 | 0.018 | 0.138 | 1.17× | same |
+| `prokn/lincs_kinase_perturbations` | 141.9 | 141.9 | 40.6 | 40.8 | 3.49× | same |
+| `prokn/list_diseases` | 0.557 | 0.586 | 3.484 | 3.484 | 0.16× | same |
+| `prokn/protein_disease` | `SERVICE` refused |  | `SERVICE` refused |  |  |  |
+| `prokn/protein_kinases` | 0.050 | 0.082 | 0.054 | 0.212 | 0.93× | same |
+| `prokn/protein_opioid_abuse` | `SERVICE` refused |  | `SERVICE` refused |  |  |  |
+| `prokn/protein_properties_relationships` | 0.031 | 0.040 | 0.030 | 0.042 | 1.03× | same |
+| `prokn/protein_variant_disease` | `SERVICE` refused |  | `SERVICE` refused |  |  |  |
+| `prokn/protein_variant_sdoh` | `SERVICE` refused |  | time limit |  |  |  |
+| `ruralkg/find_nibrs_justice_topics_to_variables` | 0.011 | 0.014 | 0.005 | 0.011 | 2.20× | same |
+| `ruralkg/find_nsduh_variables_that_mention_substances` | 0.016 | 0.020 | 0.023 | 0.033 | 0.70× | same |
+| `ruralkg/list-providers` | 0.052 | 0.287 | 0.143 | 0.209 | 0.36× | same |
+| `ruralkg/list-substances` | 0.002 | 0.003 | 0.001 | 0.001 | 2.00× | same |
+| `ruralkg/mental_health_service_categories` | 0.002 | 0.003 | 0.002 | 0.002 | 1.00× | same |
+| `ruralkg/rural_counties_rucc_7_9` | 0.011 | 0.013 | 0.010 | 0.015 | 1.10× | same |
+| `ruralkg/telehealth_treatment_providers` | 0.041 | 0.041 | 0.072 | 0.077 | 0.57× | same |
+| `sawgraph/samples_longchain_biota` | 6.008 | 6.115 | no answer in 330 s |  |  |  |
+| `scales/booking-to-hearing` | 20.2 | 22.9 | 261.9 | 261.9 | 0.08× | same rows, other order |
+| `scales/case-duration` | 100.2 | 134.0 | cut off at the limit |  |  |  |
+| `scales/crim-civ-overlap` | cut off at the limit |  | cut off at the limit |  |  |  |
+| `scales/distinct-judges` | 0.002 | 0.006 | 0.002 | 0.035 | 1.00× | same |
+| `scales/drug-demographics` | 6.789 | 7.079 | 5.077 | 5.077 | 1.34× | same rows, other order |
+| `scales/ifp-data` | 3.840 | 4.351 | 3.496 | 3.854 | 1.10× | same |
+| `scales/jail-population` | 6.592 | 7.092 | 48.1 | 48.1 | 0.14× | same |
+| `scales/ontology-and-nature-of-suit` | 101.4 | 103.7 | 89.0 | 89.0 | 1.14× | same |
+| `scales/ontology-by-docket-entry` | 64.5 | 64.5 | 51.0 | 51.0 | 1.26× | same |
+| `scales/scales-ontology-event-labels` | 0.002 | 0.007 | 0.001 | 0.004 | 2.00× | same |
+| `securechainkg/ffmpeg-dependencies` | 0.002 | 0.008 | 0.002 | 0.004 | 1.00× | same |
+| `securechainkg/ffmpeg-vulnerabilities` | 0.001 | 0.002 | 0.001 | 0.011 | 1.00× | same |
+| `sockg/average_change_soc_stock` | 25.1 | 25.4 | parse error |  |  |  |
+| `sockg/average_soc_stock_0_30cm` | 5.958 | 5.996 | parse error |  |  |  |
+| `sockg/avg_soc_stock_by_state` | 2.808 | 2.823 | parse error |  |  |  |
+| `sockg/avg_temp_increase` | 13.1 | 14.8 | 13.2 | 13.5 | 0.99× | same |
+| `sockg/biomassCarbohydrate` | 0.354 | 0.371 | 0.355 | 0.537 | 1.00× | same |
+| `sockg/field_location` | 0.004 | 0.008 | 0.003 | 0.050 | 1.33× | same rows, other order |
+| `sockg/fields_in_texas` | 0.002 | 0.003 | 0.002 | 0.003 | 1.00× | same |
+| `sockg/fields_on_sites` | 0.003 | 0.005 | 0.003 | 0.009 | 1.00× | same |
+| `sockg/greatest_soc_increase` | 24.7 | 25.3 | parse error |  |  |  |
+| `sockg/harvest_fraction` | 0.916 | 0.991 | 0.968 | 0.968 | 0.95× | same |
+| `sockg/location` | 0.101 | 0.126 | 0.202 | 0.209 | 0.50× | same |
+| `sockg/soc_stock` | 0.410 | 0.412 | parse error |  |  |  |
+| `sockg/sock_stock_for_treatmnent_id` | 0.410 | 0.412 | parse error |  |  |  |
+| `sockg/soilBiologicalSample` | 0.163 | 0.168 | 0.178 | 0.180 | 0.92× | same |
+| `sockg/soil_samples` | 0.073 | 0.076 | parse error |  |  |  |
+| `sockg/water_sample` | 0.028 | 0.032 | 0.033 | 0.034 | 0.85× | same |
+| `sockg/who_works_agcros` | 0.005 | 0.015 | 0.006 | 0.093 | 0.83× | same |
+| `spatialkg/sawgraph-spatial-01` | 1.696 | 1.782 | parse error |  |  |  |
+| `spatialkg/sawgraph-spatial-02` | 0.003 | 0.006 | parse error |  |  |  |
+| `spatialkg/sawgraph-spatial-03` | 0.002 | 0.003 | 0.001 | 0.007 | 2.00× | same |
+| `spatialkg/sawgraph-spatial-04` | 0.016 | 0.017 | parse error |  |  |  |
+| `spoke-genelab/genes-expression-and-methylation-spaceflight-osd48` | 1.932 | 1.932 | 3.271 | 3.564 | 0.59× | same |
+| `spoke-genelab/human-ortholog-of-model-gene` | 0.157 | 0.917 | 0.456 | 0.553 | 0.34× | same |
+| `spoke-genelab/spaceflight-vs-ground-control-60day-deg` | 12.4 | 12.5 | time limit |  |  |  |
+| `spoke-okn/compounds-downregulating-alzheimers-genes` | 0.003 | 0.008 | 0.003 | 0.019 | 1.00× | same |
+| `spoke-okn/compounds-treating-rheumatoid-arthritis` | 0.002 | 0.003 | 0.002 | 0.006 | 1.00× | same |
+| `spoke-okn/drugs-for-sdoh-associated-diseases` | 0.003 | 0.010 | 0.002 | 0.003 | 1.50× | same |
+| `ubergraph/abdominal-cell-types` | 0.011 | 0.013 | 0.008 | 0.036 | 1.38× | same |
+| `ubergraph/adrenal-gland` | 0.002 | 0.004 | 0.001 | 0.002 | 2.00× | same |
+| `ubergraph/processes-that-output-glucose` | 0.001 | 0.002 | 0.001 | 0.011 | 1.00× | same |
+
+## The data
+
+On vulcan, in `/home/sbuadmin/okn-compare`: `runs.tsv` (one line a run: query, endpoint, run, status,
+seconds, rows, digests of the rows as a set and in order), every answer under `java/` and `rust/`, and the
+queries as asked, `q/`. The client, `compare_okn.py`, is in `/home/sbuadmin`.
