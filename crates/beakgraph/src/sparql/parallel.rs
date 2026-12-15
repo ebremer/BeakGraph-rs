@@ -1,0 +1,308 @@
+//! A query evaluated in parts, on several threads, its rows in the order one
+//! thread gives them.
+//!
+//! Jena evaluates a query on the thread that asked it. A query whose rows
+//! all come from its first triple pattern - each of that pattern's rows run
+//! through the rest once, in turn: a sequence of lookups, filters, `BIND`s,
+//! the left of a `MINUS` - is split at that pattern: its rows are cut into as
+//! many consecutive runs as there are workers, and each worker evaluates the
+//! whole query over its run alone, with a dataset and an evaluator of its
+//! own (`spareval` is single-threaded). The runs' rows, put one after the
+//! other, are the rows one thread gives, in their order; a `DISTINCT` at the
+//! top keeps the first of equal rows across the runs, an `OFFSET` there is
+//! taken of them all. Where the answer is sorted after (a top
+//! `ORDER BY`, which breaks every tie), the order of the rows does not
+//! matter, and a hash join or an `OPTIONAL` the first pattern is under is
+//! split at it too.
+//!
+//! Not split: a query with an aggregate, a `UNION` or a `GRAPH` above its
+//! first pattern, a `REDUCED`, a `LIMIT` (one thread stops at its last row:
+//! OKN's `federation/articles-about-abdominal-cell-types`, 0.44 s, took 1.3 s
+//! split); a query read by a fast path, the spatial index,
+//! sequence patterns or escaped terms, whose evaluation keeps what was worked
+//! out once; a query whose first pattern has too few rows to share. An
+//! answer not sorted after is gathered whole, workers' runs held until they
+//! are joined: past [`ROWS`] in all it is left to one thread, as it was.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oxrdf as ox;
+use spareval::{QueryDatasetSpecification, QueryResults, QuerySolution, QuerySolutionIter, QueryableDataset};
+use spargebra::Query;
+use spargebra::algebra::GraphPattern;
+use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
+
+use super::{Dataset, Node, QueryOptions, Recipe, functions, query_error, temporal};
+use crate::index::Bound;
+use crate::{BeakGraph, Result};
+
+/// The predicate a worker asks its run of the pattern the query was split at by.
+pub(super) const PART: &str = "urn:x-beakgraph:part";
+/// The rows of the first pattern each worker is given at the least.
+const ROWS_EACH: usize = 32;
+/// The workers a query is split among at the most: the endpoint answers several at a time.
+const WORKERS: usize = 16;
+/// The rows the workers may hold in all, for an answer not sorted after,
+/// before the query is left to one thread.
+const ROWS: usize = 2_000_000;
+
+/// A worker's run of the pattern the query was split at: from `start`, `len`
+/// of the rows of the pattern with `predicate`.
+pub(super) struct Part {
+    pub(super) predicate: Node,
+    pub(super) start: usize,
+    pub(super) len: usize,
+}
+
+/// A range the dataset narrows a predicate's objects to (`range`), by the predicate's id.
+#[derive(Clone, Copy)]
+enum Ranged {
+    Object(u64, Bound),
+    Predicate(u64, Bound),
+}
+
+/// The answer of `query`, planned over `dataset` by `recipe`, from workers;
+/// `None` when it is not split, or not taken from them (see the module's
+/// documentation). `sorted`: its top `ORDER BY` was taken out, to sort it after.
+pub(super) fn run<'a>(
+    bg: &'a BeakGraph,
+    query: &Query,
+    dataset: &Dataset<'a>,
+    recipe: &Recipe,
+    options: &QueryOptions,
+    sorted: bool,
+) -> Option<Result<QueryResults<'a>>> {
+    let state = &dataset.state;
+    if options.plain
+        || options.one_thread
+        || recipe.sequences
+        || !state.escaped.is_empty()
+        || !state.fast.borrow().is_empty()
+        || !state.spatial.borrow().is_empty()
+        || state.seq.is_some()
+        || !state.patterns.borrow().is_empty()
+    {
+        return None;
+    }
+    let threads = crate::par::threads(0).min(WORKERS);
+    if threads < 2 {
+        return None;
+    }
+    let ranges = state
+        .ranges
+        .borrow()
+        .iter()
+        .map(|(node, bound)| match node {
+            Node::Object(id) => Some(Ranged::Object(*id, *bound)),
+            Node::Predicate(id) => Some(Ranged::Predicate(*id, *bound)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // The top: an OFFSET, a DISTINCT, taken of all the runs.
+    let mut split = query.clone();
+    let Query::Select { pattern, .. } = &mut split else { return None };
+    let mut p = pattern;
+    let mut offset = 0;
+    if let GraphPattern::Slice { inner, start, length } = p {
+        // One thread stops at a LIMIT's last row; the workers would each read on to it.
+        if length.is_some() {
+            return None;
+        }
+        offset = std::mem::take(start);
+        p = inner;
+    }
+    let distinct = match p {
+        GraphPattern::Distinct { inner } => {
+            p = inner;
+            true
+        }
+        GraphPattern::Reduced { .. } => return None,
+        _ => false,
+    };
+    let first = first_triple(p, sorted)?;
+    let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
+    let rows = rows_of(dataset, first, &predicate)?;
+    let workers = threads.min(rows / ROWS_EACH);
+    if workers < 2 {
+        return None;
+    }
+    first.predicate = NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(PART));
+    let each = rows.div_ceil(workers);
+    let budget = if sorted { usize::MAX } else { ROWS / workers };
+    let over = AtomicBool::new(false);
+    let (split, ranges, over) = (&split, &ranges, &over);
+    type Job<'j> = Box<dyn FnOnce() -> Result<Option<Run>> + Send + 'j>;
+    let jobs: Vec<Job<'_>> = (0..workers)
+        .map(|i| {
+            let predicate = predicate.clone();
+            Box::new(move || worker(bg, split, options, recipe, ranges, &predicate, i * each, each, budget, over)) as Job<'_>
+        })
+        .collect();
+    let mut variables = None;
+    let mut solutions = Vec::new();
+    for run in crate::par::run_all(workers, jobs) {
+        match run {
+            Err(e) => return Some(Err(e)),
+            // Past the rows it may hold: one thread, as before.
+            Ok(None) => return None,
+            Ok(Some((vars, rows))) => {
+                variables.get_or_insert(vars);
+                solutions.extend(rows);
+            }
+        }
+    }
+    let variables = variables?;
+    if distinct {
+        let mut seen = std::collections::HashSet::new();
+        solutions.retain(|s| seen.insert(s.values().to_vec()));
+    }
+    let solutions = solutions.into_iter().skip(offset).map(Ok);
+    Some(Ok(QueryResults::Solutions(QuerySolutionIter::new(variables, solutions))))
+}
+
+/// A worker's answer: its variables and rows.
+type Run = (Arc<[ox::Variable]>, Vec<QuerySolution>);
+
+/// The first triple pattern of `p`, if every row of `p` is one of its rows
+/// run through the rest in turn, in their order (or, `free`, in any order).
+fn first_triple(p: &mut GraphPattern, free: bool) -> Option<&mut TriplePattern> {
+    match p {
+        GraphPattern::Bgp { patterns } if patterns.len() == 1 => {
+            let t = &mut patterns[0];
+            match &t.predicate {
+                NamedNodePattern::NamedNode(n) if !n.as_str().starts_with("urn:x-beakgraph:") => Some(t),
+                _ => None,
+            }
+        }
+        GraphPattern::Project { inner, .. }
+        | GraphPattern::Filter { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::Minus { left: inner, .. } => first_triple(inner, free),
+        // A VALUES of one row before the rest: its row with each of theirs.
+        GraphPattern::Lateral { left, right } if matches!(&**left, GraphPattern::Values { bindings, .. } if bindings.len() == 1) => {
+            first_triple(right, free)
+        }
+        GraphPattern::Lateral { left, .. } => first_triple(left, free),
+        GraphPattern::Join { left, .. } | GraphPattern::LeftJoin { left, .. } if free => first_triple(left, free),
+        _ => None,
+    }
+}
+
+/// How many rows the triple pattern `t` (its predicate `predicate`) has in
+/// the default graph of `dataset`; `None` for one of a blank node or a triple term.
+fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode) -> Option<usize> {
+    let node = |term: &TermPattern| -> Option<Option<Node>> {
+        match term {
+            TermPattern::Variable(_) => Some(None),
+            TermPattern::NamedNode(n) => dataset.internalize_term(n.clone().into()).ok().map(Some),
+            TermPattern::Literal(l) => dataset.internalize_term(l.clone().into()).ok().map(Some),
+            _ => None,
+        }
+    };
+    let (s, o) = (node(&t.subject)?, node(&t.object)?);
+    let p = dataset.internalize_term(predicate.clone().into()).ok()?;
+    Some(dataset.internal_quads_for_pattern(s.as_ref(), Some(&p), o.as_ref(), Some(None)).count())
+}
+
+/// The rows of `query` a worker gives - its run of `len` rows of the split
+/// pattern from `start` - with a dataset and an evaluator of its own;
+/// `None` past `budget` rows, or once another worker is past its own.
+#[allow(clippy::too_many_arguments)]
+fn worker(
+    bg: &BeakGraph,
+    query: &Query,
+    options: &QueryOptions,
+    recipe: &Recipe,
+    ranges: &[Ranged],
+    predicate: &ox::NamedNode,
+    start: usize,
+    len: usize,
+    budget: usize,
+    over: &AtomicBool,
+) -> Result<Option<Run>> {
+    let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
+    let predicate = dataset.internalize_term(predicate.clone().into())?;
+    Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").part = Some(Part { predicate, start, len });
+    for range in ranges {
+        let (node, bound) = match *range {
+            Ranged::Object(id, bound) => (Node::Object(id), bound),
+            Ranged::Predicate(id, bound) => (Node::Predicate(id), bound),
+        };
+        dataset.state.ranges.borrow_mut().insert(node, bound);
+    }
+    dataset.state.recording_temporal.set(recipe.temporal);
+    let mut evaluator = functions(&dataset, recipe);
+    if recipe.temporal {
+        evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
+    }
+    if let Some(c) = &options.cancellation {
+        evaluator = evaluator.with_cancellation_token(c.0.clone());
+    }
+    let mut prepared = evaluator.prepare(query);
+    *prepared.dataset_mut() = QueryDatasetSpecification::new();
+    let QueryResults::Solutions(solutions) = prepared.execute(dataset).map_err(query_error)? else {
+        return Ok(None);
+    };
+    let variables: Arc<[ox::Variable]> = solutions.variables().into();
+    let mut rows = Vec::new();
+    for solution in solutions {
+        if over.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        rows.push(solution.map_err(query_error)?);
+        if rows.len() > budget {
+            over.store(true, Ordering::Relaxed);
+            return Ok(None);
+        }
+    }
+    Ok(Some((variables, rows)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(results: QueryResults<'_>) -> Vec<Vec<Option<ox::Term>>> {
+        let QueryResults::Solutions(solutions) = results else { panic!("solutions") };
+        solutions.map(|s| s.unwrap().values().to_vec()).collect()
+    }
+
+    /// Split among workers, a query gives the rows one thread gives, in their
+    /// order: lookups after the first pattern, filters, `BIND`, `OPTIONAL`, `MINUS`,
+    /// `EXISTS`, a `VALUES` of one row before, `DISTINCT`, `OFFSET`. A `LIMIT` is
+    /// not split.
+    #[test]
+    fn split_among_workers_the_rows_are_one_threads_in_their_order() {
+        let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5");
+        let bg = BeakGraph::open(store).unwrap();
+        let p = "PREFIX p: <http://example.org/prop/> ";
+        let queries = [
+            "SELECT * WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
+            "SELECT ?s ?v WHERE { ?s p:value0 ?v FILTER(?v > 100) BIND(?v * 2 AS ?w) }",
+            "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { ?o p:name1 ?n } }",
+            "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } }",
+            "SELECT * WHERE { ?s p:link0 ?o FILTER EXISTS { ?o p:name1 ?n } }",
+            "SELECT * WHERE { VALUES ?k { 1 } ?s p:value0 ?v }",
+            "SELECT DISTINCT ?o WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
+            "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17",
+            "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17 LIMIT 41",
+        ];
+        let mut split = 0;
+        for q in queries {
+            let query = bg.parse_query(&format!("{p}{q}")).unwrap();
+            let options = QueryOptions::default();
+            let one = rows(bg.evaluate(&query, &QueryOptions { one_thread: true, ..Default::default() }).unwrap());
+            let (planned, dataset, _, recipe) = bg.plan(&query, &options, Vec::new(), None).unwrap();
+            if let Some(results) = run(&bg, &planned, &dataset, &recipe, &options, false) {
+                split += 1;
+                assert_eq!(rows(results.unwrap()), one, "{q}");
+            }
+            assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), one, "{q}");
+        }
+        if crate::par::threads(0) >= 2 {
+            assert!(split == queries.len() - 1, "{split} of {} split", queries.len());
+        }
+    }
+}

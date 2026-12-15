@@ -7,6 +7,19 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- SPARQL: a query split among workers (`sparql/parallel.rs`), its rows in the order one thread gives them.
+  A query whose rows all come from its first triple pattern, each run through the rest in turn -
+  lookups, filters, `BIND`, `EXISTS`, the left of a `MINUS`, a `VALUES` of one row before - has that
+  pattern's rows cut into consecutive runs, up to 16, each evaluated whole by a worker with a dataset
+  and an evaluator of its own; the runs' rows put one after the other, a top `DISTINCT` and `OFFSET`
+  taken of them all. Where the answer is sorted after, a hash join or an `OPTIONAL` the
+  pattern is under is split too. Not split: an aggregate, a `UNION` or a `GRAPH` above the pattern,
+  `REDUCED`, a `LIMIT` of an answer not sorted after (one thread stops at its last row), the fast
+  paths, the spatial index, sequences; an answer not sorted after past 2 million rows is left to one
+  thread. `QueryOptions::one_thread` keeps a query on one. On the OKN registry's
+  examples: PFAS facilities 7.0 s from 46 s (Java 47 s), `prokn/lincs_kinase_perturbations` 20 s from
+  45 s (Java 142 s), `scales/jail-population` 0.8 s from 4.0 s (Java 6.6 s), the same rows in the
+  same order.
 - Native arrays (`-arrays`, `-arrays-compress`, `-arrays-min`, `-arrays-min-rows`,
   `-arrays-time-unit`, SPEC §7.6c): the numeric sequences as typed tensors and ragged arrays, and
   those that mix types by position as record tables, in `/.BG/arrays`, written by the in-memory

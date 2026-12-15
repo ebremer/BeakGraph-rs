@@ -94,6 +94,7 @@ mod fast;
 mod group;
 mod numeric;
 mod order;
+mod parallel;
 mod range;
 mod reorder;
 pub(crate) use reorder::Planning;
@@ -124,6 +125,9 @@ pub struct QueryOptions {
     /// read off the index, no range filter read as a range of ids, no join
     /// order from the store's counts. The same answers, for comparison.
     pub plain: bool,
+    /// Evaluate on the thread that asks only: no query split among workers.
+    /// The same answers, in the same order.
+    pub one_thread: bool,
     /// A switch that stops the evaluation: once it is thrown, the results end in an error.
     pub cancellation: Option<Cancellation>,
 }
@@ -310,7 +314,14 @@ impl BeakGraph {
         self.sorted_subqueries(&mut query, options, &mut escaped)?;
         let top = order::take(&mut query);
         let sorting = top.as_ref().map(|t| Sorting { distinct_first: t.distinct_first() });
-        let (query, dataset, evaluator) = self.plan(&query, options, escaped, sorting)?;
+        let (query, dataset, evaluator, recipe) = self.plan(&query, options, escaped, sorting)?;
+        // Parts of it in workers, where it can be split; the rows in their order, as one thread gives them.
+        if let Some(results) = parallel::run(self, &query, &dataset, &recipe, options, sorting.is_some()) {
+            return match (results?, top) {
+                (results, Some(top)) => top.apply(results).map_err(query_error),
+                (results, None) => Ok(results),
+            };
+        }
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
@@ -338,7 +349,7 @@ impl BeakGraph {
             }
             other => other.clone(),
         };
-        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new(), None)?;
+        let (query, dataset, evaluator, _) = self.plan(&query, options, Vec::new(), None)?;
         let evaluator = evaluator.compute_statistics();
         let mut prepared = evaluator.prepare(&query);
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -363,7 +374,7 @@ impl BeakGraph {
         options: &QueryOptions,
         escaped: Vec<ox::Term>,
         sorting: Option<Sorting>,
-    ) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
+    ) -> Result<(Query, Dataset<'_>, QueryEvaluator, Recipe)> {
         let mut query = query.clone();
         // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
         let bnode = scope::query(&mut query);
@@ -399,29 +410,8 @@ impl BeakGraph {
                 *dataset.state.spatial.borrow_mut() = spatial::query(&mut query).into_iter().map(|r| (r, None)).collect();
             }
         }
-        // A function the reference's Jena does not have is an error where it is called, not a refusal:
-        // registered first, so that the functions of ours registered after take their own IRIs.
-        let mut evaluator = QueryEvaluator::new();
-        for f in unknown_functions(&mut query) {
-            evaluator = evaluator.with_custom_function(f, |_| None);
-        }
-        let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
-        if let Some(slot) = &dataset.state.exact {
-            evaluator = with_exact_functions(evaluator, slot, &dataset.state.kept);
-            evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
-        }
-        if numeric.any {
-            evaluator = numeric::with_functions(evaluator, dataset.state.exact.as_ref(), &dataset.state.kept);
-        }
-        if bnode {
-            evaluator = scope::with_bnode(evaluator);
-        }
-        if let Some(shared) = &dataset.state.seq {
-            evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
-        } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_))) {
-            // A group's values are given out of its tuple as a match's are.
-            evaluator = seq::with_get(evaluator);
-        }
+        let mut recipe = Recipe { reads, sequences, bnode, numeric: numeric.any, temporal: false, unknown: unknown_functions(&mut query) };
+        let mut evaluator = functions(&dataset, &recipe);
         if !options.plain {
             // A pattern run once a row of what is before it is ordered against that row's values,
             // as the reference orders it against the first: the first row found by running what
@@ -434,16 +424,58 @@ impl BeakGraph {
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
-        let temporal = temporal::query(&mut query);
-        dataset.state.recording_temporal.set(temporal);
-        if temporal {
+        recipe.temporal = temporal::query(&mut query);
+        dataset.state.recording_temporal.set(recipe.temporal);
+        if recipe.temporal {
             evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
         }
         if let Some(c) = &options.cancellation {
             evaluator = evaluator.with_cancellation_token(c.0.clone());
         }
-        Ok((query, dataset, evaluator))
+        Ok((query, dataset, evaluator, recipe))
     }
+}
+
+/// What [`BeakGraph::plan`] found a query to need of the dataset and the
+/// evaluator, which a worker evaluating a part of it ([`parallel`]) makes again.
+#[derive(Clone)]
+struct Recipe {
+    reads: rewrite::Reads,
+    sequences: bool,
+    bnode: bool,
+    numeric: bool,
+    temporal: bool,
+    /// The functions the reference's Jena does not have either.
+    unknown: Vec<ox::NamedNode>,
+}
+
+/// The evaluator with the functions `recipe` calls for over `dataset`, but
+/// those comparing dates as Jena does and the cancellation.
+fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
+    // A function the reference's Jena does not have is an error where it is called, not a refusal:
+    // registered first, so that the functions of ours registered after take their own IRIs.
+    let mut evaluator = QueryEvaluator::new();
+    for f in &recipe.unknown {
+        evaluator = evaluator.with_custom_function(f.clone(), |_| None);
+    }
+    let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
+    if let Some(slot) = &dataset.state.exact {
+        evaluator = with_exact_functions(evaluator, slot, &dataset.state.kept);
+        evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
+    }
+    if recipe.numeric {
+        evaluator = numeric::with_functions(evaluator, dataset.state.exact.as_ref(), &dataset.state.kept);
+    }
+    if recipe.bnode {
+        evaluator = scope::with_bnode(evaluator);
+    }
+    if let Some(shared) = &dataset.state.seq {
+        evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
+    } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_))) {
+        // A group's values are given out of its tuple as a match's are.
+        evaluator = seq::with_get(evaluator);
+    }
+    evaluator
 }
 
 /// How a query whose top `ORDER BY` was taken out ([`order::take`]) is
@@ -1153,6 +1185,8 @@ struct State {
     /// the term and, while dates are compared as Jena compares them, what
     /// `temporal` records of it: a filter reads the same values row after row.
     expressions: RefCell<HashMap<u64, Expressed>>,
+    /// The rows a worker reads of the pattern the query was split at ([`parallel`]).
+    part: Option<parallel::Part>,
 }
 
 /// A stored term as an expression reads it ([`State::expressions`]).
@@ -1252,6 +1286,7 @@ impl<'a> Dataset<'a> {
             recording_temporal: std::cell::Cell::new(false),
             expressions: RefCell::new(HashMap::new()),
             escaped: Vec::new(),
+            part: None,
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -1348,6 +1383,14 @@ impl<'a> Dataset<'a> {
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
         if let Some(n) = predicate.and_then(fast::index_of) {
             return self.fast(n, subject, predicate, object, graph);
+        }
+        if let (Some(part), Some(Node::Other(p))) = (&self.state.part, predicate) {
+            if matches!(&**p, ox::Term::NamedNode(iri) if iri.as_str() == parallel::PART) {
+                // This worker's rows of the pattern the query was split at, as the pattern's.
+                let marker = Node::Other(Rc::clone(p));
+                let rows = self.quads(subject, Some(&part.predicate), object, graph).skip(part.start).take(part.len);
+                return Box::new(rows.map(move |q| q.map(|q| InternalQuad { predicate: marker.clone(), ..q })));
+            }
         }
         if let Some(Node::Other(p)) = predicate {
             if let ox::Term::NamedNode(iri) = &**p {
