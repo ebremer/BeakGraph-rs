@@ -23,10 +23,13 @@
 //! canonical form of a value it parsed, so the functions take each operand as
 //! written: a constant passed under a datatype `spareval` does not parse
 //! ([`AS`]), a variable's term found among those expressions were given last
-//! ([`Recent`]), in the order they were given.
+//! ([`Recent`]), in the order they were given. A value given is recorded once
+//! a stored term with the term `spareval` hands a function for it and its
+//! value as Jena reads it, so that a call finds it by the term and compares
+//! without reading it again.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
@@ -56,44 +59,111 @@ const AS: &str = "urn:x-beakgraph:as:";
 /// How many of the dates, times and durations given last are kept.
 const RECENT: usize = 8;
 
-/// The dates, times and durations expressions were given last, by the value
-/// they were given as and as stored, the latest last.
-pub(super) type Recent = Arc<Mutex<VecDeque<(spareval::ExpressionTerm, ox::Term)>>>;
+/// A date, time or duration given to an expression: the term `spareval`
+/// hands a function for it, the term as stored, and its value as Jena reads it.
+pub(super) struct Recorded {
+    given: ox::Term,
+    stored: ox::Term,
+    value: Option<Temporal>,
+}
 
-/// Keeps `stored`, given to an expression as `value`, if it is a date, time or duration.
-pub(super) fn record(recent: &Recent, value: &spareval::ExpressionTerm, stored: &ox::Literal) {
+/// The dates, times and durations expressions were given last, the latest last.
+pub(super) type Recent = Arc<Mutex<VecDeque<Arc<Recorded>>>>;
+
+/// What [`record`] keeps of `stored`, given to an expression as `value`: none
+/// if it is not a date, time or duration.
+pub(super) fn recorded(value: &spareval::ExpressionTerm, stored: &ox::Literal) -> Option<Arc<Recorded>> {
     let local = stored.datatype().as_str().strip_prefix("http://www.w3.org/2001/XMLSchema#").unwrap_or("");
     if !matches!(local.as_bytes().first(), Some(b'd' | b't' | b'g')) || local == "decimal" || local == "double" || local == "token" {
-        return;
+        return None;
     }
+    let stored: ox::Term = stored.clone().into();
+    Some(Arc::new(Recorded { given: value.clone().into(), value: Temporal::of(&stored), stored }))
+}
+
+/// Keeps `recorded` among the values given last.
+pub(super) fn record(recent: &Recent, recorded: Arc<Recorded>) {
     if let Ok(mut recent) = recent.lock() {
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((value.clone(), stored.clone().into()));
+        recent.push_back(recorded);
     }
 }
 
-/// The operands of a call as written: each found among the terms given last,
-/// the last operand latest, or a constant passed under [`AS`]; as given otherwise.
-fn as_written(args: &[ox::Term], recent: &Recent) -> Vec<ox::Term> {
-    let recent = recent.lock().map(|r| r.clone()).unwrap_or_default();
-    let mut end = recent.len();
-    let mut out: Vec<ox::Term> = args.to_vec();
-    for (i, arg) in args.iter().enumerate().rev() {
-        if let ox::Term::Literal(l) = arg {
-            if let Some(datatype) = l.datatype().as_str().strip_prefix(AS) {
-                out[i] = ox::Literal::new_typed_literal(l.value(), ox::NamedNode::new_unchecked(datatype)).into();
-                continue;
-            }
-        }
-        let value = spareval::ExpressionTerm::from(arg.clone());
-        if let Some(k) = (0..end).rev().find(|&k| recent[k].0 == value) {
-            out[i] = recent[k].1.clone();
-            end = k;
+/// An operand of a call as written, and its value as Jena reads it.
+enum Operand {
+    Recorded(Arc<Recorded>),
+    Read(ox::Term, Option<Arc<Temporal>>),
+}
+
+impl Operand {
+    fn term(&self) -> &ox::Term {
+        match self {
+            Operand::Recorded(r) => &r.stored,
+            Operand::Read(t, _) => t,
         }
     }
-    out
+
+    fn value(&self) -> Option<&Temporal> {
+        match self {
+            Operand::Recorded(r) => r.value.as_ref(),
+            Operand::Read(_, v) => v.as_deref(),
+        }
+    }
+}
+
+/// The values of the terms a call reads that were not given as recorded -
+/// constants, mostly, read again each row otherwise.
+type Read = Arc<Mutex<HashMap<ox::Term, Option<Arc<Temporal>>>>>;
+
+/// The terms [`Read`] keeps at most.
+const READ: usize = 4096;
+
+/// The operands of a call as written: each found among the values given
+/// last, the last operand latest, or a constant passed under [`AS`]; as given
+/// otherwise.
+fn as_written(args: &[ox::Term], recent: &Recent, read: &Read) -> Vec<Operand> {
+    let mut out: Vec<Option<Operand>> = args.iter().map(|_| None).collect();
+    if let Ok(recent) = recent.lock() {
+        let mut end = recent.len();
+        for (i, arg) in args.iter().enumerate().rev() {
+            if matches!(arg, ox::Term::Literal(l) if l.datatype().as_str().starts_with(AS)) {
+                continue;
+            }
+            if let Some(k) = (0..end).rev().find(|&k| recent[k].given == *arg) {
+                out[i] = Some(Operand::Recorded(Arc::clone(&recent[k])));
+                end = k;
+            }
+        }
+    }
+    args.iter()
+        .zip(out)
+        .map(|(arg, found)| {
+            found.unwrap_or_else(|| {
+                let term = match arg {
+                    ox::Term::Literal(l) => match l.datatype().as_str().strip_prefix(AS) {
+                        Some(datatype) => ox::Literal::new_typed_literal(l.value(), ox::NamedNode::new_unchecked(datatype)).into(),
+                        None => arg.clone(),
+                    },
+                    _ => arg.clone(),
+                };
+                let mut read = read.lock().unwrap_or_else(|e| e.into_inner());
+                let value = match read.get(&term) {
+                    Some(v) => v.clone(),
+                    None => {
+                        let v = Temporal::of(&term).map(Arc::new);
+                        if read.len() >= READ {
+                            read.clear();
+                        }
+                        read.insert(term.clone(), v.clone());
+                        v
+                    }
+                };
+                Operand::Read(term, value)
+            })
+        })
+        .collect()
 }
 
 /// `e` as an operand of the functions: a typed constant under [`AS`].
@@ -181,14 +251,14 @@ impl Temporal {
 /// `sameValueAs` of a temporal value and any term: a literal of a datatype
 /// Jena does not know (or not in its lexical space) is an error, any other
 /// term of another space unequal.
-fn same_value_as_term(a: &Temporal, at: &ox::Term, b: &ox::Term) -> Option<bool> {
-    if at == b {
+fn same_value_as_term(a: &Temporal, at: &ox::Term, b: &Operand) -> Option<bool> {
+    if at == b.term() {
         return Some(true);
     }
-    if let Some(b) = Temporal::of(b) {
-        return a.same_value(&b);
+    if let Some(b) = b.value() {
+        return a.same_value(b);
     }
-    match b {
+    match b.term() {
         ox::Term::Literal(l) if l.language().is_none() => {
             let known = !matches!(typed_value_of(l.datatype().as_str(), l.value()), Value::Unknown);
             known.then_some(false)
@@ -267,45 +337,49 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, recent: &Recent) -> Quer
     fn boolean(b: bool) -> Option<ox::Term> {
         Some(ox::Term::from(ox::Literal::from(b)))
     }
-    fn both(args: &[ox::Term]) -> Option<(Temporal, Temporal, bool)> {
+    fn both(args: &[Operand]) -> Option<(&Temporal, &Temporal, bool)> {
         match args {
-            [a, b] => Some((Temporal::of(a)?, Temporal::of(b)?, a == b)),
+            [a, b] => Some((a.value()?, b.value()?, a.term() == b.term())),
             _ => None,
         }
     }
-    fn order(args: &[ox::Term], accept: fn(Ordering) -> bool) -> Option<ox::Term> {
+    fn order(args: &[Operand], accept: fn(Ordering) -> bool) -> Option<ox::Term> {
         let (a, b, same) = both(args)?;
-        let order = if same { Some(Ordering::Equal) } else { a.compare(&b) };
+        let order = if same { Some(Ordering::Equal) } else { a.compare(b) };
         boolean(accept(order?))
     }
+    let read = Read::default();
     let mut evaluator = evaluator;
     type Accept = fn(Ordering) -> bool;
     let comparisons: [(&str, Accept); 4] =
         [(LESS, Ordering::is_lt), (LESS_OR_EQUAL, Ordering::is_le), (GREATER, Ordering::is_gt), (GREATER_OR_EQUAL, Ordering::is_ge)];
     for (name, accept) in comparisons {
-        let recent = Arc::clone(recent);
-        evaluator = evaluator.with_custom_function(NamedNode::new_unchecked(name), move |args| order(&as_written(args, &recent), accept));
+        let (recent, read) = (Arc::clone(recent), Arc::clone(&read));
+        evaluator =
+            evaluator.with_custom_function(NamedNode::new_unchecked(name), move |args| order(&as_written(args, &recent, &read), accept));
     }
     let (r1, r2, r3, r4) = (Arc::clone(recent), Arc::clone(recent), Arc::clone(recent), Arc::clone(recent));
+    let (d1, d2, d3, d4) = (Arc::clone(&read), Arc::clone(&read), Arc::clone(&read), read);
     evaluator
-        .with_custom_function(NamedNode::new_unchecked(TEMPORAL), move |args| boolean(both(&as_written(args, &r1)).is_some()))
+        .with_custom_function(NamedNode::new_unchecked(TEMPORAL), move |args| boolean(both(&as_written(args, &r1, &d1)).is_some()))
         .with_custom_function(NamedNode::new_unchecked(TEMPORAL_IN), move |args| {
-            let args = as_written(args, &r2);
+            let args = as_written(args, &r2, &d2);
             let (first, rest) = args.split_first()?;
-            boolean(Temporal::of(first).is_some() && rest.iter().any(|t| Temporal::of(t).is_some()))
+            boolean(first.value().is_some() && rest.iter().any(|t| t.value().is_some()))
         })
         .with_custom_function(NamedNode::new_unchecked(EQUAL), move |args| {
-            let (a, b, same) = both(&as_written(args, &r3))?;
-            boolean(same || a.same_value(&b)?)
+            let args = as_written(args, &r3, &d3);
+            let (a, b, same) = both(&args)?;
+            boolean(same || a.same_value(b)?)
         })
         .with_custom_function(NamedNode::new_unchecked(IN), move |args| {
             // `E_OneOf`: true at the first item equal, else an error if one was, else false.
-            let args = as_written(args, &r4);
+            let args = as_written(args, &r4, &d4);
             let (first, rest) = args.split_first()?;
-            let a = Temporal::of(first)?;
+            let a = first.value()?;
             let mut error = false;
             for item in rest {
-                match same_value_as_term(&a, first, item) {
+                match same_value_as_term(a, first.term(), item) {
                     Some(true) => return boolean(true),
                     Some(false) => {}
                     None => error = true,

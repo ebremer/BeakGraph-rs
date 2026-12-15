@@ -1092,7 +1092,22 @@ struct State {
     /// cannot hold.
     escaped: Vec<ox::Term>,
     recording_temporal: std::cell::Cell<bool>,
+    /// The value each stored term was given to expressions as, by its id, with
+    /// the term and, while dates are compared as Jena compares them, what
+    /// `temporal` records of it: a filter reads the same values row after row.
+    expressions: RefCell<HashMap<u64, Expressed>>,
 }
+
+/// A stored term as an expression reads it ([`State::expressions`]).
+#[derive(Clone)]
+struct Expressed {
+    value: ExpressionTerm,
+    term: ox::Term,
+    recorded: Option<Arc<temporal::Recorded>>,
+}
+
+/// The ids [`State::expressions`] keeps at most; it starts again when full.
+const EXPRESSIONS: usize = 1 << 16;
 
 impl<'a> Dataset<'a> {
     fn new(bg: &'a BeakGraph, query: &Query, options: &QueryOptions, reads: rewrite::Reads, sequences: bool) -> Result<Self> {
@@ -1178,6 +1193,7 @@ impl<'a> Dataset<'a> {
             kept: stored::Kept::default(),
             temporal: temporal::Recent::default(),
             recording_temporal: std::cell::Cell::new(false),
+            expressions: RefCell::new(HashMap::new()),
             escaped: Vec::new(),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
@@ -1630,27 +1646,59 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             }
             _ => {}
         }
-        let term = self.ox_term(&node)?;
-        let term_for_temporal = if self.state.recording_temporal.get() { term.clone() } else { ox::Term::from(ox::Literal::from(false)) };
-        let stored = match (&self.state.exact, &term) {
-            (Some(_), ox::Term::Literal(_) | ox::Term::Triple(_)) => Some(term.clone()),
+        let recording = self.state.recording_temporal.get();
+        let id = match node {
+            Node::Object(id) => Some(id),
             _ => None,
         };
-        let expression = match ExpressionTerm::from(term) {
-            // A decimal past spareval's 18 digits after the point (stored, or Jena's division,
-            // see numeric.rs): those 18 digits, rounded, where an expression reads it.
-            ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
-                match numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<oxsdatatypes::Decimal>().ok()) {
-                    Some(d) => ExpressionTerm::DecimalLiteral(d),
-                    None => ExpressionTerm::OtherTypedLiteral { value, datatype },
+        let cached = id.and_then(|id| self.state.expressions.borrow().get(&id).cloned());
+        let Expressed { value: expression, term, recorded } = match cached {
+            // Kept before dates were recorded (while the planner looked for a first row): recorded now.
+            Some(mut e) if recording && e.recorded.is_none() => {
+                if let ox::Term::Literal(l) = &e.term {
+                    e.recorded = temporal::recorded(&e.value, l);
+                    if e.recorded.is_some() {
+                        self.state.expressions.borrow_mut().insert(id.expect("kept by id"), e.clone());
+                    }
                 }
+                e
             }
-            other => other,
+            Some(e) => e,
+            None => {
+                let term = self.ox_term(&node)?;
+                let value = match ExpressionTerm::from(term.clone()) {
+                    // A decimal past spareval's 18 digits after the point (stored, or Jena's division,
+                    // see numeric.rs): those 18 digits, rounded, where an expression reads it.
+                    ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
+                        match numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<oxsdatatypes::Decimal>().ok())
+                        {
+                            Some(d) => ExpressionTerm::DecimalLiteral(d),
+                            None => ExpressionTerm::OtherTypedLiteral { value, datatype },
+                        }
+                    }
+                    other => other,
+                };
+                let recorded = match &term {
+                    ox::Term::Literal(l) if recording => temporal::recorded(&value, l),
+                    _ => None,
+                };
+                let e = Expressed { value, term, recorded };
+                if let Some(id) = id {
+                    let mut kept = self.state.expressions.borrow_mut();
+                    if kept.len() >= EXPRESSIONS {
+                        kept.clear();
+                    }
+                    kept.insert(id, e.clone());
+                }
+                e
+            }
         };
-        if self.state.recording_temporal.get() {
-            if let ox::Term::Literal(l) = &term_for_temporal {
-                temporal::record(&self.state.temporal, &expression, l);
-            }
+        let stored = match (&self.state.exact, &term) {
+            (Some(_), ox::Term::Literal(_) | ox::Term::Triple(_)) => Some(term),
+            _ => None,
+        };
+        if let (true, Some(r)) = (recording, recorded) {
+            temporal::record(&self.state.temporal, r);
         }
         if let Some(slot) = &self.state.exact {
             if let Ok(mut last) = slot.lock() {

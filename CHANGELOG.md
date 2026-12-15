@@ -96,6 +96,11 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   them; they were left to the evaluator. Times, durations, the `g` types, and dates with a timezone and
   without mixed still are. OKN's `scales/booking-to-hearing`, the earliest hearing of 365,026 cases and
   parties, answers in 20.4 s, from 261 s (Java 20.2 s).
+- SPARQL: a stored term an expression reads is decoded and parsed once a query, kept by its id, and a
+  date, time or duration compared as Jena compares it is read as Jena reads it once, when it is given to
+  the expression; a comparison finds its operands by the terms `spareval` hands it, not by parsing them
+  again. OKN's `scales/jail-population`, two date filters over rows by the million, answers in 16 s, from
+  29 s (Java 6.6 s).
 - SPARQL: a filter `?v = <a> || ?v = <b>` (or `?v IN (<a>, <b>)`) over a pattern runs the pattern once
   for each term, the variable set to it, as Jena's `TransformFilterDisjunction` does, and its rows come
   in the terms' order, as Jena's do. It was a filter over every row of the pattern: OKN's
