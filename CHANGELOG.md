@@ -99,6 +99,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   blank node among them, where it runs once a row (an `OPTIONAL`, an `EXISTS`, the right of a
   sequence) or in each named graph. OKN's `sockg/avg_soc_stock_by_state` ran its subquery three times;
   it answers in 2.0 s, from 4.6 s (Java 2.8 s).
+- SPARQL results in JSON are written a row at a time into a buffer, the bytes `sparesults`' serializer
+  writes (the tests hold the two together on every escape): the serializer wrote a string a character
+  at a time, each a call through the writer. OKN's `scales/ontology-by-docket-entry`, 2.2 GB, answers in
+  15 s from 30 s (Java 65 s), `scales/ontology-and-nature-of-suit`, 4.0 GB, in 24 s from 50 s (Java 101 s).
 - SPARQL: a stored term's value, kept by id for the expressions that read it row after row, is shared
   where it was copied - the value and the term, each a string - at every read, and found by a fast
   hash. OKN's `sockg/location` answers in 0.15 s from 0.16 s, the PFAS facilities in 4.1 s from 4.4 s.

@@ -1,7 +1,8 @@
 //! Query results in the SPARQL formats, with RDF-array sequences.
 //!
 //! The writers write what `sparesults` writes - the same events through the
-//! same JSON and XML writers, the same CSV and TSV - and add what it has no
+//! same XML writer, the bytes its JSON serializer writes (a row at a time
+//! here, held to it by the tests), the same CSV and TSV - and add what it has no
 //! term for: a sequence (SPARQL-array's results formats, the reference's
 //! `RDFARRY.md` §1 item 9), `{"type": "seq", "value": [...]}` in JSON with
 //! `{"type": "undef"}` for an empty slot, `<seq>` in XML with `<unbound/>`,
@@ -9,7 +10,6 @@
 
 use std::io::Write;
 
-use json_event_parser::{JsonEvent, WriterJsonSerializer};
 use oxrdf as ox;
 use oxrdf::vocab::xsd;
 use quick_xml::Writer;
@@ -25,7 +25,7 @@ use crate::term::{Term, XSD_STRING};
 pub(super) fn write_solutions(solutions: QuerySolutionIter<'_>, format: QueryResultsFormat, out: impl Write) -> Result<u64> {
     let variables: Vec<ox::Variable> = solutions.variables().to_vec();
     let mut writer = match format {
-        QueryResultsFormat::Json => Solutions::Json(WriterJsonSerializer::new(out)),
+        QueryResultsFormat::Json => Solutions::Json { out, row: Vec::new(), rows: 0 },
         QueryResultsFormat::Xml => Solutions::Xml(Writer::new(out)),
         QueryResultsFormat::Csv => Solutions::Csv(out),
         // TSV, and any format sparesults may add.
@@ -44,7 +44,12 @@ pub(super) fn write_solutions(solutions: QuerySolutionIter<'_>, format: QueryRes
 }
 
 enum Solutions<W: Write> {
-    Json(WriterJsonSerializer<W>),
+    /// The writer, a row's bytes, and how many rows are written.
+    Json {
+        out: W,
+        row: Vec<u8>,
+        rows: u64,
+    },
     Xml(Writer<W>),
     Csv(W),
     Tsv(W),
@@ -53,26 +58,17 @@ enum Solutions<W: Write> {
 impl<W: Write> Solutions<W> {
     fn start(&mut self, variables: &[ox::Variable]) -> Result<()> {
         match self {
-            Solutions::Json(w) => {
-                let mut events = vec![
-                    JsonEvent::StartObject,
-                    JsonEvent::ObjectKey("head".into()),
-                    JsonEvent::StartObject,
-                    JsonEvent::ObjectKey("vars".into()),
-                    JsonEvent::StartArray,
-                ];
-                events.extend(variables.iter().map(|v| JsonEvent::String(v.as_str().into())));
-                events.extend([
-                    JsonEvent::EndArray,
-                    JsonEvent::EndObject,
-                    JsonEvent::ObjectKey("results".into()),
-                    JsonEvent::StartObject,
-                    JsonEvent::ObjectKey("bindings".into()),
-                    JsonEvent::StartArray,
-                ]);
-                for e in events {
-                    w.serialize_event(e)?;
+            Solutions::Json { out, row, .. } => {
+                row.extend_from_slice(b"{\"head\":{\"vars\":[");
+                for (i, v) in variables.iter().enumerate() {
+                    if i > 0 {
+                        row.push(b',');
+                    }
+                    json_string(row, v.as_str());
                 }
+                row.extend_from_slice(b"]},\"results\":{\"bindings\":[");
+                out.write_all(row)?;
+                row.clear();
             }
             Solutions::Xml(w) => {
                 w.write_event(Event::Decl(BytesDecl::new("1.0", None, None)))?;
@@ -100,16 +96,14 @@ impl<W: Write> Solutions<W> {
 
     fn solution(&mut self, variables: &[ox::Variable], values: &[(&ox::Variable, &ox::Term)]) -> Result<()> {
         match self {
-            Solutions::Json(w) => {
-                let mut events = vec![JsonEvent::StartObject];
-                for (v, t) in values {
-                    events.push(JsonEvent::ObjectKey(v.as_str().to_owned().into()));
-                    json_term(&mut events, t);
+            Solutions::Json { out, row, rows } => {
+                if *rows > 0 {
+                    row.push(b',');
                 }
-                events.push(JsonEvent::EndObject);
-                for e in events {
-                    w.serialize_event(e)?;
-                }
+                json_row(row, values);
+                out.write_all(row)?;
+                row.clear();
+                *rows += 1;
             }
             Solutions::Xml(w) => {
                 w.write_event(Event::Start(BytesStart::new("result")))?;
@@ -141,11 +135,9 @@ impl<W: Write> Solutions<W> {
 
     fn finish(self) -> Result<()> {
         match self {
-            Solutions::Json(mut w) => {
-                for e in [JsonEvent::EndArray, JsonEvent::EndObject, JsonEvent::EndObject] {
-                    w.serialize_event(e)?;
-                }
-                w.finish()?.flush()?;
+            Solutions::Json { mut out, .. } => {
+                out.write_all(b"]}}")?;
+                out.flush()?;
             }
             Solutions::Xml(mut w) => {
                 w.write_event(Event::End(BytesEnd::new("results")))?;
@@ -160,79 +152,110 @@ impl<W: Write> Solutions<W> {
 
 // -- JSON ------------------------------------------------------------------
 
-fn json_term(out: &mut Vec<JsonEvent<'static>>, term: &ox::Term) {
+/// JSON as `json_event_parser`'s serializer writes it - no white space, a
+/// string escaped as its `write_escaped_json_string` escapes one - written a
+/// row at a time into a buffer: the serializer wrote a string a character
+/// at a time, each a call through the writer (a third of a 2 GB answer's time).
+fn json_string(out: &mut Vec<u8>, s: &str) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push(b'"');
+    let bytes = s.as_bytes();
+    let mut from = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let short: &[u8] = match b {
+            b'\\' => b"\\\\",
+            b'"' => b"\\\"",
+            0x08 => b"\\b",
+            0x0C => b"\\f",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            0..=0x1F => &[b'\\', b'u', b'0', b'0', HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]],
+            _ => continue,
+        };
+        out.extend_from_slice(&bytes[from..i]);
+        out.extend_from_slice(short);
+        from = i + 1;
+    }
+    out.extend_from_slice(&bytes[from..]);
+    out.push(b'"');
+}
+
+/// `{"type":kind,"value":value`, the object left open.
+fn json_object(out: &mut Vec<u8>, kind: &str, value: &str) {
+    out.extend_from_slice(b"{\"type\":");
+    json_string(out, kind);
+    out.extend_from_slice(b",\"value\":");
+    json_string(out, value);
+}
+
+/// One solution: `{"variable":term,...}`.
+fn json_row(out: &mut Vec<u8>, values: &[(&ox::Variable, &ox::Term)]) {
+    out.push(b'{');
+    for (i, (v, t)) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        json_string(out, v.as_str());
+        out.push(b':');
+        json_term(out, t);
+    }
+    out.push(b'}');
+}
+
+fn json_term(out: &mut Vec<u8>, term: &ox::Term) {
     if let Some(seq) = sequence_of(term) {
         return json_stored(out, Some(&seq));
     }
-    let mut object = |kind: &str, value: String| {
-        out.push(JsonEvent::StartObject);
-        out.push(JsonEvent::ObjectKey("type".into()));
-        out.push(JsonEvent::String(kind.to_owned().into()));
-        out.push(JsonEvent::ObjectKey("value".into()));
-        out.push(JsonEvent::String(value.into()));
-    };
     match term {
         ox::Term::NamedNode(n) => {
-            object("uri", n.as_str().to_owned());
-            out.push(JsonEvent::EndObject);
+            json_object(out, "uri", n.as_str());
+            out.push(b'}');
         }
         ox::Term::BlankNode(b) => {
-            object("bnode", b.as_str().to_owned());
-            out.push(JsonEvent::EndObject);
+            json_object(out, "bnode", b.as_str());
+            out.push(b'}');
         }
         ox::Term::Literal(l) => {
-            object("literal", l.value().to_owned());
+            json_object(out, "literal", l.value());
             if let Some(language) = l.language() {
-                out.push(JsonEvent::ObjectKey("xml:lang".into()));
-                out.push(JsonEvent::String(language.to_owned().into()));
+                out.extend_from_slice(b",\"xml:lang\":");
+                json_string(out, language);
                 if let Some(direction) = l.direction() {
-                    out.push(JsonEvent::ObjectKey("its:dir".into()));
-                    out.push(JsonEvent::String(direction.to_string().into()));
+                    out.extend_from_slice(b",\"its:dir\":");
+                    json_string(out, &direction.to_string());
                 }
             } else if l.datatype() != xsd::STRING {
-                out.push(JsonEvent::ObjectKey("datatype".into()));
-                out.push(JsonEvent::String(l.datatype().as_str().to_owned().into()));
+                out.extend_from_slice(b",\"datatype\":");
+                json_string(out, l.datatype().as_str());
             }
-            out.push(JsonEvent::EndObject);
+            out.push(b'}');
         }
         ox::Term::Triple(t) => {
-            out.push(JsonEvent::StartObject);
-            out.push(JsonEvent::ObjectKey("type".into()));
-            out.push(JsonEvent::String("triple".into()));
-            out.push(JsonEvent::ObjectKey("value".into()));
-            out.push(JsonEvent::StartObject);
-            out.push(JsonEvent::ObjectKey("subject".into()));
+            out.extend_from_slice(b"{\"type\":\"triple\",\"value\":{\"subject\":");
             json_term(out, &t.subject.clone().into());
-            out.push(JsonEvent::ObjectKey("predicate".into()));
+            out.extend_from_slice(b",\"predicate\":");
             json_term(out, &t.predicate.clone().into());
-            out.push(JsonEvent::ObjectKey("object".into()));
+            out.extend_from_slice(b",\"object\":");
             json_term(out, &t.object);
-            out.push(JsonEvent::EndObject);
-            out.push(JsonEvent::EndObject);
+            out.extend_from_slice(b"}}");
         }
     }
 }
 
 /// An element of a sequence, or the sequence itself; `None` an empty slot.
-fn json_stored(out: &mut Vec<JsonEvent<'static>>, term: Option<&Term>) {
+fn json_stored(out: &mut Vec<u8>, term: Option<&Term>) {
     match term {
-        None => {
-            out.push(JsonEvent::StartObject);
-            out.push(JsonEvent::ObjectKey("type".into()));
-            out.push(JsonEvent::String("undef".into()));
-            out.push(JsonEvent::EndObject);
-        }
+        None => out.extend_from_slice(b"{\"type\":\"undef\"}"),
         Some(Term::Sequence(elements)) => {
-            out.push(JsonEvent::StartObject);
-            out.push(JsonEvent::ObjectKey("type".into()));
-            out.push(JsonEvent::String("seq".into()));
-            out.push(JsonEvent::ObjectKey("value".into()));
-            out.push(JsonEvent::StartArray);
-            for e in elements {
+            out.extend_from_slice(b"{\"type\":\"seq\",\"value\":[");
+            for (i, e) in elements.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
                 json_stored(out, e.as_ref());
             }
-            out.push(JsonEvent::EndArray);
-            out.push(JsonEvent::EndObject);
+            out.extend_from_slice(b"]}");
         }
         Some(t) => match t.to_oxrdf() {
             Ok(ox) => json_term(out, &ox),
@@ -531,6 +554,161 @@ fn is_turtle_double(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use json_event_parser::{JsonEvent, WriterJsonSerializer};
+
+    /// The answer as `json_event_parser`'s serializer writes the events
+    /// `sparesults` gives it: what [`write_solutions`] must write.
+    fn events_answer(variables: &[ox::Variable], rows: &[Vec<(ox::Variable, ox::Term)>]) -> Vec<u8> {
+        let mut events = vec![
+            JsonEvent::StartObject,
+            JsonEvent::ObjectKey("head".into()),
+            JsonEvent::StartObject,
+            JsonEvent::ObjectKey("vars".into()),
+            JsonEvent::StartArray,
+        ];
+        events.extend(variables.iter().map(|v| JsonEvent::String(v.as_str().to_owned().into())));
+        events.extend([
+            JsonEvent::EndArray,
+            JsonEvent::EndObject,
+            JsonEvent::ObjectKey("results".into()),
+            JsonEvent::StartObject,
+            JsonEvent::ObjectKey("bindings".into()),
+            JsonEvent::StartArray,
+        ]);
+        for row in rows {
+            events.push(JsonEvent::StartObject);
+            for (v, t) in row {
+                events.push(JsonEvent::ObjectKey(v.as_str().to_owned().into()));
+                events_term(&mut events, t);
+            }
+            events.push(JsonEvent::EndObject);
+        }
+        events.extend([JsonEvent::EndArray, JsonEvent::EndObject, JsonEvent::EndObject]);
+        let mut w = WriterJsonSerializer::new(Vec::new());
+        for e in events {
+            w.serialize_event(e).unwrap();
+        }
+        w.finish().unwrap()
+    }
+
+    fn events_term(out: &mut Vec<JsonEvent<'static>>, term: &ox::Term) {
+        if let Some(seq) = sequence_of(term) {
+            return events_stored(out, Some(&seq));
+        }
+        let mut object = |kind: &str, value: String| {
+            out.push(JsonEvent::StartObject);
+            out.push(JsonEvent::ObjectKey("type".into()));
+            out.push(JsonEvent::String(kind.to_owned().into()));
+            out.push(JsonEvent::ObjectKey("value".into()));
+            out.push(JsonEvent::String(value.into()));
+        };
+        match term {
+            ox::Term::NamedNode(n) => {
+                object("uri", n.as_str().to_owned());
+                out.push(JsonEvent::EndObject);
+            }
+            ox::Term::BlankNode(b) => {
+                object("bnode", b.as_str().to_owned());
+                out.push(JsonEvent::EndObject);
+            }
+            ox::Term::Literal(l) => {
+                object("literal", l.value().to_owned());
+                if let Some(language) = l.language() {
+                    out.push(JsonEvent::ObjectKey("xml:lang".into()));
+                    out.push(JsonEvent::String(language.to_owned().into()));
+                    if let Some(direction) = l.direction() {
+                        out.push(JsonEvent::ObjectKey("its:dir".into()));
+                        out.push(JsonEvent::String(direction.to_string().into()));
+                    }
+                } else if l.datatype() != xsd::STRING {
+                    out.push(JsonEvent::ObjectKey("datatype".into()));
+                    out.push(JsonEvent::String(l.datatype().as_str().to_owned().into()));
+                }
+                out.push(JsonEvent::EndObject);
+            }
+            ox::Term::Triple(t) => {
+                out.push(JsonEvent::StartObject);
+                out.push(JsonEvent::ObjectKey("type".into()));
+                out.push(JsonEvent::String("triple".into()));
+                out.push(JsonEvent::ObjectKey("value".into()));
+                out.push(JsonEvent::StartObject);
+                out.push(JsonEvent::ObjectKey("subject".into()));
+                events_term(out, &t.subject.clone().into());
+                out.push(JsonEvent::ObjectKey("predicate".into()));
+                events_term(out, &t.predicate.clone().into());
+                out.push(JsonEvent::ObjectKey("object".into()));
+                events_term(out, &t.object);
+                out.push(JsonEvent::EndObject);
+                out.push(JsonEvent::EndObject);
+            }
+        }
+    }
+
+    /// An element of a sequence, or the sequence itself; `None` an empty slot.
+    fn events_stored(out: &mut Vec<JsonEvent<'static>>, term: Option<&Term>) {
+        match term {
+            None => {
+                out.push(JsonEvent::StartObject);
+                out.push(JsonEvent::ObjectKey("type".into()));
+                out.push(JsonEvent::String("undef".into()));
+                out.push(JsonEvent::EndObject);
+            }
+            Some(Term::Sequence(elements)) => {
+                out.push(JsonEvent::StartObject);
+                out.push(JsonEvent::ObjectKey("type".into()));
+                out.push(JsonEvent::String("seq".into()));
+                out.push(JsonEvent::ObjectKey("value".into()));
+                out.push(JsonEvent::StartArray);
+                for e in elements {
+                    events_stored(out, e.as_ref());
+                }
+                out.push(JsonEvent::EndArray);
+                out.push(JsonEvent::EndObject);
+            }
+            Some(t) => match t.to_oxrdf() {
+                Ok(ox) => events_term(out, &ox),
+                Err(_) => events_term(out, &ox::Literal::new_simple_literal(t.to_string()).into()),
+            },
+        }
+    }
+
+    /// The same bytes as the serializer's, row for row: escapes of every
+    /// control character, quotes and backslashes, text past ASCII, each kind
+    /// of term, an empty row and an answer with no row or no variable.
+    #[test]
+    fn json_as_the_serializer_writes_it() {
+        let v = |n: &str| ox::Variable::new_unchecked(n);
+        let all: String = (0u8..0x80).map(char::from).chain("é€😀\u{2028}".chars()).collect();
+        let iri = ox::NamedNode::new_unchecked("http://ex/a\"b\\c");
+        let terms: Vec<ox::Term> = vec![
+            iri.clone().into(),
+            ox::BlankNode::new_unchecked("b0").into(),
+            ox::Literal::new_simple_literal(all.clone()).into(),
+            ox::Literal::new_simple_literal("").into(),
+            ox::Literal::new_language_tagged_literal_unchecked("t\u{1}x", "en-us").into(),
+            ox::Literal::new_typed_literal("1.5", xsd::DECIMAL).into(),
+            ox::Literal::new_typed_literal("x", ox::NamedNode::new_unchecked("http://ex/t\"")).into(),
+            ox::Triple::new(iri.clone(), iri.clone(), ox::Literal::new_simple_literal("o\n")).into(),
+        ];
+        let vars = vec![v("a"), v("b\u{7f}"), v("c")];
+        let rows: Vec<Vec<(ox::Variable, ox::Term)>> = vec![
+            terms.iter().take(3).zip(&vars).map(|(t, v)| (v.clone(), t.clone())).collect(),
+            vec![],
+            terms.iter().skip(3).map(|t| (v("a"), t.clone())).collect(),
+            vec![(v("c"), terms[2].clone()), (v("a"), terms[7].clone())],
+        ];
+        for (variables, rows) in [(&vars[..], &rows[..]), (&vars[..], &[][..]), (&[][..], &rows[1..2])] {
+            let mut ours = Solutions::Json { out: Vec::new(), row: Vec::new(), rows: 0 };
+            ours.start(variables).unwrap();
+            for row in rows {
+                let values: Vec<(&ox::Variable, &ox::Term)> = row.iter().map(|(v, t)| (v, t)).collect();
+                ours.solution(variables, &values).unwrap();
+            }
+            let Solutions::Json { mut out, .. } = ours else { unreachable!() };
+            out.extend_from_slice(b"]}}");
+            assert_eq!(String::from_utf8(out).unwrap(), String::from_utf8(events_answer(variables, rows)).unwrap());
+        }
+    }
 
     #[test]
     fn turtle_number_forms() {
