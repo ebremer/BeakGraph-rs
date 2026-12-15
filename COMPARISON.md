@@ -59,9 +59,13 @@ The queries that changed most (best of two; *limit*: the 300 s limit reached; *r
 | `prokn/alzheimers_associated_genes` | 3.37 s | 0.45 s | **0.45 s** | 0.14 s |
 | `federation/fio-spatial-facilities-in-state` | refused | 1.69 s | **0.34 s** | 0.46 s |
 
-Where Java is still faster: PFAS (30 s of the 56 s), `scales/jail-population` (23 s; 16.0 s from the
-command line with dates read once a query, the next build's), `sockg/avg_soc_stock_by_state` (2 s), and 15
-under a second each, 1.3 s between them.
+Where Java is still faster: PFAS (30 s of the 56 s), `scales/jail-population` (23 s),
+`sockg/avg_soc_stock_by_state` (2 s), and 15 under a second each, 1.3 s between them.
+
+**The next build** (not yet live; from the command line, which adds some 0.4 s of start-up, all 114 asked,
+the same answers query for query): dates read once a query take `scales/jail-population` to 15.7 s, and a
+check looked up as soon as its variables are set takes PFAS to 46.4 s (Java 46.9 s). That leaves Java ahead
+by some 11 s in all: `scales/jail-population` 9 s, `sockg/avg_soc_stock_by_state` 2 s, and the 15 small ones.
 
 **Asked of both the same day.** On 2026-12-15 Java was asked again, then Rust, one after the other on port
 8891 (`sameday/` in the data). Java was started without `-Dbeakgraph.result.cache.mb=0` this time, and its

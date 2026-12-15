@@ -1166,13 +1166,15 @@ cannot be found.
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15;
       Rust 495 s over the 108 both answer, Java 615 s): `scales/jail-population` (16 s since dates are
       read once a query, from 29 s; Java 6.6 s: what is left is `spareval` writing each date out for the
-      comparison functions, and its cost a row); PFAS facilities (77 s, Java 47 s: three quarters index
-      reads, union lookups); small ones, under a second,
+      comparison functions, and its cost a row); `sockg/avg_soc_stock_by_state` (4.7 s, Java 2.8 s, not
+      yet profiled); small ones, under a second,
       where start-up and planning tell. Done 2026-12-15, each as the reference does it: a join decided
       before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
       only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and
       38 s to 2.6 s; PFAS, past the limit, answers); `MIN` and `MAX` of dates of one kind on ids in
-      `GroupOnIds` (`scales/booking-to-hearing`, 261 s to 19 s). A release build with fat LTO, one
+      `GroupOnIds` (`scales/booking-to-hearing`, 261 s to 19 s); and, the reference's order of lookups
+      not kept, a check looked up as soon as its variables are set (PFAS, 77 s to 46 s, Java 47 s - the
+      rows and their order the same). A release build with fat LTO, one
       codegen unit and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
       And where Jena's way costs: `prokn/lincs_kinase_perturbations`
       runs a pattern once a row of 583,124, as Jena does (111 s, Java 142 s) - hashed it took 41 s;

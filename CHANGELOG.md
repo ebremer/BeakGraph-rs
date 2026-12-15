@@ -101,6 +101,12 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   the expression; a comparison finds its operands by the terms `spareval` hands it, not by parsing them
   again. OKN's `scales/jail-population`, two date filters over rows by the million, answers in 16 s, from
   29 s (Java 6.6 s).
+- SPARQL: a triple pattern whose variables are all set by its turn - a check, which binds nothing - is
+  looked up as soon as they are set, before the lookups ordered ahead of it that it need not wait for. The
+  rows that pass, and their order, are the same. The reference orders a pattern against its first row, and
+  a value of that row can make a lookup that fans out look free: OKN's PFAS facilities example looked up the
+  facilities in each S2 cell, 7.2 million, before checking a state set before them. It answers in 46 s,
+  from 77 s (Java 47 s).
 - SPARQL: a filter `?v = <a> || ?v = <b>` (or `?v IN (<a>, <b>)`) over a pattern runs the pattern once
   for each term, the variable set to it, as Jena's `TransformFilterDisjunction` does, and its rows come
   in the terms' order, as Jena's do. It was a filter over every row of the pattern: OKN's

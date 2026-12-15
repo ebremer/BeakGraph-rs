@@ -638,6 +638,15 @@ impl<'d, 'a> Planner<'d, 'a> {
             order.extend(within.into_iter().map(|k| rest[piece.start + k]));
             rest_triples[piece].iter().for_each(|t| bind_all(t, &mut set));
         }
+        // A triple of a `GRAPH ?g` binds `?g` until one has: none is a check before that.
+        let graph_set = match &self.graph {
+            Some(NamedNodePattern::Variable(g)) => outer.contains(g),
+            _ => true,
+        };
+        if rewrites.is_empty() && graph_set {
+            let seeds = triples.iter().filter(|t| seeded(t)).count();
+            order = checks_first(triples, order, seeds, outer);
+        }
         Ok((order, rewrites))
     }
 
@@ -1984,6 +1993,34 @@ fn variables(t: &TriplePattern, out: &mut Vec<Variable>) {
     term(&t.object, out);
 }
 
+/// `order` with each triple whose variables are all set by its turn - a
+/// check, which binds nothing and keeps or removes each row - put before the
+/// first of the triples after `from` it need not wait for: the rows that pass,
+/// and their order, are the same, and fewer reach what it was after. The
+/// reference's order of lookups is not: it orders a pattern against its first
+/// row, and a value that row gives may make a lookup that fans out look free.
+/// OKN's PFAS facilities example looked up the facilities in each S2 cell, 7.2
+/// million, before it checked a state bound before them, for 377,525 rows.
+fn checks_first(triples: &[TriplePattern], order: Vec<usize>, from: usize, outer: &HashSet<Variable>) -> Vec<usize> {
+    let from = from.min(order.len());
+    let mut set = outer.clone();
+    let mut done = order[..from].to_vec();
+    done.iter().for_each(|&i| bind_all(&triples[i], &mut set));
+    let mut rest = order[from..].to_vec();
+    while !rest.is_empty() {
+        let set_now = |i: &usize| {
+            let mut vars = Vec::new();
+            variables(&triples[*i], &mut vars);
+            vars.iter().all(|v| set.contains(v))
+        };
+        let next = rest.iter().position(set_now).unwrap_or(0);
+        let i = rest.remove(next);
+        bind_all(&triples[i], &mut set);
+        done.push(i);
+    }
+    done
+}
+
 fn bind_all(t: &TriplePattern, set: &mut HashSet<Variable>) {
     let mut vars = Vec::new();
     variables(t, &mut vars);
@@ -2208,4 +2245,39 @@ pub(super) fn predicate_id(dataset: &Dataset<'_>, p: &NamedNode) -> crate::Resul
         Node::Object(id) if id <= dataset.state.num_entities => dataset.predicate_id(id)?,
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn triple(s: &str, p: &str, o: &str) -> TriplePattern {
+        let term = |t: &str| match t.strip_prefix('?') {
+            Some(v) => TermPattern::Variable(Variable::new_unchecked(v)),
+            None => TermPattern::NamedNode(NamedNode::new_unchecked(t)),
+        };
+        TriplePattern { subject: term(s), predicate: NamedNodePattern::NamedNode(NamedNode::new_unchecked(p)), object: term(o) }
+    }
+
+    /// A check comes as soon as its variables are set, the others in their order; the triples before
+    /// `from` stay first.
+    #[test]
+    fn checks_come_as_soon_as_their_variables_are_set() {
+        let triples = [
+            triple("?f", "http://ex/within", "?cell"),
+            triple("?state", "http://ex/type", "http://ex/State"),
+            triple("?f", "http://ex/type", "http://ex/Facility"),
+            triple("?f", "http://ex/label", "?name"),
+        ];
+        let set = |vs: &[&str]| vs.iter().map(|v| Variable::new_unchecked(*v)).collect::<HashSet<_>>();
+        // The state and the cell set before: the state's check first, the facility's after the facility is found.
+        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 0, &set(&["state", "cell"])), vec![1, 0, 2, 3]);
+        // Nothing set before: the facility's check right after the facility is found, the state's
+        // triple, which binds the state, in its place.
+        assert_eq!(checks_first(&triples, vec![0, 3, 2, 1], 0, &set(&[])), vec![0, 2, 3, 1]);
+        // The first triple stays first.
+        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 1, &set(&["state", "cell"])), vec![0, 1, 2, 3]);
+        // A check after one that binds its variable: right after it.
+        assert_eq!(checks_first(&triples, vec![0, 3, 2], 0, &set(&["cell"])), vec![0, 2, 3]);
+    }
 }
