@@ -1163,22 +1163,28 @@ cannot be found.
       `xtask`. A region of a store was a raw pointer into its owner, the HDF5 reader's arena of remote
       reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
-- [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15;
-      Rust 495 s over the 108 both answer, Java 615 s): `scales/jail-population` (16 s since dates are
-      read once a query, from 29 s; Java 6.6 s: what is left is `spareval` writing each date out for the
-      comparison functions, and its cost a row); `sockg/avg_soc_stock_by_state` (4.7 s, Java 2.8 s, not
-      yet profiled); small ones, under a second,
-      where start-up and planning tell. Done 2026-12-15, each as the reference does it: a join decided
+- [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
+      evening: Rust 255 s over the 108 both answer, Java 615 s; Java faster on 14, by 2.7 s in all):
+      `sockg/avg_soc_stock_by_state` (4.7 s, Java 2.8 s: the samples of a unit looked up and then
+      checked for a date, 2 million rows for 92,000 - the sorted subject runs of the two lookups
+      intersected would read the 92,000, an operator `spareval` lacks); the rest under a second each,
+      where start-up and planning tell (`federation/fio-spatial-facilities-in-state` 0.34 s at noon,
+      0.52 s split among workers). Done 2026-12-15, each as the reference does it: a join decided
       before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
       only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and
-      38 s to 2.6 s; PFAS, past the limit, answers); `MIN` and `MAX` of dates of one kind on ids in
-      `GroupOnIds` (`scales/booking-to-hearing`, 261 s to 19 s); and, the reference's order of lookups
-      not kept, a check looked up as soon as its variables are set (PFAS, 77 s to 46 s, Java 47 s - the
-      rows and their order the same). A release build with fat LTO, one
-      codegen unit and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
-      And where Jena's way costs: `prokn/lincs_kinase_perturbations`
-      runs a pattern once a row of 583,124, as Jena does (111 s, Java 142 s) - hashed it took 41 s;
-      a join that is a sequence to Jena, hashed where counts say so, would beat both
+      38 s to 2.6 s); `MIN` and `MAX` of dates of one kind on ids in `GroupOnIds`
+      (`scales/booking-to-hearing`, 261 s to 19 s). And where the answer and its order are kept but
+      the reference's way of getting them is not: a check looked up as soon as its variables are set
+      (PFAS, 77 s to 46 s); a query's dates read once (`scales/jail-population`, 29 s to 16 s) and a
+      triple checked for a match where only its match matters (16 s to 4 s); a join hashed where the
+      answer is sorted and the counts say so (`prokn/lincs_kinase_perturbations`, 112 s to 45 s); the
+      endpoint's answers written through a buffer (2.2 GB, 46 s to 33 s); a query split among workers
+      (PFAS 7 s, lincs 20 s, jail-population 0.5 s). A release build with fat LTO, one codegen unit
+      and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
+- [ ] Aggregates split among workers beyond `GroupOnIds`'s shapes, and a `UNION` or `GRAPH` above the
+      first pattern (`sparql/parallel.rs` leaves them to one thread); an answer not sorted after
+      streamed from the workers rather than gathered whole (its results borrow the store, so the
+      workers are scoped to the call).
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release
