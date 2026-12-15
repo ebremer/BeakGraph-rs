@@ -184,6 +184,16 @@ pub(super) fn take(query: &mut Query) -> Option<Top> {
     Some(Top { selected, conditions, ties, distinct, reduced, early, start, length })
 }
 
+impl Top {
+    /// Whether duplicates of the selected variables are removed (`DISTINCT`) before the
+    /// sort, which then breaks ties by them alone: a variable the query does
+    /// not select changes neither the answer nor its order, however many rows
+    /// it multiplies a solution into.
+    pub(super) fn distinct_first(&self) -> bool {
+        self.distinct && self.early
+    }
+}
+
 /// The variables a sub-SELECT `p` selects, if it is one with an `ORDER BY`:
 /// `[OFFSET/LIMIT] [DISTINCT|REDUCED] projection ORDER BY`.
 pub(super) fn sorted_select(p: &GraphPattern) -> Option<Vec<Variable>> {

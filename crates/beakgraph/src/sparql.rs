@@ -309,7 +309,8 @@ impl BeakGraph {
         let mut query = query.clone();
         self.sorted_subqueries(&mut query, options, &mut escaped)?;
         let top = order::take(&mut query);
-        let (query, dataset, evaluator) = self.plan(&query, options, escaped, top.is_some())?;
+        let sorting = top.as_ref().map(|t| Sorting { distinct_first: t.distinct_first() });
+        let (query, dataset, evaluator) = self.plan(&query, options, escaped, sorting)?;
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
@@ -337,7 +338,7 @@ impl BeakGraph {
             }
             other => other.clone(),
         };
-        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new(), false)?;
+        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new(), None)?;
         let evaluator = evaluator.compute_statistics();
         let mut prepared = evaluator.prepare(&query);
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -355,13 +356,13 @@ impl BeakGraph {
     }
 
     /// The query as it is evaluated, the dataset it reads, and the evaluator;
-    /// `sorted` when its top `ORDER BY` was taken out, to sort its answer after.
+    /// `sorting` when its top `ORDER BY` was taken out, to sort its answer after.
     fn plan(
         &self,
         query: &Query,
         options: &QueryOptions,
         escaped: Vec<ox::Term>,
-        sorted: bool,
+        sorting: Option<Sorting>,
     ) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
         let mut query = query.clone();
         // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
@@ -429,7 +430,7 @@ impl BeakGraph {
             let count = |pattern: &GraphPattern, cap: usize, limit: std::time::Duration| {
                 rows_within(&evaluator, &dataset, pattern, options.cancellation.as_ref(), cap, limit)
             };
-            reorder::query(&mut query, &dataset, &probe, &count, sorted)?;
+            reorder::query(&mut query, &dataset, &probe, &count, sorting)?;
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
@@ -443,6 +444,14 @@ impl BeakGraph {
         }
         Ok((query, dataset, evaluator))
     }
+}
+
+/// How a query whose top `ORDER BY` was taken out ([`order::take`]) is
+/// sorted after it is evaluated: what the planner may count on.
+#[derive(Clone, Copy)]
+pub(super) struct Sorting {
+    /// Duplicates of the selected variables are removed before the sort ([`order::Top::distinct_first`]).
+    pub(super) distinct_first: bool,
 }
 
 /// The prefix of the IRIs that stand for a blank node or a triple term in

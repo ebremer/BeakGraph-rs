@@ -89,10 +89,19 @@ const RIGHT_TIME: std::time::Duration = std::time::Duration::from_secs(2);
 /// into a chain of `LATERAL` joins in the reference's order, a pattern run
 /// once a row of what is before it ordered against the first such row,
 /// which `probe` finds.
-pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>, count: Count<'_>, sorted: bool) -> crate::Result<()> {
+pub(super) fn query(
+    query: &mut Query,
+    dataset: &Dataset<'_>,
+    probe: Probe<'_>,
+    count: Count<'_>,
+    sorting: Option<super::Sorting>,
+) -> crate::Result<()> {
     let mut planner = Planner::new(dataset, Some(probe))?;
     planner.count = Some(count);
-    planner.free = sorted || free_order(query);
+    planner.free = sorting.is_some() || free_order(query);
+    let (existence, top) = existence_only(query, sorting.is_some_and(|s| s.distinct_first));
+    planner.existence = existence;
+    planner.top = top;
     let default = dataset.state.default.clone();
     let pattern = walk::pattern_of(query);
     prepare(pattern);
@@ -104,6 +113,37 @@ pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>, 
         }
     }
     planned
+}
+
+/// The variables of `query` that matter only by whether the one triple
+/// that has them has a match, and how many projections its top scope has:
+/// with duplicates removed from its answer - `DISTINCT` at its top, or
+/// before its sort (`distinct_first`) - a variable it neither selects nor
+/// mentions anywhere but in one triple multiplies the rows it makes, never
+/// the answer, nor its order (the first of equal rows keeps its place). OKN's
+/// `scales/jail-population` read every register entry of each case only to
+/// keep the case, 4.1 million rows for 311,197.
+fn existence_only(query: &Query, distinct_first: bool) -> (HashSet<Variable>, usize) {
+    let Query::Select { pattern, .. } = query else { return (HashSet::new(), 0) };
+    let mut p = pattern;
+    if let GraphPattern::Slice { inner, .. } = p {
+        p = inner;
+    }
+    let distinct = match p {
+        GraphPattern::Distinct { inner } => {
+            p = inner;
+            true
+        }
+        _ => distinct_first,
+    };
+    let GraphPattern::Project { variables, .. } = p else { return (HashSet::new(), 0) };
+    if !distinct {
+        return (HashSet::new(), 1);
+    }
+    let mut counts: HashMap<Variable, usize> = HashMap::new();
+    walk::variables(pattern, &mut |v| *counts.entry(v.clone()).or_default() += 1);
+    let existence = counts.into_iter().filter(|(v, n)| *n == 1 && !variables.contains(v)).map(|(v, _)| v).collect();
+    (existence, 1)
 }
 
 /// Whether `query` - planned as it is, its `ORDER BY` in it (`explain`) -
@@ -295,6 +335,11 @@ struct Planner<'d, 'a> {
     count: Option<Count<'d>>,
     /// Whether the answer's order is its `ORDER BY`'s whatever the order of the rows before it ([`free_order`]).
     free: bool,
+    /// The variables a triple of the query's top scope binds that matter only by whether it has a
+    /// match ([`existence_only`]); none outside that scope.
+    existence: HashSet<Variable>,
+    /// The projections of the query's top scope still to be met, going in.
+    top: usize,
 }
 
 impl<'d, 'a> Planner<'d, 'a> {
@@ -310,6 +355,8 @@ impl<'d, 'a> Planner<'d, 'a> {
             graph: None,
             count: None,
             free: false,
+            existence: HashSet::new(),
+            top: 0,
         })
     }
 
@@ -338,6 +385,15 @@ impl<'d, 'a> Planner<'d, 'a> {
         self.before.push(before);
         let done = f(self);
         self.before.pop();
+        done
+    }
+
+    /// `f`, planning outside the query's top scope: a subquery, a group, the
+    /// right of a `MINUS`, an `EXISTS`, where how many rows a triple makes may matter.
+    fn outside(&mut self, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
+        let existence = std::mem::take(&mut self.existence);
+        let done = f(self);
+        self.existence = existence;
         done
     }
 
@@ -420,7 +476,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             }
             GraphPattern::Minus { left, right } => {
                 self.pattern(left, graphs, outer)?;
-                self.alone(|p| p.pattern(right, graphs, &HashSet::new()))
+                self.outside(|p| p.alone(|p| p.pattern(right, graphs, &HashSet::new())))
             }
             GraphPattern::LeftJoin { left, right, expression } => {
                 merge_bgps(left);
@@ -514,21 +570,28 @@ impl<'d, 'a> Planner<'d, 'a> {
                     Ok(())
                 })
             }
-            GraphPattern::Group { inner, aggregates, .. } => self.alone(|p| {
-                p.pattern(inner, graphs, &HashSet::new())?;
-                let set = with_fixed(&HashSet::new(), inner);
-                p.after(inner, |p| {
-                    for (_, a) in aggregates {
-                        if let AggregateExpression::FunctionCall { expr, .. } = a {
-                            p.expression(expr, graphs, &set)?;
+            GraphPattern::Group { inner, aggregates, .. } => self.outside(|p| {
+                p.alone(|p| {
+                    p.pattern(inner, graphs, &HashSet::new())?;
+                    let set = with_fixed(&HashSet::new(), inner);
+                    p.after(inner, |p| {
+                        for (_, a) in aggregates {
+                            if let AggregateExpression::FunctionCall { expr, .. } = a {
+                                p.expression(expr, graphs, &set)?;
+                            }
                         }
-                    }
-                    Ok(())
+                        Ok(())
+                    })
                 })
             }),
             GraphPattern::Project { inner, variables } => {
                 let set: HashSet<Variable> = variables.iter().filter(|v| outer.contains(*v)).cloned().collect();
-                self.pattern(inner, graphs, &set)
+                if self.top > 0 {
+                    // The query's own projection: its scope goes on below.
+                    self.top -= 1;
+                    return self.pattern(inner, graphs, &set);
+                }
+                self.outside(|p| p.pattern(inner, graphs, &set))
             }
             GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } | GraphPattern::Slice { inner, .. } => {
                 self.pattern(inner, graphs, outer)
@@ -574,7 +637,7 @@ impl<'d, 'a> Planner<'d, 'a> {
     /// Plans the patterns of the `EXISTS` in `e`, run once a row whose variables in `outer` are set.
     fn expression(&mut self, e: &mut Expression, graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<()> {
         match e {
-            Expression::Exists(p) => self.pattern(p, graphs, outer),
+            Expression::Exists(p) => self.outside(|planner| planner.pattern(p, graphs, outer)),
             Expression::Or(a, b)
             | Expression::And(a, b)
             | Expression::Equal(a, b)
@@ -625,12 +688,28 @@ impl<'d, 'a> Planner<'d, 'a> {
                 triples[i] = substitute(&triples[i], &[(e.variable.clone(), e.term.clone())]);
             }
         }
+        // A triple whose variables are set but for those only its match matters by
+        // ([`existence_only`]): whether it has one, not each.
+        let graph_set = match &self.graph {
+            Some(NamedNodePattern::Variable(g)) => outer.contains(g),
+            _ => true,
+        };
+        let mut set = outer.clone();
         let mut chain: Option<GraphPattern> = None;
         for (k, i) in order.into_iter().enumerate() {
             let next = GraphPattern::Bgp { patterns: vec![triples[i].clone()] };
-            let mut done = match chain {
-                None => next,
-                Some(left) => GraphPattern::Lateral { left: Box::new(left), right: Box::new(next) },
+            let mut vars = Vec::new();
+            variables(&triples[i], &mut vars);
+            let exists = graph_set
+                && vars.iter().any(|v| self.existence.contains(v))
+                && vars.iter().all(|v| set.contains(v) || self.existence.contains(v));
+            set.extend(vars);
+            let mut done = match (chain, exists) {
+                (None, false) => next,
+                (Some(left), false) => GraphPattern::Lateral { left: Box::new(left), right: Box::new(next) },
+                (left, true) => {
+                    GraphPattern::Filter { expr: Expression::Exists(Box::new(next)), inner: Box::new(left.unwrap_or_default()) }
+                }
             };
             for e in equal.iter().filter(|e| e.after == k + 1) {
                 let expression = match &e.term {
@@ -750,7 +829,7 @@ impl<'d, 'a> Planner<'d, 'a> {
         };
         if rewrites.is_empty() && graph_set {
             let seeds = triples.iter().filter(|t| seeded(t)).count();
-            order = checks_first(triples, order, seeds, outer);
+            order = checks_first(triples, order, seeds, outer, &self.existence);
         }
         Ok((order, rewrites))
     }
@@ -2106,17 +2185,24 @@ fn variables(t: &TriplePattern, out: &mut Vec<Variable>) {
 /// row, and a value that row gives may make a lookup that fans out look free.
 /// OKN's PFAS facilities example looked up the facilities in each S2 cell, 7.2
 /// million, before it checked a state bound before them, for 377,525 rows.
-fn checks_first(triples: &[TriplePattern], order: Vec<usize>, from: usize, outer: &HashSet<Variable>) -> Vec<usize> {
+fn checks_first(
+    triples: &[TriplePattern],
+    order: Vec<usize>,
+    from: usize,
+    outer: &HashSet<Variable>,
+    existence: &HashSet<Variable>,
+) -> Vec<usize> {
     let from = from.min(order.len());
     let mut set = outer.clone();
     let mut done = order[..from].to_vec();
     done.iter().for_each(|&i| bind_all(&triples[i], &mut set));
     let mut rest = order[from..].to_vec();
     while !rest.is_empty() {
+        // A variable only its match matters by ([`existence_only`]) is as good as set.
         let set_now = |i: &usize| {
             let mut vars = Vec::new();
             variables(&triples[*i], &mut vars);
-            vars.iter().all(|v| set.contains(v))
+            vars.iter().all(|v| set.contains(v) || existence.contains(v))
         };
         let next = rest.iter().position(set_now).unwrap_or(0);
         let i = rest.remove(next);
@@ -2375,14 +2461,18 @@ mod tests {
             triple("?f", "http://ex/label", "?name"),
         ];
         let set = |vs: &[&str]| vs.iter().map(|v| Variable::new_unchecked(*v)).collect::<HashSet<_>>();
+        let none = HashSet::new();
         // The state and the cell set before: the state's check first, the facility's after the facility is found.
-        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 0, &set(&["state", "cell"])), vec![1, 0, 2, 3]);
+        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 0, &set(&["state", "cell"]), &none), vec![1, 0, 2, 3]);
         // Nothing set before: the facility's check right after the facility is found, the state's
         // triple, which binds the state, in its place.
-        assert_eq!(checks_first(&triples, vec![0, 3, 2, 1], 0, &set(&[])), vec![0, 2, 3, 1]);
+        assert_eq!(checks_first(&triples, vec![0, 3, 2, 1], 0, &set(&[]), &none), vec![0, 2, 3, 1]);
         // The first triple stays first.
-        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 1, &set(&["state", "cell"])), vec![0, 1, 2, 3]);
+        assert_eq!(checks_first(&triples, vec![0, 1, 2, 3], 1, &set(&["state", "cell"]), &none), vec![0, 1, 2, 3]);
         // A check after one that binds its variable: right after it.
-        assert_eq!(checks_first(&triples, vec![0, 3, 2], 0, &set(&["cell"])), vec![0, 2, 3]);
+        assert_eq!(checks_first(&triples, vec![0, 3, 2], 0, &set(&["cell"]), &none), vec![0, 2, 3]);
+        // A triple whose other variable only its match matters by: a check once the facility is found.
+        assert_eq!(checks_first(&triples, vec![0, 3, 2], 0, &set(&["cell"]), &set(&["name"])), vec![0, 3, 2]);
+        assert_eq!(checks_first(&triples, vec![0, 2, 3], 0, &set(&["cell"]), &set(&["name"])), vec![0, 2, 3]);
     }
 }

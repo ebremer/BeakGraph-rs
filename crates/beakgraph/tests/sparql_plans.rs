@@ -572,3 +572,34 @@ fn a_sorted_answer_hashes_a_union_after_many_rows() {
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With duplicates removed from the answer, a triple whose variable nothing
+/// else reads matters only by whether it has a match: looked up as an
+/// existence check, not a row a match (OKN's scales/jail-population). Not
+/// without `DISTINCT`, nor where the variable is selected or read again. The
+/// answers, and their order, are the evaluator's.
+#[test]
+fn a_variable_read_once_is_checked_for_existence_under_distinct() {
+    let checked = [
+        "SELECT DISTINCT ?s WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
+        "SELECT DISTINCT ?s ?o WHERE { ?s p:link0 ?o . ?s p:value0 ?v . ?o p:link1 ?x } ORDER BY ?o ?s",
+        "SELECT DISTINCT ?o WHERE { ?s p:link0 ?o OPTIONAL { ?o p:name1 ?n . ?o p:tag0 ?t FILTER(?n != \"\") } }",
+    ];
+    let unchecked = [
+        "SELECT ?s WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
+        "SELECT DISTINCT ?s ?n WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
+        "SELECT DISTINCT ?s WHERE { ?s p:link0 ?o . ?o p:name1 ?n FILTER(?n != \"x\") }",
+        "SELECT DISTINCT ?s (COUNT(*) AS ?c) WHERE { ?s p:link0 ?o . ?o p:name1 ?n } GROUP BY ?s",
+    ];
+    let queries: Vec<String> = checked.iter().chain(&unchecked).map(|q| format!("{P}{q}")).collect();
+    same("gen/gen.h5", &queries);
+    same("sparql/sq.h5", &queries);
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    let plan = |q: &str| bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
+    for q in checked {
+        assert!(plan(q).contains("EXISTS"), "no existence check: {q}");
+    }
+    for q in unchecked {
+        assert!(!plan(q).contains("EXISTS"), "an existence check: {q}");
+    }
+}

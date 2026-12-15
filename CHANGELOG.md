@@ -84,6 +84,12 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   and the rest, run on its own, gets through its rows within 2 s. Jena runs the rest once a row: OKN's
   `prokn/lincs_kinase_perturbations` ran its `UNION` and what follows once each of 583,124 rows, 112 s;
   it answers in 47 s (Java 142 s), the same rows in the same order.
+- SPARQL: with duplicates removed from the answer - `DISTINCT` at the top, or before its sort - a triple
+  whose variable the query neither selects nor reads anywhere else matters only by whether it has a
+  match: it is looked up as an existence check, as soon as its other variables are set, not as a row a
+  match. The answer, and its order, are the same. OKN's `scales/jail-population` read every register
+  entry of each case only to keep the case, 4.1 million rows for 311,197; it answers in 3.9 s, from 16 s
+  (Java 6.6 s).
 - SPARQL: a join Jena hashes stays a hash join. spareval's planner could make it a loop over the side
   it estimated smaller, running the other side once a row in an order planned for running it once.
 - SPARQL: whether a join runs once a row or is hashed is decided as Jena decides it, on the joins as
