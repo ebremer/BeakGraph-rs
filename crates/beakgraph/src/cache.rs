@@ -5,8 +5,10 @@
 //! Each entry has a weight, and the cache holds at most its capacity in
 //! weight; past that it drops entries by the CLOCK rule (an entry used since
 //! the hand last passed it is passed over once), which keeps what is used
-//! again and costs one bit an entry. The entries are spread over shards by
-//! their hash, each behind its own lock, so that threads seldom wait.
+//! again and costs one bit an entry. A new entry takes the slot the hand
+//! freed for it, just behind the hand: it has a whole turn to be used before
+//! the hand comes back to it. The entries are spread over shards by their
+//! hash, each behind its own lock, so that threads seldom wait.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
@@ -18,8 +20,10 @@ const SHARDS: usize = 16;
 
 struct Shard<K, V> {
     map: HashMap<K, (V, u32, bool), FastBuild>,
-    /// The keys, in the order the hand passes them.
-    ring: Vec<K>,
+    /// The keys, in the order the hand passes them; `None` a slot freed and not yet taken.
+    ring: Vec<Option<K>>,
+    /// The freed slots, the last freed last.
+    free: Vec<usize>,
     hand: usize,
     weight: u64,
     capacity: u64,
@@ -36,23 +40,29 @@ impl<K: Hash + Eq + Clone, V: Clone> Shard<K, V> {
         if self.map.contains_key(&k) || u64::from(weight) > self.capacity {
             return;
         }
-        while self.weight + u64::from(weight) > self.capacity && !self.ring.is_empty() {
+        while self.weight + u64::from(weight) > self.capacity && !self.map.is_empty() {
             if self.hand >= self.ring.len() {
                 self.hand = 0;
             }
-            let key = &self.ring[self.hand];
-            let entry = self.map.get_mut(key).expect("every key of the ring is in the map");
-            if entry.2 {
-                entry.2 = false;
-                self.hand += 1;
-            } else {
-                self.weight -= u64::from(entry.1);
-                self.map.remove(key);
-                self.ring.swap_remove(self.hand);
+            if let Some(key) = &self.ring[self.hand] {
+                let entry = self.map.get_mut(key).expect("every key of the ring is in the map");
+                if entry.2 {
+                    entry.2 = false;
+                } else {
+                    self.weight -= u64::from(entry.1);
+                    self.map.remove(key);
+                    self.ring[self.hand] = None;
+                    self.free.push(self.hand);
+                }
             }
+            self.hand += 1;
+        }
+        // The slot freed last, just behind the hand, or a new one.
+        match self.free.pop() {
+            Some(slot) => self.ring[slot] = Some(k.clone()),
+            None => self.ring.push(Some(k.clone())),
         }
         self.weight += u64::from(weight);
-        self.ring.push(k.clone());
         self.map.insert(k, (v, weight, false));
     }
 }
@@ -74,7 +84,9 @@ impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
         let per = capacity.div_ceil(SHARDS as u64).max(1);
         Cache {
             shards: (0..SHARDS)
-                .map(|_| Mutex::new(Shard { map: HashMap::default(), ring: Vec::new(), hand: 0, weight: 0, capacity: per }))
+                .map(|_| {
+                    Mutex::new(Shard { map: HashMap::default(), ring: Vec::new(), free: Vec::new(), hand: 0, weight: 0, capacity: per })
+                })
                 .collect(),
             hasher: FastBuild::default(),
         }
@@ -100,6 +112,7 @@ impl<K: Hash + Eq + Clone, V: Clone> Cache<K, V> {
             let mut s = shard.lock().unwrap_or_else(|e| e.into_inner());
             s.map.clear();
             s.ring.clear();
+            s.free.clear();
             s.hand = 0;
             s.weight = 0;
         }
@@ -139,5 +152,34 @@ mod tests {
         assert!(kept <= 16 * 8, "bounded: {kept}");
         assert_eq!(c.get_or_try(&5000, |_| 1, || Ok::<_, ()>(7)), Ok(7));
         assert_eq!(c.get(&5000), Some(7));
+    }
+
+    /// A cache full of what others used keeps what is used now, from its
+    /// second use on. A new entry used to take the place of the last one in
+    /// the hand's turn and be the next to go: a full cache kept its old
+    /// entries and dropped each new one at the next insert (OKN's
+    /// alzheimers_associated_genes took 0.085 s on a fresh endpoint and 0.42 s
+    /// after the registry's other examples, its dictionary blocks decoded
+    /// again each time).
+    #[test]
+    fn a_full_cache_keeps_what_is_used_now() {
+        let mut shard: Shard<u64, u64> =
+            Shard { map: HashMap::default(), ring: Vec::new(), free: Vec::new(), hand: 0, weight: 0, capacity: 8 };
+        for old in 0..8 {
+            shard.insert(old, old, 1);
+        }
+        let mut misses = Vec::new();
+        for _ in 0..4 {
+            let mut missed = 0;
+            for k in 100..104 {
+                if shard.get(&k).is_none() {
+                    missed += 1;
+                    shard.insert(k, k, 1);
+                }
+            }
+            misses.push(missed);
+        }
+        assert_eq!(misses, [4, 0, 0, 0]);
+        assert!(shard.weight <= shard.capacity);
     }
 }
