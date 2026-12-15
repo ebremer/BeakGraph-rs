@@ -420,7 +420,11 @@ impl BeakGraph {
             let count = |pattern: &GraphPattern, cap: usize, limit: std::time::Duration| {
                 rows_within(&evaluator, &dataset, pattern, options.cancellation.as_ref(), cap, limit)
             };
-            reorder::query(&mut query, &dataset, &probe, &count, sorting)?;
+            let keep = |pattern: &GraphPattern| {
+                let plain = !recipe.sequences && dataset.state.escaped.is_empty();
+                plain.then(|| kept_rows(&evaluator, &dataset, pattern, options.cancellation.as_ref())).flatten()
+            };
+            reorder::query(&mut query, &dataset, &probe, &count, &keep, sorting)?;
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
@@ -1021,6 +1025,48 @@ fn first_row(
 ) -> Option<HashMap<Variable, ox::Term>> {
     let row = alone(evaluator, dataset, pattern, cancel, FIRST_ROW, |mut solutions| solutions.next().and_then(std::result::Result::ok))?;
     Some(row.iter().map(|(v, t)| (v.clone(), t.clone())).collect())
+}
+
+/// The rows [`kept_rows`] keeps at most.
+const KEPT_ROWS: usize = 1_000_000;
+
+/// The solutions of `pattern`, run on its own to the last as the query runs
+/// it - its dates compared as [`temporal`] compares them, the rewrite the
+/// query has once planned - as the `VALUES` of them, in their order. `None`
+/// past [`KEPT_ROWS`] rows, with a blank node or a triple term among them
+/// (no `VALUES` holds one), or the query stopped meanwhile.
+fn kept_rows(
+    evaluator: &QueryEvaluator,
+    dataset: &Dataset<'_>,
+    pattern: &GraphPattern,
+    cancel: Option<&Cancellation>,
+) -> Option<GraphPattern> {
+    use spargebra::term::GroundTerm;
+    let mut query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
+    let dated = temporal::query(&mut query);
+    let Query::Select { pattern, .. } = query else { unreachable!("made a SELECT") };
+    let evaluator = if dated { temporal::with_functions(evaluator.clone(), &dataset.state.temporal) } else { evaluator.clone() };
+    let recording = dataset.state.recording_temporal.replace(dated);
+    let rows = alone(&evaluator, dataset, &pattern, cancel, std::time::Duration::MAX, |solutions| {
+        let variables = solutions.variables().to_vec();
+        let mut bindings = Vec::new();
+        for solution in solutions {
+            let solution = solution.ok()?;
+            if bindings.len() == KEPT_ROWS {
+                return None;
+            }
+            let row = variables.iter().map(|v| match solution.get(v) {
+                None => Some(None),
+                Some(ox::Term::NamedNode(n)) => Some(Some(GroundTerm::NamedNode(n.clone()))),
+                Some(ox::Term::Literal(l)) => Some(Some(GroundTerm::Literal(l.clone()))),
+                Some(_) => None,
+            });
+            bindings.push(row.collect::<Option<Vec<_>>>()?);
+        }
+        Some(GraphPattern::Values { variables, bindings })
+    });
+    dataset.state.recording_temporal.set(recording);
+    rows
 }
 
 /// How many solutions `pattern` has, counted up to `cap`, as `evaluator`

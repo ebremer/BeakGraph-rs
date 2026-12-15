@@ -91,6 +91,14 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- SPARQL: a sequence whose left side is a group or a sort - a subquery that aggregates, one sorted and
+  cut by a `LIMIT` - at the top of the query with nothing before it is run once. The planner runs that
+  side to order the triples after it against its first row, which comes only with its last; its rows
+  are now kept, read again by the planner's later looks and by the query as the `VALUES` of them, in
+  their order, its dates compared as the query compares them. Not kept: past a million rows, with a
+  blank node among them, where it runs once a row (an `OPTIONAL`, an `EXISTS`, the right of a
+  sequence) or in each named graph. OKN's `sockg/avg_soc_stock_by_state` ran its subquery three times;
+  it answers in 2.0 s, from 4.6 s (Java 2.8 s).
 - Index lookups read less of the store: a graph's run of the first level, where every lookup in it
   starts, is kept by each thread for the next (two `select1` over a level with a set bit an entity of
   the store); and `select1` searches every 1,024th entry of the stored superblock counts, read once,

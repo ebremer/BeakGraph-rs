@@ -618,3 +618,74 @@ fn a_minus_from_nothing_builds_nothing() {
     assert!(!plan(empty).contains("AntiJoin"), "{}", plan(empty));
     assert!(plan(full).contains("AntiJoin"), "{}", plan(full));
 }
+
+/// A subquery that groups, run once before the triples after it and nothing
+/// before it: its rows, which the planner runs it for to order those triples
+/// against the first, are kept and are the query's (OKN's
+/// `sockg/avg_soc_stock_by_state`). Its comparisons of values that may be
+/// dates are Jena's, as in the query (spareval's would keep fewer rows); where it runs once a row - in an
+/// `OPTIONAL`, an `EXISTS` - or a row holds a blank node, it is not kept. The
+/// answers are the evaluator's either way.
+#[test]
+fn a_grouped_subquery_before_triples_is_run_once() {
+    use beakgraph::convert::{BuildOptions, convert_with};
+    use beakgraph::void::VoidMode;
+    let dir = std::env::temp_dir().join(format!("beakgraph-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ex, xsd) = ("http://ex/", "http://www.w3.org/2001/XMLSchema#");
+    let mut nt = String::new();
+    for i in 0..400u32 {
+        let (unit, day) = (i % 23, 1 + i % 5);
+        // A day written as the next one five hours east, which Jena reads at its UTC date and spareval does not.
+        let date = if i % 7 == 0 { format!("2020-01-0{}+05:00", day + 1) } else { format!("2020-01-0{day}Z") };
+        nt.push_str(&format!("<{ex}s{i}> <{ex}unit> <{ex}u{unit}> .\n"));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}date> \"{date}\"^^<{xsd}date> .\n"));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}value> \"{}\"^^<{xsd}double> .\n", 0.1 * f64::from(i % 13)));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}taken> \"2020-01-0{day}Z\"^^<{xsd}date> .\n"));
+    }
+    for unit in 0..23u32 {
+        nt.push_str(&format!("<{ex}u{unit}> <{ex}within> <{ex}c{}> .\n", unit % 4));
+        nt.push_str(&format!("<{ex}u{unit}> <{ex}tag> _:t{unit} .\n"));
+    }
+    for county in 0..4u32 {
+        nt.push_str(&format!("<{ex}c{county}> <{ex}within> <{ex}st{}> .\n", county % 2));
+    }
+    for state in 0..2u32 {
+        nt.push_str(&format!("<{ex}st{state}> <{ex}label> \"State {state}\" .\n"));
+    }
+    let source = dir.join("kept.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("kept.h5");
+    let options = BuildOptions { void: Some(VoidMode::Exact), ..Default::default() };
+    convert_with(&[source.as_path()], None, &store, None, &options).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let grouped = "{ SELECT ?e ?d (SUM(?v) AS ?total) WHERE { ?s ex:unit ?e ; ex:date ?d ; ex:value ?v ; ex:taken ?t FILTER(?d = ?t) } GROUP BY ?e ?d }";
+    let kept = [
+        format!(
+            "SELECT ?label (AVG(?total) AS ?mean) WHERE {{ {grouped} ?e ex:within ?c . ?c ex:within ?st . ?st ex:label ?label }} GROUP BY ?label"
+        ),
+        format!("SELECT * WHERE {{ {grouped} ?e ex:within ?c . ?c ex:within ?st }} ORDER BY ?e ?d ?c"),
+        "SELECT * WHERE { { SELECT ?e (MAX(?v) AS ?top) WHERE { ?s ex:unit ?e ; ex:value ?v } GROUP BY ?e ORDER BY DESC(?top) ?e LIMIT 5 } ?e ex:within ?c }".to_owned(),
+    ];
+    let not_kept = [
+        format!("SELECT * WHERE {{ ?c ex:within ?st OPTIONAL {{ {grouped} ?e ex:within ?c }} }}"),
+        format!("SELECT ?c WHERE {{ ?c ex:within ?st FILTER EXISTS {{ {grouped} ?e ex:within ?c }} }}"),
+        "SELECT * WHERE { { SELECT ?e (SAMPLE(?b) AS ?tag) WHERE { ?e ex:tag ?b } GROUP BY ?e } ?e ex:within ?c }".to_owned(),
+    ];
+    let all: Vec<String> = kept.iter().chain(&not_kept).map(|q| format!("PREFIX ex: <{ex}> {q}")).collect();
+    let mut failures = Vec::new();
+    for q in &all {
+        let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
+        assert_ne!(plain, "error", "{q}");
+        if plain != planned {
+            failures.push(format!("{q}\nplain:   {plain}\nplanned: {planned}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    for (i, q) in all.iter().enumerate() {
+        assert_eq!(plan(q).contains("StaticBindings"), i < kept.len(), "{q}\n{}", plan(q));
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}

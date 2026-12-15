@@ -75,6 +75,10 @@ pub(super) type Probe<'p> = &'p dyn Fn(&GraphPattern) -> Option<HashMap<Variable
 /// does not get through them all.
 pub(super) type Count<'p> = &'p dyn Fn(&GraphPattern, usize, std::time::Duration) -> Option<usize>;
 
+/// What runs a pattern on its own to its last row, as the query runs it: the
+/// `VALUES` of its rows, in their order; `None` when they cannot be kept.
+pub(super) type Keep<'p> = &'p dyn Fn(&GraphPattern) -> Option<GraphPattern>;
+
 /// The rows of what is before a `UNION`, a subquery or a group in a sequence
 /// from which, the order of the answer free, a hash join may be cheaper than
 /// running it once a row of them: counted for up to [`LEFT_TIME`].
@@ -96,10 +100,12 @@ pub(super) fn query(
     dataset: &Dataset<'_>,
     probe: Probe<'_>,
     count: Count<'_>,
+    keep: Keep<'_>,
     sorting: Option<super::Sorting>,
 ) -> crate::Result<()> {
     let mut planner = Planner::new(dataset, Some(probe))?;
     planner.count = Some(count);
+    planner.keep = Some(keep);
     planner.free = sorting.is_some() || free_order(query);
     let (existence, top) = existence_only(query, sorting.is_some_and(|s| s.distinct_first));
     planner.existence = existence;
@@ -115,6 +121,21 @@ pub(super) fn query(
         }
     }
     planned
+}
+
+/// Whether `p`'s first row comes only once all its rows are made: a group or
+/// a sort under the modifiers, projections and assignments over it.
+fn last_first(p: &GraphPattern) -> bool {
+    match p {
+        GraphPattern::Group { .. } | GraphPattern::OrderBy { .. } => true,
+        GraphPattern::Project { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::Filter { inner, .. } => last_first(inner),
+        _ => false,
+    }
 }
 
 /// The variables of `query` that matter only by whether the one triple
@@ -343,6 +364,11 @@ struct Planner<'d, 'a> {
     existence: HashSet<Variable>,
     /// The projections of the query's top scope still to be met, going in.
     top: usize,
+    /// What keeps a pattern's rows, if anything does ([`Planner::kept`]).
+    keep: Option<Keep<'d>>,
+    /// Whether the pattern being planned runs once in the query, nothing set before it: not
+    /// once a row of what is before it, nor in an `EXISTS`.
+    once: bool,
 }
 
 impl<'d, 'a> Planner<'d, 'a> {
@@ -360,6 +386,8 @@ impl<'d, 'a> Planner<'d, 'a> {
             free: false,
             existence: HashSet::new(),
             top: 0,
+            keep: None,
+            once: true,
         })
     }
 
@@ -381,14 +409,38 @@ impl<'d, 'a> Planner<'d, 'a> {
 
     /// `f`, planning what runs once a row of `before`.
     fn after(&mut self, before: &GraphPattern, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
-        if !self.probing() {
-            return f(self);
-        }
-        let before = self.in_graph(before.clone());
-        self.before.push(before);
-        let done = f(self);
-        self.before.pop();
+        let once = std::mem::replace(&mut self.once, false);
+        let done = if self.probing() {
+            let before = self.in_graph(before.clone());
+            self.before.push(before);
+            let done = f(self);
+            self.before.pop();
+            done
+        } else {
+            f(self)
+        };
+        self.once = once;
         done
+    }
+
+    /// `p`, the left of a sequence, made into the `VALUES` of its rows where
+    /// it runs once with nothing before it and its first row comes only with
+    /// the last - a group, a sort: the rows the planner runs it for, to order
+    /// what is after it against the first, are then the query's too. OKN's
+    /// `sockg/avg_soc_stock_by_state` ran its subquery three times, twice to
+    /// plan the triples after it.
+    fn kept(&mut self, p: &mut GraphPattern) {
+        let Some(keep) = self.keep else { return };
+        if !self.once || !self.before.is_empty() || !self.probing() || !last_first(p) {
+            return;
+        }
+        // A subquery under `GRAPH ?g` runs in each named graph.
+        if matches!(self.graph, Some(NamedNodePattern::Variable(_))) {
+            return;
+        }
+        if let Some(rows) = keep(&self.in_graph(p.clone())) {
+            *p = rows;
+        }
     }
 
     /// `f`, planning outside the query's top scope: a subquery, a group, the
@@ -491,6 +543,7 @@ impl<'d, 'a> Planner<'d, 'a> {
                 }
                 self.pattern(left, graphs, outer)?;
                 let set = with_fixed(outer, left);
+                self.kept(left);
                 self.after(left, |p| p.pattern(right, graphs, &set))
             }
             GraphPattern::Union { left, right } => {
@@ -643,6 +696,8 @@ impl<'d, 'a> Planner<'d, 'a> {
         };
         let (mut left, mut right) = (chain(&parts[..k]), chain(&parts[k..]));
         self.pattern(&mut left, graphs, outer)?;
+        let set = with_fixed(outer, &left);
+        self.kept(&mut left);
         if count(&self.in_graph(left.clone()), LEFT_ROWS, LEFT_TIME).is_none() {
             let mut alone = right.clone();
             self.alone(|p| p.pattern(&mut alone, graphs, &HashSet::new()))?;
@@ -652,7 +707,6 @@ impl<'d, 'a> Planner<'d, 'a> {
                 return Ok(Some(GraphPattern::Join { left: Box::new(left), right: Box::new(alone) }));
             }
         }
-        let set = with_fixed(outer, &left);
         self.after(&left, |p| p.pattern(&mut right, graphs, &set))?;
         Ok(Some(GraphPattern::Lateral { left: Box::new(left), right: Box::new(right) }))
     }
@@ -660,7 +714,12 @@ impl<'d, 'a> Planner<'d, 'a> {
     /// Plans the patterns of the `EXISTS` in `e`, run once a row whose variables in `outer` are set.
     fn expression(&mut self, e: &mut Expression, graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<()> {
         match e {
-            Expression::Exists(p) => self.outside(|planner| planner.pattern(p, graphs, outer)),
+            Expression::Exists(p) => {
+                let once = std::mem::replace(&mut self.once, false);
+                let done = self.outside(|planner| planner.pattern(p, graphs, outer));
+                self.once = once;
+                done
+            }
             Expression::Or(a, b)
             | Expression::And(a, b)
             | Expression::Equal(a, b)
