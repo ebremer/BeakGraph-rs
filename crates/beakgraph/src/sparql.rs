@@ -309,7 +309,7 @@ impl BeakGraph {
         let mut query = query.clone();
         self.sorted_subqueries(&mut query, options, &mut escaped)?;
         let top = order::take(&mut query);
-        let (query, dataset, evaluator) = self.plan(&query, options, escaped)?;
+        let (query, dataset, evaluator) = self.plan(&query, options, escaped, top.is_some())?;
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
@@ -337,7 +337,7 @@ impl BeakGraph {
             }
             other => other.clone(),
         };
-        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new())?;
+        let (query, dataset, evaluator) = self.plan(&query, options, Vec::new(), false)?;
         let evaluator = evaluator.compute_statistics();
         let mut prepared = evaluator.prepare(&query);
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -354,8 +354,15 @@ impl BeakGraph {
         })
     }
 
-    /// The query as it is evaluated, the dataset it reads, and the evaluator.
-    fn plan(&self, query: &Query, options: &QueryOptions, escaped: Vec<ox::Term>) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
+    /// The query as it is evaluated, the dataset it reads, and the evaluator;
+    /// `sorted` when its top `ORDER BY` was taken out, to sort its answer after.
+    fn plan(
+        &self,
+        query: &Query,
+        options: &QueryOptions,
+        escaped: Vec<ox::Term>,
+        sorted: bool,
+    ) -> Result<(Query, Dataset<'_>, QueryEvaluator)> {
         let mut query = query.clone();
         // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
         let bnode = scope::query(&mut query);
@@ -419,7 +426,10 @@ impl BeakGraph {
             // as the reference orders it against the first: the first row found by running what
             // is before it here, as far as its first row.
             let probe = |before: &GraphPattern| first_row(&evaluator, &dataset, before, options.cancellation.as_ref());
-            reorder::query(&mut query, &dataset, &probe)?;
+            let count = |pattern: &GraphPattern, cap: usize, limit: std::time::Duration| {
+                rows_within(&evaluator, &dataset, pattern, options.cancellation.as_ref(), cap, limit)
+            };
+            reorder::query(&mut query, &dataset, &probe, &count, sorted)?;
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
@@ -968,13 +978,51 @@ fn first_row(
     pattern: &GraphPattern,
     cancel: Option<&Cancellation>,
 ) -> Option<HashMap<Variable, ox::Term>> {
+    let row = alone(evaluator, dataset, pattern, cancel, FIRST_ROW, |mut solutions| solutions.next().and_then(std::result::Result::ok))?;
+    Some(row.iter().map(|(v, t)| (v.clone(), t.clone())).collect())
+}
+
+/// How many solutions `pattern` has, counted up to `cap`, as `evaluator`
+/// gives them over `dataset`: `None` when they are not all counted within
+/// `limit` (or `cap` reached), or the query is stopped meanwhile.
+fn rows_within(
+    evaluator: &QueryEvaluator,
+    dataset: &Dataset<'_>,
+    pattern: &GraphPattern,
+    cancel: Option<&Cancellation>,
+    cap: usize,
+    limit: std::time::Duration,
+) -> Option<usize> {
+    alone(evaluator, dataset, pattern, cancel, limit, |solutions| {
+        let mut n = 0;
+        for solution in solutions {
+            solution.ok()?;
+            n += 1;
+            if n >= cap {
+                return None;
+            }
+        }
+        Some(n)
+    })
+}
+
+/// `read` of the solutions of `pattern` run on its own, stopped after
+/// `limit` or when the query is.
+fn alone<R>(
+    evaluator: &QueryEvaluator,
+    dataset: &Dataset<'_>,
+    pattern: &GraphPattern,
+    cancel: Option<&Cancellation>,
+    limit: std::time::Duration,
+    read: impl FnOnce(QuerySolutionIter<'_>) -> Option<R>,
+) -> Option<R> {
     let token = spareval::CancellationToken::new();
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let (switch, query_stop) = (token.clone(), cancel.cloned());
     let started = std::time::Instant::now();
-    let _ = std::thread::Builder::new().name("first-row".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || {
         while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(std::time::Duration::from_millis(20)) {
-            if started.elapsed() >= FIRST_ROW || query_stop.as_ref().is_some_and(Cancellation::is_cancelled) {
+            if started.elapsed() >= limit || query_stop.as_ref().is_some_and(Cancellation::is_cancelled) {
                 switch.cancel();
                 return;
             }
@@ -984,12 +1032,12 @@ fn first_row(
     let evaluator = evaluator.clone().with_cancellation_token(token);
     let mut prepared = evaluator.prepare(&query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
-    let row = match prepared.execute(dataset.clone()) {
-        Ok(QueryResults::Solutions(mut solutions)) => solutions.next().and_then(std::result::Result::ok),
+    let read = match prepared.execute(dataset.clone()) {
+        Ok(QueryResults::Solutions(solutions)) => read(solutions),
         _ => None,
     };
     drop(done);
-    row.map(|s| s.iter().map(|(v, t)| (v.clone(), t.clone())).collect())
+    read
 }
 
 fn query_error(e: QueryEvaluationError) -> Error {

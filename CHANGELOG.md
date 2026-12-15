@@ -77,6 +77,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   a filter is placed as Jena's `TransformFilterPlacement` places it - through `BIND`s, sequences, the
   sides of a join, an `OPTIONAL`'s left, a `UNION`'s branches, a subquery - not only into a pattern of
   triples just under it.
+- SPARQL: where the answer is sorted - a top `ORDER BY`, which is sorted as Jena sorts after the query is
+  evaluated, every tie broken by the other variables, so that its order is the same whatever the order
+  of the rows - a sequence at the top of the query is cut before its first `UNION`, subquery or group and
+  hashed when that is cheaper: what is before it has 100,000 rows or more (counted for up to a second)
+  and the rest, run on its own, gets through its rows within 2 s. Jena runs the rest once a row: OKN's
+  `prokn/lincs_kinase_perturbations` ran its `UNION` and what follows once each of 583,124 rows, 112 s;
+  it answers in 47 s (Java 142 s), the same rows in the same order.
 - SPARQL: a join Jena hashes stays a hash join. spareval's planner could make it a loop over the side
   it estimated smaller, running the other side once a row in an order planned for running it once.
 - SPARQL: whether a join runs once a row or is hashed is decided as Jena decides it, on the joins as

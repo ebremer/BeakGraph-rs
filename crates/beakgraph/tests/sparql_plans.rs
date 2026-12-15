@@ -523,3 +523,52 @@ fn extremes_of_dates_on_ids_where_their_order_is_total() {
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A sequence cut before its `UNION`, hashed where the answer is sorted (its
+/// order the sort's, whatever the order of the rows) and what is before the
+/// `UNION` has many rows while the rest is quick on its own (OKN's
+/// prokn/lincs_kinase_perturbations); run once a row, as Jena runs it, where
+/// the answer is not sorted. The answers are the evaluator's either way.
+#[test]
+fn a_sorted_answer_hashes_a_union_after_many_rows() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-hashed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut nt = String::new();
+    for a in 0..400 {
+        nt.push_str(&format!("<http://ex/a{a}> <http://ex/p> \"{a}\" .\n"));
+    }
+    for b in 0..300 {
+        nt.push_str(&format!("<http://ex/b{b}> <http://ex/q> \"{b}\" .\n"));
+        let (r, s) = if b % 2 == 0 { ("r", "s") } else { ("s", "r") };
+        nt.push_str(&format!("<http://ex/b{b}> <http://ex/{r}> <http://ex/x{}> .\n", b % 7));
+        if b % 5 == 0 {
+            nt.push_str(&format!("<http://ex/b{b}> <http://ex/{s}> <http://ex/x{}> .\n", b % 3));
+        }
+    }
+    let source = dir.join("hashed.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("hashed.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let body = "?a <http://ex/p> ?v . ?b <http://ex/q> ?w { ?b <http://ex/r> ?x } UNION { ?b <http://ex/s> ?x }";
+    let sorted = format!("SELECT ?a ?b ?x WHERE {{ {body} }} ORDER BY ?x ?b DESC(?a) LIMIT 50");
+    let unsorted = format!("SELECT (COUNT(*) AS ?n) WHERE {{ {body} }}");
+    for q in [&sorted, &unsorted] {
+        assert_eq!(answer(&bg, q, true), answer(&bg, q, false), "{q}");
+    }
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    let (hashed, looped) = (plan(&sorted), plan(&unsorted));
+    assert!(hashed.contains("\"Join(HashBuild"), "not hashed: {hashed}");
+    assert!(!looped.contains("\"Join(HashBuild"), "hashed: {looped}");
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}

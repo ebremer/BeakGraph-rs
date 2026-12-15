@@ -71,12 +71,28 @@ const VOID_TRIPLES: &str = "http://rdfs.org/ns/void#triples";
 /// What runs a pattern as far as its first row: that row's values.
 pub(super) type Probe<'p> = &'p dyn Fn(&GraphPattern) -> Option<HashMap<Variable, oxrdf::Term>>;
 
+/// What counts a pattern's rows up to a number within a time: `None` when it
+/// does not get through them all.
+pub(super) type Count<'p> = &'p dyn Fn(&GraphPattern, usize, std::time::Duration) -> Option<usize>;
+
+/// The rows of what is before a `UNION`, a subquery or a group in a sequence
+/// from which, the order of the answer free, a hash join may be cheaper than
+/// running it once a row of them: counted for up to [`LEFT_TIME`].
+const LEFT_ROWS: usize = 100_000;
+const LEFT_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+/// What the rest of the sequence, run on its own, must get through within
+/// [`RIGHT_TIME`] to be hashed instead.
+const RIGHT_ROWS: usize = 2_000_000;
+const RIGHT_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Rewrites every basic graph pattern of `query` of more than one triple
 /// into a chain of `LATERAL` joins in the reference's order, a pattern run
 /// once a row of what is before it ordered against the first such row,
 /// which `probe` finds.
-pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>) -> crate::Result<()> {
+pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>, count: Count<'_>, sorted: bool) -> crate::Result<()> {
     let mut planner = Planner::new(dataset, Some(probe))?;
+    planner.count = Some(count);
+    planner.free = sorted || free_order(query);
     let default = dataset.state.default.clone();
     let pattern = walk::pattern_of(query);
     prepare(pattern);
@@ -88,6 +104,42 @@ pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>) 
         }
     }
     planned
+}
+
+/// Whether `query` - planned as it is, its `ORDER BY` in it (`explain`) -
+/// has the top `ORDER BY` that is sorted after it is evaluated, as Jena sorts,
+/// every condition tied broken by the other variables (`order::take`): its
+/// answer comes in that order whatever the order of the rows it sorts.
+fn free_order(query: &Query) -> bool {
+    let Query::Select { pattern, .. } = query else { return false };
+    let mut p = pattern;
+    if let GraphPattern::Slice { inner, .. } = p {
+        p = inner;
+    }
+    if let GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } = p {
+        p = inner;
+    }
+    if let GraphPattern::Project { inner, .. } = p {
+        p = inner;
+    }
+    matches!(p, GraphPattern::OrderBy { .. })
+}
+
+/// Whether `p` is what a sequence may be cut before to hash it: a `UNION`, a
+/// subquery, a group, a `MINUS` (under filters and a `GRAPH`).
+fn complex(p: &GraphPattern) -> bool {
+    match p {
+        GraphPattern::Union { .. }
+        | GraphPattern::Group { .. }
+        | GraphPattern::Project { .. }
+        | GraphPattern::Distinct { .. }
+        | GraphPattern::Reduced { .. }
+        | GraphPattern::Slice { .. }
+        | GraphPattern::OrderBy { .. }
+        | GraphPattern::Minus { .. } => true,
+        GraphPattern::Filter { inner, .. } | GraphPattern::Graph { inner, .. } => complex(inner),
+        _ => false,
+    }
 }
 
 /// What Jena's optimizer has made of `p` by the time it places filters, in
@@ -239,12 +291,26 @@ struct Planner<'d, 'a> {
     before: Vec<GraphPattern>,
     /// The `GRAPH` the pattern being planned is in.
     graph: Option<NamedNodePattern>,
+    /// What counts a pattern's rows, if anything does.
+    count: Option<Count<'d>>,
+    /// Whether the answer's order is its `ORDER BY`'s whatever the order of the rows before it ([`free_order`]).
+    free: bool,
 }
 
 impl<'d, 'a> Planner<'d, 'a> {
     fn new(dataset: &'d Dataset<'a>, probe: Option<Probe<'d>>) -> crate::Result<Self> {
         let statistics = statistics(dataset.bg)?;
-        Ok(Planner { dataset, counts: HashMap::new(), fresh: 0, statistics, probe, before: Vec::new(), graph: None })
+        Ok(Planner {
+            dataset,
+            counts: HashMap::new(),
+            fresh: 0,
+            statistics,
+            probe,
+            before: Vec::new(),
+            graph: None,
+            count: None,
+            free: false,
+        })
     }
 
     /// Whether a pattern's order depends on the values of the row it runs
@@ -295,6 +361,10 @@ impl<'d, 'a> Planner<'d, 'a> {
     /// Plans `pattern`, read over `graphs`, its variables in `outer` set before it.
     fn pattern(&mut self, pattern: &mut GraphPattern, graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<()> {
         merge_bgps(pattern);
+        if let Some(joined) = self.hashed(pattern, graphs, outer)? {
+            *pattern = joined;
+            return Ok(());
+        }
         match pattern {
             GraphPattern::Bgp { patterns } => {
                 if patterns.len() > 1 {
@@ -464,6 +534,41 @@ impl<'d, 'a> Planner<'d, 'a> {
                 self.pattern(inner, graphs, outer)
             }
         }
+    }
+
+    /// A sequence of `pattern`, at the top of a query whose answer's order its
+    /// `ORDER BY` fixes, planned cut before its first `UNION`, subquery or
+    /// group: a hash join of the two parts where that is cheaper - what is
+    /// before, planned, has [`LEFT_ROWS`] rows or more, and the rest, planned
+    /// on its own, gets through its rows within [`RIGHT_TIME`] - and the rest
+    /// run once a row of what is before otherwise, as Jena runs it (OKN's
+    /// `prokn/lincs_kinase_perturbations` ran it once each of 583,124 rows,
+    /// 112 s; on its own it takes 0.6 s). `None` when it is not such a sequence.
+    fn hashed(&mut self, pattern: &GraphPattern, graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<Option<GraphPattern>> {
+        let Some(count) = self.count else { return Ok(None) };
+        if !self.free || !self.before.is_empty() || !matches!(pattern, GraphPattern::Lateral { right, .. } if !marked(right)) {
+            return Ok(None);
+        }
+        let mut parts = Vec::new();
+        sequence_parts(pattern.clone(), &mut parts);
+        let Some(k) = (1..parts.len()).find(|&k| complex(&parts[k])) else { return Ok(None) };
+        let chain = |ps: &[GraphPattern]| {
+            ps.iter().cloned().reduce(|l, r| GraphPattern::Lateral { left: Box::new(l), right: Box::new(r) }).expect("parts")
+        };
+        let (mut left, mut right) = (chain(&parts[..k]), chain(&parts[k..]));
+        self.pattern(&mut left, graphs, outer)?;
+        if count(&self.in_graph(left.clone()), LEFT_ROWS, LEFT_TIME).is_none() {
+            let mut alone = right.clone();
+            self.alone(|p| p.pattern(&mut alone, graphs, &HashSet::new()))?;
+            if count(&self.in_graph(alone.clone()), RIGHT_ROWS, RIGHT_TIME).is_some() {
+                hash_join(&mut left);
+                hash_join(&mut alone);
+                return Ok(Some(GraphPattern::Join { left: Box::new(left), right: Box::new(alone) }));
+            }
+        }
+        let set = with_fixed(outer, &left);
+        self.after(&left, |p| p.pattern(&mut right, graphs, &set))?;
+        Ok(Some(GraphPattern::Lateral { left: Box::new(left), right: Box::new(right) }))
     }
 
     /// Plans the patterns of the `EXISTS` in `e`, run once a row whose variables in `outer` are set.
