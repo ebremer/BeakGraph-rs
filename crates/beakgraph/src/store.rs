@@ -1,7 +1,8 @@
 //! An open store: the dictionary, the two indexes and the role lists (SPEC §4).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 
 use crate::bits::IdSeq;
 use crate::container::{Container, Group, Store};
@@ -49,6 +50,9 @@ pub struct BeakGraph {
     /// The URL the store is served from, against which its document-relative
     /// IRIs are resolved on the way out (and named on the way in).
     base: Option<Box<str>>,
+    /// The graphs each predicate is in, and each predicate with an object: where a read of
+    /// several graphs looks.
+    holders: Holders,
     /// What the query planner read of the store's counts, kept for the next
     /// query, as the reference keeps its `PredicateFigures`.
     #[cfg(feature = "sparql")]
@@ -138,6 +142,7 @@ impl BeakGraph {
             gspo,
             gpos,
             base: None,
+            holders: Holders::default(),
             #[cfg(feature = "sparql")]
             planning: Default::default(),
         })
@@ -374,6 +379,18 @@ impl BeakGraph {
         predicate: Option<u64>,
         object: Bound,
     ) -> UnionQuadIds<'_> {
+        let mut graphs = graphs;
+        // Only the graphs that hold the predicate - with the object, when it is one id: a graph
+        // without it matches nothing, and the others keep their order. A store without a `GPOS`
+        // or a list of its graphs tells none apart.
+        let told = self.gpos.levels().is_some() && self.graphs.is_some();
+        if let (true, Some(p)) = (told && graphs.len() > 1, predicate) {
+            let holders = match object {
+                Bound::Is(o) => self.graphs_with_predicate_object(p, o),
+                _ => self.graphs_with_predicate(p),
+            };
+            graphs.retain(|g| holders.binary_search(g).is_ok());
+        }
         // One graph has nothing to remove.
         let dedupe = graphs.len() > 1;
         UnionQuadIds {
@@ -386,6 +403,37 @@ impl BeakGraph {
         }
     }
 
+    /// The stored graphs whose `GPOS` holds predicate `p`, ascending: one
+    /// binary search a graph, once a predicate for the store's lifetime
+    /// (`HDF5Reader.graphsWithPredicate`).
+    fn graphs_with_predicate(&self, p: u64) -> Arc<[u64]> {
+        if let Some(kept) = self.holders.predicates.read().unwrap_or_else(|e| e.into_inner()).get(&p) {
+            return Arc::clone(kept);
+        }
+        let mut graphs: Vec<u64> = self.graph_ids_raw().filter(|&g| self.gpos.count(g, [Some(p), None, None]) > 0).collect();
+        graphs.sort_unstable();
+        let graphs: Arc<[u64]> = graphs.into();
+        self.holders.predicates.write().unwrap_or_else(|e| e.into_inner()).insert(p, Arc::clone(&graphs));
+        graphs
+    }
+
+    /// Of [`BeakGraph::graphs_with_predicate`], those whose `GPOS` holds
+    /// object `o` under `p`, kept for up to [`HOLDER_PAIRS`] pairs
+    /// (`HDF5Reader.graphsWithPredicateObject`): OKN's `rdf:type` is in all its
+    /// graphs, a type in one.
+    fn graphs_with_predicate_object(&self, p: u64, o: u64) -> Arc<[u64]> {
+        if let Some(kept) = self.holders.pairs.read().unwrap_or_else(|e| e.into_inner()).get(&(p, o)) {
+            return Arc::clone(kept);
+        }
+        let holders = self.graphs_with_predicate(p);
+        let graphs: Arc<[u64]> = holders.iter().copied().filter(|&g| self.gpos.count(g, [Some(p), Some(o), None]) > 0).collect();
+        let mut pairs = self.holders.pairs.write().unwrap_or_else(|e| e.into_inner());
+        if pairs.len() < HOLDER_PAIRS {
+            pairs.insert((p, o), Arc::clone(&graphs));
+        }
+        graphs
+    }
+
     /// Every quad of the store as ids: graph after graph in id order, each in `GSPO` order.
     pub fn all_quad_ids(&self) -> Checked<impl Iterator<Item = QuadIds> + '_> {
         Checked::new(|| self.all_quad_ids_raw())
@@ -395,6 +443,24 @@ impl BeakGraph {
         self.graph_ids_raw().flat_map(move |g| self.quad_ids_raw(g, None, None, None))
     }
 }
+
+/// The pairs of a predicate and an object whose graphs a store keeps: a
+/// query names few, but each row's value set in a pattern is one more
+/// (`HDF5Reader.MAX_PAIRS`).
+const HOLDER_PAIRS: usize = 1 << 16;
+
+/// The stored graphs a predicate, or a predicate with an object, is in -
+/// ascending ids, kept while the store is open, as the reference keeps them:
+/// a read of several graphs - the union graph, a `FROM` list - looks in
+/// those alone, where it made an index lookup in every graph once a row.
+#[derive(Debug, Default)]
+struct Holders {
+    predicates: RwLock<HashMap<u64, GraphIds>>,
+    pairs: RwLock<HashMap<(u64, u64), GraphIds>>,
+}
+
+/// Graph ids, ascending, shared by the reads that look in them.
+type GraphIds = Arc<[u64]>;
 
 /// The values of an iterator over a store, each a `Result`: a remote read
 /// that fails ([`crate::remote`]) is an `Err`, and the last item. Over a local

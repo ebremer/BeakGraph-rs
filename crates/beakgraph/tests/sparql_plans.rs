@@ -466,3 +466,60 @@ fn double_sums_over_many_rows_add_in_the_rows_order() {
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
+/// dates all without a timezone, date-times all with one (OKN's
+/// scales/booking-to-hearing, the earliest hearing of each case and party).
+/// Dates with and without a timezone mixed are left to the evaluator. Either
+/// way the answers are the evaluator's.
+#[test]
+fn extremes_of_dates_on_ids_where_their_order_is_total() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-dates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let xsd = "http://www.w3.org/2001/XMLSchema#";
+    let mut nt = String::new();
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    for i in 0..6_000u32 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let (y, m, d, h) = (1990 + x % 40, 1 + (x >> 8) % 12, 1 + (x >> 16) % 28, (x >> 24) % 24);
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/group> <http://ex/g{}> .\n", i % 7));
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/day> \"{y}-{m:02}-{d:02}\"^^<{xsd}date> .\n"));
+        let zone = ["Z", "+02:00", "-05:30"][(x % 3) as usize];
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/at> \"{y}-{m:02}-{d:02}T{h:02}:15:00{zone}\"^^<{xsd}dateTime> .\n"));
+        let mixed = if i % 2 == 0 { "" } else { "Z" };
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/mixed> \"{y}-{m:02}-{d:02}{mixed}\"^^<{xsd}date> .\n"));
+    }
+    let source = dir.join("dates.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("dates.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let on_ids = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap().contains("urn:x-beakgraph:fast#");
+    let total = [
+        "SELECT ?g (MIN(?d) AS ?lo) (MAX(?d) AS ?hi) WHERE { ?i <http://ex/group> ?g ; <http://ex/day> ?d } GROUP BY ?g",
+        "SELECT ?g (MIN(?t) AS ?lo) (MAX(?t) AS ?hi) (COUNT(*) AS ?n) WHERE { ?i <http://ex/group> ?g ; <http://ex/at> ?t } GROUP BY ?g",
+        "SELECT (MIN(?d) AS ?lo) (MAX(?t) AS ?hi) WHERE { ?i <http://ex/day> ?d ; <http://ex/at> ?t }",
+    ];
+    let mixed = ["SELECT ?g (MIN(?d) AS ?lo) WHERE { ?i <http://ex/group> ?g ; <http://ex/mixed> ?d } GROUP BY ?g"];
+    for q in total.iter().chain(&mixed) {
+        let evaluated = q.replacen(" }", " BIND(1 AS ?unused) }", 1);
+        assert_eq!(answer(&bg, &evaluated, false), answer(&bg, q, false), "{q}");
+    }
+    for q in total {
+        assert!(on_ids(q), "not on ids: {q}");
+    }
+    assert!(!on_ids(mixed[0]), "dates with and without a timezone on ids");
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}

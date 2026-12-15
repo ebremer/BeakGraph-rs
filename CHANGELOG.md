@@ -84,6 +84,18 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   subquery, past its projection, over its group's `BIND`s - made the join look like one Jena runs once a
   row: OKN's `sockg/greatest_soc_increase` ran a grouped subquery once for each of 18 rows. It and
   `sockg/average_change_soc_stock` answer in 21 s, from 84 s (Java 25 s).
+- A read of several graphs - the union graph, a `FROM` list - looks only in the graphs that hold its
+  predicate, and its object when that is set, as the reference's `HDF5Reader.graphsWithPredicate` and
+  `graphsWithPredicateObject` look: each found once by a binary search a graph and kept while the store
+  is open. It made an index lookup in every graph once a row. On OKN's 49 graphs, the union graph's
+  `sawgraph-spatial-hydrology-01` answers in 5.0 s, from 62.5 s (Java 11.4 s),
+  `sawgraph-hydrology-spatial_03` in 2.6 s, from 38.3 s (Java 9.3 s), and
+  `sawgraph-samples-near-PFAS-facilities`, past the 300 s limit before, in 77 s (Java 47 s).
+- SPARQL: `MIN` and `MAX` of dates, or of dates and times, are taken on ids in workers where Jena's
+  order of them is total - all with a timezone, or all without - as the reference's `GroupOnIds` takes
+  them; they were left to the evaluator. Times, durations, the `g` types, and dates with a timezone and
+  without mixed still are. OKN's `scales/booking-to-hearing`, the earliest hearing of 365,026 cases and
+  parties, answers in 20.4 s, from 261 s (Java 20.2 s).
 - SPARQL: a filter `?v = <a> || ?v = <b>` (or `?v IN (<a>, <b>)`) over a pattern runs the pattern once
   for each term, the variable set to it, as Jena's `TransformFilterDisjunction` does, and its rows come
   in the terms' order, as Jena's do. It was a filter over every row of the pattern: OKN's

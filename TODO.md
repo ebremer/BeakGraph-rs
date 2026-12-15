@@ -1163,15 +1163,17 @@ cannot be found.
       `xtask`. A region of a store was a raw pointer into its owner, the HDF5 reader's arena of remote
       reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
-- [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-14):
-      `scales/booking-to-hearing` (a `MIN` of dates grouped by 365,026 keys, 253 s: dates compared, and
-      `MIN` and `MAX` of them, on ids in `GroupOnIds`); `scales/jail-population`, PFAS facilities
-      (rows by the million through lookups and date filters: rows on ids from pattern to pattern);
-      the two sawgraph hydrology examples (4 and 5 times Java's). (`sockg/greatest_soc_increase` and
-      `average_change_soc_stock`, 86 s, answer in 21 s, Java's 25 s: a join was decided after a filter
-      was placed into its side, not before as Jena decides it. A release build with fat LTO, one
-      codegen unit and `x86-64-v4`, tried 2026-12-15 on 18 of the examples, was 1 to 2% faster: kept as
-      it is.) And where Jena's way costs: `prokn/lincs_kinase_perturbations`
+- [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15;
+      Rust 504 s over the 108 both answer, Java 615 s): `scales/jail-population` (29 s, Java 6.6 s: each
+      row's dates parsed again in its two filters, a third of its time - a date's value kept by its id);
+      PFAS facilities (77 s, Java 47 s, not yet profiled since it answers); small ones, under a second,
+      where start-up and planning tell. Done 2026-12-15, each as the reference does it: a join decided
+      before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
+      only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and
+      38 s to 2.6 s; PFAS, past the limit, answers); `MIN` and `MAX` of dates of one kind on ids in
+      `GroupOnIds` (`scales/booking-to-hearing`, 261 s to 19 s). A release build with fat LTO, one
+      codegen unit and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
+      And where Jena's way costs: `prokn/lincs_kinase_perturbations`
       runs a pattern once a row of 583,124, as Jena does (111 s, Java 142 s) - hashed it took 41 s;
       a join that is a sequence to Jena, hashed where counts say so, would beat both
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path

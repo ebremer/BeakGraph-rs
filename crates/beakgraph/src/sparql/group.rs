@@ -40,8 +40,9 @@
 //!   finds them, on any number of threads.
 //!
 //! Where the order of the rows could change an answer and the parts cannot be
-//! put together as the rows would - a `MIN` or `MAX` of dates, times or
-//! durations, which Jena's order does not order transitively; two distinct
+//! put together as the rows would - a `MIN` or `MAX` of times, durations or
+//! the `g` types, or of dates with a timezone and dates without, which Jena's
+//! order does not order transitively (dates of one kind it does); two distinct
 //! terms equal in that order; exact values added after a double in a part
 //! that was not the first - the query is left to the evaluator, as are a key
 //! that is an expression, `DISTINCT` in an aggregate but a count, a `GRAPH`,
@@ -815,7 +816,7 @@ impl Tally {
 struct Values<'b> {
     bg: &'b BeakGraph,
     numbers: HashMap<u64, Option<Number>, FastBuild>,
-    terms: HashMap<u64, Rc<(Key, oxrdf::Term)>, FastBuild>,
+    terms: HashMap<u64, Rc<(Key, oxrdf::Term, Kind)>, FastBuild>,
     /// Set when an aggregate meets what it cannot put together exactly: the
     /// evaluator answers the query, as before.
     refused: bool,
@@ -841,19 +842,25 @@ impl<'b> Values<'b> {
         Ok(n)
     }
 
-    /// The term `MIN` and `MAX` compare, as the dataset gives it, and its key.
-    fn term(&mut self, id: u64) -> crate::Result<Rc<(Key, oxrdf::Term)>> {
+    /// The term `MIN` and `MAX` compare, as the dataset gives it, its key and its kind.
+    fn term(&mut self, id: u64) -> crate::Result<Rc<(Key, oxrdf::Term, Kind)>> {
         if let Some(t) = self.terms.get(&id) {
             return Ok(Rc::clone(t));
         }
         let term = self.bg.to_absolute(self.bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?);
         let ox = term.to_oxrdf_with(crate::interop::Mode::AsJena)?;
-        // Jena's order of dates, times and durations is not transitive: which of
-        // two is kept may depend on the order of the rows, which is the evaluator's.
-        if matches!(&ox, oxrdf::Term::Literal(l) if is_temporal(l.datatype().as_str())) || matches!(term, crate::Term::Sequence(_)) {
+        let kind = match &ox {
+            oxrdf::Term::Literal(l) if is_temporal(l.datatype().as_str()) => Kind::of(l),
+            _ => Some(Kind::Other),
+        };
+        // Jena's order of times, durations and the `g` types is not transitive, nor that of
+        // dates with a timezone and dates without: which of two is kept may depend on the order
+        // of the rows, which is the evaluator's.
+        let Some(kind) = kind.filter(|_| !matches!(term, crate::Term::Sequence(_))) else {
             self.refused = true;
-        }
-        let t = Rc::new((Key::of(&ox), ox));
+            return Ok(Rc::new((Key::of(&ox), ox, Kind::Other)));
+        };
+        let t = Rc::new((Key::of(&ox), ox, kind));
         self.terms.insert(id, Rc::clone(&t));
         Ok(t)
     }
@@ -865,12 +872,43 @@ impl<'b> Values<'b> {
             return Ok(false);
         }
         let (b, c) = (self.term(best)?, self.term(candidate)?);
+        if b.2 != c.2 && (b.2 != Kind::Other || c.2 != Kind::Other) {
+            // A date and what is not a date of its kind: an order that may not be transitive.
+            self.refused = true;
+        }
         let order = b.0.compare(&b.1, &c.0, &c.1);
         if order == Ordering::Equal {
             // Two terms equal in the order: the one kept would be the first in the rows' order.
             self.refused = true;
         }
         Ok(if least { order == Ordering::Greater } else { order == Ordering::Less })
+    }
+}
+
+/// What `MIN` and `MAX` compare a value as: a date or a date and time, with
+/// a timezone or without (`xsd:dateTimeStamp` is an `xsd:dateTime` with
+/// one), or anything else. Jena orders the values of one kind by their place
+/// on the time line, a total order; a date with a timezone and one without
+/// may be neither less, nor equal, nor greater.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Date { zoned: bool },
+    DateTime { zoned: bool },
+    Other,
+}
+
+impl Kind {
+    /// The kind of the temporal literal `l`; `None` for a time, a duration, a
+    /// `g` type, or a lexical form that is not one.
+    fn of(l: &oxrdf::Literal) -> Option<Kind> {
+        let local = l.datatype().as_str().strip_prefix("http://www.w3.org/2001/XMLSchema#")?;
+        match local {
+            "date" => l.value().parse::<oxsdatatypes::Date>().ok().map(|d| Kind::Date { zoned: d.timezone_offset().is_some() }),
+            "dateTime" | "dateTimeStamp" => {
+                l.value().parse::<oxsdatatypes::DateTime>().ok().map(|d| Kind::DateTime { zoned: d.timezone_offset().is_some() })
+            }
+            _ => None,
+        }
     }
 }
 

@@ -331,6 +331,26 @@ row once a filter had been placed into its side, its grouped subquery evaluated 
 the command line, the 114 give the answers above, query for query. A build with fat LTO, one codegen unit
 and `x86-64-v4` was 1 to 2% faster on 18 of them, and is not used.
 
+**Then, profiled** (`perf` on vulcan): the union graph's reads made an index lookup in each of the 49
+graphs once a row, where the reference looks only in the graphs that hold the pattern's predicate and
+object; and `MIN` of dates was left to the evaluator, where the reference's `GroupOnIds` takes it on ids in
+workers. Both are the reference's now (`CHANGELOG.md`). From the command line, the same answers as above,
+query for query, and PFAS answered with Java's rows in Java's order:
+
+| Query | Rust before | Rust now | Java |
+|---|--:|--:|--:|
+| `scales/booking-to-hearing` | 261 s | 19.0 s | 20.2 s |
+| `federation/sawgraph-spatial-hydrology-01` | 62.5 s | 5.0 s | 11.4 s |
+| `federation/sawgraph-hydrology-spatial_03` | 38.3 s | 2.6 s | 9.3 s |
+| `federation/sawgraph-samples-near-PFAS-facilities` | past 300 s | 77.4 s | 46.9 s |
+| `federation/fio-spatial-facilities-in-state` | 1.7 s | 0.83 s | 0.46 s |
+| `federation/nde-diseases-mondo-parents` | 0.77 s | 0.42 s | 0.10 s |
+
+Both answer 108. Taking these and the sockg two from the command line (which adds some 0.4 s of start-up
+to each) and the rest from the endpoint as above: Rust faster by more than 10% on 64, Java on 23, 21
+within; Rust took 504 s, Java 615 s; the median of Java's time over Rust's is 1.21. Of Java's 57 s ahead
+on its 23, PFAS is 30.5 s and `scales/jail-population` 22.4 s (dates parsed in its filters once a row).
+
 ## The data
 
 On vulcan, in `/home/sbuadmin/okn-compare`: `new6/runs.tsv` the second asking; `runs.tsv` (one line a run: query, endpoint, run, status,
