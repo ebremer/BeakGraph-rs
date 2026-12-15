@@ -79,6 +79,10 @@ pub(super) type Count<'p> = &'p dyn Fn(&GraphPattern, usize, std::time::Duration
 /// `VALUES` of its rows, in their order; `None` when they cannot be kept.
 pub(super) type Keep<'p> = &'p dyn Fn(&GraphPattern) -> Option<GraphPattern>;
 
+/// What evaluates a `GROUP BY` that runs once, its rows from workers: the
+/// `VALUES` of its rows, in their order; `None` when it is not split.
+pub(super) type Grouped<'p> = &'p dyn Fn(&GraphPattern) -> Option<GraphPattern>;
+
 /// The rows of what is before a `UNION`, a subquery or a group in a sequence
 /// from which, the order of the answer free, a hash join may be cheaper than
 /// running it once a row of them: counted for up to [`LEFT_TIME`].
@@ -101,11 +105,13 @@ pub(super) fn query(
     probe: Probe<'_>,
     count: Count<'_>,
     keep: Keep<'_>,
+    grouped: Grouped<'_>,
     sorting: Option<super::Sorting>,
 ) -> crate::Result<()> {
     let mut planner = Planner::new(dataset, Some(probe))?;
     planner.count = Some(count);
     planner.keep = Some(keep);
+    planner.grouped = Some(grouped);
     planner.free = sorting.is_some() || free_order(query);
     let (existence, top) = existence_only(query, sorting.is_some_and(|s| s.distinct_first));
     planner.existence = existence;
@@ -366,6 +372,8 @@ struct Planner<'d, 'a> {
     top: usize,
     /// What keeps a pattern's rows, if anything does ([`Planner::kept`]).
     keep: Option<Keep<'d>>,
+    /// What evaluates a group that runs once from workers, if anything does.
+    grouped: Option<Grouped<'d>>,
     /// Whether the pattern being planned runs once in the query, nothing set before it: not
     /// once a row of what is before it, nor in an `EXISTS`.
     once: bool,
@@ -387,6 +395,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             existence: HashSet::new(),
             top: 0,
             keep: None,
+            grouped: None,
             once: true,
         })
     }
@@ -646,20 +655,31 @@ impl<'d, 'a> Planner<'d, 'a> {
                     Ok(())
                 })
             }
-            GraphPattern::Group { inner, aggregates, .. } => self.outside(|p| {
-                p.alone(|p| {
-                    p.pattern(inner, graphs, &HashSet::new())?;
-                    let set = with_fixed(&HashSet::new(), inner);
-                    p.after(inner, |p| {
-                        for (_, a) in aggregates {
-                            if let AggregateExpression::FunctionCall { expr, .. } = a {
-                                p.expression(expr, graphs, &set)?;
+            GraphPattern::Group { .. } => {
+                // Run once, nothing set before it, in no `GRAPH`: its rows may come from workers.
+                let alone = self.once && self.before.is_empty() && self.graph.is_none();
+                let GraphPattern::Group { inner, aggregates, .. } = &mut *pattern else { unreachable!("a group") };
+                self.outside(|p| {
+                    p.alone(|p| {
+                        p.pattern(inner, graphs, &HashSet::new())?;
+                        let set = with_fixed(&HashSet::new(), inner);
+                        p.after(inner, |p| {
+                            for (_, a) in aggregates {
+                                if let AggregateExpression::FunctionCall { expr, .. } = a {
+                                    p.expression(expr, graphs, &set)?;
+                                }
                             }
-                        }
-                        Ok(())
+                            Ok(())
+                        })
                     })
-                })
-            }),
+                })?;
+                if let (true, Some(grouped)) = (alone, self.grouped) {
+                    if let Some(rows) = grouped(pattern) {
+                        *pattern = rows;
+                    }
+                }
+                Ok(())
+            }
             GraphPattern::Project { inner, variables } => {
                 let set: HashSet<Variable> = variables.iter().filter(|v| outer.contains(*v)).cloned().collect();
                 if self.top > 0 {

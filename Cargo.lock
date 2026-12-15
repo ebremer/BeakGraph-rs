@@ -36,6 +36,7 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "oxiri",
  "oxrdf",
  "oxsdatatypes",
  "quick-xml",

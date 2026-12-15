@@ -99,6 +99,19 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   blank node among them, where it runs once a row (an `OPTIONAL`, an `EXISTS`, the right of a
   sequence) or in each named graph. OKN's `sockg/avg_soc_stock_by_state` ran its subquery three times;
   it answers in 2.0 s, from 4.6 s (Java 2.8 s).
+- SPARQL: a `GROUP BY` that runs once, nothing set before it - the query's own, a subquery's -
+  takes its rows from workers: the first pattern of what it groups cut into short runs, each evaluated
+  by a worker with a dataset of its own, the rows cut to the keys and the variables the aggregates
+  read and handed over by their ids (a blank node made from a number, no text decoded or looked up),
+  then taken run after run in their order, a few runs ahead, by `spareval`'s own group on the thread
+  that asked. Every aggregate sees the rows one thread gives, in their order - totals of doubles,
+  `SAMPLE`, `GROUP_CONCAT`, the distinct ones - and the groups come in the order its map holds them;
+  the answer is the `VALUES` of its rows. A pattern that starts with `BIND`s of constants, one row,
+  is split after them, here and in a query split whole. Not split: a group in a `GRAPH`, once a row
+  of what is before it, or `GroupOnIds`'s, which works in workers of its own. On OKN's sockg examples:
+  `greatest_soc_increase` 15.7 s to 5.2 s (Java 25 s), `average_change_soc_stock` 15.6 s to 4.7 s
+  (Java 25 s), `avg_temp_increase` 11.0 s to 5.5 s (Java 13 s), `avg_soc_stock_by_state` 2.3 s to
+  0.6 s (Java 2.8 s).
 - SPARQL results in JSON are written a row at a time into a buffer, the bytes `sparesults`' serializer
   writes (the tests hold the two together on every escape): the serializer wrote a string a character
   at a time, each a call through the writer. OKN's `scales/ontology-by-docket-entry`, 2.2 GB, answers in

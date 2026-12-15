@@ -424,7 +424,19 @@ impl BeakGraph {
                 let plain = !recipe.sequences && dataset.state.escaped.is_empty();
                 plain.then(|| kept_rows(&evaluator, &dataset, pattern, options.cancellation.as_ref())).flatten()
             };
-            reorder::query(&mut query, &dataset, &probe, &count, &keep, sorting)?;
+            // A group's rows from workers, its dates compared as the query will compare them.
+            let from = match &query {
+                Query::Select { dataset, .. } | Query::Ask { dataset, .. } | Query::Construct { dataset, .. } => dataset.clone(),
+                Query::Describe { dataset, .. } => dataset.clone(),
+            };
+            let grouped = |pattern: &GraphPattern| {
+                let mut group = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
+                let dated = temporal::query(&mut group);
+                let Query::Select { pattern, .. } = group else { unreachable!("made a SELECT") };
+                let recipe = Recipe { temporal: dated, ..recipe.clone() };
+                parallel::group(self, &pattern, from.as_ref(), &dataset, &recipe, options)?.ok()
+            };
+            reorder::query(&mut query, &dataset, &probe, &count, &keep, &grouped, sorting)?;
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
@@ -1234,6 +1246,23 @@ struct State {
     expressions: RefCell<HashMap<u64, Rc<Expressed>, crate::par::FastBuild>>,
     /// The rows a worker reads of the pattern the query was split at ([`parallel`]).
     part: Option<parallel::Part>,
+    /// A worker's rows go to a group by their ids ([`ids_mark`]), not their terms.
+    send_ids: bool,
+    /// While a group takes the rows of the workers, an id they send is read as the node it is.
+    take_ids: std::cell::Cell<bool>,
+}
+
+/// The high 64 bits of the blank node by which a stored term crosses from a
+/// worker to the group it feeds ([`parallel::group`]), its id the low 64:
+/// neither decoded nor looked up, and held without an allocation (a blank
+/// node made from a number). Its last bit is 0 for an object id, 1 for a
+/// predicate's. Drawn each run, so that no blank node of a query's is one.
+fn ids_mark() -> u64 {
+    static MARK: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MARK.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        std::collections::hash_map::RandomState::new().build_hasher().finish() & !1
+    })
 }
 
 /// A stored term as an expression reads it ([`State::expressions`]).
@@ -1334,6 +1363,8 @@ impl<'a> Dataset<'a> {
             expressions: RefCell::new(HashMap::default()),
             escaped: Vec::new(),
             part: None,
+            send_ids: false,
+            take_ids: std::cell::Cell::new(false),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -1764,6 +1795,14 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_term(&self, term: ox::Term) -> Result<Node> {
+        if let (true, ox::Term::BlankNode(b)) = (self.state.take_ids.get(), &term) {
+            if let Some(n) = b.as_ref().unique_id() {
+                let (high, id) = ((n >> 64) as u64, n as u64);
+                if high & !1 == ids_mark() {
+                    return Ok(if high & 1 == 0 { Node::Object(id) } else { Node::Predicate(id) });
+                }
+            }
+        }
         if let ox::Term::NamedNode(n) = &term {
             if let Some(i) = n.as_str().strip_prefix(ESCAPED).and_then(|i| i.parse::<usize>().ok()) {
                 if let Some(escaped) = self.state.escaped.get(i) {
@@ -1775,6 +1814,14 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn externalize_term(&self, node: Node) -> Result<ox::Term> {
+        if self.state.send_ids {
+            let (kind, id) = match node {
+                Node::Object(id) => (0, id),
+                Node::Predicate(id) => (1, id),
+                _ => return self.ox_term(&node),
+            };
+            return Ok(ox::BlankNode::new_from_unique_id((u128::from(ids_mark() | kind) << 64) | u128::from(id)).into());
+        }
         self.ox_term(&node)
     }
 

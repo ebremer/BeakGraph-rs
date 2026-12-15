@@ -689,3 +689,66 @@ fn a_grouped_subquery_before_triples_is_run_once() {
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A `GROUP BY` that runs once takes its rows from workers and aggregates
+/// them on one thread in their order: every aggregate - totals and averages
+/// of doubles, `SAMPLE`, `GROUP_CONCAT`, the distinct ones, `MIN` and `MAX`
+/// of dates - and the order of the groups are one thread's, for a key made
+/// by `BIND`, under a filter, in a subquery and at the top. (Shapes
+/// `GroupOnIds` answers on its own are not among them.)
+#[test]
+fn a_group_from_workers_is_one_threads() {
+    use beakgraph::convert::{BuildOptions, convert_with};
+    let dir = std::env::temp_dir().join(format!("beakgraph-groups-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ex, xsd) = ("http://ex/", "http://www.w3.org/2001/XMLSchema#");
+    let mut nt = String::new();
+    let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+    for i in 0..30_000u32 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        nt.push_str(&format!("<{ex}s{i}> <{ex}unit> <{ex}u{}> .\n", x % 211));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}value> \"{}\"^^<{xsd}double> .\n", (x >> 20) as f64 / 7.0e5));
+        nt.push_str(&format!(
+            "<{ex}s{i}> <{ex}day> \"20{:02}-0{}-1{}\"^^<{xsd}date> .\n",
+            (x >> 8) % 30,
+            1 + (x >> 12) % 9,
+            (x >> 16) % 10
+        ));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}tag> \"t{}\" .\n", (x >> 24) % 13));
+    }
+    for u in 0..211u32 {
+        nt.push_str(&format!("<{ex}u{u}> <{ex}within> <{ex}c{}> .\n", u % 17));
+    }
+    let source = dir.join("groups.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("groups.h5");
+    convert_with(&[source.as_path()], None, &store, None, &BuildOptions::default()).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let queries = [
+        "SELECT ?u (SUM(?v * 1) AS ?total) (AVG(?v) AS ?mean) (COUNT(*) AS ?n) WHERE { ?s ex:unit ?u ; ex:value ?v } GROUP BY ?u",
+        "SELECT ?u (SAMPLE(?t) AS ?one) (GROUP_CONCAT(?t) AS ?all) (COUNT(DISTINCT ?t) AS ?tags) WHERE { ?s ex:unit ?u ; ex:tag ?t } GROUP BY ?u",
+        "SELECT ?u (MIN(?d) AS ?first) (MAX(?d) AS ?last) (SUM(DISTINCT ?v) AS ?once) WHERE { ?s ex:unit ?u ; ex:day ?d ; ex:value ?v FILTER(?v > 100) } GROUP BY ?u",
+        "SELECT ?k (AVG(?v * 2) AS ?m) WHERE { ?s ex:unit ?u ; ex:value ?v BIND(STRLEN(STR(?u)) + FLOOR(?v / 1000) AS ?k) } GROUP BY ?k",
+        "SELECT ?c (SUM(?total) AS ?all) WHERE { { SELECT ?u (SUM(?v * 1) AS ?total) WHERE { ?s ex:unit ?u ; ex:value ?v } GROUP BY ?u } ?u ex:within ?c } GROUP BY ?c",
+        "SELECT (COUNT(*) AS ?n) (SUM(?v + 0) AS ?total) WHERE { ?s ex:value ?v }",
+        "SELECT ?u (SUM(?v * ?k) AS ?t) WHERE { BIND(2 AS ?k) BIND(\"x\" AS ?x) ?s ex:unit ?u ; ex:value ?v FILTER(?v > ?k) } GROUP BY ?u",
+    ];
+    let rows = |q: &str, one_thread: bool| -> Vec<Vec<Option<String>>> {
+        let options = QueryOptions { one_thread, ..Default::default() };
+        let QueryResults::Solutions(solutions) = bg.evaluate(&bg.parse_query(q).unwrap(), &options).unwrap() else { panic!("rows") };
+        solutions.map(|s| s.unwrap().values().iter().map(|t| t.as_ref().map(ToString::to_string)).collect()).collect()
+    };
+    let parallel = std::thread::available_parallelism().map_or(1, |n| n.get()) >= 2;
+    for q in queries {
+        let q = format!("PREFIX ex: <{ex}> {q}");
+        let one = rows(&q, true);
+        assert!(!one.is_empty(), "{q}");
+        assert_eq!(rows(&q, false), one, "{q}");
+        let plan = bg.explain(&bg.parse_query(&q).unwrap(), &QueryOptions::default()).unwrap();
+        assert_eq!(plan.contains("StaticBindings"), parallel, "{q}\n{}", &plan[..plan.len().min(400)]);
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
