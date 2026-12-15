@@ -1164,9 +1164,10 @@ cannot be found.
       reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15;
-      Rust 504 s over the 108 both answer, Java 615 s): `scales/jail-population` (29 s, Java 6.6 s: each
-      row's dates parsed again in its two filters, a third of its time - a date's value kept by its id);
-      PFAS facilities (77 s, Java 47 s, not yet profiled since it answers); small ones, under a second,
+      Rust 495 s over the 108 both answer, Java 615 s): `scales/jail-population` (16 s since dates are
+      read once a query, from 29 s; Java 6.6 s: what is left is `spareval` writing each date out for the
+      comparison functions, and its cost a row); PFAS facilities (77 s, Java 47 s: three quarters index
+      reads, union lookups); small ones, under a second,
       where start-up and planning tell. Done 2026-12-15, each as the reference does it: a join decided
       before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
       only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and

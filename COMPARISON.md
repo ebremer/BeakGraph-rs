@@ -1,7 +1,76 @@
 # RustBeakGraph against Java BeakGraph on the OKN and Wikidata store
 
 Measured on 2026-12-14 on vulcan.bmi.stonybrook.edu: the 114 example queries of the NSF Open Knowledge
-Network's registry, asked of both endpoints over the same store, one after the other.
+Network's registry, asked of both endpoints over the same store, one after the other. Asked again of each
+RustBeakGraph since: "Progress" says where it started and where it is.
+
+## Progress
+
+The 114 queries, asked of three RustBeakGraph builds through the endpoint (best of two runs, its result
+cache off), against Java's best of two on 2026-12-14 (its result cache off) - the same machine, store and
+Java jar throughout. A query a build does not answer it refused (did not parse), or ran to the 300 s limit.
+
+| | First measured, 2026-12-14 (`621a2c5`) | After the joins, 2026-12-14 (`e2bff4e` but its last fix) | Now, 2026-12-15 (`ae4751e`, live) |
+|---|--:|--:|--:|
+| Answered by both | 90 | 107 | **108** |
+| By Java alone | 18 | 1 | **0** |
+| By neither | 6 | 6 | 6 |
+| Rust faster by more than 10% | 51 | 60 | **71** |
+| Within 10% | 21 | 20 | 19 |
+| Java faster by more than 10% | 18 | 27 | **18** |
+| Median of Java's time over Rust's | 1.17 | 1.16 | **1.33** |
+| Rust's time, Java's, over the queries both answer | 529 s, 367 s | 895 s, 568 s | **495 s, 615 s** |
+| What Java's faster queries cost Rust | 292 s | 473 s | **56 s** |
+| Rust over all 108 Java answers, one it does not answer at the 300 s limit (Java 615 s) | 5,929 s | 1,195 s | **495 s** |
+| Rust over the 90 both answered at first (Java 367 s) | 529 s | 570 s | **319 s** |
+
+**Overall: Rust went from 9.6 times Java's time on the queries Java answers (5,929 s against 615 s, a query
+it could not answer counted at the limit) to 0.81 times it (495 s against 615 s)**, and from 18 queries it
+could not answer to none. On the 90 it answered at first, its time fell from 529 s to 319 s, where Java's
+is 367 s.
+
+The answers now: 100 the same rows as Java's in the same order, 6 the same rows in another order, and the 2
+known differences (the order `GROUP_CONCAT` joins in; which 100 groups a `LIMIT` keeps of a `GROUP BY`
+without an order). The 6 neither answers: five call another endpoint (`SERVICE`), and
+`scales/crim-civ-overlap` reaches the limit on both.
+
+What changed (`CHANGELOG.md` has each, and why): prefixed names with dots apart read (14 queries); joins,
+filters and disjunctions run as the reference runs them; a join decided before a filter is placed into its
+side; a read of several graphs only in those that hold its predicate and object; `MIN` and `MAX` of dates
+on ids in workers.
+
+The queries that changed most (best of two; *limit*: the 300 s limit reached; *refused*: not parsed):
+
+| Query | First | After the joins | Now | Java |
+|---|--:|--:|--:|--:|
+| `scales/booking-to-hearing` | 261.9 s | 261.2 s | **19.1 s** | 20.2 s |
+| `scales/case-duration` | limit | 21.0 s | **21.0 s** | 100.2 s |
+| `sockg/greatest_soc_increase` | refused | 88.0 s | **21.6 s** | 24.7 s |
+| `sockg/average_change_soc_stock` | refused | 85.6 s | **21.4 s** | 25.1 s |
+| `federation/sawgraph-spatial-hydrology-01` | refused | 62.5 s | **4.6 s** | 11.4 s |
+| `federation/sawgraph-hydrology-spatial_03` | refused | 38.3 s | **2.2 s** | 9.3 s |
+| `federation/sawgraph-samples-near-PFAS-facilities` | limit | limit | **76.7 s** | 46.9 s |
+| `scales/jail-population` | 48.1 s | 29.0 s | **29.2 s** | 6.6 s |
+| `prokn/lincs_kinase_perturbations` | 40.6 s | 111.2 s | **112.1 s** | 141.9 s |
+| `sawgraph/samples_longchain_biota` | limit | 2.9 s | **3.0 s** | 6.0 s |
+| `spoke-genelab/spaceflight-vs-ground-control-60day-deg` | limit | 13.4 s | **13.4 s** | 12.4 s |
+| `spoke-genelab/genes-expression-and-methylation-spaceflight-osd48` | 3.27 s | 1.08 s | **1.06 s** | 1.93 s |
+| `prokn/list_diseases` | 3.48 s | 0.63 s | **0.62 s** | 0.56 s |
+| `prokn/alzheimers_associated_genes` | 3.37 s | 0.45 s | **0.45 s** | 0.14 s |
+| `federation/fio-spatial-facilities-in-state` | refused | 1.69 s | **0.34 s** | 0.46 s |
+
+Where Java is still faster: PFAS (30 s of the 56 s), `scales/jail-population` (23 s; 16.0 s from the
+command line with dates read once a query, the next build's), `sockg/avg_soc_stock_by_state` (2 s), and 15
+under a second each, 1.3 s between them.
+
+**Asked of both the same day.** On 2026-12-15 Java was asked again, then Rust, one after the other on port
+8891 (`sameday/` in the data). Java was started without `-Dbeakgraph.result.cache.mb=0` this time, and its
+result cache, which keeps an answer under the query as parsed, answered 31 of its second runs; so only first
+runs compare. Leaving out the first query asked, where Java's run was 139 s of its starting up, over the 107
+both answered: Java 671 s, Rust 500 s; Rust faster by more than 10% on 77, Java on 19; median 1.60. The
+answers are those above.
+
+The sections from here to "Asked again" are the first measurement, of `621a2c5`: where Rust started.
 
 ## Summary
 
@@ -353,6 +422,8 @@ on its 23, PFAS is 30.5 s and `scales/jail-population` 22.4 s (dates parsed in i
 
 ## The data
 
-On vulcan, in `/home/sbuadmin/okn-compare`: `new6/runs.tsv` the second asking; `runs.tsv` (one line a run: query, endpoint, run, status,
-seconds, rows, digests of the rows as a set and in order), every answer under `java/` and `rust/`, and the
-queries as asked, `q/`. The client, `compare_okn.py`, is in `/home/sbuadmin`.
+On vulcan, in `/home/sbuadmin/okn-compare`: `runs.tsv` the first asking (one line a run: query, endpoint,
+run, status, seconds, rows, digests of the rows as a set and in order), every answer under `java/` and
+`rust/`; `new6/runs.tsv` the second; `sameday/java/` and `sameday/rust/` the third, with their answers, and
+`sameday/log` how the endpoints were started; the queries as asked, `q/`. The clients, `compare_okn.py` and
+`compare_any.py` (any number of endpoints), and `sameday.sh`, which ran the third, are in `/home/sbuadmin`.
