@@ -32,7 +32,7 @@ use oxrdf as ox;
 use spareval::{QueryDatasetSpecification, QueryResults, QuerySolution, QuerySolutionIter, QueryableDataset};
 use spargebra::Query;
 use spargebra::algebra::GraphPattern;
-use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
+use spargebra::term::{GroundTerm, NamedNodePattern, TermPattern, TriplePattern, Variable};
 
 use super::{Dataset, Node, QueryOptions, Recipe, functions, query_error, temporal};
 use crate::index::Bound;
@@ -121,9 +121,10 @@ pub(super) fn run<'a>(
         GraphPattern::Reduced { .. } => return None,
         _ => false,
     };
-    let first = first_triple(p, sorted)?;
+    let mut set = Vec::new();
+    let first = first_triple(p, sorted, &mut set)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
-    let rows = rows_of(dataset, first, &predicate)?;
+    let rows = rows_of(dataset, first, &predicate, &set)?;
     let workers = threads.min(rows / ROWS_EACH);
     if workers < 2 {
         return None;
@@ -166,8 +167,9 @@ pub(super) fn run<'a>(
 type Run = (Arc<[ox::Variable]>, Vec<QuerySolution>);
 
 /// The first triple pattern of `p`, if every row of `p` is one of its rows
-/// run through the rest in turn, in their order (or, `free`, in any order).
-fn first_triple(p: &mut GraphPattern, free: bool) -> Option<&mut TriplePattern> {
+/// run through the rest in turn, in their order (or, `free`, in any order);
+/// the values a `VALUES` of one row before it sets put in `set`.
+fn first_triple<'p>(p: &'p mut GraphPattern, free: bool, set: &mut Vec<(Variable, GroundTerm)>) -> Option<&'p mut TriplePattern> {
     match p {
         GraphPattern::Bgp { patterns } if patterns.len() == 1 => {
             let t = &mut patterns[0];
@@ -179,23 +181,33 @@ fn first_triple(p: &mut GraphPattern, free: bool) -> Option<&mut TriplePattern> 
         GraphPattern::Project { inner, .. }
         | GraphPattern::Filter { inner, .. }
         | GraphPattern::Extend { inner, .. }
-        | GraphPattern::Minus { left: inner, .. } => first_triple(inner, free),
+        | GraphPattern::Minus { left: inner, .. } => first_triple(inner, free, set),
         // A VALUES of one row before the rest: its row with each of theirs.
         GraphPattern::Lateral { left, right } if matches!(&**left, GraphPattern::Values { bindings, .. } if bindings.len() == 1) => {
-            first_triple(right, free)
+            if let GraphPattern::Values { variables, bindings } = &**left {
+                set.extend(variables.iter().zip(&bindings[0]).filter_map(|(v, t)| Some((v.clone(), t.clone()?))));
+            }
+            first_triple(right, free, set)
         }
-        GraphPattern::Lateral { left, .. } => first_triple(left, free),
-        GraphPattern::Join { left, .. } | GraphPattern::LeftJoin { left, .. } if free => first_triple(left, free),
+        GraphPattern::Lateral { left, .. } => first_triple(left, free, set),
+        GraphPattern::Join { left, .. } | GraphPattern::LeftJoin { left, .. } if free => first_triple(left, free, set),
         _ => None,
     }
 }
 
 /// How many rows the triple pattern `t` (its predicate `predicate`) has in
-/// the default graph of `dataset`; `None` for one of a blank node or a triple term.
-fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode) -> Option<usize> {
+/// the default graph of `dataset`, its variables in `set` the values given
+/// there - the rows the evaluator asks for; `None` for one of a blank node or
+/// a triple term.
+fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode, set: &[(Variable, GroundTerm)]) -> Option<usize> {
     let node = |term: &TermPattern| -> Option<Option<Node>> {
         match term {
-            TermPattern::Variable(_) => Some(None),
+            TermPattern::Variable(v) => match set.iter().find(|(w, _)| w == v) {
+                Some((_, GroundTerm::NamedNode(n))) => dataset.internalize_term(n.clone().into()).ok().map(Some),
+                Some((_, GroundTerm::Literal(l))) => dataset.internalize_term(l.clone().into()).ok().map(Some),
+                Some(_) => None,
+                None => Some(None),
+            },
             TermPattern::NamedNode(n) => dataset.internalize_term(n.clone().into()).ok().map(Some),
             TermPattern::Literal(l) => dataset.internalize_term(l.clone().into()).ok().map(Some),
             _ => None,
@@ -285,6 +297,7 @@ mod tests {
             "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } }",
             "SELECT * WHERE { ?s p:link0 ?o FILTER EXISTS { ?o p:name1 ?n } }",
             "SELECT * WHERE { VALUES ?k { 1 } ?s p:value0 ?v }",
+            "SELECT * WHERE { VALUES ?o { <http://example.org/item/04336> } ?s p:link0 ?o }",
             "SELECT DISTINCT ?o WHERE { ?s p:link0 ?o . ?o p:name1 ?n }",
             "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17",
             "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17 LIMIT 41",
@@ -301,8 +314,30 @@ mod tests {
             }
             assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), one, "{q}");
         }
+        // All but the LIMIT, and the pattern whose object the VALUES sets: two rows to share.
         if crate::par::threads(0) >= 2 {
-            assert!(split == queries.len() - 1, "{split} of {} split", queries.len());
+            assert!(split == queries.len() - 2, "{split} of {} split", queries.len());
         }
+    }
+
+    /// The rows the first pattern is counted by are those the evaluator asks
+    /// for: its variables a `VALUES` of one row before it sets, set (OKN's
+    /// oard-kg examples, 224 rows, were split as 2.3 million, and every worker
+    /// but the first found its run past their end).
+    #[test]
+    fn the_first_patterns_rows_are_counted_with_the_values_before_it() {
+        let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5");
+        let bg = BeakGraph::open(store).unwrap();
+        let count = |q: &str| {
+            let query = bg.parse_query(&format!("PREFIX p: <http://example.org/prop/> {q}")).unwrap();
+            let (mut planned, dataset, _, _) = bg.plan(&query, &QueryOptions::default(), Vec::new(), None).unwrap();
+            let Query::Select { pattern, .. } = &mut planned else { panic!("a SELECT") };
+            let mut set = Vec::new();
+            let first = first_triple(pattern, false, &mut set).expect("a first pattern").clone();
+            let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { panic!("a predicate") };
+            rows_of(&dataset, &first, &predicate, &set).unwrap()
+        };
+        assert_eq!(count("SELECT * WHERE { ?s p:link0 ?o }"), 344);
+        assert_eq!(count("SELECT * WHERE { VALUES ?o { <http://example.org/item/04336> } ?s p:link0 ?o }"), 2);
     }
 }
