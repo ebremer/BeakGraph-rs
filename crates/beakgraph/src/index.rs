@@ -93,6 +93,32 @@ pub struct Index {
     order: [Position; 3],
     /// The three levels below the graph; `None` for an index without rows (an empty store, SPEC §7.9).
     levels: Option<[Level; 3]>,
+    /// This index among those opened, for [`KEPT`]: never 0, never reused.
+    id: u64,
+}
+
+/// The numbers [`Index::id`] is taken from.
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A graph's first-level run as a thread keeps it: an index's id (0 for an empty slot), the graph, the run.
+#[derive(Clone, Copy)]
+struct Kept {
+    index: u64,
+    graph: u64,
+    start: u64,
+    end: u64,
+}
+
+/// log2 of the graphs' runs a thread keeps.
+const KEPT_BITS: u32 = 10;
+
+thread_local! {
+    /// The first-level runs of the graphs this thread looked in last, a slot a
+    /// graph by its hash: every lookup in a graph starts at its run, two
+    /// `select1` over a level whose set bits are every entity of the store.
+    /// Kept by each thread, so the workers of a split query share no lock.
+    static KEPT: std::cell::RefCell<[Kept; 1 << KEPT_BITS]> =
+        const { std::cell::RefCell::new([Kept { index: 0, graph: 0, start: 0, end: 0 }; 1 << KEPT_BITS]) };
 }
 
 impl Index {
@@ -142,7 +168,8 @@ impl Index {
                 )));
             }
         };
-        Ok(Index { name, order, levels })
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Index { name, order, levels, id })
     }
 
     /// `GSPO` or `GPOS`.
@@ -165,6 +192,24 @@ impl Index {
         self.levels.as_ref().map_or(0, |l| l[2].len())
     }
 
+    /// The first level's run of graph `graph` (not 0), as this thread keeps it.
+    #[inline]
+    fn run_of(&self, levels: &[Level; 3], graph: u64) -> Range<u64> {
+        let slot = ((graph ^ self.id.rotate_left(40)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - KEPT_BITS)) as usize;
+        KEPT.try_with(|kept| {
+            let mut kept = kept.borrow_mut();
+            let k = &mut kept[slot];
+            if k.index == self.id && k.graph == graph {
+                return k.start..k.end;
+            }
+            let run = levels[0].run(graph);
+            *k = Kept { index: self.id, graph, start: run.start, end: run.end };
+            run
+        })
+        // A thread being torn down keeps nothing.
+        .unwrap_or_else(|_| levels[0].run(graph))
+    }
+
     /// The rows of graph `graph` that match the ids bound in `bound` (one a
     /// level, in the index's own order; `None` is a variable), each as the
     /// three ids of its levels.
@@ -177,7 +222,7 @@ impl Index {
     #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
     pub(crate) fn graph_run(&self, graph: u64) -> Range<u64> {
         match &self.levels {
-            Some(levels) if graph != 0 => levels[0].run(graph),
+            Some(levels) if graph != 0 => self.run_of(levels, graph),
             _ => 0..0,
         }
     }
@@ -201,7 +246,7 @@ impl Index {
         if graph == 0 {
             return Scan::empty();
         }
-        let run = restrict_within(&levels[0], levels[0].run(graph), bound[0]);
+        let run = restrict_within(&levels[0], self.run_of(levels, graph), bound[0]);
         Scan { levels: Some(levels), bound, rows: [run, 0..0, 0..0], ids: [0; 2], next_run: [(u64::MAX, 0); 2] }
     }
 
@@ -212,7 +257,7 @@ impl Index {
         if graph == 0 {
             return None;
         }
-        let run = levels[0].run(graph);
+        let run = self.run_of(levels, graph);
         (!run.is_empty() && levels[0].ids.get(run.start) != 0).then_some((levels, run))
     }
 

@@ -91,6 +91,12 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- Index lookups read less of the store: a graph's run of the first level, where every lookup in it
+  starts, is kept by each thread for the next (two `select1` over a level with a set bit an entity of
+  the store); and `select1` searches every 1,024th entry of the stored superblock counts, read once,
+  before the 1,024 after it, in place of a binary search over all of them - tens of megabytes on a
+  large level, twenty reads far apart. OKN's `sockg/soc_stock` and `sock_stock_for_treatmnent_id`
+  answer in 0.39 s from 0.51 s (Java 0.41 s), the PFAS facilities in 4.4 s from 6.6 s.
 - SPARQL: a `MINUS` and the pattern after it (the reference's `MinusJoin`) whose left side has no row -
   found so by running that side, at the top of the query, for up to a second - are not built: the left
   side alone is run, and the answer is as empty as it was.

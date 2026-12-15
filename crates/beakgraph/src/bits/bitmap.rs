@@ -29,7 +29,15 @@ pub struct Bitmap {
     /// The set bits before each superblock, counted here on first use when
     /// there is no stored directory to trust (format v1-v2, or none written).
     built: OnceLock<Vec<u64>>,
+    /// Every [`SAMPLE`]-th entry of the stored `SB`, read on first use: the
+    /// search of `select1` narrowed to that many entries before it reads the
+    /// store - a large level's `SB` is tens of megabytes, and a binary search
+    /// over it twenty reads far apart.
+    sampled: OnceLock<Vec<u64>>,
 }
+
+/// The stride of [`Bitmap::sampled`].
+const SAMPLE: u64 = 1024;
 
 impl Bitmap {
     /// A bitmap over `bits` (which must be 1 bit wide), with its `SB` and
@@ -49,7 +57,7 @@ impl Bitmap {
                 )));
             }
         }
-        Ok(Bitmap { bits: bits.data().clone(), len, stored: directory, built: OnceLock::new() })
+        Ok(Bitmap { bits: bits.data().clone(), len, stored: directory, built: OnceLock::new(), sampled: OnceLock::new() })
     }
 
     /// How many bits.
@@ -129,9 +137,13 @@ impl Bitmap {
         let (mut w, mut left) = match &self.stored {
             Some((sb, bb)) => {
                 // The greatest superblock j with SB[j] < rank (SB[0] = 0, so there is one,
-                // in a directory that is not damaged; in one that is, no answer).
+                // in a directory that is not damaged; in one that is, no answer): first among
+                // the samples, then among the SAMPLE entries after the last sample below rank.
                 let supers = 1 + self.len / SUPERBLOCK_BITS;
-                let j = partition_point(0, supers, |j| sb.get(j) < rank).checked_sub(1)?;
+                let samples = self.sampled.get_or_init(|| (0..supers).step_by(SAMPLE as usize).map(|j| sb.get(j)).collect());
+                let i = samples.partition_point(|&ones| ones < rank) as u64;
+                let lo = i.checked_sub(1)? * SAMPLE;
+                let j = partition_point(lo, (i * SAMPLE).min(supers), |j| sb.get(j) < rank).checked_sub(1)?;
                 let before = sb.get(j);
                 // Within it, the greatest block k with SB[j] + BB[k] < rank (BB of a superblock's first block is 0).
                 let first = j.checked_mul(BLOCKS_PER_SUPERBLOCK)?;
@@ -327,6 +339,39 @@ mod tests {
         }
         let empty_tail = [vec![true], vec![false; 3_000]].concat();
         check(&empty_tail);
+    }
+
+    #[test]
+    fn select_crosses_the_samples_of_the_directory() {
+        // Over 3 samples of superblocks; long empty stretches, so whole samples
+        // share one count, a bit on each side of every sample's boundary, and dense spans.
+        let span = (SAMPLE * SUPERBLOCK_BITS) as usize;
+        let mut bits = vec![false; 3 * span + 777];
+        for k in 1..=3 {
+            for p in [k * span - 1, k * span, k * span + 1, k * span + 511, k * span + 512] {
+                if p < bits.len() {
+                    bits[p] = true;
+                }
+            }
+        }
+        for p in (span / 2..span / 2 + 5_000).chain(2 * span + 100..2 * span + 140) {
+            bits[p] = true;
+        }
+        bits[0] = true;
+        let last = bits.len() - 1;
+        bits[last] = true;
+        let positions: Vec<u64> = bits.iter().enumerate().filter(|(_, b)| **b).map(|(i, _)| i as u64).collect();
+        for with_directory in [true, false] {
+            let bm = bitmap(&bits, with_directory);
+            for (r, &p) in positions.iter().enumerate() {
+                assert_eq!(bm.select1(r as u64 + 1), Some(p), "select1({}) with directory: {with_directory}", r + 1);
+            }
+            assert_eq!(bm.select1(positions.len() as u64 + 1), None);
+            for from in [1u64, span as u64 - 2, span as u64 + 2, 2 * span as u64 + 141, 3 * span as u64 + 513] {
+                let next = positions.iter().copied().find(|&p| p >= from).unwrap_or(bits.len() as u64);
+                assert_eq!(bm.next_one(from), next, "next_one({from}) with directory: {with_directory}");
+            }
+        }
     }
 
     fn check(bits: &[bool]) {
