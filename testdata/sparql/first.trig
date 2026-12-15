@@ -1,0 +1,35 @@
+PREFIX ex: <http://ex/>
+
+# The first row: ex:s0 starts, its date "d1" held by 3 subjects, its unit ex:rare by 2.
+# On average a date is held by about 1 subject, a unit by 15: what is known before the
+# first row comes favours the date, its values the unit.
+ex:s0 ex:start true ; ex:date "d1" ; ex:unit ex:rare .
+ex:s1 ex:date "d1" ; ex:unit ex:rare .
+ex:s2 ex:date "d1" ; ex:unit ex:common .
+ex:s3 ex:date "e3" ; ex:unit ex:common .
+ex:s4 ex:date "e4" ; ex:unit ex:common .
+ex:s5 ex:date "e5" ; ex:unit ex:common .
+ex:s6 ex:date "e6" ; ex:unit ex:common .
+ex:s7 ex:date "e7" ; ex:unit ex:common .
+ex:s8 ex:date "e8" ; ex:unit ex:common .
+ex:s9 ex:date "e9" ; ex:unit ex:common .
+ex:s10 ex:date "e10" ; ex:unit ex:common .
+ex:s11 ex:date "e11" ; ex:unit ex:common .
+ex:s12 ex:date "e12" ; ex:unit ex:common .
+ex:s13 ex:date "e13" ; ex:unit ex:common .
+ex:s14 ex:date "e14" ; ex:unit ex:common .
+ex:s15 ex:date "e15" ; ex:unit ex:common .
+ex:s16 ex:date "e16" ; ex:unit ex:common .
+ex:s17 ex:date "e17" ; ex:unit ex:common .
+ex:s18 ex:date "e18" ; ex:unit ex:common .
+ex:s19 ex:date "e19" ; ex:unit ex:common .
+ex:s20 ex:date "e20" ; ex:unit ex:common .
+ex:s21 ex:date "e21" ; ex:unit ex:common .
+ex:s22 ex:date "e22" ; ex:unit ex:common .
+ex:s23 ex:date "e23" ; ex:unit ex:common .
+ex:s24 ex:date "e24" ; ex:unit ex:common .
+ex:s25 ex:date "e25" ; ex:unit ex:common .
+ex:s26 ex:date "e26" ; ex:unit ex:common .
+ex:s27 ex:date "e27" ; ex:unit ex:common .
+ex:s28 ex:date "e28" ; ex:unit ex:common .
+ex:s29 ex:date "e29" ; ex:unit ex:common .

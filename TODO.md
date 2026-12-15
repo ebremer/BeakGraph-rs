@@ -117,7 +117,7 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 | D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
 | D9 | **SPARQL through `spargebra` + `spareval`**, evaluating on ids over our indexes. BeakGraph's own fast paths (range pushdown, spatial seeding, grouping on ids) are added on top, measured. | Phase 13 |
 | D10 | **Rust 1.87 at least** (was 1.85): every stable `oxrdf` 0.3 and `spareval` 0.2, which D9 builds on, asks for it. | Phase 13 |
-| D11 | **BeakGraph plans before spareval does**: fast paths, range narrowing and the join order are rewrites of the query and of what the dataset answers, not a planner of our own. spareval runs with SEP-0006 (`LATERAL`), which is what lets it join by index lookups, and gets each pattern of several triples as a `LATERAL` chain in the order chosen. `QueryOptions::plain` (`-plain`) turns the three off, for comparison: the same answers, which `tests/sparql_plans.rs` checks. | Phase 13 |
+| D11 | **BeakGraph plans before spareval does**: fast paths, range narrowing and the join order are rewrites of the query and of what the dataset answers, not a planner of our own. spareval runs with SEP-0006 (`LATERAL`), which is what lets it join by index lookups, and gets each pattern of several triples as a `LATERAL` chain in the order chosen, and each join Jena runs once a row of its left side as a `LATERAL` too. `QueryOptions::plain` (`-plain`) turns the three off, for comparison: the same answers, which `tests/sparql_plans.rs` checks. | Phase 13 |
 
 ---
 
@@ -798,19 +798,78 @@ cannot be found.
       a condition, `BIND`, `VALUES` before and after, `LATERAL`, `MINUS`, `GRAPH`, blank nodes, triple
       terms - give the reference's rows in its order over the store without statistics and over one
       with them, but for one `UNION`; before, 7 of them came in another order)
+- [x] Joins run as the reference runs them, and a pattern after another ordered against the first
+      row of what is before it
+      (found 2026-12-14, on the OKN registry's examples over its store, which has VoID statistics:
+      `COMPARISON.md` said otherwise. What Jena runs once a row of what is before it - a sequence
+      (`JoinClassifier`), an `OPTIONAL` (`LeftJoinClassifier`, its condition a filter on its pattern),
+      the pattern after a `MINUS` (the reference's `MinusJoin`) - is a `LATERAL` here, as sparopt
+      keeps it; the classifiers are Jena's, with its `VarFinder`, decided on the algebra as written, as
+      `TransformJoinStrategy` decides before filters are placed. Before, only patterns of triples,
+      paths and tables on the right were taken as sequences, and only for their order: spareval hashed
+      the joins, a side evaluated on its own - every quad of a predicate before a `MINUS`'s rows were
+      looked at, a group's 2.2 million rows against a pattern's million. And a pattern after another,
+      in a store with statistics, is ordered against the first row of what is before it, that row's
+      values set in it, as `OpExecutorBG.reorder` orders each pattern it runs: the row found by running
+      what is before it here, as far as its first row (2 s at most, else what is known orders it - which
+      variables are set). Triple patterns only a filter stood between are one pattern, as Jena's algebra
+      makes them, the group's filters taken out first. `tests/sparql.rs`: `first.rq`, 7 queries over a
+      store built with and without statistics whose rows come in an order the first row decides - 1 of
+      them in the reference's order before, 7 now; `tests/sparql_plans.rs`: 16 joins answered as
+      spareval answers them, those Jena runs once a row run so here. On OKN's store, process start
+      included: `sawgraph/samples_longchain_biota` 3.3 s (Java 6.0 s, Rust no answer in 330 s),
+      `scales/case-duration` 19.6 s (100 s, cut off at 300 s), `sockg/average_soc_stock_0_30cm` 10.1 s
+      (6.0 s; 4.5 s once filters were placed, below), `spoke-genelab/spaceflight-vs-ground-control-60day-deg`
+      13.4 s (12.4 s), the two other `sockg` examples with `ofn:asDays` 37 s (25 s; 86 s once filters
+      were placed - open, Phase 16) - each answered as Java answers, where Rust reached the time limit
+      before)
 - [ ] Solutions in the reference's order where it is not the order of a pattern's triples: of the 115
       answers of several rows in `testdata/sparql/sq.rq`, 94 come in the reference's order, and the
       other 21 are, as far as told so far, a `UNION`'s branches (spareval's optimizer orders them by
       their hashes, sparopt's `union_all`; also alternative paths), the groups of `GROUP BY`, property
       paths (and the reference's `PathMerge`, which moves triples across a path), and the graphs of
       `FROM` with several graphs and of `GRAPH ?g`. Not done either: Jena's `TransformFilterImplicitJoin`
-      and `TransformFilterDisjunction`, a filter placed into a join or an `OPTIONAL` rather than over a
-      pattern, and, in a store with statistics, the values of the row a pattern after another is
-      ordered against - set here, but not known. The answers are the same
+      (`?a = ?b`, where one is a subject, predicate or graph somewhere), `TransformFilterDisjunction`
+      where the disjuncts are not all one variable's equalities (a branch a disjunct, and one for the
+      rest, which a `UNION` here would put in another order), and a pattern the reference runs once a
+      row ordered against each row rather than the first (an `OPTIONAL`'s, which Jena runs anew for
+      each row). The answers are the same
+- [x] Filters placed as Jena's `TransformFilterPlacement` places them, through what is not a pattern of
+      triples, and the joins Jena hashes kept hash joins
+      (found 2026-12-14, OKN's `spoke-genelab/genes-expression-and-methylation-spaceflight-osd48`:
+      triple patterns only filters stood between are one pattern, as in Jena - and Jena then cuts it
+      where each filter's variables are bound, the filters over the group placed through its `BIND`s
+      and sequences. Here a filter was placed into a pattern of triples directly under it alone, so
+      21 triples were ordered as one, 3.3 s became 19.5 s. `reorder::place`: into a pattern of triples
+      (the planner cuts it), along a sequence - before the first part once the parts before it bind
+      its variables, else into a part - into each side of a hash join that binds them all, the left of
+      an `OPTIONAL`, a `BIND`'s pattern or over the `BIND`, each branch of a `UNION`, a subquery that
+      projects them, over a `VALUES`; past anything else not. And a join Jena hashes - its right side
+      not run once a row - is a projection of each side's variables to spareval's planner, which
+      would make it a loop over the side it estimates smaller (OKN's `sockg/avg_temp_increase`: the
+      pattern once a group's 605 rows, 13 s became the 300 s limit). `tests/sparql_plans.rs`: 11
+      placements and disjunctions answered as spareval answers them; `order.rq` 52-55: filters through
+      a `BIND`, an `OPTIONAL`, a `UNION` (its branches `#known-order`) and a `VALUES`. Of `sq.rq`'s 115
+      answers of several rows, 94 come in the reference's order, one more)
+- [x] Jena's `TransformFilterDisjunction`, after `TransformExpandOneOf`, where every disjunct equates
+      one variable with a term `TransformFilterEquality` would set in its place
+      (found 2026-12-14, OKN's `prokn/list_diseases` and `prokn/alzheimers_associated_genes`:
+      `?disease a ?type FILTER(?type = upcore:Disease || ?type = efo:0000651)`, 14 million `rdf:type`
+      rows filtered here, two lookups there. The first such disjunction of a filter, over a pattern
+      `safeToTransform` takes, is a `LATERAL` from a `VALUES` of its terms: the pattern once a term,
+      in the order written, as Jena's branches come - a `UNION` would come in spareval's order, by
+      hashes. An `IN` of fewer than 250 terms is that disjunction. `testdata/sparql/order.rq` 48-51:
+      three come in the reference's order now, none of them before; the fourth, two variables'
+      equalities, is a `UNION` in Jena and is left a filter here, `#known-order`)
 - [ ] `COUNT` of an expression that errors (found 2026-12-15): spareval makes the count an error, Jena
       counts the values that are not errors - 0 where every one errors, a cast that fails or a function
       it does not have (`testdata/sparql/sq.rq`, `#known`). A `BIND` of the expression inside the group,
       counted as a variable, would be Jena's count
+- [ ] `SERVICE`: call the other endpoint, as the reference does (Jena's `QueryIterService`, a call for
+      each row of what comes before it). Five of the OKN registry's examples call one (`COMPARISON.md`).
+      Until then a query with a `SERVICE <iri>` that is not `SILENT` is refused before it is evaluated
+      (2026-12-14; the evaluator came to it once the rest was evaluated, on one example for the whole
+      300 s limit)
 - [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
       (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
       pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,
@@ -1004,8 +1063,10 @@ cannot be found.
       One of them, a join with `OPTIONAL`, comes in another order than Jena's: see Phase 13)
 - [x] Reader pool, replaced stores reopened, result cache
       (an open store a file and base, shared by every request, reopened when its file's size or time
-      changes, 64 kept; answers kept under the opening, the query as sent, the base and the format -
-      spargebra names an aggregate's variable at random, so not the query as parsed - never for `NOW()`,
+      changes, 64 kept; answers kept under the opening, the query spelled one way whatever its
+      comments, spacing, keywords' case and variables' sigil - as the reference keys it, Jena's spelling
+      of the query parsed; spargebra's names an aggregate's variable at random - the base and the
+      format, never for `NOW()`,
       `RAND()`, `UUID()`, `STRUUID()`, `BNODE()` or `SERVICE`, 256 MiB in all and 32 MiB an answer by
       default, least used first; `X-BeakGraph-Cache: hit|miss|bypass`)
 - [x] `-endpoint <dir>`: the directory as W3C LWS storage, every store answering SPARQL at its URL,
@@ -1102,6 +1163,17 @@ cannot be found.
       `xtask`. A region of a store was a raw pointer into its owner, the HDF5 reader's arena of remote
       reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
+- [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-14):
+      `scales/booking-to-hearing` (a `MIN` of dates grouped by 365,026 keys, 253 s: dates compared, and
+      `MIN` and `MAX` of them, on ids in `GroupOnIds`); `scales/jail-population`, PFAS facilities
+      (rows by the million through lookups and date filters: rows on ids from pattern to pattern);
+      the two sawgraph hydrology examples (4 and 5 times Java's). (`sockg/greatest_soc_increase` and
+      `average_change_soc_stock`, 86 s, answer in 21 s, Java's 25 s: a join was decided after a filter
+      was placed into its side, not before as Jena decides it. A release build with fat LTO, one
+      codegen unit and `x86-64-v4`, tried 2026-12-15 on 18 of the examples, was 1 to 2% faster: kept as
+      it is.) And where Jena's way costs: `prokn/lincs_kinase_perturbations`
+      runs a pattern once a row of 583,124, as Jena does (111 s, Java 142 s) - hashed it took 41 s;
+      a join that is a sequence to Jena, hashed where counts say so, would beat both
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release

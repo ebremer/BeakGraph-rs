@@ -171,9 +171,6 @@ impl PartialEq for Cancellation {
 
 impl Eq for Cancellation {}
 
-/// `query` as `spargebra` reads what the SPARQL grammar means by it: the dots
-/// of a prefixed name escaped where `spargebra` would stop at them (see
-/// `syntax`). For a query parsed without a store.
 /// The IRIs of the functions the reference's SPARQL engine has, one a line:
 /// Jena's global registry and BeakGraph's `geof:sfIntersects`, as
 /// `testdata/java/ListFunctions.java` lists them from BeakGraph 0.20.0.
@@ -202,9 +199,38 @@ fn unknown_functions(query: &mut Query) -> Vec<ox::NamedNode> {
     found
 }
 
+/// `query` as `spargebra` reads what the SPARQL grammar means by it: the dots
+/// of a prefixed name escaped where `spargebra` would stop at them (see
+/// `syntax`). For a query parsed without a store.
 #[cfg(feature = "endpoint")]
 pub(crate) fn readable_query(query: &str) -> std::borrow::Cow<'_, str> {
     syntax::dotted_names(query).map_or(std::borrow::Cow::Borrowed(query), std::borrow::Cow::Owned)
+}
+
+/// What the endpoint keeps an answer to `query` under: the query spelled one
+/// way whatever its comments and spacing, as the reference keeps it under
+/// Jena's spelling of the query parsed (`ResultCache.key`). `spargebra`'s
+/// spelling would not do: it names an aggregate's variable at random.
+#[cfg(feature = "endpoint")]
+pub(crate) fn query_key(query: &str) -> String {
+    syntax::spelling(query).unwrap_or_else(|| query.to_owned())
+}
+
+/// The first `SERVICE` of `query` that names an endpoint and is not `SILENT`.
+/// No other endpoint is called from here, so a query with one is refused as
+/// it starts - where the evaluator would come to the `SERVICE` only once what
+/// is before it has been evaluated, on one of OKN's examples for the whole of
+/// the time limit. `SERVICE SILENT` is one solution that binds nothing, and a
+/// `SERVICE ?endpoint` is an error only once it has a value.
+fn called_service(query: &Query) -> Option<ox::NamedNode> {
+    let mut query = query.clone();
+    let mut found = None;
+    walk::patterns(walk::pattern_of(&mut query), &mut |p| {
+        if let GraphPattern::Service { name: NamedNodePattern::NamedNode(name), silent: false, .. } = p {
+            found.get_or_insert_with(|| name.clone());
+        }
+    });
+    found
 }
 
 impl BeakGraph {
@@ -268,6 +294,9 @@ impl BeakGraph {
     /// [`BeakGraph::evaluate`], the [`ESCAPED`] IRIs of `query` standing for
     /// the terms of `escaped`.
     fn evaluate_with(&self, query: &Query, options: &QueryOptions, mut escaped: Vec<ox::Term>) -> Result<QueryResults<'_>> {
+        if let Some(name) = called_service(query) {
+            return Err(Error::Query(format!("The service {name} is not supported")));
+        }
         if let Query::Describe { dataset, pattern, base_iri } = query {
             let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
             return self.describe(&select, options);
@@ -294,7 +323,9 @@ impl BeakGraph {
 
     /// Evaluates a parsed query to its end and describes how: the plan
     /// `spareval` ran, each step with the rows it gave and the time it took.
-    /// For a `DESCRIBE`, the plan of its pattern.
+    /// For a `DESCRIBE`, the plan of its pattern. An evaluation that stops -
+    /// cancelled, or an error - is described as far as it got, and why it
+    /// stopped.
     pub fn explain(&self, query: &Query, options: &QueryOptions) -> Result<String> {
         crate::remote::caught(|| self.explain_unguarded(query, options))
     }
@@ -311,20 +342,16 @@ impl BeakGraph {
         let mut prepared = evaluator.prepare(&query);
         *prepared.dataset_mut() = QueryDatasetSpecification::new();
         let (results, explanation) = prepared.explain(dataset);
-        match results.map_err(query_error)? {
-            QueryResults::Solutions(solutions) => {
-                for solution in solutions {
-                    solution.map_err(query_error)?;
-                }
-            }
-            QueryResults::Graph(triples) => {
-                for triple in triples {
-                    triple.map_err(query_error)?;
-                }
-            }
-            QueryResults::Boolean(_) => {}
-        }
-        Ok(format!("{explanation:?}"))
+        let stopped = match results {
+            Ok(QueryResults::Solutions(mut solutions)) => solutions.find_map(std::result::Result::err),
+            Ok(QueryResults::Graph(mut triples)) => triples.find_map(std::result::Result::err),
+            Ok(QueryResults::Boolean(_)) => None,
+            Err(e) => Some(e),
+        };
+        Ok(match stopped {
+            None => format!("{explanation:?}"),
+            Some(e) => format!("{explanation:?}\nstopped: {e}"),
+        })
     }
 
     /// The query as it is evaluated, the dataset it reads, and the evaluator.
@@ -363,12 +390,7 @@ impl BeakGraph {
             if spatial::available(self) {
                 *dataset.state.spatial.borrow_mut() = spatial::query(&mut query).into_iter().map(|r| (r, None)).collect();
             }
-            reorder::query(&mut query, &dataset)?;
         }
-        // Dates, times and durations compared as Jena compares them: last, so that
-        // the rewrites and plans above see the comparisons as written.
-        let temporal = temporal::query(&mut query);
-        dataset.state.recording_temporal.set(temporal);
         // A function the reference's Jena does not have is an error where it is called, not a refusal:
         // registered first, so that the functions of ours registered after take their own IRIs.
         let mut evaluator = QueryEvaluator::new();
@@ -376,9 +398,6 @@ impl BeakGraph {
             evaluator = evaluator.with_custom_function(f, |_| None);
         }
         let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
-        if let Some(c) = &options.cancellation {
-            evaluator = evaluator.with_cancellation_token(c.0.clone());
-        }
         if let Some(slot) = &dataset.state.exact {
             evaluator = with_exact_functions(evaluator, slot, &dataset.state.kept);
             evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
@@ -389,14 +408,28 @@ impl BeakGraph {
         if bnode {
             evaluator = scope::with_bnode(evaluator);
         }
-        if temporal {
-            evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
-        }
         if let Some(shared) = &dataset.state.seq {
             evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
         } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_))) {
             // A group's values are given out of its tuple as a match's are.
             evaluator = seq::with_get(evaluator);
+        }
+        if !options.plain {
+            // A pattern run once a row of what is before it is ordered against that row's values,
+            // as the reference orders it against the first: the first row found by running what
+            // is before it here, as far as its first row.
+            let probe = |before: &GraphPattern| first_row(&evaluator, &dataset, before, options.cancellation.as_ref());
+            reorder::query(&mut query, &dataset, &probe)?;
+        }
+        // Dates, times and durations compared as Jena compares them: last, so that
+        // the rewrites and plans above see the comparisons as written.
+        let temporal = temporal::query(&mut query);
+        dataset.state.recording_temporal.set(temporal);
+        if temporal {
+            evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
+        }
+        if let Some(c) = &options.cancellation {
+            evaluator = evaluator.with_cancellation_token(c.0.clone());
         }
         Ok((query, dataset, evaluator))
     }
@@ -918,6 +951,45 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &stor
         };
         Some(ox::Literal::new_simple_literal(lexical).into())
     })
+}
+
+/// How long the first row of what is before a pattern is looked for, to
+/// order the pattern against it; past it, the pattern is ordered by its
+/// counts alone, as when what is before it has no row.
+const FIRST_ROW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The first solution of `pattern` - its variables' values - as `evaluator`
+/// gives it over `dataset`: the row the reference orders a pattern after it
+/// against. `None` when it has none, or none comes within [`FIRST_ROW`], or
+/// the query is stopped meanwhile.
+fn first_row(
+    evaluator: &QueryEvaluator,
+    dataset: &Dataset<'_>,
+    pattern: &GraphPattern,
+    cancel: Option<&Cancellation>,
+) -> Option<HashMap<Variable, ox::Term>> {
+    let token = spareval::CancellationToken::new();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let (switch, query_stop) = (token.clone(), cancel.cloned());
+    let started = std::time::Instant::now();
+    let _ = std::thread::Builder::new().name("first-row".into()).spawn(move || {
+        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(std::time::Duration::from_millis(20)) {
+            if started.elapsed() >= FIRST_ROW || query_stop.as_ref().is_some_and(Cancellation::is_cancelled) {
+                switch.cancel();
+                return;
+            }
+        }
+    });
+    let query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
+    let evaluator = evaluator.clone().with_cancellation_token(token);
+    let mut prepared = evaluator.prepare(&query);
+    *prepared.dataset_mut() = QueryDatasetSpecification::new();
+    let row = match prepared.execute(dataset.clone()) {
+        Ok(QueryResults::Solutions(mut solutions)) => solutions.next().and_then(std::result::Result::ok),
+        _ => None,
+    };
+    drop(done);
+    row.map(|s| s.iter().map(|(v, t)| (v.clone(), t.clone())).collect())
 }
 
 fn query_error(e: QueryEvaluationError) -> Error {

@@ -1,0 +1,25 @@
+# Queries over first.h5 and first-void.h5 (built from first.trig by the reference), whose rows the
+# reference gives in an order that a pattern's first row decides: with VoID statistics, the reference
+# orders a pattern run once a row of what is before it against that row's values
+# (OpExecutorBG.reorder), here a date held by 3 subjects and a unit by 2. Answered by its endpoint
+# in first.expected.json and first-void.expected.json; see order.rq for the format.
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { ?x ex:start true ; ex:date ?d ; ex:unit ?u . FILTER(?u != ex:none) ?y ex:date ?d . ?z ex:unit ?u }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { ?x ex:start true ; ex:date ?d ; ex:unit ?u OPTIONAL { ?y ex:date ?d . ?z ex:unit ?u } }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { { ?x ex:start true ; ex:date ?d ; ex:unit ?u } LATERAL { ?y ex:date ?d . ?z ex:unit ?u } }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { VALUES (?d ?u) { ("d1" ex:rare) } ?y ex:date ?d . ?z ex:unit ?u }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { ?y ex:date ?d . ?z ex:unit ?u VALUES (?d ?u) { ("d1" ex:rare) } }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { ?x ex:start true ; ex:date ?d ; ex:unit ?u . FILTER EXISTS { ?y ex:date ?d . ?z ex:unit ?u . FILTER(?y != ?z) } ?y ex:date ?d . ?z ex:unit ?u }
+----
+PREFIX ex: <http://ex/>
+SELECT ?y ?z WHERE { ?x ex:start true ; ex:date ?d ; ex:unit ?u . FILTER(?u != ex:none) ?y ex:date ?d . ?z ex:unit ?u . ?z ex:date ?zd }

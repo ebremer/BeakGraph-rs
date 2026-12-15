@@ -200,8 +200,8 @@ fn relative_iris_as_the_reference_serves_them() {
 /// in, held to the reference's in `expected`, in the order it gave them - but
 /// for a query whose block says why they come in another (`#known-order`),
 /// which must give the same rows, in another order.
-fn in_the_references_order(store: &str, expected: &str) {
-    let (cases, _) = cases("sparql/order.rq");
+fn in_the_references_order(queries: &str, store: &str, expected: &str) {
+    let (cases, _) = cases(queries);
     let expected: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(testdata(expected)).unwrap()).unwrap();
     assert_eq!(cases.len(), expected.len(), "{store}: one recorded answer a query");
     let bg = BeakGraph::open(testdata(store)).unwrap();
@@ -239,11 +239,15 @@ fn in_the_references_order(store: &str, expected: &str) {
 /// after Jena's optimizer has merged the patterns joined, cut them where
 /// a filter is placed, put an equated term in place of its variable, and set
 /// what a row before an `OPTIONAL`, a `BIND`, a `VALUES`, a `LATERAL` or (the
-/// reference's own `MinusJoin`) a `MINUS` binds.
+/// reference's own `MinusJoin`) a `MINUS` binds. With statistics, a pattern
+/// run once a row of what is before it is ordered against the first such
+/// row's values (`first.rq`).
 #[test]
 fn rows_come_in_the_references_order() {
-    in_the_references_order("sparql/sq.h5", "sparql/order.expected.json");
-    in_the_references_order("sparql/sq-void.h5", "sparql/order-void.expected.json");
+    in_the_references_order("sparql/order.rq", "sparql/sq.h5", "sparql/order.expected.json");
+    in_the_references_order("sparql/order.rq", "sparql/sq-void.h5", "sparql/order-void.expected.json");
+    in_the_references_order("sparql/first.rq", "sparql/first.h5", "sparql/first.expected.json");
+    in_the_references_order("sparql/first.rq", "sparql/first-void.h5", "sparql/first-void.expected.json");
 }
 
 fn rows(bg: &BeakGraph, query: &str) -> Vec<Vec<String>> {
@@ -256,6 +260,20 @@ fn rows(bg: &BeakGraph, query: &str) -> Vec<Vec<String>> {
         Answer::Rows(_, rows) => rows,
         other => panic!("rows expected: {other:?}"),
     }
+}
+
+#[test]
+fn a_service_is_refused_before_anything_is_evaluated() {
+    let bg = BeakGraph::open(testdata("sparql/sq.h5")).unwrap();
+    // The query is refused, not its first row: the evaluator would come to the SERVICE after the rest.
+    let query = "SELECT * { ?a ?b ?c . ?d ?e ?f . SERVICE <http://example.org/sparql> { ?a ?b ?x } }";
+    let refused = bg.query(query).err().expect("refused");
+    assert_eq!(refused.to_string(), "The service <http://example.org/sparql> is not supported");
+    // In an EXISTS too.
+    assert!(bg.query("ASK { ?s ?p ?o FILTER EXISTS { SERVICE <http://example.org/sparql> { ?s ?p ?o } } }").is_err());
+    // SILENT: one solution that binds nothing.
+    let silent = "SELECT (COUNT(*) AS ?n) { SERVICE SILENT <http://example.org/sparql> { ?s ?p ?o } }";
+    assert_eq!(rows(&bg, silent), vec![vec!["\"1\"^^http://www.w3.org/2001/XMLSchema#integer@--".to_owned()]]);
 }
 
 #[test]

@@ -214,6 +214,81 @@ fn joins_in_the_order_the_counts_favour() {
     );
 }
 
+/// Joins as the reference evaluates them: what Jena runs once a row of the
+/// left side (`JoinClassifier`, `LeftJoinClassifier`) - and what follows a
+/// `MINUS` (the reference's `MinusJoin`) - is a `LATERAL` here, the left
+/// side's values set in the right; the rest are hash joins, on the variables
+/// both sides bind, a group's keys among them. The answers are spareval's.
+#[test]
+fn joins_run_as_the_reference_runs_them() {
+    let looped = [
+        // A pattern, then a property path, then a pattern.
+        "SELECT * WHERE { ?s p:link0 ?o . ?o p:link1+ ?x . ?x p:name0 ?n }",
+        // VALUES before, and after (put first).
+        "SELECT * WHERE { VALUES ?s { <http://example.org/node/1> <http://example.org/node/2> } ?s p:link0 ?o . ?o p:name1 ?n }",
+        "SELECT * WHERE { ?s p:link0 ?o . ?o p:name1 ?n VALUES ?o { <http://example.org/node/3> } }",
+        // OPTIONAL, with a condition on its own variables, and one in a group of its own.
+        "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { ?o p:name1 ?n } }",
+        "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { ?o p:value0 ?v FILTER(?v > 100) } }",
+        "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { { ?o p:name1 ?n } UNION { ?o p:name0 ?n } } }",
+        // A UNION, a subquery without modifiers and a GRAPH after a pattern.
+        "SELECT * WHERE { ?s p:link0 ?o { ?o p:name1 ?n } UNION { ?o p:tag0 ?n } }",
+        "SELECT * WHERE { ?s p:link0 ?o { SELECT ?o ?n WHERE { ?o p:name1 ?n } } }",
+        "SELECT * WHERE { ?s p:link0 ?o GRAPH ?g { ?o p:name1 ?n } }",
+        // A group, then the pattern its keys lead to (OKN's scales/case-duration).
+        "SELECT * WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:link0 ?o } GROUP BY ?o } ?o p:name1 ?x }",
+        // After a MINUS, once a row of what is before it.
+        "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }",
+        "SELECT * WHERE { ?s p:link0 ?o . ?s p:value0 ?v FILTER(?v > 10) MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }",
+    ];
+    let hashed = [
+        // A BIND on the right, a group on the right (OKN's scales/booking-to-hearing), a filter on the left's variable.
+        "SELECT * WHERE { ?s p:link0 ?o { BIND(1 AS ?one) } }",
+        "SELECT * WHERE { ?s p:link0 ?o { SELECT ?o (COUNT(*) AS ?n) WHERE { ?x p:link0 ?o . ?o p:name1 ?y } GROUP BY ?o } }",
+        "SELECT * WHERE { ?s p:link0 ?o { ?o p:name1 ?n FILTER(?s != ?o) } }",
+        // After a MINUS whose right side shares a variable with what follows it, not bound before it.
+        "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } ?t p:name1 ?n }",
+        // Two groups, a filter after them on the second's count: Jena places it into the second once the
+        // join is hashed, and it stays hashed (OKN's sockg/greatest_soc_increase).
+        "SELECT * WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { ?s p:link0 ?o } GROUP BY ?o } \
+         { SELECT ?x (COUNT(*) AS ?m) WHERE { ?x p:name1 ?y } GROUP BY ?x } FILTER(?m > 0) }",
+    ];
+    // Filters placed as Jena places them: through a BIND, along a sequence, into a join's sides, an
+    // OPTIONAL's left, a UNION's branches, a subquery, over a VALUES; and disjunctions of equalities.
+    let placed = [
+        "SELECT * WHERE { ?s p:link0 ?o . BIND(STR(?o) AS ?t) ?o p:value0 ?v FILTER(?v > 100) FILTER(?t != \"x\") }",
+        "SELECT * WHERE { ?s p:link0 ?o . ?o p:link1 ?x FILTER(?x != ?s) ?x p:value0 ?v FILTER(?v < 1000) }",
+        "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { ?o p:name1 ?n } ?o p:value0 ?v FILTER(?v > 100 && !BOUND(?n)) }",
+        "SELECT * WHERE { { ?s p:link0 ?o } UNION { ?s p:link1 ?o } ?o p:value0 ?v FILTER(?v > 100) }",
+        "SELECT * WHERE { ?s p:link0 ?o { SELECT ?o ?v WHERE { ?o p:value0 ?v } } FILTER(?v > 100) }",
+        "SELECT * WHERE { ?s p:link0 ?o { BIND(1 AS ?one) } FILTER(?one = 1 && ?o != ?s) }",
+        "SELECT * WHERE { VALUES ?s { <http://example.org/node/1> <http://example.org/node/7> } ?s p:link0 ?o FILTER(?s != ?o) }",
+        "SELECT * WHERE { ?s ?p ?o FILTER(?p = p:link0 || ?p = p:link1) }",
+        "SELECT * WHERE { ?s ?p ?o FILTER(?p IN (p:value0, p:link1) && ?o != ?s) }",
+        "SELECT * WHERE { ?s ?p ?o FILTER(?p = p:link0 || ?o = <http://example.org/node/3>) }",
+        "SELECT * WHERE { ?s p:link0 ?o OPTIONAL { ?o ?p ?v FILTER(?p = p:value0 || ?p = p:name1) } }",
+    ];
+    let queries: Vec<String> = looped.iter().chain(&hashed).chain(&placed).map(|q| format!("{P}{q}")).collect();
+    same("gen/gen.h5", &queries);
+    same("sparql/sq.h5", &queries);
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    let plan = |q: &str| bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
+    for q in looped {
+        let plan = plan(q);
+        assert!(!plan.contains("HashBuild") || q.contains("MINUS"), "a hash join: {q}\n{plan}");
+        assert!(plan.contains("Lateral") || plan.contains("ForLoop"), "not run once a row: {q}\n{plan}");
+    }
+    // The pattern after a MINUS is looked up once a row, the MINUS hashed.
+    let minus = plan(looped[10]);
+    assert!(minus.contains("AntiJoin(HashBuild") && !minus.contains("\"Join(HashBuild"), "{minus}");
+    // A group counted on ids is joined on its keys, not as a cross product.
+    let grouped = plan(hashed[1]);
+    assert!(grouped.contains("urn:x-beakgraph:fast#") && !grouped.contains("keys = )"), "{grouped}");
+    // A filter placed into a side of a hashed join leaves it hashed: each group counted once.
+    let both = plan(hashed[4]);
+    assert!(both.contains("\"Join(HashBuild") && !both.contains("Lateral"), "{both}");
+}
+
 /// Grouped counts over joins, `OPTIONAL`s and numeric filters, counted on ids
 /// in workers (`sparql/group.rs`): the answers spareval's plan gives, and the
 /// plan the store's - its reserved pattern - where the shape is one it counts.

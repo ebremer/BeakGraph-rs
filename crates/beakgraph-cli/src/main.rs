@@ -104,6 +104,8 @@ Usage: beakgraph [options]
     -dest <file>       Write the results there instead of to standard output
     -explain           Run the query and print its plan, each step with its rows and time,
                        instead of the results
+    -timeout <s>       Stop the query after this many seconds (default: none); with
+                       -explain, the plan is printed as far as it got
     -plain             Plan as spareval alone does: no count or DISTINCT off the index,
                        no range filter read as a range, no join order from the counts
     -base <url>        Resolve the store's relative IRIs, and the query's, against this URL
@@ -401,6 +403,14 @@ fn run_query(options: &Options, query: &str) -> u8 {
             return 1;
         }
     };
+    let limit = match options.timeout.as_deref().map(|t| t.trim().parse::<u64>()) {
+        None | Some(Ok(0)) => None,
+        Some(Ok(t)) => Some(std::time::Duration::from_secs(t)),
+        Some(Err(_)) => {
+            eprintln!("Error: -timeout must be a number of seconds (got {})", options.timeout.as_deref().unwrap_or(""));
+            return 1;
+        }
+    };
     // A value that names a file is the file's text.
     let text = match std::fs::read_to_string(query) {
         Ok(text) => text,
@@ -415,7 +425,15 @@ fn run_query(options: &Options, query: &str) -> u8 {
         if options.base.is_some() {
             bg.set_base(options.base.as_deref())?;
         }
-        let query_options = beakgraph::sparql::QueryOptions { plain: options.plain, ..Default::default() };
+        let mut query_options = beakgraph::sparql::QueryOptions { plain: options.plain, ..Default::default() };
+        if let Some(limit) = limit {
+            let switch = beakgraph::sparql::Cancellation::new();
+            query_options.cancellation = Some(switch.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(limit);
+                switch.cancel();
+            });
+        }
         if options.explain {
             let started = std::time::Instant::now();
             let plan = bg.explain(&bg.parse_query(&text)?, &query_options)?;

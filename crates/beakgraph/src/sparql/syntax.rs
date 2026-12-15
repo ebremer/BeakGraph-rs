@@ -18,6 +18,9 @@
 //! second, where the grammar's takes a dot anywhere but at the end. An escaped
 //! dot names the same IRI.
 //!
+//! [`spelling`] spells a query one way whatever its comments and spacing,
+//! for the endpoint's cache to know it when it is asked again.
+//!
 //! [`check`] refuses what `spargebra` takes and the grammar does not:
 //!
 //! - `?x<?a&&?b>?y`, where the longest token is the IRI `<?a&&?b>`;
@@ -121,6 +124,30 @@ pub(super) fn dotted_names(text: &str) -> Option<String> {
         })
         .collect();
     (!edits.is_empty()).then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
+}
+
+/// `text` spelled one way whatever its comments and spacing: its tokens one
+/// space apart, its keywords and function names (which the grammar reads in
+/// any case) in upper case, its variables with `?`. Two queries spelled the
+/// same are the same query; `None` when `text` does not lex.
+#[cfg(feature = "endpoint")]
+pub(super) fn spelling(text: &str) -> Option<String> {
+    let toks = lex(text).ok()?;
+    let mut out = String::with_capacity(text.len());
+    for t in &toks {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        match t.kind {
+            Kind::Word => out.push_str(&t.text.to_ascii_uppercase()),
+            Kind::Var => {
+                out.push('?');
+                out.push_str(&t.text[1..]);
+            }
+            _ => out.push_str(&t.text),
+        }
+    }
+    Some(out)
 }
 
 /// The runs of dots, not escaped, in a prefixed name's local part.

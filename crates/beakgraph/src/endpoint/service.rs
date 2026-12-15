@@ -216,7 +216,7 @@ struct CacheInner {
     tick: u64,
 }
 
-/// The store instance, the query as sent with its dataset, the base, the format.
+/// The store instance, the query spelled one way with its dataset, the base, the format.
 type CacheKey = (u64, String, String, &'static str);
 
 impl ResultCache {
@@ -467,8 +467,8 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     let format = response_format(&query, &accept);
     let (default_graphs, named_graphs) = protocol_dataset(req);
     let key = (state.cache.on() && !unstable(&query))
-        // The query as sent: spargebra's own spelling names an aggregate's variable at random.
-        .then(|| (store_id, format!("{text}\n{default_graphs:?}\n{named_graphs:?}"), base.to_owned(), format));
+        // The query whatever its comments and spacing, as the reference keys it.
+        .then(|| (store_id, format!("{}\n{default_graphs:?}\n{named_graphs:?}", crate::sparql::query_key(&text)), base.to_owned(), format));
     if let Some(kept) = key.as_ref().and_then(|k| state.cache.get(k)) {
         let (content_type, body) = &*kept;
         return ex.send(Response::new(200).header(CACHE_HEADER, "hit").bytes(content_type, body.clone()));

@@ -34,7 +34,8 @@
 //! once a row of what comes before it - after a `BIND` or `VALUES`, inside an
 //! `OPTIONAL`, after `LATERAL` - is ordered with that row's variables set, as
 //! the reference orders it against the first row (`OpExecutorBG.reorder`;
-//! Jena's `JoinClassifier` and `LeftJoinClassifier` say when).
+//! Jena's `JoinClassifier` and `LeftJoinClassifier` say when, of the joins
+//! as written, before any filter is placed into them).
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -67,16 +68,19 @@ const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const VOID_PROPERTY: &str = "http://rdfs.org/ns/void#property";
 const VOID_TRIPLES: &str = "http://rdfs.org/ns/void#triples";
 
+/// What runs a pattern as far as its first row: that row's values.
+pub(super) type Probe<'p> = &'p dyn Fn(&GraphPattern) -> Option<HashMap<Variable, oxrdf::Term>>;
+
 /// Rewrites every basic graph pattern of `query` of more than one triple
-/// into a chain of `LATERAL` joins in the reference's order.
-pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<()> {
-    let mut planner = Planner::new(dataset)?;
+/// into a chain of `LATERAL` joins in the reference's order, a pattern run
+/// once a row of what is before it ordered against the first such row,
+/// which `probe` finds.
+pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>, probe: Probe<'_>) -> crate::Result<()> {
+    let mut planner = Planner::new(dataset, Some(probe))?;
     let default = dataset.state.default.clone();
-    let planned = match query {
-        Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. } => {
-            planner.pattern(pattern, &default, &HashSet::new())
-        }
-    };
+    let pattern = walk::pattern_of(query);
+    prepare(pattern);
+    let planned = planner.pattern(pattern, &default, &HashSet::new());
     let mut kept = dataset.bg.planning.counts.lock().unwrap_or_else(|e| e.into_inner());
     if kept.len() < MEMO_GRAPH_SETS {
         for (graphs, counts) in planner.counts {
@@ -84,6 +88,68 @@ pub(super) fn query(query: &mut Query, dataset: &Dataset<'_>) -> crate::Result<(
         }
     }
     planned
+}
+
+/// What Jena's optimizer has made of `p` by the time it places filters, in
+/// its order (`OptimizerStd`): two patterns of triples joined are one
+/// (`TransformMergeBGPs`); a join it runs once a row of its left side is a
+/// sequence (`TransformJoinStrategy`) - here a `LATERAL` - decided on the
+/// patterns as written, before a filter is placed into them; a disjunction
+/// of equalities is the pattern once a term (`TransformFilterDisjunction`).
+/// A `LATERAL` already there - the query's own, or one a rewrite before made
+/// - is marked ([`mark`]) apart from the sequences.
+fn prepare(p: &mut GraphPattern) {
+    walk::patterns(p, &mut |q| {
+        if let GraphPattern::Lateral { right, .. } = q {
+            mark(right);
+        }
+    });
+    walk::patterns(p, &mut merge_bgps);
+    walk::patterns(p, &mut |q| {
+        let GraphPattern::Join { left, right } = q else { return };
+        if !linear_join(left, right) {
+            return;
+        }
+        // A table on the right first.
+        if matches!(**right, GraphPattern::Values { .. }) && linear_join(right, left) {
+            std::mem::swap(left, right);
+        }
+        let (left, right) = (std::mem::take(left), std::mem::take(right));
+        *q = GraphPattern::Lateral { left, right };
+    });
+    walk::patterns(p, &mut split);
+}
+
+/// A filter of `q` that Jena splits into the pattern once a term
+/// ([`disjunction`]), split: what is left of it again, if it splits too.
+fn split(q: &mut GraphPattern) {
+    let GraphPattern::Filter { expr, inner } = q else { return };
+    merge_bgps(inner);
+    let Some(mut branches) = disjunction(expr, inner) else { return };
+    if let GraphPattern::Lateral { right, .. } = &mut branches {
+        split(right);
+        mark(right);
+    }
+    *q = branches;
+}
+
+/// The right side of a `LATERAL` that is not a sequence the planner made of a
+/// join, marked as one: joined to the empty pattern, which changes none of
+/// its rows. Jena runs it as it is, and places no filter into it
+/// (`TransformFilterPlacement` passes an `OpLateral` by).
+fn mark(right: &mut GraphPattern) {
+    let inner = std::mem::take(right);
+    *right = GraphPattern::Join { left: Box::default(), right: Box::new(inner) };
+}
+
+/// Whether `right`, a `LATERAL`'s right side, is [`mark`]ed.
+fn marked(right: &GraphPattern) -> bool {
+    matches!(right, GraphPattern::Join { left, .. } if matches!(&**left, GraphPattern::Bgp { patterns } if patterns.is_empty()))
+}
+
+/// Whether `p` is a `LATERAL` that is not a sequence ([`mark`]).
+fn opaque(p: &GraphPattern) -> bool {
+    matches!(p, GraphPattern::Lateral { right, .. } if marked(right))
 }
 
 /// The order a block of `triples` over `graphs` under the filters `filters`
@@ -98,7 +164,7 @@ pub(super) fn order_of(
     if triples.len() < 2 {
         return Ok((0..triples.len()).collect());
     }
-    let mut planner = Planner::new(dataset)?;
+    let mut planner = Planner::new(dataset, None)?;
     let mut triples = triples.to_vec();
     planner.name_blank_nodes(&mut triples);
     let mut conjuncts = Vec::new();
@@ -166,11 +232,64 @@ struct Planner<'d, 'a> {
     fresh: usize,
     /// The store's VoID statistics' triples: none, and Jena's fixed weights order a pattern.
     statistics: i64,
+    /// What finds the first row of what is before a pattern, if anything does.
+    probe: Option<Probe<'d>>,
+    /// What is before the pattern being planned, already planned: the patterns whose rows
+    /// it runs once a row of, joined in turn - each in the `GRAPH` it is in.
+    before: Vec<GraphPattern>,
+    /// The `GRAPH` the pattern being planned is in.
+    graph: Option<NamedNodePattern>,
 }
 
 impl<'d, 'a> Planner<'d, 'a> {
-    fn new(dataset: &'d Dataset<'a>) -> crate::Result<Self> {
-        Ok(Planner { dataset, counts: HashMap::new(), fresh: 0, statistics: statistics(dataset.bg)? })
+    fn new(dataset: &'d Dataset<'a>, probe: Option<Probe<'d>>) -> crate::Result<Self> {
+        let statistics = statistics(dataset.bg)?;
+        Ok(Planner { dataset, counts: HashMap::new(), fresh: 0, statistics, probe, before: Vec::new(), graph: None })
+    }
+
+    /// Whether a pattern's order depends on the values of the row it runs
+    /// against: in a store with statistics, which counts them, when the
+    /// first such row can be found. Fixed weights see only that a variable
+    /// is set.
+    fn probing(&self) -> bool {
+        self.statistics > 0 && self.probe.is_some()
+    }
+
+    /// `p` in the `GRAPH` being planned in.
+    fn in_graph(&self, p: GraphPattern) -> GraphPattern {
+        match &self.graph {
+            Some(name) => GraphPattern::Graph { name: name.clone(), inner: Box::new(p) },
+            None => p,
+        }
+    }
+
+    /// `f`, planning what runs once a row of `before`.
+    fn after(&mut self, before: &GraphPattern, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
+        if !self.probing() {
+            return f(self);
+        }
+        let before = self.in_graph(before.clone());
+        self.before.push(before);
+        let done = f(self);
+        self.before.pop();
+        done
+    }
+
+    /// `f`, planning what runs on its own, once.
+    fn alone(&mut self, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
+        let before = std::mem::take(&mut self.before);
+        let done = f(self);
+        self.before = before;
+        done
+    }
+
+    /// The first row of what is before, and then of `then` (a pattern of the
+    /// one being planned, under the filters its variables are bound for).
+    fn first_row(&self, then: Option<GraphPattern>) -> Option<HashMap<Variable, oxrdf::Term>> {
+        let probe = self.probe?;
+        let mut parts = self.before.iter().cloned().chain(then.map(|p| self.in_graph(p)));
+        let first = parts.next()?;
+        probe(&parts.fold(first, |left, right| GraphPattern::Lateral { left: Box::new(left), right: Box::new(right) }))
     }
 
     /// Plans `pattern`, read over `graphs`, its variables in `outer` set before it.
@@ -187,27 +306,43 @@ impl<'d, 'a> Planner<'d, 'a> {
             GraphPattern::Path { .. } | GraphPattern::Values { .. } | GraphPattern::Service { .. } => Ok(()),
             GraphPattern::Graph { name, inner } => {
                 let graphs = self.graphs_of(name)?;
-                self.pattern(inner, &graphs, outer)
+                let graph = self.graph.replace(name.clone());
+                let done = self.pattern(inner, &graphs, outer);
+                self.graph = graph;
+                done
             }
+            // A join Jena runs as a sequence is a `LATERAL` by now ([`prepare`]).
             GraphPattern::Join { left, right } => {
-                if matches!(**right, GraphPattern::Values { .. }) && linear_join(right, left) {
-                    // A table is put first (`TransformJoinStrategy`): the pattern runs once a row of it.
-                    let set = with_fixed(outer, right);
-                    return self.pattern(left, graphs, &set);
+                if let Some(before) = minus_join(left, right) {
+                    // The reference's `MinusJoin`: `(minus (join A C) B)`, a sequence when it can be one.
+                    let (sequence, set) = (before.is_some(), before.map(|a| with_fixed(outer, a)).unwrap_or_default());
+                    self.pattern(left, graphs, outer)?;
+                    if sequence {
+                        self.after(&minus_left(left), |p| p.pattern(right, graphs, &set))?;
+                    } else {
+                        self.alone(|p| p.pattern(right, graphs, &set))?;
+                    }
+                    *pattern = minus_joined(*std::mem::take(left), std::mem::take(right), sequence);
+                    return Ok(());
                 }
-                // Joined as a sequence, the right side runs once a row of the left; else on its own.
-                let set = match minus_join(left, right) {
-                    Some(before) => before.map(|a| with_fixed(outer, a)).unwrap_or_default(),
-                    None if linear_join(left, right) => with_fixed(outer, left),
-                    None => HashSet::new(),
-                };
+                // Joined on its own: a hash join, each side run once.
                 self.pattern(left, graphs, outer)?;
-                self.pattern(right, graphs, &set)
+                self.alone(|p| p.pattern(right, graphs, &HashSet::new()))?;
+                hash_join(left);
+                hash_join(right);
+                Ok(())
             }
+            // A sequence: the right side runs once a row of the left, that row's values set in it.
             GraphPattern::Lateral { left, right } => {
+                if marked(right) {
+                    if let GraphPattern::Join { right: inner, .. } = &mut **right {
+                        let inner = std::mem::take(&mut **inner);
+                        **right = inner;
+                    }
+                }
                 self.pattern(left, graphs, outer)?;
                 let set = with_fixed(outer, left);
-                self.pattern(right, graphs, &set)
+                self.after(left, |p| p.pattern(right, graphs, &set))
             }
             GraphPattern::Union { left, right } => {
                 self.pattern(left, graphs, outer)?;
@@ -215,28 +350,41 @@ impl<'d, 'a> Planner<'d, 'a> {
             }
             GraphPattern::Minus { left, right } => {
                 self.pattern(left, graphs, outer)?;
-                self.pattern(right, graphs, &HashSet::new())
+                self.alone(|p| p.pattern(right, graphs, &HashSet::new()))
             }
             GraphPattern::LeftJoin { left, right, expression } => {
-                self.pattern(left, graphs, outer)?;
+                merge_bgps(left);
                 merge_bgps(right);
                 if linear_left_join(left, right) {
                     // Once a row of the left side (`OpConditional`), the condition a filter on the pattern.
                     let set = with_fixed(outer, left);
+                    self.pattern(left, graphs, outer)?;
                     let mut conjuncts = Vec::new();
                     if let Some(e) = expression {
                         conjuncts_of(e, &mut conjuncts);
                     }
-                    match &mut **right {
-                        GraphPattern::Bgp { patterns } if patterns.len() > 1 || (!patterns.is_empty() && !conjuncts.is_empty()) => {
-                            let triples = std::mem::take(patterns);
-                            **right = self.chain(triples, graphs, &set, &conjuncts)?;
+                    self.after(left, |p| {
+                        match &mut **right {
+                            GraphPattern::Bgp { patterns } if patterns.len() > 1 || (!patterns.is_empty() && !conjuncts.is_empty()) => {
+                                let triples = std::mem::take(patterns);
+                                **right = p.chain(triples, graphs, &set, &conjuncts)?;
+                            }
+                            other => p.pattern(other, graphs, &set)?,
                         }
-                        other => self.pattern(other, graphs, &set)?,
-                    }
-                    expression.as_mut().map_or(Ok(()), |e| self.expression(e, graphs, &with_fixed(&set, right)))
+                        match expression {
+                            Some(e) => p.expression(e, graphs, &with_fixed(&set, right)),
+                            None => Ok(()),
+                        }
+                    })?;
+                    // A row of the left, then the right's rows with its values set, or the row alone.
+                    let (left, right, expression) = (std::mem::take(left), std::mem::take(right), expression.take());
+                    let optional = GraphPattern::LeftJoin { left: Box::default(), right, expression };
+                    *pattern = GraphPattern::Lateral { left, right: Box::new(optional) };
+                    Ok(())
                 } else {
-                    self.pattern(right, graphs, &HashSet::new())?;
+                    self.pattern(left, graphs, outer)?;
+                    self.alone(|p| p.pattern(right, graphs, &HashSet::new()))?;
+                    hash_join(right);
                     let mut set = with_fixed(outer, left);
                     fixed(right, &mut set);
                     expression.as_mut().map_or(Ok(()), |e| self.expression(e, graphs, &set))
@@ -244,6 +392,29 @@ impl<'d, 'a> Planner<'d, 'a> {
             }
             GraphPattern::Filter { expr, inner } => {
                 merge_bgps(inner);
+                if !matches!(**inner, GraphPattern::Bgp { .. }) {
+                    // The conjuncts where Jena's `TransformFilterPlacement` puts them, the
+                    // rest over the pattern.
+                    let mut conjuncts = Vec::new();
+                    conjuncts_of(expr, &mut conjuncts);
+                    let (placed, unplaced) = place(conjuncts, std::mem::take(&mut **inner));
+                    // What stays here: the conjuncts not placed, and those placed over the
+                    // pattern itself (over a `BIND`, a `VALUES`), placed already.
+                    let (here, below) = match placed {
+                        GraphPattern::Filter { expr, inner } => (Some(expr), *inner),
+                        placed => (None, placed),
+                    };
+                    match here.into_iter().chain(unplaced).reduce(|a, b| Expression::And(Box::new(a), Box::new(b))) {
+                        Some(rest) => {
+                            *expr = rest;
+                            **inner = below;
+                        }
+                        None => {
+                            *pattern = below;
+                            return self.pattern(pattern, graphs, outer);
+                        }
+                    }
+                }
                 let set = with_fixed(outer, inner);
                 match &mut **inner {
                     GraphPattern::Bgp { patterns } if !patterns.is_empty() => {
@@ -254,32 +425,37 @@ impl<'d, 'a> Planner<'d, 'a> {
                     }
                     other => self.pattern(other, graphs, outer)?,
                 }
-                self.expression(expr, graphs, &set)
+                self.after(inner, |p| p.expression(expr, graphs, &set))
             }
             GraphPattern::Extend { inner, expression, .. } => {
                 self.pattern(inner, graphs, outer)?;
-                self.expression(expression, graphs, &with_fixed(outer, inner))
+                let set = with_fixed(outer, inner);
+                self.after(inner, |p| p.expression(expression, graphs, &set))
             }
             GraphPattern::OrderBy { inner, expression } => {
                 self.pattern(inner, graphs, outer)?;
                 let set = with_fixed(outer, inner);
-                for o in expression {
-                    match o {
-                        OrderExpression::Asc(e) | OrderExpression::Desc(e) => self.expression(e, graphs, &set)?,
+                self.after(inner, |p| {
+                    for o in expression {
+                        match o {
+                            OrderExpression::Asc(e) | OrderExpression::Desc(e) => p.expression(e, graphs, &set)?,
+                        }
                     }
-                }
-                Ok(())
+                    Ok(())
+                })
             }
-            GraphPattern::Group { inner, aggregates, .. } => {
-                self.pattern(inner, graphs, &HashSet::new())?;
+            GraphPattern::Group { inner, aggregates, .. } => self.alone(|p| {
+                p.pattern(inner, graphs, &HashSet::new())?;
                 let set = with_fixed(&HashSet::new(), inner);
-                for (_, a) in aggregates {
-                    if let AggregateExpression::FunctionCall { expr, .. } = a {
-                        self.expression(expr, graphs, &set)?;
+                p.after(inner, |p| {
+                    for (_, a) in aggregates {
+                        if let AggregateExpression::FunctionCall { expr, .. } = a {
+                            p.expression(expr, graphs, &set)?;
+                        }
                     }
-                }
-                Ok(())
-            }
+                    Ok(())
+                })
+            }),
             GraphPattern::Project { inner, variables } => {
                 let set: HashSet<Variable> = variables.iter().filter(|v| outer.contains(*v)).cloned().collect();
                 self.pattern(inner, graphs, &set)
@@ -450,7 +626,14 @@ impl<'d, 'a> Planner<'d, 'a> {
             } else if self.statistics <= 0 {
                 fixed_order(&part, &set)
             } else {
-                self.counted(&part, graphs, &set)?
+                // Against the first row it runs once of, that row's values set in it, as the
+                // reference orders each pattern it runs (`OpExecutorBG.reorder`); else by
+                // what is known: which of its variables are set.
+                let equal: Vec<Constant> = rewrites.iter().map(|e| (e.variable.clone(), e.term.clone())).collect();
+                match self.against_first_row(&part, &set, triples, &order, conjuncts, &equal) {
+                    Some((part, set)) => self.counted(&part, graphs, &set)?,
+                    None => self.counted(&part, graphs, &set)?,
+                }
             };
             order.extend(within.into_iter().map(|k| rest[piece.start + k]));
             rest_triples[piece].iter().for_each(|t| bind_all(t, &mut set));
@@ -459,6 +642,66 @@ impl<'d, 'a> Planner<'d, 'a> {
     }
 
     /// The cheapest order of `triples` found by the counts, as indexes into it.
+    /// `part`, the triples of a pattern whose variables in `set` are set
+    /// before it, with the values the first such row gives them - found by
+    /// running what is before the pattern, and then the triples of `done`
+    /// (the pattern's pieces before this one, as indexes into `triples`,
+    /// the terms of `equal` in place of their variables and bound after
+    /// them, as they are run) under the `conjuncts` they bind the variables
+    /// of - and the variables
+    /// still set: those whose value no triple can hold. A variable that row
+    /// leaves unbound is none (`Substitute.substitute`). `None` when there is
+    /// no such row, or it is not looked for.
+    fn against_first_row(
+        &self,
+        part: &[TriplePattern],
+        set: &HashSet<Variable>,
+        triples: &[TriplePattern],
+        done: &[usize],
+        conjuncts: &[Expression],
+        equal: &[Constant],
+    ) -> Option<(Vec<TriplePattern>, HashSet<Variable>)> {
+        if !self.probing() || !part.iter().any(|t| set.iter().any(|v| mentions(t, v))) {
+            return None;
+        }
+        let then = done
+            .iter()
+            .map(|&i| GraphPattern::Bgp { patterns: vec![substitute(&triples[i], equal)] })
+            .reduce(|left, right| GraphPattern::Lateral { left: Box::new(left), right: Box::new(right) });
+        let then = then.map(|mut chain| {
+            for (variable, term) in equal {
+                let expression = match term {
+                    TermPattern::NamedNode(n) => Expression::NamedNode(n.clone()),
+                    TermPattern::Literal(l) => Expression::Literal(l.clone()),
+                    _ => continue,
+                };
+                chain = GraphPattern::Extend { inner: Box::new(chain), variable: variable.clone(), expression };
+            }
+            let applies = |c: &&Expression| {
+                let mut bound = true;
+                walk::expression_variables(c, &mut |v| bound &= set.contains(v));
+                bound
+            };
+            match conjuncts.iter().filter(applies).cloned().reduce(|a, b| Expression::And(Box::new(a), Box::new(b))) {
+                Some(expr) => GraphPattern::Filter { expr, inner: Box::new(chain) },
+                None => chain,
+            }
+        });
+        let row = self.first_row(then)?;
+        let (mut constants, mut still) = (Vec::new(), HashSet::new());
+        for v in set {
+            match row.get(v) {
+                Some(oxrdf::Term::NamedNode(n)) => constants.push((v.clone(), TermPattern::NamedNode(n.clone()))),
+                Some(oxrdf::Term::Literal(l)) => constants.push((v.clone(), TermPattern::Literal(l.clone()))),
+                Some(_) => {
+                    still.insert(v.clone());
+                }
+                None => {}
+            }
+        }
+        Some((part.iter().map(|t| substitute(t, &constants)).collect(), still))
+    }
+
     fn counted(&mut self, triples: &[TriplePattern], graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<Vec<usize>> {
         if !self.counts.contains_key(graphs) {
             let kept = self.dataset.bg.planning.counts.lock().unwrap_or_else(|e| e.into_inner()).get(graphs).cloned();
@@ -543,6 +786,207 @@ fn minus_join<'p>(left: &'p GraphPattern, right: &GraphPattern) -> Option<Option
     Some(linear_join(a, right).then_some(&**a))
 }
 
+/// `p`, a side of a join Jena hashes - each side run once, on its own - as
+/// spareval's planner hashes it too: a projection of all its variables,
+/// which it never runs once a row of the other side. It would otherwise
+/// make the join a loop over the side it estimates smaller, the other run
+/// once a row of it in the order planned for once.
+fn hash_join(p: &mut GraphPattern) {
+    if matches!(p, GraphPattern::Project { .. }) {
+        return;
+    }
+    let mut variables: Vec<Variable> = Vec::new();
+    p.on_in_scope_variable(|v| {
+        if !variables.contains(v) {
+            variables.push(v.clone());
+        }
+    });
+    let inner = Box::new(std::mem::take(p));
+    *p = GraphPattern::Project { inner, variables };
+}
+
+/// `(filter F A)` of `left`, `(filter F (minus A B))`: what a pattern the
+/// reference's `MinusJoin` puts after `A` runs once a row of.
+fn minus_left(left: &GraphPattern) -> GraphPattern {
+    match left {
+        GraphPattern::Filter { expr, inner } => GraphPattern::Filter { expr: expr.clone(), inner: Box::new(minus_left(inner)) },
+        GraphPattern::Minus { left, .. } => (**left).clone(),
+        other => other.clone(),
+    }
+}
+
+/// `(minus (join (filter F A) C) B)` of `left`, `(filter F (minus A B))`,
+/// and `right`, `C`; the join a sequence (`LATERAL`) when `sequence`.
+fn minus_joined(left: GraphPattern, right: Box<GraphPattern>, sequence: bool) -> GraphPattern {
+    let mut filters = Vec::new();
+    let mut l = left;
+    while let GraphPattern::Filter { expr, inner } = l {
+        filters.push(expr);
+        l = *inner;
+    }
+    let GraphPattern::Minus { left: a, right: b } = l else { unreachable!("minus_join found a MINUS") };
+    let mut a = *a;
+    for expr in filters.into_iter().rev() {
+        a = GraphPattern::Filter { expr, inner: Box::new(a) };
+    }
+    let joined = if sequence {
+        GraphPattern::Lateral { left: Box::new(a), right }
+    } else {
+        let (mut a, mut right) = (Box::new(a), right);
+        hash_join(&mut a);
+        hash_join(&mut right);
+        GraphPattern::Join { left: a, right }
+    };
+    GraphPattern::Minus { left: Box::new(joined), right: b }
+}
+
+/// Jena's `TransformFilterPlacement` of the filter `conjuncts` into `p`, as
+/// it places them after `TransformJoinStrategy` (a sequence is a `LATERAL`
+/// by then, a join one it hashes): `p` with each pushed down as far as Jena pushes it, and
+/// those it leaves over `p`. Into a pattern of triples, those it binds the
+/// variables of (the planner cuts it there); along a sequence, each before
+/// the first part once the parts before it bind its variables, else into a
+/// part; into each side of another join that binds them all; into the left
+/// of an `OPTIONAL`; into a `BIND`'s pattern, or over the `BIND` once it
+/// binds them; into each branch of a `UNION`; into a subquery that projects
+/// them; over a `VALUES` that binds them. Past anything else, none.
+fn place(conjuncts: Vec<Expression>, p: GraphPattern) -> (GraphPattern, Vec<Expression>) {
+    if conjuncts.is_empty() {
+        return (p, conjuncts);
+    }
+    let vars = |e: &Expression| {
+        let mut out = HashSet::new();
+        expression_vars(e, true, &mut out);
+        out
+    };
+    let covered = |e: &Expression, set: &HashSet<Variable>| vars(e).iter().all(|v| set.contains(v));
+    match p {
+        GraphPattern::Bgp { patterns } if !patterns.is_empty() => {
+            let mut set = HashSet::new();
+            patterns.iter().for_each(|t| bind_all(t, &mut set));
+            let (inside, unplaced): (Vec<Expression>, Vec<Expression>) = conjuncts.into_iter().partition(|e| covered(e, &set));
+            (filter_by(inside, GraphPattern::Bgp { patterns }), unplaced)
+        }
+        GraphPattern::Lateral { left, right } if !marked(&right) => {
+            // A sequence: its parts in order.
+            let mut parts = Vec::new();
+            sequence_parts(*left, &mut parts);
+            sequence_parts(*right, &mut parts);
+            let (mut remaining, mut scope, mut done) = (conjuncts, HashSet::new(), None::<GraphPattern>);
+            for part in parts {
+                if let Some(before) = done.take() {
+                    let (now, later): (Vec<Expression>, Vec<Expression>) = remaining.into_iter().partition(|e| covered(e, &scope));
+                    remaining = later;
+                    done = Some(filter_by(now, before));
+                }
+                let (part, unplaced) = place(remaining, part);
+                remaining = unplaced;
+                fixed(&part, &mut scope);
+                done = Some(match done {
+                    Some(before) => GraphPattern::Lateral { left: Box::new(before), right: Box::new(part) },
+                    None => part,
+                });
+            }
+            (done.expect("a sequence has parts"), remaining)
+        }
+        GraphPattern::Join { left, right } => {
+            let (l, r) = (with_fixed(&HashSet::new(), &left), with_fixed(&HashSet::new(), &right));
+            let (mut to_left, mut to_right, mut unplaced) = (Vec::new(), Vec::new(), Vec::new());
+            for e in conjuncts {
+                let (in_left, in_right) = (covered(&e, &l), covered(&e, &r));
+                if in_left {
+                    to_left.push(e.clone());
+                }
+                if in_right {
+                    to_right.push(e.clone());
+                }
+                if !in_left && !in_right {
+                    unplaced.push(e);
+                }
+            }
+            let left = if to_left.is_empty() { *left } else { placed_always(to_left, *left) };
+            let right = if to_right.is_empty() { *right } else { placed_always(to_right, *right) };
+            (GraphPattern::Join { left: Box::new(left), right: Box::new(right) }, unplaced)
+        }
+        GraphPattern::LeftJoin { left, right, expression } => {
+            let (left, unplaced) = place(conjuncts, *left);
+            (GraphPattern::LeftJoin { left: Box::new(left), right, expression }, unplaced)
+        }
+        GraphPattern::Filter { expr, inner } => {
+            let (inner, unplaced) = place(conjuncts, *inner);
+            (GraphPattern::Filter { expr, inner: Box::new(inner) }, unplaced)
+        }
+        GraphPattern::Extend { inner, variable, expression } => {
+            let (inner, remaining) = place(conjuncts, *inner);
+            let mut set = with_fixed(&HashSet::new(), &inner);
+            set.insert(variable.clone());
+            let (wrap, unplaced): (Vec<Expression>, Vec<Expression>) = remaining.into_iter().partition(|e| covered(e, &set));
+            (filter_by(wrap, GraphPattern::Extend { inner: Box::new(inner), variable, expression }), unplaced)
+        }
+        GraphPattern::Union { left, right } => {
+            let (left, from_left) = place(conjuncts.clone(), *left);
+            let (right, from_right) = place(conjuncts.clone(), *right);
+            let unplaced = conjuncts.into_iter().filter(|e| from_left.contains(e) || from_right.contains(e)).collect();
+            (GraphPattern::Union { left: Box::new(left), right: Box::new(right) }, unplaced)
+        }
+        GraphPattern::Project { inner, variables } => {
+            let projected: HashSet<Variable> = variables.iter().cloned().collect();
+            let (pushed, unplaced): (Vec<Expression>, Vec<Expression>) = conjuncts.into_iter().partition(|e| covered(e, &projected));
+            if pushed.is_empty() {
+                return (GraphPattern::Project { inner, variables }, unplaced);
+            }
+            (GraphPattern::Project { inner: Box::new(placed_always(pushed, *inner)), variables }, unplaced)
+        }
+        GraphPattern::Distinct { inner } => {
+            let (inner, unplaced) = place(conjuncts, *inner);
+            (GraphPattern::Distinct { inner: Box::new(inner) }, unplaced)
+        }
+        GraphPattern::Reduced { inner } => {
+            let (inner, unplaced) = place(conjuncts, *inner);
+            (GraphPattern::Reduced { inner: Box::new(inner) }, unplaced)
+        }
+        GraphPattern::Values { variables, bindings } => {
+            let set: HashSet<Variable> = variables.iter().cloned().collect();
+            let (over, unplaced): (Vec<Expression>, Vec<Expression>) = conjuncts.into_iter().partition(|e| covered(e, &set));
+            (filter_by(over, GraphPattern::Values { variables, bindings }), unplaced)
+        }
+        other => (other, conjuncts),
+    }
+}
+
+/// `p` with `conjuncts` placed into it, and those left over around it
+/// (`transformOpAlways`).
+fn placed_always(conjuncts: Vec<Expression>, p: GraphPattern) -> GraphPattern {
+    let (p, unplaced) = place(conjuncts, p);
+    filter_by(unplaced, p)
+}
+
+/// `p` under a filter of `conjuncts`, if there are any.
+fn filter_by(conjuncts: Vec<Expression>, p: GraphPattern) -> GraphPattern {
+    match conjuncts.into_iter().reduce(|a, b| Expression::And(Box::new(a), Box::new(b))) {
+        Some(expr) => match p {
+            // Filters over a filter are one (`OpFilter.filterBy`), its own conjuncts first.
+            GraphPattern::Filter { expr: inner_expr, inner } => {
+                GraphPattern::Filter { expr: Expression::And(Box::new(inner_expr), Box::new(expr)), inner }
+            }
+            p => GraphPattern::Filter { expr, inner: Box::new(p) },
+        },
+        None => p,
+    }
+}
+
+/// The parts of a sequence: `p`'s, if it is one (`OpSequence.create`
+/// flattens one into another), else `p`.
+fn sequence_parts(p: GraphPattern, out: &mut Vec<GraphPattern>) {
+    match p {
+        GraphPattern::Lateral { left, right } if !marked(&right) => {
+            sequence_parts(*left, out);
+            sequence_parts(*right, out);
+        }
+        other => out.push(other),
+    }
+}
+
 fn has_exists(e: &Expression) -> bool {
     match e {
         Expression::Exists(_) => true,
@@ -578,7 +1022,7 @@ fn visible(p: &GraphPattern) -> HashSet<Variable> {
 /// The variables bound in every row of `p`, as far as can be told without
 /// running it (the reference's `MinusJoin.boundVars`): not a `BIND`'s, which
 /// an error leaves unbound, nor a `VALUES` variable some row leaves undefined.
-fn certain(p: &GraphPattern, out: &mut HashSet<Variable>) {
+pub(super) fn certain(p: &GraphPattern, out: &mut HashSet<Variable>) {
     match p {
         GraphPattern::Bgp { .. } | GraphPattern::Path { .. } => fixed(p, out),
         GraphPattern::Join { left, right } | GraphPattern::Lateral { left, right } => {
@@ -628,14 +1072,27 @@ fn certain(p: &GraphPattern, out: &mut HashSet<Variable>) {
 }
 
 /// Jena's `TransformMergeBGPs`: patterns of triples joined are one pattern.
+/// So are two that only a filter stood between, after something else of the
+/// group - `(join (join X t1) t2)` - as Jena's algebra makes them, the
+/// group's filters taken out first (`AlgebraGenerator.prepareGroup`).
 fn merge_bgps(p: &mut GraphPattern) {
     if let GraphPattern::Join { left, right } = p {
         merge_bgps(left);
         merge_bgps(right);
-        if let (GraphPattern::Bgp { patterns: l }, GraphPattern::Bgp { patterns: r }) = (&mut **left, &mut **right) {
-            let mut patterns = std::mem::take(l);
-            patterns.append(r);
-            *p = GraphPattern::Bgp { patterns };
+        let GraphPattern::Bgp { patterns: r } = &mut **right else { return };
+        match &mut **left {
+            GraphPattern::Bgp { patterns: l } => {
+                let mut patterns = std::mem::take(l);
+                patterns.append(r);
+                *p = GraphPattern::Bgp { patterns };
+            }
+            GraphPattern::Join { right: before, .. } if matches!(**before, GraphPattern::Bgp { .. }) => {
+                if let GraphPattern::Bgp { patterns: l } = &mut **before {
+                    l.append(r);
+                }
+                *p = std::mem::take(&mut **left);
+            }
+            _ => {}
         }
     }
 }
@@ -654,49 +1111,321 @@ fn effective(mut p: &GraphPattern) -> &GraphPattern {
     }
 }
 
-/// Whether Jena runs `right` once a row of `left` (`JoinClassifier.isLinear`),
-/// as far as this tells: no `MINUS` on either side, and `right` a pattern of
-/// triples, a table not joined with a table, or a pattern under a filter
-/// whose variables the pattern binds or `left` does not.
+/// Whether Jena runs `right` once a row of `left` (`JoinClassifier.isLinear`):
+/// neither side holds a `MINUS`; `right`, below the modifiers that let a row
+/// through, is not a `BIND`, a group, a slice, an order or a `LATERAL` (not a
+/// sequence: [`opaque`]); the two are not both tables; and what `right`
+/// leaves unbound, filters on or binds by an expression is not what `left`
+/// binds. Asked of the patterns as written ([`prepare`]): a filter placed
+/// later changes none of Jena's answers.
 fn linear_join(left: &GraphPattern, right: &GraphPattern) -> bool {
+    let (left, right) = (effective(left), effective(right));
     if has_minus(left) || has_minus(right) {
         return false;
     }
-    match effective(right) {
-        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } => true,
-        GraphPattern::Values { .. } => !matches!(effective(left), GraphPattern::Values { .. }),
-        GraphPattern::Filter { expr, inner } if matches!(**inner, GraphPattern::Bgp { .. }) => {
-            let own = with_fixed(&HashSet::new(), inner);
-            let mut seen = HashSet::new();
-            left.on_in_scope_variable(|v| {
-                seen.insert(v.clone());
-            });
-            let mut linear = true;
-            walk::expression_variables(expr, &mut |v| linear &= own.contains(v) || !seen.contains(v));
-            linear
-        }
-        _ => false,
+    if matches!(right, GraphPattern::Extend { .. } | GraphPattern::Group { .. } | GraphPattern::Slice { .. } | GraphPattern::OrderBy { .. })
+        || opaque(right)
+    {
+        return false;
     }
+    if is_table(left) && is_table(right) {
+        return false;
+    }
+    let (l, r) = (Usage::of(left), Usage::of(right));
+    if r.filter_only.iter().any(|v| l.defines.contains(v) || l.opt.contains(v)) {
+        return false;
+    }
+    let left_opt: HashSet<&Variable> = l.opt.iter().filter(|v| !l.defines.contains(*v)).collect();
+    let right_only = |set: &HashSet<Variable>| set.iter().filter(|v| !r.defines.contains(*v)).cloned().collect::<Vec<_>>();
+    let unfixed_opt = right_only(&r.opt);
+    if unfixed_opt.iter().any(|v| l.defines.contains(v) || left_opt.contains(v)) {
+        return false;
+    }
+    if right_only(&r.filter).iter().any(|v| l.defines.contains(v)) {
+        return false;
+    }
+    !right_only(&r.assign).iter().any(|v| l.defines.contains(v))
 }
 
 /// Whether Jena runs `OPTIONAL { right }` once a row of `left`
-/// (`LeftJoinClassifier.isLinear`), as far as this tells: `right` a pattern
-/// of triples, or one under a filter on the pattern's variables, none of
-/// them `left`'s.
+/// (`LeftJoinClassifier.isLinear`): `right` is not a subquery's modifier
+/// (a projection, `DISTINCT`, a slice, an order) or a `LATERAL`; it filters
+/// on no variable it does not bind; and none of `left`'s variables is one
+/// `right` may leave unbound or filters on, nor does `right` bind one by an
+/// expression of what it does not bind.
 fn linear_left_join(left: &GraphPattern, right: &GraphPattern) -> bool {
-    match effective(right) {
-        GraphPattern::Bgp { .. } => true,
-        GraphPattern::Filter { expr, inner } if matches!(**inner, GraphPattern::Bgp { .. }) => {
-            let own = with_fixed(&HashSet::new(), inner);
-            let mut seen = HashSet::new();
-            left.on_in_scope_variable(|v| {
-                seen.insert(v.clone());
-            });
-            let mut linear = true;
-            walk::expression_variables(expr, &mut |v| linear &= own.contains(v) && !seen.contains(v));
-            linear
+    if matches!(
+        right,
+        GraphPattern::Project { .. }
+            | GraphPattern::Distinct { .. }
+            | GraphPattern::Reduced { .. }
+            | GraphPattern::Slice { .. }
+            | GraphPattern::OrderBy { .. }
+    ) || opaque(right)
+    {
+        return false;
+    }
+    let r = Usage::of(right);
+    if !r.filter_only.is_empty() {
+        return false;
+    }
+    let seen = visible(left);
+    if r.opt.iter().chain(&r.filter).any(|v| seen.contains(v)) {
+        return false;
+    }
+    r.assign.iter().all(|v| r.defines.contains(v))
+}
+
+/// Whether `p` is a table to Jena (`JoinClassifier.getBasis`): a `VALUES`,
+/// an empty group (Jena's unit table), or what is made of tables only.
+fn is_table(p: &GraphPattern) -> bool {
+    match p {
+        GraphPattern::Values { .. } => true,
+        GraphPattern::Bgp { patterns } => patterns.is_empty(),
+        GraphPattern::Path { .. } => false,
+        GraphPattern::Join { left, right }
+        | GraphPattern::LeftJoin { left, right, .. }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right } => is_table(left) && is_table(right),
+        GraphPattern::Filter { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::Graph { inner, .. }
+        | GraphPattern::Project { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::OrderBy { inner, .. }
+        | GraphPattern::Group { inner, .. }
+        | GraphPattern::Service { inner, .. } => is_table(inner),
+    }
+}
+
+/// How a pattern uses its variables, as Jena's `VarFinder` tells it to the
+/// join classifiers: those every solution binds, those some may leave
+/// unbound, those its filters mention (and of them, those nothing in it
+/// binds), and those its `BIND` expressions read.
+#[derive(Default)]
+struct Usage {
+    defines: HashSet<Variable>,
+    opt: HashSet<Variable>,
+    filter: HashSet<Variable>,
+    filter_only: HashSet<Variable>,
+    assign: HashSet<Variable>,
+}
+
+impl Usage {
+    fn of(p: &GraphPattern) -> Usage {
+        let mut u = Usage::default();
+        u.visit(p);
+        u
+    }
+
+    fn add(&mut self, u: Usage) {
+        self.defines.extend(u.defines);
+        self.opt.extend(u.opt);
+        self.filter.extend(u.filter);
+        self.filter_only.extend(u.filter_only);
+        self.assign.extend(u.assign);
+    }
+
+    fn visit(&mut self, p: &GraphPattern) {
+        match p {
+            // Every variable of a triple is bound by it.
+            GraphPattern::Bgp { patterns } => patterns.iter().for_each(|t| bind_all(t, &mut self.defines)),
+            GraphPattern::Path { subject, object, .. } => {
+                for t in [subject, object] {
+                    match t {
+                        TermPattern::Variable(v) => {
+                            self.defines.insert(v.clone());
+                        }
+                        TermPattern::Triple(t) => bind_all(t, &mut self.defines),
+                        _ => {}
+                    }
+                }
+            }
+            GraphPattern::Join { left, right } | GraphPattern::Lateral { left, right } => {
+                self.add(Usage::of(left));
+                self.add(Usage::of(right));
+            }
+            GraphPattern::LeftJoin { left, right, expression } => {
+                let mut r = Usage::of(right);
+                if linear_left_join(left, right) {
+                    // Jena has made it an `OpConditional` by then, its condition a filter on the right.
+                    if let Some(e) = expression {
+                        r.expression(e, None);
+                    }
+                    self.left_join(Usage::of(left), r, None);
+                } else {
+                    self.left_join(Usage::of(left), r, expression.as_ref());
+                }
+            }
+            GraphPattern::Minus { left, right } => {
+                self.add(Usage::of(left));
+                let r = Usage::of(right);
+                for v in r.filter_only {
+                    if !self.defines.contains(&v) {
+                        self.filter_only.insert(v);
+                    }
+                }
+                self.filter.extend(r.defines);
+                self.filter.extend(r.opt);
+                self.filter.extend(r.filter);
+                self.filter.extend(r.assign);
+            }
+            GraphPattern::Union { left, right } => {
+                let (a, b) = (Usage::of(left), Usage::of(right));
+                self.defines.extend(a.defines.intersection(&b.defines).cloned());
+                self.opt.extend(a.defines.symmetric_difference(&b.defines).cloned());
+                for u in [a, b] {
+                    self.opt.extend(u.opt);
+                    self.filter.extend(u.filter);
+                    self.filter_only.extend(u.filter_only);
+                    self.assign.extend(u.assign);
+                }
+            }
+            GraphPattern::Graph { name, inner } => {
+                if let NamedNodePattern::Variable(v) = name {
+                    self.defines.insert(v.clone());
+                }
+                self.visit(inner);
+            }
+            GraphPattern::Filter { expr, inner } => {
+                self.visit(inner);
+                self.expression(expr, None);
+            }
+            GraphPattern::Extend { inner, variable, expression } => {
+                self.visit(inner);
+                if self.likely(expression) {
+                    self.defines.insert(variable.clone());
+                } else {
+                    self.opt.insert(variable.clone());
+                }
+                expression_vars(expression, false, &mut self.assign);
+            }
+            GraphPattern::Values { variables, bindings } => {
+                for (i, v) in variables.iter().enumerate() {
+                    if bindings.iter().all(|row| row[i].is_some()) {
+                        self.defines.insert(v.clone());
+                    } else {
+                        self.opt.insert(v.clone());
+                    }
+                }
+            }
+            GraphPattern::Project { inner, variables } => {
+                let mut u = Usage::of(inner);
+                let keep = |set: &mut HashSet<Variable>| set.retain(|v| variables.contains(v));
+                keep(&mut u.defines);
+                keep(&mut u.opt);
+                keep(&mut u.filter);
+                keep(&mut u.filter_only);
+                keep(&mut u.assign);
+                self.add(u);
+            }
+            GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. }
+            | GraphPattern::OrderBy { inner, .. }
+            | GraphPattern::Service { inner, .. } => self.add(Usage::of(inner)),
+            // An aggregate's variable is bound by the `BIND` over the group (spargebra's, as Jena's).
+            GraphPattern::Group { variables, .. } => self.defines.extend(variables.iter().cloned()),
         }
-        _ => false,
+    }
+
+    fn left_join(&mut self, left: Usage, right: Usage, expression: Option<&Expression>) {
+        let left_defines = left.defines.clone();
+        self.add(left);
+        let right_defines = right.defines.clone();
+        self.opt.extend(right.defines);
+        self.opt.extend(right.opt);
+        self.filter.extend(right.filter);
+        self.filter_only.extend(right.filter_only);
+        self.assign.extend(right.assign);
+        self.opt.retain(|v| !left_defines.contains(v));
+        if let Some(e) = expression {
+            self.expression(e, Some(&right_defines));
+        }
+    }
+
+    /// A filter's expression: its variables, and those of them nothing binds.
+    fn expression(&mut self, e: &Expression, also: Option<&HashSet<Variable>>) {
+        let mut vars = HashSet::new();
+        expression_vars(e, true, &mut vars);
+        for v in vars {
+            if !self.defines.contains(&v) && !also.is_some_and(|a| a.contains(&v)) {
+                self.filter_only.insert(v.clone());
+            }
+            self.filter.insert(v);
+        }
+    }
+
+    /// Whether a `BIND` of `e` binds its variable, as Jena guesses it
+    /// (`isLikelyToBeDefined`): a constant, `BOUND`, a variable bound, or a
+    /// function of such - `COALESCE` of any one.
+    fn likely(&self, e: &Expression) -> bool {
+        match e {
+            Expression::NamedNode(_) | Expression::Literal(_) | Expression::Bound(_) | Expression::Exists(_) => true,
+            Expression::Variable(v) => self.defines.contains(v),
+            Expression::Coalesce(list) => list.iter().any(|e| self.likely(e)),
+            Expression::FunctionCall(_, list) => list.iter().all(|e| self.likely(e)),
+            Expression::Or(a, b)
+            | Expression::And(a, b)
+            | Expression::Equal(a, b)
+            | Expression::SameTerm(a, b)
+            | Expression::Greater(a, b)
+            | Expression::GreaterOrEqual(a, b)
+            | Expression::Less(a, b)
+            | Expression::LessOrEqual(a, b)
+            | Expression::Add(a, b)
+            | Expression::Subtract(a, b)
+            | Expression::Multiply(a, b)
+            | Expression::Divide(a, b) => self.likely(a) && self.likely(b),
+            Expression::In(a, list) => self.likely(a) && list.iter().all(|e| self.likely(e)),
+            Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => self.likely(a),
+            Expression::If(a, b, c) => self.likely(a) && self.likely(b) && self.likely(c),
+        }
+    }
+}
+
+/// The variables `e` mentions, as Jena's `ExprVars` gives them: with those
+/// in scope in its `EXISTS` patterns, or (`exists` false) without them.
+fn expression_vars(e: &Expression, exists: bool, out: &mut HashSet<Variable>) {
+    match e {
+        Expression::Variable(v) | Expression::Bound(v) => {
+            out.insert(v.clone());
+        }
+        Expression::Exists(p) => {
+            if exists {
+                out.extend(visible(p));
+            }
+        }
+        Expression::NamedNode(_) | Expression::Literal(_) => {}
+        Expression::Or(a, b)
+        | Expression::And(a, b)
+        | Expression::Equal(a, b)
+        | Expression::SameTerm(a, b)
+        | Expression::Greater(a, b)
+        | Expression::GreaterOrEqual(a, b)
+        | Expression::Less(a, b)
+        | Expression::LessOrEqual(a, b)
+        | Expression::Add(a, b)
+        | Expression::Subtract(a, b)
+        | Expression::Multiply(a, b)
+        | Expression::Divide(a, b) => {
+            expression_vars(a, exists, out);
+            expression_vars(b, exists, out);
+        }
+        Expression::In(a, list) => {
+            expression_vars(a, exists, out);
+            list.iter().for_each(|e| expression_vars(e, exists, out));
+        }
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => expression_vars(a, exists, out),
+        Expression::If(a, b, c) => {
+            expression_vars(a, exists, out);
+            expression_vars(b, exists, out);
+            expression_vars(c, exists, out);
+        }
+        Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter().for_each(|e| expression_vars(e, exists, out)),
     }
 }
 
@@ -899,6 +1628,113 @@ fn equality(e: &Expression) -> Option<Constant> {
         }
         _ => None,
     }
+}
+
+/// Jena's `TransformFilterDisjunction`, after `TransformExpandOneOf` (an
+/// `IN` of fewer than 250 terms is a disjunction of equalities), where it
+/// takes the first disjunction one of whose terms it can set in place of its
+/// variable (`TransformFilterEquality`) and can set every one: a filter
+/// `?v = <a> || ?v = <b>` over `inner` is `inner` once for each term in turn,
+/// the variable bound to it - here a `LATERAL` from a `VALUES` of the terms,
+/// whose rows come in the order of Jena's branches (spareval would reorder a
+/// `UNION`'s). The filter's other conjuncts filter `inner`. `None` where no
+/// disjunction is taken, or one is that mixes other disjuncts in, which Jena
+/// makes a branch of their own and this leaves as a filter.
+fn disjunction(expr: &Expression, inner: &GraphPattern) -> Option<GraphPattern> {
+    let mut conjuncts = Vec::new();
+    conjuncts_of(expr, &mut conjuncts);
+    let conjuncts: Vec<Expression> = conjuncts.into_iter().map(expand_one_of).collect();
+    for (i, c) in conjuncts.iter().enumerate() {
+        let mut disjuncts = Vec::new();
+        disjuncts_of(c, &mut disjuncts);
+        if disjuncts.len() < 2 {
+            continue;
+        }
+        let taken: Vec<Option<Constant>> = disjuncts.iter().map(|d| equality(d).filter(|(v, _)| settable(v, inner))).collect();
+        if taken.iter().all(Option::is_none) {
+            continue;
+        }
+        let variable = taken[0].as_ref().map(|(v, _)| v.clone())?;
+        let mut bindings = Vec::new();
+        for t in taken {
+            let (v, term) = t?;
+            if v != variable {
+                return None;
+            }
+            bindings.push(vec![Some(match term {
+                TermPattern::NamedNode(n) => spargebra::term::GroundTerm::NamedNode(n),
+                TermPattern::Literal(l) => spargebra::term::GroundTerm::Literal(l),
+                _ => return None,
+            })]);
+        }
+        let rest = conjuncts.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| c.clone());
+        let filtered = match rest.reduce(|a, b| Expression::And(Box::new(a), Box::new(b))) {
+            Some(expr) => GraphPattern::Filter { expr, inner: Box::new(inner.clone()) },
+            None => inner.clone(),
+        };
+        let terms = GraphPattern::Values { variables: vec![variable], bindings };
+        return Some(GraphPattern::Lateral { left: Box::new(terms), right: Box::new(filtered) });
+    }
+    None
+}
+
+/// `IN` of fewer than 250 terms as the disjunction of its equalities, as
+/// Jena's `TransformExpandOneOf` writes it; none is `false`.
+fn expand_one_of(e: Expression) -> Expression {
+    match e {
+        Expression::In(x, list) if list.len() < 250 => list
+            .into_iter()
+            .map(|t| Expression::Equal(x.clone(), Box::new(t)))
+            .reduce(|a, b| Expression::Or(Box::new(a), Box::new(b)))
+            .unwrap_or(Expression::Literal(oxrdf::Literal::from(false))),
+        other => other,
+    }
+}
+
+/// The disjuncts of `e`, left to right.
+fn disjuncts_of(e: &Expression, out: &mut Vec<Expression>) {
+    match e {
+        Expression::Or(a, b) => {
+            disjuncts_of(a, out);
+            disjuncts_of(b, out);
+        }
+        other => out.push(other.clone()),
+    }
+}
+
+/// Whether `TransformFilterEquality` sets a term in place of `variable` in
+/// `p`: a variable in scope there (`testSpecialCaseUnused`), `p` not
+/// `OPTIONAL`s over the empty pattern (`testSpecialCase1`, here left alone),
+/// and made of what lets a term stand for it (`safeToTransform`).
+fn settable(variable: &Variable, p: &GraphPattern) -> bool {
+    fn safe(v: &Variable, p: &GraphPattern) -> bool {
+        match p {
+            GraphPattern::Bgp { .. } | GraphPattern::Path { .. } => true,
+            GraphPattern::Filter { inner, .. }
+            | GraphPattern::Graph { inner, .. }
+            | GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. }
+            | GraphPattern::OrderBy { inner, .. } => safe(v, inner),
+            GraphPattern::Join { left, right } | GraphPattern::Union { left, right } => safe(v, left) && safe(v, right),
+            // A sequence: a join to Jena, which splits disjunctions before it makes sequences.
+            GraphPattern::Lateral { left, right } if !marked(right) => safe(v, left) && safe(v, right),
+            GraphPattern::LeftJoin { left, right, .. } => safe(v, left) && safe(v, right) && visible(left).contains(v),
+            GraphPattern::Project { inner, variables } => !variables.contains(v) && safe(v, inner),
+            GraphPattern::Group { inner, variables, .. } => !variables.contains(v) && safe(v, inner),
+            GraphPattern::Values { .. }
+            | GraphPattern::Extend { .. }
+            | GraphPattern::Minus { .. }
+            | GraphPattern::Lateral { .. }
+            | GraphPattern::Service { .. } => false,
+        }
+    }
+    let mut base = p;
+    while let GraphPattern::LeftJoin { left, .. } = base {
+        base = left;
+    }
+    let optionals_over_nothing = matches!(base, GraphPattern::Bgp { patterns } if patterns.is_empty());
+    visible(p).contains(variable) && !optionals_over_nothing && safe(variable, p)
 }
 
 /// `t` with the terms of `constants` in place of their variables.

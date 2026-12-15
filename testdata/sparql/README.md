@@ -9,8 +9,12 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `sq.rq` | 223 queries over `sq.h5`: patterns of every shape, `GRAPH`, the union and default graph names, `FROM`, `FROM NAMED`, the protocol's `default-graph-uri` and `named-graph-uri`, triple-term patterns, the SPARQL 1.2 functions, `DESCRIBE`, `CONSTRUCT`, aggregates, paths, `MINUS`, `EXISTS`, `VALUES`, `DATATYPE` and `STR` of stored literals; `MIN`, `MAX`, `SAMPLE`, `SUM`, casts and unary `+` of stored terms, `GRAPH` around `VALUES`, a subquery, `MINUS` and another `GRAPH`, zero-length paths from a constant, `GROUP_CONCAT` of numbers and IRIs, `TRUE`, a `SELECT` expression naming an earlier one, a `CONSTRUCT` with `GROUP BY`; dates, times, `g*` values and durations sorted, compared, `MIN` and `MAX` (sorts of 120 values, which Jena's comparator does not order, and Java's sort leaves); sub-SELECTs sorted, limited, joined, under `GRAPH ?g`; casts read through `IF`, `COALESCE`, `+` and `xsd:string`, constants' `STR`; `ORDER BY` under a `LIMIT` of less than 1000, which Jena sorts as a top N (`REDUCED` made `DISTINCT` there, times and `gDay`s in several time zones, where the top N is not a full sort's first N); functions the reference does not have either, an error where they are called |
 | `sq.expected.json` | the endpoint's answer to each, in order |
 | `sq-void.h5` | the reference's store from `src.trig` built with `-void`: VoID statistics, by which the reference orders a pattern's triples by its counts (without them, by Jena's fixed weights) |
-| `order.rq` | 47 queries whose rows the reference gives in an order its join order decides: patterns the two rules order apart, filters placed between triples, a filter equating a variable with a term, `OPTIONAL` with and without a condition, `BIND`, `VALUES` before and after a pattern, `LATERAL`, `MINUS` before a pattern, `UNION`, `GRAPH`, blank nodes, triple terms |
+| `order.rq` | 55 queries whose rows the reference gives in an order its join order decides: patterns the two rules order apart, filters placed between triples, a filter equating a variable with a term, `OPTIONAL` with and without a condition, `BIND`, `VALUES` before and after a pattern, `LATERAL`, `MINUS` before a pattern, `UNION`, `GRAPH`, blank nodes, triple terms; disjunctions of equalities and `IN`, which Jena runs as a branch a term, in turn; filters placed through a `BIND`, an `OPTIONAL`, a `UNION` and a `VALUES` |
 | `order.expected.json`, `order-void.expected.json` | the endpoint's answers over `sq.h5` and over `sq-void.h5`, rows in the order it gave them (`tests/sparql.rs` holds ours to that order) |
+| `first.trig` | 30 subjects with a date and a unit, one that starts: its date held by 3 subjects, its unit by 2, where a date is held by about 1 on average and a unit by 15 |
+| `first.h5`, `first-void.h5` | the reference's stores from `first.trig`, without and with `-void` |
+| `first.rq` | 7 queries whose rows the reference gives in an order the first row of what is before a pattern decides: with statistics it orders the pattern against that row's values - after a filter's cut, an `OPTIONAL`, a `LATERAL`, a `VALUES` before and after |
+| `first.expected.json`, `first-void.expected.json` | the endpoint's answers over `first.h5` and `first-void.h5`, in its order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
 | `make_expected.py` | writes `<set>.expected.json`, or the file named third, from a running endpoint |
@@ -48,9 +52,15 @@ python make_expected.py order.rq http://localhost:18431/rdf/query
 java -jar $JAR -src src.trig -dest sq-void.h5 -void
 java -jar $JAR -endpoint sq-void.h5 -port 18433 &
 python make_expected.py order.rq http://localhost:18433/rdf/query order-void.expected.json
+java -jar $JAR -src first.trig -dest first.h5
+java -jar $JAR -src first.trig -dest first-void.h5 -void
+java -jar $JAR -endpoint first.h5 -port 18441 &
+java -jar $JAR -endpoint first-void.h5 -port 18443 &
+python make_expected.py first.rq http://localhost:18441/rdf/query
+python make_expected.py first.rq http://localhost:18443/rdf/query first-void.expected.json
 ```
 
-`order.rq`, `sq-void.h5` and their answers were recorded on 2026-12-14 with the v7 reference (the
+`order.rq`, `sq-void.h5`, `first.*` and their answers were recorded on 2026-12-14 with the v7 reference (the
 `rdfarray` branch, Jena 6.3.0's `rdf-array` fork).
 
 The endpoint writes a `logs/` directory where it is started: start it somewhere else, or remove it.

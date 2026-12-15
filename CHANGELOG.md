@@ -64,6 +64,39 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Changed
+- SPARQL: joins run as the reference runs them. What Jena runs once a row of what is before it - a
+  pattern after another, an `OPTIONAL`, and (the reference's `MinusJoin`) a pattern after a `MINUS` -
+  is a `LATERAL` join here, each row's values set in the right side, decided by Jena's own join
+  classifiers; spareval hashed most of them, the right side evaluated on its own. On the OKN registry's
+  examples, `samples_longchain_biota` answers in 3.3 s (Java 6.0 s), `case-duration` in 19.6 s (Java
+  100 s); both reached the 300 s time limit before.
+- SPARQL: in a store with VoID statistics, a pattern run once a row of what is before it is ordered
+  against that first row's values, as the reference orders it - found by running what is before it as
+  far as its first row. Four of OKN's examples that reached the time limit now answer, as Java answers.
+- SPARQL: triple patterns that only a `FILTER` stood between are one pattern, as in Jena's algebra, and
+  a filter is placed as Jena's `TransformFilterPlacement` places it - through `BIND`s, sequences, the
+  sides of a join, an `OPTIONAL`'s left, a `UNION`'s branches, a subquery - not only into a pattern of
+  triples just under it.
+- SPARQL: a join Jena hashes stays a hash join. spareval's planner could make it a loop over the side
+  it estimated smaller, running the other side once a row in an order planned for running it once.
+- SPARQL: whether a join runs once a row or is hashed is decided as Jena decides it, on the joins as
+  written, before any filter is placed into them. A filter placed into a hashed join's side - into a
+  subquery, past its projection, over its group's `BIND`s - made the join look like one Jena runs once a
+  row: OKN's `sockg/greatest_soc_increase` ran a grouped subquery once for each of 18 rows. It and
+  `sockg/average_change_soc_stock` answer in 21 s, from 84 s (Java 25 s).
+- SPARQL: a filter `?v = <a> || ?v = <b>` (or `?v IN (<a>, <b>)`) over a pattern runs the pattern once
+  for each term, the variable set to it, as Jena's `TransformFilterDisjunction` does, and its rows come
+  in the terms' order, as Jena's do. It was a filter over every row of the pattern: OKN's
+  `list_diseases` read 14 million `rdf:type` rows for two classes.
+- SPARQL: a group counted on ids is joined on its keys. They were a function's values to spareval's
+  planner, which may be unbound, so a hash join with it had no key: every row met every row.
+- `-query` takes `-timeout`, and `-explain` with it prints the plan as far as the query got.
+- SPARQL: a query that calls another endpoint (`SERVICE <iri>`, not `SILENT`) is refused before it is
+  evaluated. None is called from here, and the evaluator came to the `SERVICE` only once the rest was
+  evaluated: one of the OKN registry's examples ran the 300 s time limit out before it was refused.
+- The endpoint keeps an answer under the query whatever its comments, spacing, keywords' case and
+  variables' `?` or `$`, as the reference keeps it under the query as parsed; it was the text as sent,
+  so a query asked again with another comment ran again.
 - SPARQL: a prefixed name whose local part holds dots apart (`kwgr:administrativeRegion.USA.13`) is read
   as the grammar reads it. spargebra takes one run of dots in a local part and refused the second, so
   14 of the OKN registry's 114 example queries were refused (`COMPARISON.md`); they are read now, their

@@ -24,7 +24,7 @@ Network's registry, asked of both endpoints over the same store, one after the o
 | | |
 |---|---|
 | Machine | vulcan (an Azure VM, host name vulcan2): 32 cores, 251 GB of memory, Ubuntu 26.04 |
-| Store | `/data/b/okn-beakgraph/okn.h5`: 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, without VoID statistics |
+| Store | `/data/b/okn-beakgraph/okn.h5`: 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, with VoID statistics (230,693 triples in `urn:x-beakgraph:void`; this said "without" until 2026-12-14) |
 | Java | BeakGraph 0.20.0 (`/opt/beakgraph/BeakGraph-0.20.0.jar`), GraalVM, `-Xmx32g`, port 8891, its result cache off (`-Dbeakgraph.result.cache.mb=0`), started for the test |
 | Rust | RustBeakGraph at commit `621a2c5` (`/data/a/rustbeakgraph/beakgraph`), the endpoint `rustbeakgraph@okn` serving the store publicly, port 8892 |
 | Both | `-endpoint <store> -base https://vulcan.bmi.stonybrook.edu/beakgraph/okn/ -timeout 300`, run as the `beakgraph` user under the same firewall (its ports reachable on loopback only, outgoing connections only to UniProt's SPARQL endpoint) |
@@ -285,8 +285,54 @@ is faster.
 | `ubergraph/adrenal-gland` | 0.002 | 0.004 | 0.001 | 0.002 | 2.00× | same |
 | `ubergraph/processes-that-output-glucose` | 0.001 | 0.002 | 0.001 | 0.011 | 1.00× | same |
 
+## Asked again, 2026-12-14, after the joins were made the reference's
+
+The same 114 queries, asked twice each of RustBeakGraph built after `b6d079c` with what `CHANGELOG.md`
+lists since (joins and their order as the reference runs them, filters placed and disjunctions run as
+Jena's optimizer places and runs them, `SERVICE` refused at once, the result cache off) on a test
+endpoint on vulcan, against Java's runs above.
+
+| | Before | After |
+|---|--:|--:|
+| Answered by both | 90 | 107 |
+| By Java alone | 18 | 1 |
+| By neither | 6 | 6 |
+| Rust faster by more than 10% | 51 | 60 |
+| Within 10% | 21 | 20 |
+| Java faster by more than 10% | 18 | 27 |
+| Median, Java ÷ Rust | 1.17 | 1.16 |
+
+Of the 107: 99 the same rows in the same order, 6 the same rows in another, and the 2 that differed
+before - a `GROUP_CONCAT` order, and which 100 groups a `LIMIT` keeps of a `GROUP BY` without an order.
+
+- **Now answered** (Java, Rust): `scales/case-duration` 100.2 s, 21.0 s; `sawgraph/samples_longchain_biota`
+  6.0 s, 2.9 s; `spoke-genelab/spaceflight-vs-ground-control-60day-deg` 12.4 s, 13.4 s; the 14 that Rust
+  could not parse, among them `sockg/average_soc_stock_0_30cm` 6.0 s, 4.5 s,
+  `federation/fio-spatial-facilities-in-state` 0.46 s, 1.7 s, and slower than Java
+  `federation/sawgraph-spatial-hydrology-01` 11.4 s, 62.5 s, `federation/sawgraph-hydrology-spatial_03`
+  9.3 s, 38.3 s, `sockg/greatest_soc_increase` 24.7 s, 88.0 s, `sockg/average_change_soc_stock` 25.1 s,
+  85.6 s.
+- **Faster than before**: `prokn/list_diseases` 3.5 s to 0.63 s (Java 0.56 s),
+  `prokn/alzheimers_associated_genes` 3.4 s to 0.45 s (0.14 s), `scales/jail-population` 48 s to 29 s
+  (6.6 s), `spoke-genelab/genes-expression-and-methylation-spaceflight-osd48` 3.3 s to 1.1 s (1.9 s).
+- **Slower than before**: `prokn/lincs_kinase_perturbations` 40.6 s to 111 s (Java 142 s): Jena runs its
+  `UNION` and the pattern after it once a row of what is before them, 583,124 rows, and so does Rust
+  now; a hash join, as before, computed the pattern once.
+- **Still Java's alone**: `federation/sawgraph-samples-near-PFAS-facilities` (47 s), at Rust's 300 s limit:
+  its order is the reference's, its cost the rows' (all before a sort).
+- **Still the most Rust loses**: `scales/booking-to-hearing` 20 s, 261 s: its subquery, a `MIN` of dates
+  grouped by 365,026 keys, takes 253 s of it.
+
+Over the 107, Rust took 895 s and Java 568 s; over the 90 answered before, Rust took 570 s, 529 s before.
+
+**Since, 2026-12-15**: `sockg/greatest_soc_increase` and `sockg/average_change_soc_stock` answer in 21.3 s
+each, from 84 s (Java 24.7 s, 25.1 s), the same rows in the same order: a join Jena hashes was run once a
+row once a filter had been placed into its side, its grouped subquery evaluated 18 times. Asked again from
+the command line, the 114 give the answers above, query for query. A build with fat LTO, one codegen unit
+and `x86-64-v4` was 1 to 2% faster on 18 of them, and is not used.
+
 ## The data
 
-On vulcan, in `/home/sbuadmin/okn-compare`: `runs.tsv` (one line a run: query, endpoint, run, status,
+On vulcan, in `/home/sbuadmin/okn-compare`: `new6/runs.tsv` the second asking; `runs.tsv` (one line a run: query, endpoint, run, status,
 seconds, rows, digests of the rows as a set and in order), every answer under `java/` and `rust/`, and the
 queries as asked, `q/`. The client, `compare_okn.py`, is in `/home/sbuadmin`.

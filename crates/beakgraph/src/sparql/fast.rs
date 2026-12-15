@@ -119,15 +119,26 @@ fn rewrite(
                 let tuple = Variable::new_unchecked(format!("{}group{}", super::array::INTERNAL, found.len()));
                 let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
                 let mut rewritten = reserved(unit, found.len(), TermPattern::Variable(tuple.clone()));
-                for (i, v) in variables.iter().chain(aggregates.iter().map(|(v, _)| v)).enumerate() {
-                    rewritten = GraphPattern::Extend {
-                        inner: Box::new(rewritten),
-                        variable: v.clone(),
-                        expression: Expression::FunctionCall(
-                            spargebra::algebra::Function::Custom(NamedNode::new_unchecked(super::seq::GET)),
-                            vec![Expression::Variable(tuple.clone()), Expression::Literal(Literal::from(i as i64 + 1))],
-                        ),
-                    };
+                // A key every row of the pattern binds, and a count, is bound in every group: said so
+                // (COALESCE with what is never reached) for the evaluator to join on it. A function's
+                // value may be unbound, and a hash join on a variable that may be is a join on none.
+                let mut bound = HashSet::new();
+                super::reorder::certain(inner, &mut bound);
+                let counts = aggregates.iter().map(|(_, a)| {
+                    matches!(
+                        a,
+                        AggregateExpression::CountSolutions { .. }
+                            | AggregateExpression::FunctionCall { name: AggregateFunction::Count, .. }
+                    )
+                });
+                let always = variables.iter().map(|v| bound.contains(v)).chain(counts);
+                for (i, (v, always)) in variables.iter().chain(aggregates.iter().map(|(v, _)| v)).zip(always).enumerate() {
+                    let get = Expression::FunctionCall(
+                        spargebra::algebra::Function::Custom(NamedNode::new_unchecked(super::seq::GET)),
+                        vec![Expression::Variable(tuple.clone()), Expression::Literal(Literal::from(i as i64 + 1))],
+                    );
+                    let expression = if always { Expression::Coalesce(vec![get, Expression::Variable(tuple.clone())]) } else { get };
+                    rewritten = GraphPattern::Extend { inner: Box::new(rewritten), variable: v.clone(), expression };
                 }
                 // The group's variables alone, as a group has: the tuple is no term to give out.
                 let kept: Vec<Variable> = variables.iter().chain(aggregates.iter().map(|(v, _)| v)).cloned().collect();

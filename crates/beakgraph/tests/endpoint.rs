@@ -143,6 +143,12 @@ fn one_store_answers_at_rdf() {
     // Asked again, answered from what was kept.
     assert_eq!(a.header("X-BeakGraph-Cache"), Some("miss"));
     assert_eq!(get(port, &count, "application/sparql-results+json").header("X-BeakGraph-Cache"), Some("hit"));
+    // Whatever its comments, spacing, keywords' case and variables' sigil: the query as parsed, as the reference keys it.
+    let respelled = format!("/rdf?query={}", q("# again\nselect (count(*) as $n)\n  where {?s ?p ?o} # all"));
+    assert_eq!(get(port, &respelled, "application/sparql-results+json").header("X-BeakGraph-Cache"), Some("hit"));
+    // But not another query.
+    let other = format!("/rdf?query={}", q("SELECT (COUNT(*) AS ?m) WHERE { ?s ?p ?o }"));
+    assert_eq!(get(port, &other, "application/sparql-results+json").header("X-BeakGraph-Cache"), Some("miss"));
     // What may change from run to run is never kept.
     let now = format!("/rdf?query={}", q("SELECT (NOW() AS ?t) {}"));
     assert_eq!(get(port, &now, "application/sparql-results+json").header("X-BeakGraph-Cache"), Some("bypass"));

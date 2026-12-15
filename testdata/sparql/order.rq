@@ -139,3 +139,29 @@ SELECT * WHERE { GRAPH ex:g2 { ?s ?p ?o . ?s ex:knows ?y } }
 ----
 PREFIX ex: <http://ex/>
 SELECT * WHERE { ?x a ex:Person . GRAPH ?g { ?s ?p ?o . ?x ex:knows ?s } }
+----
+PREFIX ex: <http://ex/>
+SELECT ?s ?o WHERE { ?s ?p ?o FILTER(?p = ex:name || ?p = ex:age) }
+----
+PREFIX ex: <http://ex/>
+SELECT ?s ?n WHERE { ?s ex:name ?n FILTER(?s IN (ex:carol, ex:alice, ex:bob)) }
+----
+PREFIX ex: <http://ex/>
+SELECT ?s ?k WHERE { ?s ex:knows ?k FILTER((?k = ex:carol || ?k = ex:bob) && ?s != ex:dave) }
+----
+#known-order: a disjunction of two variables' equalities, which Jena makes a UNION of a branch for each; spareval orders a UNION's branches by their hashes
+PREFIX ex: <http://ex/>
+SELECT ?s ?o WHERE { ?s ?p ?o FILTER(?p = ex:age || ?o = ex:bob) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p a ex:Person ; ex:name ?n . BIND(STR(?n) AS ?s) ?p ex:knows ?f . ?f ex:name ?fn FILTER(?fn != "Bob") FILTER(?s != "x") }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { ?p ex:knows ?f OPTIONAL { ?f ex:age ?a } ?f ex:name ?n FILTER(?n != "Nobody") }
+----
+#known-order: a UNION's branches, which spareval orders by their hashes
+PREFIX ex: <http://ex/>
+SELECT * WHERE { { ?p ex:knows ?f } UNION { ?f ex:knows ?p } ?f ex:name ?n FILTER(STRLEN(?n) > 3) }
+----
+PREFIX ex: <http://ex/>
+SELECT * WHERE { VALUES ?p { ex:alice ex:bob } ?p ex:knows ?f . ?f ex:name ?n FILTER(?p != ex:bob || ?n != "x") }
