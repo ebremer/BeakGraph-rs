@@ -730,7 +730,7 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
         }
         return ex.send(send_error(req, 400, "No SPARQL query provided"));
     };
-    let query = match SparqlParser::new().parse_query(&text) {
+    let query = match SparqlParser::new().parse_query(&crate::sparql::readable_query(&text)) {
         Ok(q) => q,
         Err(e) => return ex.send(send_error(req, 400, &format!("Parse error: {e}"))),
     };

@@ -658,7 +658,11 @@ cannot be found.
       a zero-length path from a constant also gives the constant; `BNODE(str)` is keyed on the string
       and the solution; `GROUP_CONCAT` concatenates `STR` of its values. `sparql/syntax.rs`, the
       parser's: `TRUE` and `False`, a `CONSTRUCT` with `GROUP BY`, a `SELECT` expression naming an
-      earlier one's variable are read; `?x<?a&&?b>?y`, a literal or triple term as the subject of a
+      earlier one's variable are read, and a prefixed name whose local part holds two runs of dots
+      (`kwgr:administrativeRegion.USA.13`, 2026-12-15: spargebra's `PN_LOCAL` takes one) is read with
+      its dots escaped; a function the reference's Jena does not have either (`ofn:asDays`, 2026-12-15:
+      `src/sparql/jena-functions.txt`, from `testdata/java/ListFunctions.java`) is an error where it is
+      called, as Jena binds it, not a refusal; `?x<?a&&?b>?y`, a literal or triple term as the subject of a
       triple term in an expression, and an aggregate in an aggregate are refused. Of the suites'
       tests that spareval failed alone, none is left)
 - [x] Jena's answers where spareval's are its own
@@ -803,6 +807,10 @@ cannot be found.
       and `TransformFilterDisjunction`, a filter placed into a join or an `OPTIONAL` rather than over a
       pattern, and, in a store with statistics, the values of the row a pattern after another is
       ordered against - set here, but not known. The answers are the same
+- [ ] `COUNT` of an expression that errors (found 2026-12-15): spareval makes the count an error, Jena
+      counts the values that are not errors - 0 where every one errors, a cast that fails or a function
+      it does not have (`testdata/sparql/sq.rq`, `#known`). A `BIND` of the expression inside the group,
+      counted as a variable, would be Jena's count
 - [x] SPARQL-array: sequence patterns, `UNNEST`, sequence functions, results formats
       (`sparql/array.rs` reads SPARQL-array and writes SPARQL `spargebra` parses: a collection in a
       pattern - a sequence in rdf-array - becomes a variable and marker triples that spell its elements,

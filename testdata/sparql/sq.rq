@@ -524,3 +524,16 @@ SELECT DISTINCT ?d WHERE { VALUES ?d { "---27+13:00"^^xsd:gDay "---31"^^xsd:gDay
 ----
 PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT ?d WHERE { VALUES ?d { "06:30:00"^^xsd:time "---26+13:00"^^xsd:gDay "09:30:00"^^xsd:time "02:00:00"^^xsd:time "03:00:00Z"^^xsd:time "---30-11:00"^^xsd:gDay "12:00:00-05:00"^^xsd:time "16:30:00Z"^^xsd:time "15:00:00+14:00"^^xsd:time "09:00:00+14:00"^^xsd:time "17:00:00+02:00"^^xsd:time "14:00:00+14:00"^^xsd:time "13:30:00+02:00"^^xsd:time "---01"^^xsd:gDay "08:00:00"^^xsd:time "05:00:00Z"^^xsd:time "11:00:00+02:00"^^xsd:time "---24"^^xsd:gDay "06:30:00-05:00"^^xsd:time "08:00:00Z"^^xsd:time } } ORDER BY ?d LIMIT 10 OFFSET 3
+----
+PREFIX ex: <http://ex/>
+SELECT ?s ?d WHERE { ?s ex:age ?a BIND(<http://www.ontotext.com/sparql/functions/asDays>(?a) AS ?d) }
+----
+PREFIX ex: <http://ex/>
+SELECT ?s WHERE { ?s ex:age ?a FILTER(<http://example.org/nothing>(?a)) }
+----
+PREFIX ex: <http://ex/>
+SELECT ?s (COALESCE(<http://example.org/nothing>(?a), "none") AS ?d) WHERE { ?s ex:age ?a }
+----
+#known: spareval makes COUNT of an expression that errors an error, where Jena counts the values that are not errors (0); so for a cast that fails too
+PREFIX ex: <http://ex/>
+SELECT ?s (COUNT(<http://example.org/nothing>(?a)) AS ?n) WHERE { ?s ex:age ?a } GROUP BY ?s

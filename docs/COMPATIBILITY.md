@@ -56,7 +56,7 @@ the reference's size.
 
 | | Tested |
 |---|---|
-| SPARQL 1.1 and 1.2 over a store | `sparql.rs` (235 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order; 47 more whose rows come in the reference's order, its join order with and without VoID statistics), `sparql_suites.rs` (the W3C suites: 1,081 of 1,090 pass), `sparql_plans.rs` (the store's planning against spareval's) |
+| SPARQL 1.1 and 1.2 over a store | `sparql.rs` (239 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order; 47 more whose rows come in the reference's order, its join order with and without VoID statistics), `sparql_suites.rs` (the W3C suites: 1,081 of 1,090 pass), `sparql_plans.rs` (the store's planning against spareval's) |
 | SPARQL-array | `sparql_array.rs`: the rdf-array contrib suite's 197 tests, and its 91 evaluation tests again over stores that hold their numeric sequences only in the arrays (v8), with and without the element index |
 | `CONSTRUCT` / `DESCRIBE` answers | `graph_answers.rs`, `turtle_pretty.rs`: Jena's writers' bytes; and the JSON-LD `user-profile` profile, framed as the reference frames it (Titanium's framing and compaction), byte for byte |
 | `-endpoint`: one store, or a directory as Linked Web Storage | `endpoint.rs` (*ref*): request for request the reference's statuses, media types, tags and listings |

@@ -64,6 +64,14 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Changed
+- SPARQL: a prefixed name whose local part holds dots apart (`kwgr:administrativeRegion.USA.13`) is read
+  as the grammar reads it. spargebra takes one run of dots in a local part and refused the second, so
+  14 of the OKN registry's 114 example queries were refused (`COMPARISON.md`); they are read now, their
+  dots escaped before spargebra parses them.
+- SPARQL: a call of a function the reference's Jena does not have either (GraphDB's `ofn:asDays`, in
+  three of those 14) is an error in its expression, as Jena makes it - a variable it binds left unbound,
+  a filter on it false - where spareval refused the whole query. A function Jena has and this does not
+  is still refused.
 - The endpoint's query page at `/sparql/` is the reference's: YASGUI (`@zazuko/yasgui` 4.3.2 with
   BeakGraph's edits for sequences and SPARQL-array syntax), its page and logo, served byte for byte
   as the reference serves them, with the bundle's licences (`assets/sparql/THIRD-PARTY-NOTICES.md`).

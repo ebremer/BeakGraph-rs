@@ -447,3 +447,87 @@ fn the_writers_write_what_sparesults_writes() {
     }
     assert!(compared > 300, "only {compared} answers were compared");
 }
+
+/// A prefixed name whose local part holds dots apart (`ex:region.USA.13`),
+/// which the grammar allows and spargebra stopped at - 14 of the OKN registry's
+/// example queries were refused - names its IRI wherever a name may stand:
+/// each query gives what it gives with the full IRIs written out.
+#[test]
+fn prefixed_names_with_dots_apart() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-dotted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("dotted.nt");
+    std::fs::write(
+        &source,
+        "<http://ex/town.1> <http://ex/partOf> <http://ex/region.USA.13> .\n\
+         <http://ex/region.USA.13> <http://ex/partOf> <http://ex/country.USA> .\n\
+         <http://ex/town.1> <http://ex/p.q.r> \"a.b.c\" .\n\
+         <http://ex/town.1> <http://ex/x..y.z> <http://ex/a.b.c.d> .\n",
+    )
+    .unwrap();
+    let store = dir.join("dotted.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let cases = [
+        ("SELECT ?t WHERE { ?t ex:partOf ex:region.USA.13 . }", "SELECT ?t WHERE { ?t <http://ex/partOf> <http://ex/region.USA.13> . }"),
+        ("SELECT ?t WHERE { ?t (ex:partOf)+ ex:country.USA }", "SELECT ?t WHERE { ?t (<http://ex/partOf>)+ <http://ex/country.USA> }"),
+        (
+            "SELECT ?o ?v WHERE { ex:town.1 ex:p.q.r ?o ; ex:x..y.z ?v FILTER(?v = ex:a.b.c.d) }",
+            "SELECT ?o ?v WHERE { <http://ex/town.1> <http://ex/p.q.r> ?o ; <http://ex/x..y.z> ?v FILTER(?v = <http://ex/a.b.c.d>) }",
+        ),
+        // An escaped dot stays escaped, the one after it is escaped too.
+        ("SELECT ?t WHERE { ?t ex:partOf ex:region\\.USA.13 }", "SELECT ?t WHERE { ?t <http://ex/partOf> <http://ex/region.USA.13> }"),
+        ("ASK { ex:town.1 ex:p.q.r \"a.b.c\" }", "ASK { <http://ex/town.1> <http://ex/p.q.r> \"a.b.c\" }"),
+        (
+            "CONSTRUCT { ex:region.USA.13 ex:has ?t } WHERE { ?t ex:partOf ex:region.USA.13 }",
+            "CONSTRUCT { <http://ex/region.USA.13> <http://ex/has> ?t } WHERE { ?t <http://ex/partOf> <http://ex/region.USA.13> }",
+        ),
+    ];
+    for (prefixed, full) in cases {
+        let prefixed = format!("PREFIX ex: <http://ex/>\n{prefixed}");
+        let case = |text: &str| Case {
+            text: text.to_owned(),
+            known: None,
+            known_order: None,
+            reference_fails: false,
+            options: QueryOptions::default(),
+        };
+        let a = ours(&bg, &case(&prefixed)).unwrap_or_else(|e| panic!("{prefixed}: {e}"));
+        let b = ours(&bg, &case(full)).unwrap();
+        assert_eq!(a, b, "{prefixed}");
+        assert!(!matches!(&b, Answer::Rows(_, rows) if rows.is_empty()) && b != Answer::Boolean(false), "{full} answers nothing");
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The functions the reference's SPARQL engine has (`src/sparql/jena-functions.txt`) - a call of any
+/// other is an error in its expression, not a refusal of the query - are those the reference jar has
+/// (`testdata/java/ListFunctions.java`).
+#[test]
+fn the_functions_listed_are_the_references() {
+    let Some(jar) = std::env::var_os("BEAKGRAPH_REF_JAR") else {
+        eprintln!("BEAKGRAPH_REF_JAR is not set: the function list was not compared");
+        return;
+    };
+    // Where the reference writes its logs.
+    let out = std::process::Command::new("java")
+        .current_dir(std::env::temp_dir())
+        .arg("-cp")
+        .arg(&jar)
+        .arg(testdata("java/ListFunctions.java"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let listed = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/sparql/jena-functions.txt")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"), listed);
+}

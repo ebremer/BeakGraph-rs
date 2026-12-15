@@ -77,7 +77,7 @@ use spareval::{
 pub use spareval::{QueryResults, QuerySolution};
 pub use spargebra::Query;
 use spargebra::SparqlParser;
-use spargebra::algebra::GraphPattern;
+use spargebra::algebra::{Expression, Function, GraphPattern};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use crate::dict::IdSpace;
@@ -171,6 +171,42 @@ impl PartialEq for Cancellation {
 
 impl Eq for Cancellation {}
 
+/// `query` as `spargebra` reads what the SPARQL grammar means by it: the dots
+/// of a prefixed name escaped where `spargebra` would stop at them (see
+/// `syntax`). For a query parsed without a store.
+/// The IRIs of the functions the reference's SPARQL engine has, one a line:
+/// Jena's global registry and BeakGraph's `geof:sfIntersects`, as
+/// `testdata/java/ListFunctions.java` lists them from BeakGraph 0.20.0.
+const JENA_FUNCTIONS: &str = include_str!("sparql/jena-functions.txt");
+
+/// The functions `query` calls that the reference's Jena does not have
+/// either. Jena binds such a call to nothing, so that each evaluation is an
+/// error - a variable it binds left unbound, a filter on it false - where
+/// spareval refuses the query; OKN's examples call GraphDB's `ofn:asDays`.
+/// A function Jena has and this does not is still refused, so that no answer
+/// differs from the reference's without a word.
+fn unknown_functions(query: &mut Query) -> Vec<ox::NamedNode> {
+    let known: HashSet<&str> = JENA_FUNCTIONS.lines().collect();
+    let mut found: Vec<ox::NamedNode> = Vec::new();
+    let mut note = |e: &mut Expression| {
+        if let Expression::FunctionCall(Function::Custom(f), _) = e {
+            let iri = f.as_str();
+            // Ours (rewrites of the query) and Java's own classes are not Jena's registry's to say.
+            let ours = iri.starts_with("urn:x-beakgraph:") || iri.starts_with("java:");
+            if !ours && !known.contains(iri) && !found.contains(f) {
+                found.push(f.clone());
+            }
+        }
+    };
+    walk::patterns(walk::pattern_of(query), &mut |p| walk::own_expressions(p, &mut |e| walk::expressions(e, &mut note)));
+    found
+}
+
+#[cfg(feature = "endpoint")]
+pub(crate) fn readable_query(query: &str) -> std::borrow::Cow<'_, str> {
+    syntax::dotted_names(query).map_or(std::borrow::Cow::Borrowed(query), std::borrow::Cow::Owned)
+}
+
 impl BeakGraph {
     /// Parses a SPARQL 1.1 or 1.2 query, its relative IRIs resolved against
     /// the store's base if it has one. `SELECT *` lists its variables in the
@@ -182,6 +218,8 @@ impl BeakGraph {
         }
         let translated = array::translate(query)?;
         let text = translated.as_deref().unwrap_or(query);
+        let escaped = syntax::dotted_names(text);
+        let text = escaped.as_deref().unwrap_or(text);
         let mut parsed = match parser.clone().parse_query(text) {
             Ok(parsed) => parsed,
             Err(e) => syntax::retry(&parser, text).ok_or_else(|| Error::Query(e.to_string()))?,
@@ -331,7 +369,13 @@ impl BeakGraph {
         // the rewrites and plans above see the comparisons as written.
         let temporal = temporal::query(&mut query);
         dataset.state.recording_temporal.set(temporal);
-        let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(QueryEvaluator::new()));
+        // A function the reference's Jena does not have is an error where it is called, not a refusal:
+        // registered first, so that the functions of ours registered after take their own IRIs.
+        let mut evaluator = QueryEvaluator::new();
+        for f in unknown_functions(&mut query) {
+            evaluator = evaluator.with_custom_function(f, |_| None);
+        }
+        let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
         if let Some(c) = &options.cancellation {
             evaluator = evaluator.with_cancellation_token(c.0.clone());
         }

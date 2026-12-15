@@ -12,6 +12,12 @@
 //!   AS ?n) (?n + 1 AS ?m)`, SPARQL 1.2): the earlier expression is written in
 //!   its place.
 //!
+//! [`dotted_names`] escapes the dots of a prefixed name whose local part holds
+//! two runs of them or more (`kwgr:administrativeRegion.USA.13`), before
+//! `spargebra` reads the query: its `PN_LOCAL` takes one run and stops at the
+//! second, where the grammar's takes a dot anywhere but at the end. An escaped
+//! dot names the same IRI.
+//!
 //! [`check`] refuses what `spargebra` takes and the grammar does not:
 //!
 //! - `?x<?a&&?b>?y`, where the longest token is the IRI `<?a&&?b>`;
@@ -84,6 +90,57 @@ fn booleans(text: &str) -> Option<String> {
         .map(|t| (t.from, t.to, t.text.to_ascii_lowercase()))
         .collect();
     (!edits.is_empty()).then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
+}
+
+/// `text` with the dots of its prefixed names' local parts escaped (`\.`),
+/// if one local part holds two runs of dots or more; `None` when none does.
+pub(super) fn dotted_names(text: &str) -> Option<String> {
+    let toks = lex(text).ok()?;
+    let edits: Vec<(usize, usize, String)> = toks
+        .iter()
+        .filter(|t| t.kind == Kind::PName)
+        .filter_map(|t| {
+            let (prefix, local) = t.text.split_at(t.text.find(':')? + 1);
+            if dot_runs(local) < 2 {
+                return None;
+            }
+            let mut out = prefix.to_owned();
+            let mut chars = local.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    // An escape already there stays as it is.
+                    '\\' => {
+                        out.push(c);
+                        out.extend(chars.next());
+                    }
+                    '.' => out.push_str("\\."),
+                    c => out.push(c),
+                }
+            }
+            Some((t.from, t.to, out))
+        })
+        .collect();
+    (!edits.is_empty()).then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
+}
+
+/// The runs of dots, not escaped, in a prefixed name's local part.
+fn dot_runs(local: &str) -> usize {
+    let (mut runs, mut in_run) = (0, false);
+    let mut chars = local.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+                in_run = false;
+            }
+            '.' => {
+                runs += usize::from(!in_run);
+                in_run = true;
+            }
+            _ => in_run = false,
+        }
+    }
+    runs
 }
 
 /// The index of the token that closes the bracket `open` opens at `at`.

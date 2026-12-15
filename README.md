@@ -165,9 +165,9 @@ compare against them:
   refused or stored exactly as the reference refuses or stores it, blank node order included; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
-- of 224 SPARQL queries of our own (`testdata/sparql`), 223 get the reference endpoint's answers - two
-  of them where the reference fails and the answer is ours - and one differs where Jena is not SPARQL,
-  named there; the endpoint's `CONSTRUCT` and `DESCRIBE` answers to 41 more are the reference's bytes
+- of 239 SPARQL queries of our own (`testdata/sparql`), 237 get the reference endpoint's answers - two
+  of them where the reference fails and the answer is ours - and two differ, each named there: a
+  zero-length path, where Jena is not SPARQL, and the `COUNT` of an expression that errors; the endpoint's `CONSTRUCT` and `DESCRIBE` answers to 41 more are the reference's bytes
   in N-Triples and Turtle, and in JSON-LD but where Jena's random blank node labels order it
   (`testdata/sparql/graphs`); 47 more give the reference's rows in the reference's order, over a store
   without VoID statistics and one with them, but for one whose `UNION` spareval reorders; and on 384
