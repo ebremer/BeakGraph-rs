@@ -1165,7 +1165,7 @@ cannot be found.
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
       late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
-      all): `sockg/location` (0.15 s since, Java 0.10 s: a star of five triples per location, four
+      all; after the JSON writer and the parallel groups, 129 s): `sockg/location` (0.15 s since, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row; profiled, two thirds of it is
       spareval's grouping - each row's values made into terms and put in the four sets - so
       `GROUP_CONCAT(DISTINCT ?v)` on ids in `GroupOnIds`, first come first written, would take it) and
@@ -1200,10 +1200,14 @@ cannot be found.
       and a grouped or sorted subquery before triples run once, its rows kept for the planner's looks
       and the query (avg_soc_stock_by_state 4.0 s to 2.0 s, booking-to-hearing 17 s to 13 s). A release build with fat LTO, one codegen unit
       and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
-- [ ] Aggregates split among workers beyond `GroupOnIds`'s shapes, and a `UNION` or `GRAPH` above the
-      first pattern (`sparql/parallel.rs` leaves them to one thread); an answer not sorted after
-      streamed from the workers rather than gathered whole (its results borrow the store, so the
-      workers are scoped to the call).
+- [x] Aggregates split among workers beyond `GroupOnIds`'s shapes (2026-12-15): a group that runs
+      once takes its rows from workers, in one thread's order, aggregated by `spareval` on the
+      thread that asked (`parallel::group`; the sockg changes of SOC 15.7 s to 5.2 s).
+- [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
+      (`sparql/parallel.rs` leaves them to one thread); an answer not sorted after streamed from the
+      workers rather than gathered whole (its results borrow the store, so the workers are scoped to
+      the call); a sequence after a group of many rows (`scales/case-duration`, 16 s: `GroupOnIds`'s
+      1.26 million groups, then three lookups each on one thread).
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release
