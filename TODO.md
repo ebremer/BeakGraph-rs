@@ -1164,22 +1164,24 @@ cannot be found.
       reads handed out borrows of a growing vector: an offset into the owner and an append-only chain
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
-      at night: Rust 252 s over the 108 both answer, Java 615 s; Java faster on 4, by 2.1 s in all):
-      `sockg/avg_soc_stock_by_state` (4.7 s, Java 2.8 s: the samples of a unit looked up and then
-      checked for a date and a type, 2 million lookups for 92,000 rows - the reference's order, Java's
-      lookups cheaper; the unit's run of samples is no shorter than the date's, so intersecting the
-      sorted subject runs would save little); `sockg/soc_stock` and `sock_stock_for_treatmnent_id`
-      (0.50 s, Java 0.41 s: the filter after the units' triples cuts the pattern there, so it begins
-      with all 3,863 units and 288,308 samples where the bound treatment would give one; ordered whole
-      by the counts in a sorted query it takes 0.35 s, but `spoke-genelab/...-osd48` then took 17.8 s
-      for 0.84 s - tried 2026-12-15 and taken out: an order of the whole that beats the pieces' needs
-      a check of the two estimates, and estimates that see a reified graph's fan-outs);
-      `sockg/location` (0.16 s, Java 0.10 s); `spoke-genelab/spaceflight-vs-ground-control-60day-deg`
-      (13.4 s, Java 12.4 s: both build the right side of its `MINUS`, 7 million lookups, for a left
-      side of a few rows - a `MINUS` whose shared variables are bound in every row on both sides, its
-      filters on its own variables, run as `FILTER NOT EXISTS` once a left row, would read a few
-      hundred). Done 2026-12-15, each as the reference does it: a join decided
-      before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
+      late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
+      all): `sockg/location` (0.17 s, Java 0.10 s: a star of five triples per location, four
+      `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row - not yet profiled) and
+      `nasa-gesdisc-kg/count-publications-use-each-dataset` (12 ms, Java 10 ms). Faster than Java now
+      but with more to take: `sockg/avg_soc_stock_by_state` (2.0 s, Java 2.8 s: the samples of a unit
+      looked up and then checked for a date and a type, 2 million lookups for 92,000 rows; the unit's
+      run of samples is no shorter than the date's, so intersecting the sorted subject runs would save
+      little); `sockg/soc_stock` and `sock_stock_for_treatmnent_id` (0.39 s, Java 0.41 s: the filter
+      after the units' triples cuts the pattern there, so it begins with all 3,863 units and 288,308
+      samples where the bound treatment would give one; ordered whole by the counts in a sorted query
+      it takes 0.35 s, but `spoke-genelab/...-osd48` then took 17.8 s for 0.84 s - tried 2026-12-15 and
+      taken out: an order of the whole that beats the pieces' needs a check of the two estimates, and
+      estimates that see a reified graph's fan-outs);
+      `spoke-genelab/spaceflight-vs-ground-control-60day-deg` (9.7 s, Java 12.4 s: both build the right
+      side of its `MINUS`, 7 million lookups, for a left side of a few rows - a `MINUS` whose shared
+      variables are bound in every row on both sides, its filters on its own variables, run as `FILTER
+      NOT EXISTS` once a left row, would read a few hundred). Done 2026-12-15, each as the reference
+      does it: a join decided before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
       only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and
       38 s to 2.6 s); `MIN` and `MAX` of dates of one kind on ids in `GroupOnIds`
       (`scales/booking-to-hearing`, 261 s to 19 s). And where the answer and its order are kept but
@@ -1190,7 +1192,11 @@ cannot be found.
       endpoint's answers written through a buffer (2.2 GB, 46 s to 33 s); a query split among workers
       (PFAS 7 s, lincs 20 s, jail-population 0.5 s), its first pattern's rows counted with the values a
       `VALUES` before it sets. And a fault: the dictionaries' cache dropped each new entry once full,
-      so a small query after large ones read its blocks again every time (alzheimers 0.42 s to 0.097 s). A release build with fat LTO, one codegen unit
+      so a small query after large ones read its blocks again every time (alzheimers 0.42 s to 0.097 s).
+      Then less of the index read a lookup - a graph's first-level run kept by each thread, `select1`
+      narrowed by samples of the superblock counts (soc_stock 0.51 s to 0.39 s, PFAS 6.6 s to 4.4 s) -
+      and a grouped or sorted subquery before triples run once, its rows kept for the planner's looks
+      and the query (avg_soc_stock_by_state 4.0 s to 2.0 s, booking-to-hearing 17 s to 13 s). A release build with fat LTO, one codegen unit
       and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
 - [ ] Aggregates split among workers beyond `GroupOnIds`'s shapes, and a `UNION` or `GRAPH` above the
       first pattern (`sparql/parallel.rs` leaves them to one thread); an answer not sorted after
