@@ -1165,8 +1165,10 @@ cannot be found.
       of `OnceCell`s now, as fast. The fuzzer's capped allocator, an example, keeps its own)
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
       late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
-      all): `sockg/location` (0.17 s, Java 0.10 s: a star of five triples per location, four
-      `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row - not yet profiled) and
+      all): `sockg/location` (0.15 s since, Java 0.10 s: a star of five triples per location, four
+      `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row; profiled, two thirds of it is
+      spareval's grouping - each row's values made into terms and put in the four sets - so
+      `GROUP_CONCAT(DISTINCT ?v)` on ids in `GroupOnIds`, first come first written, would take it) and
       `nasa-gesdisc-kg/count-publications-use-each-dataset` (12 ms, Java 10 ms). Faster than Java now
       but with more to take: `sockg/avg_soc_stock_by_state` (2.0 s, Java 2.8 s: the samples of a unit
       looked up and then checked for a date and a type, 2 million lookups for 92,000 rows; the unit's
