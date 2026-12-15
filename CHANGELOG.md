@@ -19,7 +19,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   thread. `QueryOptions::one_thread` keeps a query on one. On the OKN registry's
   examples: PFAS facilities 7.0 s from 46 s (Java 47 s), `prokn/lincs_kinase_perturbations` 20 s from
   45 s (Java 142 s), `scales/jail-population` 0.8 s from 4.0 s (Java 6.6 s), the same rows in the
-  same order.
+  same order. The rows of the pattern split at are counted with the values a `VALUES` of one row
+  before it sets, as the evaluator asks for them: counted without, OKN's oard-kg examples were split as
+  2.3 million rows for 224, and every worker but the first had nothing to read.
+
 - Native arrays (`-arrays`, `-arrays-compress`, `-arrays-min`, `-arrays-min-rows`,
   `-arrays-time-unit`, SPEC §7.6c): the numeric sequences as typed tensors and ragged arrays, and
   those that mix types by position as record tables, in `/.BG/arrays`, written by the in-memory
@@ -76,7 +79,21 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - Both crates package and build from their packages (`cargo package`), ready to publish: the
   repository named, the license in each, docs.rs with every feature.
 
+### Fixed
+- The cache of the dictionaries' decoded blocks and terms kept its old entries once full and dropped each
+  new one at the next insert: the CLOCK rule filled the slot it freed with the entry inserted last, which
+  the hand then met first. A small query run after large ones decoded its dictionary blocks again every
+  time - OKN's `prokn/alzheimers_associated_genes` 0.42 s after the registry's other examples, 0.085 s on a
+  fresh endpoint. A new entry takes the freed slot, behind the hand; the query takes 0.097 s after the
+  others (Java 0.14 s).
+- SPARQL: where the answer is sorted after, a sequence was hashed in any scope; inside a group or a
+  subquery the order of the rows can change an answer (a `GROUP_CONCAT`, a `SAMPLE`, which rows a `LIMIT`
+  keeps), and now it is hashed only in the query's own scope.
+
 ### Changed
+- SPARQL: a `MINUS` and the pattern after it (the reference's `MinusJoin`) whose left side has no row -
+  found so by running that side, at the top of the query, for up to a second - are not built: the left
+  side alone is run, and the answer is as empty as it was.
 - SPARQL: joins run as the reference runs them. What Jena runs once a row of what is before it - a
   pattern after another, an `OPTIONAL`, and (the reference's `MinusJoin`) a pattern after a `MINUS` -
   is a `LATERAL` join here, each row's values set in the right side, decided by Jena's own join

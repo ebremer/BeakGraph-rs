@@ -84,6 +84,8 @@ const LEFT_TIME: std::time::Duration = std::time::Duration::from_secs(1);
 /// [`RIGHT_TIME`] to be hashed instead.
 const RIGHT_ROWS: usize = 2_000_000;
 const RIGHT_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a pattern is run to find it has no row at all ([`Planner::empty`]).
+const EMPTY_TIME: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Rewrites every basic graph pattern of `query` of more than one triple
 /// into a chain of `LATERAL` joins in the reference's order, a pattern run
@@ -333,7 +335,8 @@ struct Planner<'d, 'a> {
     graph: Option<NamedNodePattern>,
     /// What counts a pattern's rows, if anything does.
     count: Option<Count<'d>>,
-    /// Whether the answer's order is its `ORDER BY`'s whatever the order of the rows before it ([`free_order`]).
+    /// Whether the answer's order is its `ORDER BY`'s whatever the order of the rows before it
+    /// ([`free_order`]), in the query's top scope: a sequence may be hashed there ([`Planner::hashed`]).
     free: bool,
     /// The variables a triple of the query's top scope binds that matter only by whether it has a
     /// match ([`existence_only`]); none outside that scope.
@@ -389,12 +392,26 @@ impl<'d, 'a> Planner<'d, 'a> {
     }
 
     /// `f`, planning outside the query's top scope: a subquery, a group, the
-    /// right of a `MINUS`, an `EXISTS`, where how many rows a triple makes may matter.
+    /// right of a `MINUS`, an `EXISTS`, where how many rows a triple makes may
+    /// matter, and their order - a `GROUP_CONCAT`'s, a `SAMPLE`'s, which rows a
+    /// `LIMIT` keeps - whatever the top `ORDER BY` does with the rows after.
     fn outside(&mut self, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
         let existence = std::mem::take(&mut self.existence);
+        let free = std::mem::replace(&mut self.free, false);
         let done = f(self);
         self.existence = existence;
+        self.free = free;
         done
+    }
+
+    /// Whether `p`, run on its own at the top of the query, is found to have
+    /// no row within [`EMPTY_TIME`]: a `MINUS` from it then has none either,
+    /// whatever its right side (OKN's
+    /// `spoke-genelab/spaceflight-vs-ground-control-60day-deg` built the right
+    /// side of a `MINUS` whose left had no row, 7 million lookups).
+    fn empty(&self, p: &GraphPattern) -> bool {
+        let Some(count) = self.count else { return false };
+        self.before.is_empty() && count(&self.in_graph(p.clone()), 1, EMPTY_TIME) == Some(0)
     }
 
     /// `f`, planning what runs on its own, once.
@@ -440,6 +457,12 @@ impl<'d, 'a> Planner<'d, 'a> {
             // A join Jena runs as a sequence is a `LATERAL` by now ([`prepare`]).
             GraphPattern::Join { left, right } => {
                 if let Some(before) = minus_join(left, right) {
+                    // `A` without a row, the whole without one: `A` alone, `B` and `C` never built.
+                    let a = minus_left(left);
+                    if self.empty(&a) {
+                        *pattern = a;
+                        return self.pattern(pattern, graphs, outer);
+                    }
                     // The reference's `MinusJoin`: `(minus (join A C) B)`, a sequence when it can be one.
                     let (sequence, set) = (before.is_some(), before.map(|a| with_fixed(outer, a)).unwrap_or_default());
                     self.pattern(left, graphs, outer)?;

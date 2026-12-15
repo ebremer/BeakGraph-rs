@@ -603,3 +603,18 @@ fn a_variable_read_once_is_checked_for_existence_under_distinct() {
         assert!(!plan(q).contains("EXISTS"), "an existence check: {q}");
     }
 }
+
+/// A pattern after a `MINUS` whose left side has no row has none either: the
+/// left alone is run, the `MINUS`'s right side and the pattern after it never
+/// built (OKN's spaceflight-vs-ground-control-60day-deg). The answer is the
+/// evaluator's, none.
+#[test]
+fn a_minus_from_nothing_builds_nothing() {
+    let empty = "SELECT * WHERE { ?s p:nothing ?o MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }";
+    let full = "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }";
+    same("gen/gen.h5", &[format!("{P}{empty}"), format!("{P}{full}")]);
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    let plan = |q: &str| bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
+    assert!(!plan(empty).contains("AntiJoin"), "{}", plan(empty));
+    assert!(plan(full).contains("AntiJoin"), "{}", plan(full));
+}
