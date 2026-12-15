@@ -485,7 +485,7 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     };
     let extra = ex.extra.to_vec();
     let mut out = Committer::new(ex.ex, headers, key.is_some().then(|| state.cache.entry_limit()));
-    let written = write_answer(req, results, format, &text, &mut out);
+    let written = write_buffered(req, results, format, &text, &mut out);
     match written {
         Ok(None) => {
             let kept = out.finish()?;
@@ -524,6 +524,33 @@ fn evaluation_error(req: &Request, e: &Error, watchdog: &Watchdog, limit: Durati
     match e {
         Error::Query(m) | Error::Invalid(m) | Error::Unsupported(m) => send_error(req, 400, &format!("Query error: {m}")),
         _ => send_error(req, 500, "Query execution failed"),
+    }
+}
+
+/// [`write_answer`] through a buffer of [`COMMIT_THRESHOLD`] bytes: the
+/// writers write a token at a time, and each write to the response is a
+/// check of what is held back and kept, which made a large answer half again
+/// as slow to send as to write to a file (OKN's
+/// `scales/ontology-by-docket-entry`, 2.2 GB: 46 s, 29 s). What is buffered is
+/// passed on when the answer is whole, and dropped when it fails or is
+/// refused, which is then answered as before.
+fn write_buffered(
+    req: &Request,
+    results: QueryResults<'_>,
+    format: &str,
+    text: &str,
+    out: &mut Committer<'_, '_>,
+) -> crate::Result<Option<Response>> {
+    let mut buffered = io::BufWriter::with_capacity(COMMIT_THRESHOLD, out);
+    match write_answer(req, results, format, text, &mut buffered) {
+        Ok(None) => {
+            buffered.flush()?;
+            Ok(None)
+        }
+        other => {
+            let _ = buffered.into_parts();
+            other
+        }
     }
 }
 
@@ -750,7 +777,7 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
     };
     let headers = vec![("Vary".to_owned(), FUSEKI_VARY.to_owned()), ("Content-Type".to_owned(), content_type.to_owned())];
     let mut out = Committer::new(ex, headers, None);
-    match write_answer(req, results, format, &text, &mut out) {
+    match write_buffered(req, results, format, &text, &mut out) {
         Ok(None) => out.finish().map(|_| ()),
         Ok(Some(refusal)) => out.fail(refusal),
         Err(_) if out.client_failed => Ok(()),

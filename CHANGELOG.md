@@ -117,6 +117,9 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - SPARQL: a query that calls another endpoint (`SERVICE <iri>`, not `SILENT`) is refused before it is
   evaluated. None is called from here, and the evaluator came to the `SERVICE` only once the rest was
   evaluated: one of the OKN registry's examples ran the 300 s time limit out before it was refused.
+- The endpoint writes an answer through a buffer: its writers write a token at a time, and each write to
+  the response checked what was held back and kept. OKN's `scales/ontology-by-docket-entry`, 2.2 GB of
+  JSON, is sent in 33 s, from 46 s (29 s written to a file), the same bytes.
 - The endpoint keeps an answer under the query whatever its comments, spacing, keywords' case and
   variables' `?` or `$`, as the reference keeps it under the query as parsed; it was the text as sent,
   so a query asked again with another comment ran again.
