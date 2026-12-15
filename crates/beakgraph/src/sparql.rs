@@ -1229,8 +1229,9 @@ struct State {
     recording_temporal: std::cell::Cell<bool>,
     /// The value each stored term was given to expressions as, by its id, with
     /// the term and, while dates are compared as Jena compares them, what
-    /// `temporal` records of it: a filter reads the same values row after row.
-    expressions: RefCell<HashMap<u64, Expressed>>,
+    /// `temporal` records of it: a filter reads the same values row after row,
+    /// and a hit costs a count, not a copy of the value and the term.
+    expressions: RefCell<HashMap<u64, Rc<Expressed>, crate::par::FastBuild>>,
     /// The rows a worker reads of the pattern the query was split at ([`parallel`]).
     part: Option<parallel::Part>,
 }
@@ -1330,7 +1331,7 @@ impl<'a> Dataset<'a> {
             kept: stored::Kept::default(),
             temporal: temporal::Recent::default(),
             recording_temporal: std::cell::Cell::new(false),
-            expressions: RefCell::new(HashMap::new()),
+            expressions: RefCell::new(HashMap::default()),
             escaped: Vec::new(),
             part: None,
         };
@@ -1798,17 +1799,19 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             _ => None,
         };
         let cached = id.and_then(|id| self.state.expressions.borrow().get(&id).cloned());
-        let Expressed { value: expression, term, recorded } = match cached {
+        let expressed = match cached {
             // Kept before dates were recorded (while the planner looked for a first row): recorded now.
-            Some(mut e) if recording && e.recorded.is_none() => {
-                if let ox::Term::Literal(l) = &e.term {
-                    e.recorded = temporal::recorded(&e.value, l);
-                    if e.recorded.is_some() {
-                        self.state.expressions.borrow_mut().insert(id.expect("kept by id"), e.clone());
+            Some(e) if recording && e.recorded.is_none() => match &e.term {
+                ox::Term::Literal(l) => match temporal::recorded(&e.value, l) {
+                    Some(r) => {
+                        let e = Rc::new(Expressed { recorded: Some(r), ..(*e).clone() });
+                        self.state.expressions.borrow_mut().insert(id.expect("kept by id"), Rc::clone(&e));
+                        e
                     }
-                }
-                e
-            }
+                    None => e,
+                },
+                _ => e,
+            },
             Some(e) => e,
             None => {
                 let term = self.ox_term(&node)?;
@@ -1828,22 +1831,23 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
                     ox::Term::Literal(l) if recording => temporal::recorded(&value, l),
                     _ => None,
                 };
-                let e = Expressed { value, term, recorded };
+                let e = Rc::new(Expressed { value, term, recorded });
                 if let Some(id) = id {
                     let mut kept = self.state.expressions.borrow_mut();
                     if kept.len() >= EXPRESSIONS {
                         kept.clear();
                     }
-                    kept.insert(id, e.clone());
+                    kept.insert(id, Rc::clone(&e));
                 }
                 e
             }
         };
-        let stored = match (&self.state.exact, &term) {
-            (Some(_), ox::Term::Literal(_) | ox::Term::Triple(_)) => Some(term),
+        let expression = expressed.value.clone();
+        let stored = match (&self.state.exact, &expressed.term) {
+            (Some(_), term @ (ox::Term::Literal(_) | ox::Term::Triple(_))) => Some(term.clone()),
             _ => None,
         };
-        if let (true, Some(r)) = (recording, recorded) {
+        if let (true, Some(r)) = (recording, expressed.recorded.clone()) {
             temporal::record(&self.state.temporal, r);
         }
         if let Some(slot) = &self.state.exact {

@@ -99,6 +99,9 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   blank node among them, where it runs once a row (an `OPTIONAL`, an `EXISTS`, the right of a
   sequence) or in each named graph. OKN's `sockg/avg_soc_stock_by_state` ran its subquery three times;
   it answers in 2.0 s, from 4.6 s (Java 2.8 s).
+- SPARQL: a stored term's value, kept by id for the expressions that read it row after row, is shared
+  where it was copied - the value and the term, each a string - at every read, and found by a fast
+  hash. OKN's `sockg/location` answers in 0.15 s from 0.16 s, the PFAS facilities in 4.1 s from 4.4 s.
 - Index lookups read less of the store: a graph's run of the first level, where every lookup in it
   starts, is kept by each thread for the next (two `select1` over a level with a set bit an entity of
   the store); and `select1` searches every 1,024th entry of the stored superblock counts, read once,
