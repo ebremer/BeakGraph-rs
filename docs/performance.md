@@ -11,27 +11,24 @@ Over the 108 queries both answer (2026-12-16):
 
 | | |
 |---|--:|
-| BeakGraph-rs's time, Java's | **34 s, 615 s** |
-| BeakGraph-rs faster by more than 10% | 99 |
-| Within 10% | 8 |
-| Java faster by more than 10% | 1 |
-| Median of Java's time over BeakGraph-rs's | 3.2 |
-
-The one query Java is faster on takes 0.27 s in the run and 0.07 s asked alone, against Java's 0.14 s:
-its place in the order of the run.
+| BeakGraph-rs's time, Java's | **33.5 s, 615 s** |
+| BeakGraph-rs faster by more than 10% | 101 |
+| Within 10% | 7 |
+| Java faster by more than 10% | 0 |
+| Median of Java's time over BeakGraph-rs's | 3.3 |
 
 Where the difference is largest:
 
 | Query | BeakGraph-rs | Java |
 |---|--:|--:|
-| `prokn/lincs_kinase_perturbations` | 1.9 s | 141.9 s |
-| `scales/ontology-and-nature-of-suit` | 4.2 s | 101.4 s |
-| `scales/case-duration` | 4.0 s | 100.2 s |
+| `prokn/lincs_kinase_perturbations` | 1.8 s | 141.9 s |
+| `scales/ontology-and-nature-of-suit` | 4.6 s | 101.4 s |
+| `scales/case-duration` | 3.7 s | 100.2 s |
 | `scales/ontology-by-docket-entry` | 3.1 s | 64.5 s |
 | `federation/sawgraph-samples-near-PFAS-facilities` | 3.5 s | 46.8 s |
 | `sockg/average_change_soc_stock` | 1.2 s | 25.1 s |
 | `sockg/greatest_soc_increase` | 1.2 s | 24.7 s |
-| `scales/booking-to-hearing` | 3.5 s | 20.2 s |
+| `scales/booking-to-hearing` | 3.1 s | 20.2 s |
 | `spoke-genelab/spaceflight-vs-ground-control-60day-deg` | 0.3 s | 12.4 s |
 
 The answers are the reference's: of the 108, 100 are the same rows in the same order and 6 the same rows
