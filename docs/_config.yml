@@ -1,0 +1,6 @@
+# The project's site on GitHub Pages, built by GitHub's own Jekyll from this folder
+# (Settings -> Pages -> Deploy from a branch: main, /docs). The pages are the Markdown files here;
+# the patches, reproducers and probes under reference-patches/ are served as they are.
+title: BeakGraph-rs
+description: BeakGraph in pure Rust - read-only, indexed RDF stores in HDF5 and Zarr, with SPARQL
+theme: jekyll-theme-cayman

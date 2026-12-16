@@ -1,4 +1,4 @@
-# RustBeakGraph
+# BeakGraph-rs
 
 [BeakGraph](https://github.com/ebremer/BeakGraph) in pure Rust: read-only, indexed RDF datasets -
 [RDF HDT](https://www.rdfhdt.org/)-style succinct structures, sorted term dictionaries and
@@ -9,6 +9,9 @@ The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v7). 
 Java reference are read here, and stores written here are read by the Java reference: its
 `-verify -deep` passes on them and its `-export` gives the source back. There is no C library
 underneath: HDF5, Zarr, ZIP and zstd are all Rust.
+
+The project's site, with the compatibility matrix and the performance against the Java reference, is
+<https://ebremer.github.io/BeakGraph-rs/> (from [`docs/`](docs/)).
 
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
 reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,

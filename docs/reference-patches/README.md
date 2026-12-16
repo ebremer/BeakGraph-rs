@@ -1,6 +1,6 @@
 # Patches and issue texts for defects found in the BeakGraph reference
 
-These come from testing the Rust BeakGraph against the Java reference. The defect descriptions are in
+These come from testing BeakGraph-rs against the Java reference. The defect descriptions are in
 `TODO.md`, section "Defects found in the reference".
 
 * **Base:** BeakGraph `master` at `6d58aa2` (0.20.0, format v6, stock Jena 6.2.0), Java 25,

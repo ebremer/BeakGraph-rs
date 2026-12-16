@@ -1,12 +1,12 @@
-# RustBeakGraph against Java BeakGraph on the OKN and Wikidata store
+# BeakGraph-rs against Java BeakGraph on the OKN and Wikidata store
 
 Measured on 2026-12-14 on vulcan.bmi.stonybrook.edu: the 114 example queries of the NSF Open Knowledge
 Network's registry, asked of both endpoints over the same store, one after the other. Asked again of each
-RustBeakGraph since: "Progress" says where it started and where it is.
+BeakGraph-rs since: "Progress" says where it started and where it is.
 
 ## Progress
 
-The 114 queries, asked of RustBeakGraph builds through the endpoint (best of two runs, its result cache
+The 114 queries, asked of BeakGraph-rs builds through the endpoint (best of two runs, its result cache
 off), against Java's best of two on 2026-12-14 (its result cache off) - the same machine, store and Java
 jar throughout. A query a build does not answer it refused (did not parse), or ran to the 300 s limit.
 
@@ -126,7 +126,7 @@ The sections from here to "Asked again" are the first measurement, of `621a2c5`:
 | Machine | vulcan (an Azure VM, host name vulcan2): 32 cores, 251 GB of memory, Ubuntu 26.04 |
 | Store | `/data/b/okn-beakgraph/okn.h5`: 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, with VoID statistics (230,693 triples in `urn:x-beakgraph:void`; this said "without" until 2026-12-14) |
 | Java | BeakGraph 0.20.0 (`/opt/beakgraph/BeakGraph-0.20.0.jar`), GraalVM, `-Xmx32g`, port 8891, its result cache off (`-Dbeakgraph.result.cache.mb=0`), started for the test |
-| Rust | RustBeakGraph at commit `621a2c5` (`/data/a/rustbeakgraph/beakgraph`), the endpoint `rustbeakgraph@okn` serving the store publicly, port 8892 |
+| Rust | BeakGraph-rs at commit `621a2c5` (`/data/a/rustbeakgraph/beakgraph`), the endpoint `rustbeakgraph@okn` serving the store publicly, port 8892 |
 | Both | `-endpoint <store> -base https://vulcan.bmi.stonybrook.edu/beakgraph/okn/ -timeout 300`, run as the `beakgraph` user under the same firewall (its ports reachable on loopback only, outgoing connections only to UniProt's SPARQL endpoint) |
 
 The queries are the registry's examples for 24 of its graphs, as kept on vulcan in
@@ -387,7 +387,7 @@ is faster.
 
 ## Asked again, 2026-12-14, after the joins were made the reference's
 
-The same 114 queries, asked twice each of RustBeakGraph built after `b6d079c` with what `CHANGELOG.md`
+The same 114 queries, asked twice each of BeakGraph-rs built after `b6d079c` with what `CHANGELOG.md`
 lists since (joins and their order as the reference runs them, filters placed and disjunctions run as
 Jena's optimizer places and runs them, `SERVICE` refused at once, the result cache off) on a test
 endpoint on vulcan, against Java's runs above.

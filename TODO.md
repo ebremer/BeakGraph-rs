@@ -1,4 +1,4 @@
-# RustBeakGraph - TODO
+# BeakGraph-rs - TODO
 
 A pure-Rust implementation of [BeakGraph](https://github.com/ebremer/BeakGraph): read-only, indexed RDF
 datasets, HDT-style succinct structures (sorted dictionaries, bitmap-plus-sequence quad indexes) kept
