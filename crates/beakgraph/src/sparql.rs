@@ -137,17 +137,34 @@ pub struct QueryOptions {
 /// it: an endpoint's time limit, a client gone. Any two compare equal - a
 /// switch is not part of what a query asks.
 #[derive(Clone, Default)]
-pub struct Cancellation(spareval::CancellationToken);
+pub struct Cancellation(spareval::CancellationToken, Arc<Mutex<Vec<spareval::CancellationToken>>>);
 
 impl Cancellation {
     /// A switch not thrown.
     pub fn new() -> Self {
-        Cancellation(spareval::CancellationToken::new())
+        Cancellation(spareval::CancellationToken::new(), Arc::default())
     }
 
-    /// Throws the switch: the evaluation stops at its next step.
+    /// Throws the switch: the evaluation stops at its next step, in every worker.
     pub fn cancel(&self) {
         self.0.cancel();
+        for child in self.1.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            child.cancel();
+        }
+    }
+
+    /// A token of a worker's own that the switch throws too. The evaluator
+    /// clones its token at each lookup: workers sharing one would all count
+    /// references on one cache line, which on 32 threads cost as much as the
+    /// lookups themselves.
+    pub(crate) fn child(&self) -> spareval::CancellationToken {
+        let token = spareval::CancellationToken::new();
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).push(token.clone());
+        // Thrown before it was listed: thrown now (`cancel` lists under the same lock after it throws).
+        if self.is_cancelled() {
+            token.cancel();
+        }
+        token
     }
 
     /// Whether the switch has been thrown.
@@ -2336,4 +2353,26 @@ fn with_spatial_functions(evaluator: QueryEvaluator) -> QueryEvaluator {
         let answer = crate::spatial::sf_intersects(&wkt(a)?, &wkt(b)?)?;
         Some(ox::Literal::from(answer).into())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cancellation;
+
+    /// A worker's token is thrown with the switch, whether it was made before the switch was thrown or after.
+    #[test]
+    fn a_workers_token_is_thrown_with_the_switch() {
+        let switch = Cancellation::new();
+        let (before, other) = (switch.child(), switch.child());
+        assert!(!before.is_cancelled() && !other.is_cancelled());
+        switch.cancel();
+        assert!(switch.is_cancelled() && before.is_cancelled() && other.is_cancelled());
+        assert!(switch.child().is_cancelled());
+        // A clone throws the same switch.
+        let (switch, clone) = (Cancellation::new(), Cancellation::new());
+        let shared = switch.clone();
+        let child = switch.child();
+        shared.cancel();
+        assert!(child.is_cancelled() && !clone.is_cancelled());
+    }
 }

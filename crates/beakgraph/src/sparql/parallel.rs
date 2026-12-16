@@ -479,7 +479,7 @@ pub(super) fn group<'a>(
             evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
         }
         if let Some(c) = &options.cancellation {
-            evaluator = evaluator.with_cancellation_token(c.0.clone());
+            evaluator = evaluator.with_cancellation_token(c.child());
         }
         let evaluator = evaluator.with_service_handler(ox::NamedNode::new_unchecked(ROWS_SERVICE), Rows(Mutex::new(Some(in_order))));
         let recording = dataset.state.recording_temporal.replace(recipe.temporal);
@@ -606,7 +606,7 @@ fn one_run<P: Payload>(
         evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
     }
     if let Some(c) = &options.cancellation {
-        evaluator = evaluator.with_cancellation_token(c.0.clone());
+        evaluator = evaluator.with_cancellation_token(c.child());
     }
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -948,7 +948,7 @@ fn worker(
         evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
     }
     if let Some(c) = &options.cancellation {
-        evaluator = evaluator.with_cancellation_token(c.0.clone());
+        evaluator = evaluator.with_cancellation_token(c.child());
     }
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
