@@ -1226,6 +1226,12 @@ cannot be found.
       joined with the distinct keys of the others (`sparql/product.rs`). The sockg changes of SOC 3.9 s
       to 1.2 s (2,840 samples by the irrigation of 774 treatments, 2.2 million rows for 18 groups),
       2026-12-16. Their heavy subquery, asked twice, takes 0.33 s: run once, not worth it.
+- [x] A group whose first pattern has fewer than 256 rows, each of which may lead to many: run on its
+      own first, for 20 ms or 20,000 rows, its rows kept for the group where it gets through them, and
+      split among workers a run each row of the first pattern where it does not (`parallel::Trial`;
+      `sawgraph/samples_longchain_biota`, 15 PFAS and 334,296 observations of them on one thread, 2.6 s
+      to 0.63 s), 2026-12-16. The trial before every group of fewer first rows than the runs (up to
+      65,536) was tried: the sockg SOC groups, cut in runs of 32 at once before, 25 to 50% slower; not kept.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s

@@ -490,9 +490,21 @@ impl BeakGraph {
             let grouped = |pattern: &GraphPattern| {
                 let mut group = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
                 let dated = temporal::query(&mut group);
-                let Query::Select { pattern, .. } = group else { unreachable!("made a SELECT") };
+                let Query::Select { pattern: group, .. } = group else { unreachable!("made a SELECT") };
                 let recipe = Recipe { temporal: dated, ..recipe.clone() };
-                parallel::group(self, &pattern, from.as_ref(), &dataset, &recipe, options)?.ok()
+                // Where its first pattern has few rows: run here for a while first, the rows kept where it gets through them.
+                let trial = || {
+                    let GraphPattern::Group { inner, variables, aggregates } = pattern else { return parallel::Trial::Unheld };
+                    match values_of(&evaluator, &dataset, inner, options.cancellation.as_ref(), TRIAL_ROWS, TRIAL_TIME) {
+                        parallel::Trial::Rows(values) => parallel::Trial::Rows(GraphPattern::Group {
+                            inner: Box::new(values),
+                            variables: variables.clone(),
+                            aggregates: aggregates.clone(),
+                        }),
+                        other => other,
+                    }
+                };
+                parallel::group(self, &group, from.as_ref(), &dataset, &recipe, options, &trial)?.ok()
             };
             reorder::query(&mut query, &dataset, &probe, &count, &keep, &grouped, sorting)?;
         }
@@ -1139,6 +1151,11 @@ fn first_row(
 
 /// The rows [`kept_rows`] keeps at most.
 const KEPT_ROWS: usize = 1_000_000;
+/// How long a group whose first pattern has few rows runs here before it is
+/// split among workers ([`parallel::Trial`]), and the rows it may make:
+/// more, made again as terms, would cost what the workers save.
+const TRIAL_TIME: std::time::Duration = std::time::Duration::from_millis(20);
+const TRIAL_ROWS: usize = 20_000;
 
 /// The solutions of `pattern`, run on its own to the last as the query runs
 /// it - its dates compared as [`temporal`] compares them, the rewrite the
@@ -1151,19 +1168,37 @@ fn kept_rows(
     pattern: &GraphPattern,
     cancel: Option<&Cancellation>,
 ) -> Option<GraphPattern> {
+    match values_of(evaluator, dataset, pattern, cancel, KEPT_ROWS, std::time::Duration::MAX) {
+        parallel::Trial::Rows(values) => Some(values),
+        parallel::Trial::Slow | parallel::Trial::Unheld => None,
+    }
+}
+
+/// The solutions of `pattern` as [`kept_rows`] makes them, `cap` of them at
+/// most, within `limit`: [`parallel::Trial::Slow`] past either, or where an
+/// error or the query's stop ends them; [`parallel::Trial::Unheld`] with a
+/// blank node or a triple term among them.
+fn values_of(
+    evaluator: &QueryEvaluator,
+    dataset: &Dataset<'_>,
+    pattern: &GraphPattern,
+    cancel: Option<&Cancellation>,
+    cap: usize,
+    limit: std::time::Duration,
+) -> parallel::Trial {
     use spargebra::term::GroundTerm;
     let mut query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
     let dated = temporal::query(&mut query);
     let Query::Select { pattern, .. } = query else { unreachable!("made a SELECT") };
     let evaluator = if dated { temporal::with_functions(evaluator.clone(), &dataset.state.temporal) } else { evaluator.clone() };
     let recording = dataset.state.recording_temporal.replace(dated);
-    let rows = alone(&evaluator, dataset, &pattern, cancel, std::time::Duration::MAX, |solutions| {
+    let rows = alone(&evaluator, dataset, &pattern, cancel, limit, |solutions| {
         let variables = solutions.variables().to_vec();
         let mut bindings = Vec::new();
         for solution in solutions {
             let solution = solution.ok()?;
-            if bindings.len() == KEPT_ROWS {
-                return None;
+            if bindings.len() == cap {
+                return Some(parallel::Trial::Slow);
             }
             let row = variables.iter().map(|v| match solution.get(v) {
                 None => Some(None),
@@ -1171,12 +1206,15 @@ fn kept_rows(
                 Some(ox::Term::Literal(l)) => Some(Some(GroundTerm::Literal(l.clone()))),
                 Some(_) => None,
             });
-            bindings.push(row.collect::<Option<Vec<_>>>()?);
+            match row.collect::<Option<Vec<_>>>() {
+                Some(row) => bindings.push(row),
+                None => return Some(parallel::Trial::Unheld),
+            }
         }
-        Some(GraphPattern::Values { variables, bindings })
+        Some(parallel::Trial::Rows(GraphPattern::Values { variables, bindings }))
     });
     dataset.state.recording_temporal.set(recording);
-    rows
+    rows.unwrap_or(parallel::Trial::Slow)
 }
 
 /// How many solutions `pattern` has, counted up to `cap`, as `evaluator`

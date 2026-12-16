@@ -735,6 +735,76 @@ fn a_cross_product_in_a_block_runs_each_side_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A group whose first pattern has few rows, each leading to many: run on its
+/// own first, its rows kept where it gets through them; where they are too
+/// many, split among workers a run each row of the first pattern (OKN's
+/// `sawgraph/samples_longchain_biota`, 15 PFAS and 334,296 observations of
+/// them, on one thread before). The answers are the evaluator's, in its order.
+#[test]
+fn a_group_from_few_rows_is_tried_then_split_a_row_each() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-trial-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = "http://ex/";
+    let mut nt = String::new();
+    for c in 0..3u32 {
+        let a = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>";
+        nt.push_str(&format!("<{ex}c{c}> {a} <{ex}Cat> .\n<{ex}k{c}> {a} <{ex}Kind> .\n"));
+    }
+    // Under each Cat 10,000 items, 30,000 in all; under each Kind 100.
+    for i in 0..30_000u32 {
+        nt.push_str(&format!("<{ex}i{i}> <{ex}in> <{ex}c{}> .\n<{ex}i{i}> <{ex}name> \"n{}\" .\n", i % 3, (i * 7919) % 1013));
+    }
+    for i in 0..300u32 {
+        nt.push_str(&format!("<{ex}j{i}> <{ex}of> <{ex}k{}> .\n<{ex}j{i}> <{ex}name> \"m{}\" .\n", i % 3, (i * 31) % 97));
+    }
+    let source = dir.join("trial.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("trial.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    // Aggregates of expressions: no plan of the store's takes them.
+    let query = |class: &str, link: &str| {
+        format!(
+            "SELECT ?c (MAX(STRLEN(?n)) AS ?longest) (SAMPLE(?n) AS ?first) (SUM(STRLEN(?n)) AS ?all) \
+             WHERE {{ ?c a <{ex}{class}> . ?i <{ex}{link}> ?c ; <{ex}name> ?n }} GROUP BY ?c"
+        )
+    };
+    let (split, kept) = (query("Cat", "in"), query("Kind", "of"));
+    let rows = |q: &str, one_thread: bool| -> Vec<Vec<Option<String>>> {
+        let options = {
+            let mut o = QueryOptions::default();
+            o.one_thread = one_thread;
+            o
+        };
+        let QueryResults::Solutions(solutions) = bg.evaluate(&bg.parse_query(q).unwrap(), &options).unwrap() else { panic!("rows") };
+        solutions.map(|s| s.unwrap().values().iter().map(|t| t.as_ref().map(ToString::to_string)).collect()).collect()
+    };
+    for q in [&split, &kept] {
+        let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
+        assert_eq!(plain.lines().count(), 4, "{q}\n{plain}");
+        assert_eq!(plain, planned, "{q}");
+        assert_eq!(rows(q, false), rows(q, true), "{q}");
+    }
+    if std::thread::available_parallelism().map_or(1, |n| n.get()) >= 2 {
+        let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+        // Split: the groups made by the time the query runs. Tried: grouped over the rows kept, no index read.
+        let (split, tried) = (plan(&split), plan(&kept));
+        assert!(split.contains("StaticBindings") && !split.contains("Aggregate"), "{split}");
+        assert!(tried.contains("StaticBindings") && tried.contains("Aggregate") && !tried.contains("QuadPattern"), "{tried}");
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A group over parts its pattern does not join, whose aggregates read one
 /// part and give the same value however many times a row comes: grouped on
 /// that part, joined with the others' distinct keys, not over their product

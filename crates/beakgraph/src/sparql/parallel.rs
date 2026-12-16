@@ -182,9 +182,21 @@ pub(super) fn run<'a>(
 
 /// The service a group takes the workers' rows by ([`group`]).
 const ROWS_SERVICE: &str = "urn:x-beakgraph:rows";
-/// The rows of the first pattern below which a group is left to one thread:
-/// few, as each may lead to many (OKN's sockg groups start from 3,863 units).
+/// The rows of the first pattern below which a group is run here first, for
+/// a while ([`Trial`]), before it is split: few, but each may lead to many
+/// (OKN's sockg groups start from 3,863 units; `sawgraph/samples_longchain_biota`
+/// from 15 PFAS, 334,296 observations of them).
 const GROUP_ROWS: usize = 256;
+
+/// A group's pattern run here for a while, where its first pattern has few rows ([`GROUP_ROWS`]).
+pub(super) enum Trial {
+    /// It got through its rows: the group over them, to run here.
+    Rows(GraphPattern),
+    /// It did not within the while: its rows many, the group split, a run each row of the first pattern.
+    Slow,
+    /// Its rows are none a `VALUES` holds: it runs here.
+    Unheld,
+}
 /// The runs a group's first pattern is cut into, a worker: short runs keep
 /// the workers busy while the group takes them in order (a worker reaches its
 /// run in the index).
@@ -393,6 +405,7 @@ pub(super) fn group<'a>(
     dataset: &Dataset<'a>,
     recipe: &Recipe,
     options: &QueryOptions,
+    trial: &dyn Fn() -> Trial,
 ) -> Option<Result<GraphPattern>> {
     let state = &dataset.state;
     if options.plain
@@ -428,11 +441,20 @@ pub(super) fn group<'a>(
         return None;
     }
     let rows = rows_of(dataset, first, &predicate, &set)?;
-    if rows < GROUP_ROWS {
+    // Few rows, each of which may lead to many: run here for a while first, and where that is
+    // not enough, a run each row.
+    let runs = if rows >= GROUP_ROWS {
+        (threads * RUNS_EACH).min(rows / ROWS_EACH)
+    } else if rows < 2 {
         return None;
-    }
+    } else {
+        match trial() {
+            Trial::Rows(group) => return Some(Ok(group)),
+            Trial::Slow => (threads * RUNS_EACH).min(rows),
+            Trial::Unheld => return None,
+        }
+    };
     first.predicate = NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(PART));
-    let runs = (threads * RUNS_EACH).min(rows / ROWS_EACH);
     let each = rows.div_ceil(runs);
     // The group reads its keys and its aggregates' variables only: the workers' rows are cut to
     // them - fewer values made and handed over a row - but under COUNT(DISTINCT *), which compares
