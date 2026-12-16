@@ -110,6 +110,11 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   blank node among them, where it runs once a row (an `OPTIONAL`, an `EXISTS`, the right of a
   sequence) or in each named graph. OKN's `sockg/avg_soc_stock_by_state` ran its subquery three times;
   it answers in 2.0 s, from 4.6 s (Java 2.8 s).
+- SPARQL: a query whose first pattern is a fast path's - a `GROUP BY` answered on ids
+  (`GroupOnIds`), a count by a key - is split among workers at its rows: worked out once, they are
+  shared, each worker given its run's as its own fast path, and the rest of the query run over them
+  in each, streamed or gathered as any split query. OKN's `scales/case-duration`, 1.26 million groups
+  each run through three lookups, answers in 4.3 s from 16.1 s (Java 100 s), the same bytes.
 - SPARQL: a `GROUP BY` that runs once, nothing set before it - the query's own, a subquery's -
   takes its rows from workers: the first pattern of what it groups cut into short runs, each evaluated
   by a worker with a dataset of its own, the rows cut to the keys and the variables the aggregates

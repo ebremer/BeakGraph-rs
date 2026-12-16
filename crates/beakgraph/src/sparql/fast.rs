@@ -53,6 +53,8 @@ pub(super) enum Fast {
     CountDistinct { graphs: Vec<Named>, of: Key },
     /// Rows found already: (unit, a group's values) - see `group`.
     Rows(std::rc::Rc<Vec<std::rc::Rc<[Option<Node>]>>>),
+    /// The rows of another, worked out already: a worker's run of them (`parallel`).
+    Given(std::rc::Rc<Vec<(Node, Node)>>),
 }
 
 /// A graph read, by id, with the node it is named by in solutions.
@@ -384,6 +386,7 @@ impl Fast {
         let unit = node_of(bg, NamedNode::new_unchecked(FAST_UNIT).into())?;
         let mut numbers = Numbers { dataset, nodes: HashMap::new() };
         Ok(match self {
+            Fast::Given(rows) => return Ok((**rows).clone()),
             Fast::Count { graphs, pattern: [s, p, o] } => {
                 let n: u64 = graphs.iter().map(|&g| bg.count_ids_raw(Some(g), *s, *p, *o)).sum();
                 vec![(unit, numbers.node(n)?)]

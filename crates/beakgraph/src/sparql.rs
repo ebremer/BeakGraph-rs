@@ -524,7 +524,7 @@ fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
     }
     if let Some(shared) = &dataset.state.seq {
         evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
-    } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_))) {
+    } else if dataset.state.fast.borrow().iter().any(|f| matches!(f, fast::Fast::Rows(_) | fast::Fast::Given(_))) {
         // A group's values are given out of its tuple as a match's are.
         evaluator = seq::with_get(evaluator);
     }

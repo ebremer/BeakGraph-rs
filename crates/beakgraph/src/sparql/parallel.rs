@@ -96,7 +96,6 @@ pub(super) fn run<'a>(
         || options.one_thread
         || recipe.sequences
         || !state.escaped.is_empty()
-        || !state.fast.borrow().is_empty()
         || !state.spatial.borrow().is_empty()
         || state.seq.is_some()
         || !state.patterns.borrow().is_empty()
@@ -142,6 +141,7 @@ pub(super) fn run<'a>(
     let first = first_triple(p, sorted, &mut set)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
     let rows = rows_of(dataset, first, &predicate, &set)?;
+    let shared = shared_rows(dataset, &predicate, rows)?;
     let workers = threads.min(rows / ROWS_EACH);
     if workers < 2 {
         return None;
@@ -150,12 +150,12 @@ pub(super) fn run<'a>(
     let each = rows.div_ceil(workers);
     let budget = if sorted { usize::MAX } else { ROWS / workers };
     let over = AtomicBool::new(false);
-    let (split, ranges, over) = (&split, &ranges, &over);
+    let (split, ranges, over, shared) = (&split, &ranges, &over, shared.as_ref());
     type Job<'j> = Box<dyn FnOnce() -> Result<Option<Run>> + Send + 'j>;
     let jobs: Vec<Job<'_>> = (0..workers)
         .map(|i| {
             let predicate = predicate.clone();
-            Box::new(move || worker(bg, split, options, recipe, ranges, &predicate, i * each, each, budget, over)) as Job<'_>
+            Box::new(move || worker(bg, split, options, recipe, ranges, &predicate, i * each, each, budget, over, shared)) as Job<'_>
         })
         .collect();
     let mut variables = None;
@@ -419,6 +419,9 @@ pub(super) fn group<'a>(
     let mut set = Vec::new();
     let first = first_triple(&mut split, false, &mut set)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
+    if predicate.as_str().starts_with(super::fast::FAST_PREDICATE) {
+        return None;
+    }
     let rows = rows_of(dataset, first, &predicate, &set)?;
     if rows < GROUP_ROWS {
         return None;
@@ -460,7 +463,9 @@ pub(super) fn group<'a>(
         for _ in 0..threads.min(runs) {
             let (to, predicate) = (to.clone(), predicate.clone());
             scope.spawn(move || {
-                runs_worker::<Vec<QuerySolution>>(bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true)
+                runs_worker::<Vec<QuerySolution>>(
+                    bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true, None,
+                )
             });
         }
         drop(to);
@@ -531,6 +536,7 @@ fn runs_worker<P: Payload>(
     shared: &Shared,
     to: &Sender<Chunk<P>>,
     ids: bool,
+    sent: Option<&SentRows>,
 ) {
     loop {
         let run = shared.next.fetch_add(1, Ordering::Relaxed);
@@ -546,7 +552,7 @@ fn runs_worker<P: Payload>(
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids) {
+        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids, sent) {
             Ok(sent) => sent,
             Err(e) => shared.may_send(run) && to.send((run, Err(QueryEvaluationError::Service(Box::new(e))), true)).is_ok(),
         };
@@ -572,9 +578,11 @@ fn one_run<P: Payload>(
     to: &Sender<Chunk<P>>,
     run: usize,
     ids: bool,
+    sent: Option<&SentRows>,
 ) -> Result<bool> {
     let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
     let predicate = dataset.internalize_term(predicate.clone().into())?;
+    let start = given(&dataset, sent, start, len);
     {
         let state = Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own");
         state.part = Some(Part { predicate, start, len });
@@ -665,7 +673,6 @@ pub(super) fn stream<'s, 'e>(
         || options.one_thread
         || recipe.sequences
         || !state.escaped.is_empty()
-        || !state.fast.borrow().is_empty()
         || !state.spatial.borrow().is_empty()
         || state.seq.is_some()
         || !state.patterns.borrow().is_empty()
@@ -694,6 +701,7 @@ pub(super) fn stream<'s, 'e>(
     let first = first_triple(pattern, false, &mut set)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
     let rows = rows_of(dataset, first, &predicate, &set)?;
+    let sent = shared_rows(dataset, &predicate, rows)?;
     let runs = (threads * STREAM_RUNS_EACH).min(rows / ROWS_EACH);
     if runs < 2 {
         return None;
@@ -705,13 +713,104 @@ pub(super) fn stream<'s, 'e>(
     let (split, recipe, options, ranges) = (Arc::new(split), Arc::new(recipe.clone()), Arc::new(options.clone()), Arc::new(ranges));
     for _ in 0..threads.min(runs) {
         let (split, recipe, options, ranges) = (Arc::clone(&split), Arc::clone(&recipe), Arc::clone(&options), Arc::clone(&ranges));
-        let (shared, to, predicate) = (Arc::clone(&shared), to.clone(), predicate.clone());
+        let (shared, to, predicate, sent) = (Arc::clone(&shared), to.clone(), predicate.clone(), sent.clone());
         scope.spawn(move || {
-            runs_worker::<JsonRows>(bg, &split, &options, &recipe, &ranges, &predicate, runs, each, threads, &shared, &to, false)
+            runs_worker::<JsonRows>(
+                bg,
+                &split,
+                &options,
+                &recipe,
+                &ranges,
+                &predicate,
+                runs,
+                each,
+                threads,
+                &shared,
+                &to,
+                false,
+                sent.as_ref(),
+            )
         });
     }
     drop(to);
     Some(Streamed { variables, chunks: InOrder::new(rows_in, shared, runs) })
+}
+
+/// Gives a worker's `dataset` the rows of its run, `len` from `start`, as
+/// its fast path, where the query is split at one ([`shared_rows`]): the run
+/// then starts at its first. The run's start otherwise.
+fn given(dataset: &Dataset<'_>, sent: Option<&SentRows>, start: usize, len: usize) -> usize {
+    let Some(sent) = sent else { return start };
+    let run = &sent[start.min(sent.len())..(start + len).min(sent.len())];
+    let rows = run.iter().map(|(s, o)| (s.node(), o.node())).collect();
+    *dataset.state.fast.borrow_mut() = vec![super::fast::Fast::Given(Rc::new(rows))];
+    0
+}
+
+/// A node of a fast path's rows as a worker is given it: without an `Rc`.
+enum Sent {
+    Object(u64),
+    Predicate(u64),
+    Term(ox::Term),
+    Tuple(Vec<Option<Sent>>),
+}
+
+impl Sent {
+    /// `node` to give a worker; `None` for one no worker can be given.
+    fn of(node: &Node) -> Option<Sent> {
+        Some(match node {
+            Node::Object(id) => Sent::Object(*id),
+            Node::Predicate(id) => Sent::Predicate(*id),
+            Node::Other(t) => Sent::Term((**t).clone()),
+            Node::Tuple(values) => Sent::Tuple(
+                values
+                    .iter()
+                    .map(|v| match v {
+                        None => Some(None),
+                        Some(n) => Sent::of(n).map(Some),
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            Node::Seq(_) => return None,
+        })
+    }
+
+    fn node(&self) -> Node {
+        match self {
+            Sent::Object(id) => Node::Object(*id),
+            Sent::Predicate(id) => Node::Predicate(*id),
+            Sent::Term(t) => Node::Other(Rc::new(t.clone())),
+            Sent::Tuple(values) => Node::Tuple(values.iter().map(|v| v.as_ref().map(Sent::node)).collect()),
+        }
+    }
+}
+
+/// The rows of a fast path - (subject, object) - worked out once and shared
+/// by the workers of a query split at its reserved pattern, each given its
+/// run's as its own fast path.
+type SentRows = Arc<Vec<(Sent, Sent)>>;
+
+/// The fast paths' state of a query split at `predicate`, its first pattern
+/// having `rows` rows: none, or, where its one fast path is the one
+/// `predicate` reserves and those rows are all of that path's (no place of
+/// the pattern narrowing them), its rows to share - a `GROUP BY` answered on
+/// ids (OKN's `scales/case-duration`, 1.26 million groups, each then run
+/// through three lookups). `None` where workers could not be given what it
+/// needs: another fast path, a value no worker can be given.
+fn shared_rows(dataset: &Dataset<'_>, predicate: &ox::NamedNode, rows: usize) -> Option<Option<SentRows>> {
+    let fast = dataset.state.fast.borrow().clone();
+    match (fast.as_slice(), predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE)) {
+        ([], None) => Some(None),
+        ([only], Some("0")) => {
+            let pairs = only.rows(dataset).ok()?;
+            if pairs.len() != rows {
+                return None;
+            }
+            let sent = pairs.iter().map(|(s, o)| Some((Sent::of(s)?, Sent::of(o)?))).collect::<Option<Vec<_>>>()?;
+            Some(Some(Arc::new(sent)))
+        }
+        _ => None,
+    }
 }
 
 /// A worker's answer: its variables and rows.
@@ -763,7 +862,12 @@ fn first_of<'p>(
         GraphPattern::Bgp { patterns } if patterns.len() == 1 => {
             let t = &mut patterns[0];
             match &t.predicate {
-                NamedNodePattern::NamedNode(n) if !n.as_str().starts_with("urn:x-beakgraph:") => Some(t),
+                // A store's predicate, or a fast path's groups found already ([`shared_rows`]).
+                NamedNodePattern::NamedNode(n)
+                    if !n.as_str().starts_with("urn:x-beakgraph:") || n.as_str().starts_with(super::fast::FAST_PREDICATE) =>
+                {
+                    Some(t)
+                }
                 _ => None,
             }
         }
@@ -820,9 +924,11 @@ fn worker(
     len: usize,
     budget: usize,
     over: &AtomicBool,
+    sent: Option<&SentRows>,
 ) -> Result<Option<Run>> {
     let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
     let predicate = dataset.internalize_term(predicate.clone().into())?;
+    let start = given(&dataset, sent, start, len);
     Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").part = Some(Part { predicate, start, len });
     for range in ranges {
         let (node, bound) = match *range {
@@ -873,7 +979,8 @@ mod tests {
     /// Split among workers, a query gives the rows one thread gives, in their
     /// order: lookups after the first pattern, filters, `BIND`, `OPTIONAL`, `MINUS`,
     /// `EXISTS`, a `VALUES` of one row before, `BIND`s first, `DISTINCT`, `OFFSET`. A `LIMIT` is
-    /// not split. Streamed as JSON (`evaluate_then`), the bytes one thread writes.
+    /// not split. Groups found already on ids (`GroupOnIds`), each run through the
+    /// rest. Streamed as JSON (`evaluate_then`), the bytes one thread writes.
     #[test]
     fn split_among_workers_the_rows_are_one_threads_in_their_order() {
         let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5");
@@ -891,6 +998,8 @@ mod tests {
             "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17",
             "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17 LIMIT 41",
             "SELECT * WHERE { BIND(2 AS ?k) BIND(STR(?k) AS ?t) ?s p:link0 ?o . ?o p:name1 ?n }",
+            "SELECT * WHERE { { SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s p:link0 ?o } GROUP BY ?s } ?s p:value0 ?v }",
+            "SELECT * WHERE { { SELECT ?s ?o (COUNT(*) AS ?c) WHERE { ?s p:link0 ?o } GROUP BY ?s ?o } ?o p:name1 ?n }",
         ];
         let (mut split, mut streams) = (0, 0);
         for q in queries {
