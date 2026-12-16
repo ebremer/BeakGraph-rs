@@ -7,6 +7,17 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- `BeakGraph::evaluate_then`: a query's answer handed to a closure within the call, in a format
+  given ahead - as results, or as an `Answer::Written`: the solutions of a query split among workers
+  written in the JSON results format by the workers that found them, each its runs, put out in their
+  order as they come (`Written::write`), however many, none gathered first and no row's terms handed
+  from thread to thread. The bytes are the one thread's writer's. The endpoint and the CLI answer so.
+  Its first pattern is cut into 1,024 runs a worker, each reached in the index rather than row by row
+  (a scan passes over a run of rows by its length, or jumps to a row by its rank), a few megabytes of
+  chunks a worker waiting to be put out at the most. Not streamed: another format, a `DISTINCT` or an
+  `OFFSET` at the top, an answer sorted after. OKN's `scales/ontology-by-docket-entry`, 2.2 GB, answers
+  in 2.7 s from 14.6 s (Java 65 s), `scales/ontology-and-nature-of-suit`, 4.0 GB, in 3.7 s from 22.8 s
+  (Java 101 s).
 - SPARQL: a query split among workers (`sparql/parallel.rs`), its rows in the order one thread gives them.
   A query whose rows all come from its first triple pattern, each run through the rest in turn -
   lookups, filters, `BIND`, `EXISTS`, the left of a `MINUS`, a `VALUES` of one row before - has that

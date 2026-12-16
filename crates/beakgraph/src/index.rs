@@ -447,6 +447,53 @@ impl<'a> Scan<'a> {
     }
 }
 
+impl Scan<'_> {
+    /// Passes over the next `n` rows, as `n` calls of `next` would, but a run
+    /// of the last level at a time by its length: a row of the level above is
+    /// passed with its children unread. Returns how many of them there were
+    /// not, the scan having ended.
+    pub(crate) fn skip_rows(&mut self, mut n: u64) -> u64 {
+        let Some(levels) = self.levels else { return n };
+        loop {
+            let left = self.rows[2].end - self.rows[2].start;
+            if n < left {
+                self.rows[2].start += n;
+                return 0;
+            }
+            n -= left;
+            self.rows[2].start = self.rows[2].end;
+            // The last level unbound: the rows under what is left of the level above are one
+            // range, and the row a leaf is under is found by its rank, without reading between.
+            if self.bound[2] == Bound::Any && !self.rows[1].is_empty() {
+                let leaves = levels[2].under(self.rows[1].clone());
+                let all = leaves.end - leaves.start;
+                if n >= all {
+                    n -= all;
+                    self.rows[1].start = self.rows[1].end;
+                } else {
+                    let leaf = leaves.start + n;
+                    let row = levels[2].starts.rank1(leaf + 1) - 1;
+                    self.ids[1] = levels[1].ids.get(row);
+                    self.rows[1].start = row + 1;
+                    self.rows[2] = leaf..self.child_run(levels, 2, row).end;
+                    return 0;
+                }
+            }
+            if let Some(row) = self.rows[1].next() {
+                self.ids[1] = levels[1].ids.get(row);
+                self.rows[2] = self.child_run(levels, 2, row);
+                continue;
+            }
+            let Some(row) = self.rows[0].next() else { return n };
+            self.ids[0] = levels[0].ids.get(row);
+            if self.ids[0] == 0 {
+                continue;
+            }
+            self.rows[1] = self.child_run(levels, 1, row);
+        }
+    }
+}
+
 impl Iterator for Scan<'_> {
     /// The ids of the row's three levels, in the index's order.
     type Item = [u64; 3];

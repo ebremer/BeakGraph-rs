@@ -31,6 +31,11 @@
 //! that asked, so that every aggregate - a total of doubles, a `SAMPLE`, a
 //! `GROUP_CONCAT` - sees the rows one thread gives, in their order, and the
 //! groups come in the order its map holds them. Its answer is a `VALUES`.
+//!
+//! Where the answer is written within the call ([`stream`], for
+//! `BeakGraph::evaluate_then`), a query split whole is streamed the same way,
+//! not gathered: its rows written as the runs come, in their order, however
+//! many there are.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -185,32 +190,161 @@ const GROUP_ROWS: usize = 256;
 const RUNS_EACH: usize = 8;
 /// The runs a worker may be ahead of the one the group takes rows from, a worker.
 const AHEAD: usize = 4;
-/// The rows a worker hands over at a time.
-const CHUNK: usize = 4_096;
+/// The rows a worker hands over at a time (a few in the unit tests, to wait often).
+const CHUNK: usize = if cfg!(test) { 3 } else { 4_096 };
+/// The chunks of rows that may wait to be taken, a worker: a worker ahead of
+/// the run being taken waits past them (the one on that run never does).
+const WAITING_EACH: usize = if cfg!(test) { 1 } else { 16 };
+/// The runs a streamed query is cut into, a worker: many, each well within the
+/// chunks that may wait - its rows may come from a few runs alone, those of
+/// the values a filter keeps - so that every worker finishes runs ahead of the
+/// one written (a worker reaches its run in the index, not row by row).
+const STREAM_RUNS_EACH: usize = 1024;
+/// The bytes of rows a worker of a stream writes before it hands them over.
+const JSON_CHUNK: usize = if cfg!(test) { 64 } else { 1 << 18 };
 
-/// What the workers of a group share with it: the next run to take, the
-/// run the group is at, and whether it stopped.
+/// What the workers of a group or a stream share with the thread that takes
+/// their rows: the next run to take, the run it is at and the chunks waiting
+/// for it, and whether it stopped.
 struct Shared {
     next: AtomicUsize,
-    at: Mutex<usize>,
+    /// The run the rows are taken from, and the chunks sent and not yet taken.
+    at: Mutex<(usize, usize)>,
     moved: Condvar,
     stop: AtomicBool,
+    /// The chunks that may wait.
+    waiting: usize,
 }
 
-/// Rows of a run, or its failure; `true` once the run is done.
-type Chunk = (usize, std::result::Result<Vec<QuerySolution>, QueryEvaluationError>, bool);
+impl Shared {
+    fn new(threads: usize) -> Arc<Self> {
+        Arc::new(Shared {
+            next: AtomicUsize::new(0),
+            at: Mutex::new((0, 0)),
+            moved: Condvar::new(),
+            stop: AtomicBool::new(false),
+            waiting: WAITING_EACH * threads,
+        })
+    }
 
-/// The workers' rows, run after run in the runs' order.
-struct InOrder {
-    from: Receiver<Chunk>,
+    fn lock(&self) -> std::sync::MutexGuard<'_, (usize, usize)> {
+        self.at.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until `run`'s worker may send a chunk, and counts it; `false` once stopped.
+    fn may_send(&self, run: usize) -> bool {
+        let mut at = self.lock();
+        while run != at.0 && at.1 >= self.waiting && !self.stop.load(Ordering::Relaxed) {
+            at = self.moved.wait(at).unwrap_or_else(|e| e.into_inner());
+        }
+        at.1 += 1;
+        !self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// A chunk of a run, or its failure; `true` once the run is done.
+type Chunk<P> = (usize, std::result::Result<P, QueryEvaluationError>, bool);
+
+/// What a worker gathers rows into before it hands them over.
+trait Payload: Default + Send + 'static {
+    fn add(&mut self, row: QuerySolution);
+    /// Whether it is to be handed over.
+    fn full(&self) -> bool;
+}
+
+impl Payload for Vec<QuerySolution> {
+    fn add(&mut self, row: QuerySolution) {
+        self.push(row);
+    }
+
+    fn full(&self) -> bool {
+        self.len() >= CHUNK
+    }
+}
+
+/// Rows written as the JSON results format writes them, a comma between
+/// two, and how many: written by the worker that found them.
+#[derive(Default)]
+pub(super) struct JsonRows {
+    bytes: Vec<u8>,
+    rows: u64,
+}
+
+impl Payload for JsonRows {
+    fn add(&mut self, row: QuerySolution) {
+        if self.rows > 0 {
+            self.bytes.push(b',');
+        }
+        let values: Vec<(&ox::Variable, &ox::Term)> = row.iter().collect();
+        super::results::json_row(&mut self.bytes, &values);
+        self.rows += 1;
+    }
+
+    fn full(&self) -> bool {
+        self.bytes.len() >= JSON_CHUNK
+    }
+}
+
+/// The workers' chunks, run after run in the runs' order.
+struct InOrder<P> {
+    from: Receiver<Chunk<P>>,
     shared: Arc<Shared>,
     runs: usize,
     at: usize,
-    waiting: BTreeMap<usize, (VecDeque<Vec<QuerySolution>>, bool)>,
+    waiting: BTreeMap<usize, (VecDeque<P>, bool)>,
+}
+
+impl<P> InOrder<P> {
+    fn new(from: Receiver<Chunk<P>>, shared: Arc<Shared>, runs: usize) -> Self {
+        InOrder { from, shared, runs, at: 0, waiting: BTreeMap::new() }
+    }
+
+    /// The next chunk, in order; `None` after the last run's last.
+    fn next_chunk(&mut self) -> Option<std::result::Result<P, QueryEvaluationError>> {
+        loop {
+            if self.at == self.runs {
+                return None;
+            }
+            let (chunks, done) = self.waiting.entry(self.at).or_default();
+            if let Some(chunk) = chunks.pop_front() {
+                self.shared.lock().1 -= 1;
+                self.shared.moved.notify_all();
+                return Some(Ok(chunk));
+            }
+            if *done {
+                self.waiting.remove(&self.at);
+                self.at += 1;
+                self.shared.lock().0 = self.at;
+                self.shared.moved.notify_all();
+                continue;
+            }
+            match self.from.recv() {
+                Ok((run, Ok(chunk), done)) => {
+                    let (chunks, finished) = self.waiting.entry(run).or_default();
+                    chunks.push_back(chunk);
+                    *finished |= done;
+                }
+                Ok((_, Err(e), _)) => return Some(Err(e)),
+                Err(_) => return Some(Err(QueryEvaluationError::Service("a worker stopped".into()))),
+            }
+        }
+    }
+}
+
+impl<P> Drop for InOrder<P> {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.moved.notify_all();
+    }
+}
+
+/// The workers' rows, one after the other.
+struct RowsInOrder {
+    chunks: InOrder<Vec<QuerySolution>>,
     rows: std::vec::IntoIter<QuerySolution>,
 }
 
-impl Iterator for InOrder {
+impl Iterator for RowsInOrder {
     type Item = std::result::Result<QuerySolution, QueryEvaluationError>;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -218,43 +352,16 @@ impl Iterator for InOrder {
             if let Some(row) = self.rows.next() {
                 return Some(Ok(row));
             }
-            if self.at == self.runs {
-                return None;
-            }
-            let (chunks, done) = self.waiting.entry(self.at).or_default();
-            if let Some(rows) = chunks.pop_front() {
-                self.rows = rows.into_iter();
-                continue;
-            }
-            if *done {
-                self.waiting.remove(&self.at);
-                self.at += 1;
-                *self.shared.at.lock().unwrap_or_else(|e| e.into_inner()) = self.at;
-                self.shared.moved.notify_all();
-                continue;
-            }
-            match self.from.recv() {
-                Ok((run, Ok(rows), done)) => {
-                    let (chunks, finished) = self.waiting.entry(run).or_default();
-                    chunks.push_back(rows);
-                    *finished |= done;
-                }
-                Ok((_, Err(e), _)) => return Some(Err(e)),
-                Err(_) => return Some(Err(QueryEvaluationError::Service("a worker of the group stopped".into()))),
+            match self.chunks.next_chunk()? {
+                Ok(rows) => self.rows = rows.into_iter(),
+                Err(e) => return Some(Err(e)),
             }
         }
     }
 }
 
-impl Drop for InOrder {
-    fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        self.shared.moved.notify_all();
-    }
-}
-
 /// The handler of [`ROWS_SERVICE`]: the workers' rows, once.
-struct Rows(Mutex<Option<InOrder>>);
+struct Rows(Mutex<Option<RowsInOrder>>);
 
 impl ServiceHandler for Rows {
     type Error = QueryEvaluationError;
@@ -336,10 +443,9 @@ pub(super) fn group<'a>(
     }
     let split = if whole { split } else { GraphPattern::Project { inner: Box::new(split), variables: read } };
     let split = Query::Select { dataset: from.cloned(), pattern: split, base_iri: None };
-    let shared = Arc::new(Shared { next: AtomicUsize::new(0), at: Mutex::new(0), moved: Condvar::new(), stop: AtomicBool::new(false) });
-    let (to, rows_in) = channel::<Chunk>();
-    let in_order =
-        InOrder { from: rows_in, shared: Arc::clone(&shared), runs, at: 0, waiting: BTreeMap::new(), rows: Vec::new().into_iter() };
+    let shared = Shared::new(threads);
+    let (to, rows_in) = channel::<Chunk<Vec<QuerySolution>>>();
+    let in_order = RowsInOrder { chunks: InOrder::new(rows_in, Arc::clone(&shared), runs), rows: Vec::new().into_iter() };
     let grouped = GraphPattern::Group {
         inner: Box::new(GraphPattern::Service {
             name: NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(ROWS_SERVICE)),
@@ -353,7 +459,9 @@ pub(super) fn group<'a>(
     std::thread::scope(|scope| {
         for _ in 0..threads.min(runs) {
             let (to, predicate) = (to.clone(), predicate.clone());
-            scope.spawn(move || group_worker(bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to));
+            scope.spawn(move || {
+                runs_worker::<Vec<QuerySolution>>(bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true)
+            });
         }
         drop(to);
         let mut evaluator = functions(dataset, recipe);
@@ -405,12 +513,12 @@ fn grouped_values(evaluator: &spareval::QueryEvaluator, dataset: &Dataset<'_>, g
     Some(Ok(GraphPattern::Values { variables, bindings }))
 }
 
-/// A worker of a group: run after run of `runs` (of `each` rows of the
-/// split pattern), each taken in turn and evaluated with a dataset of its
-/// own, its rows sent by their ids; no more than [`AHEAD`] runs a worker
-/// ahead of the group.
+/// A worker of a group or a stream: run after run of `runs` (of `each` rows
+/// of the split pattern), each taken in turn and evaluated with a dataset of
+/// its own, its rows sent - by their ids, `ids` - no more than [`AHEAD`] runs
+/// a worker ahead of the run they are taken from.
 #[allow(clippy::too_many_arguments)]
-fn group_worker(
+fn runs_worker<P: Payload>(
     bg: &BeakGraph,
     query: &Query,
     options: &QueryOptions,
@@ -421,7 +529,8 @@ fn group_worker(
     each: usize,
     threads: usize,
     shared: &Shared,
-    to: &Sender<Chunk>,
+    to: &Sender<Chunk<P>>,
+    ids: bool,
 ) {
     loop {
         let run = shared.next.fetch_add(1, Ordering::Relaxed);
@@ -429,17 +538,17 @@ fn group_worker(
             return;
         }
         {
-            let mut at = shared.at.lock().unwrap_or_else(|e| e.into_inner());
-            while run >= *at + AHEAD * threads && !shared.stop.load(Ordering::Relaxed) {
+            let mut at = shared.lock();
+            while run >= at.0 + AHEAD * threads && !shared.stop.load(Ordering::Relaxed) {
                 at = shared.moved.wait(at).unwrap_or_else(|e| e.into_inner());
             }
         }
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        let sent = match group_run(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run) {
+        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids) {
             Ok(sent) => sent,
-            Err(e) => to.send((run, Err(QueryEvaluationError::Service(Box::new(e))), true)).is_ok(),
+            Err(e) => shared.may_send(run) && to.send((run, Err(QueryEvaluationError::Service(Box::new(e))), true)).is_ok(),
         };
         if !sent {
             return;
@@ -447,10 +556,10 @@ fn group_worker(
     }
 }
 
-/// One run of a group's worker: its rows sent a [`CHUNK`] at a time;
-/// `false` once the group is gone.
+/// One run of a worker: its rows sent a [`CHUNK`] at a time; `false` once
+/// the rows are no longer taken.
 #[allow(clippy::too_many_arguments)]
-fn group_run(
+fn one_run<P: Payload>(
     bg: &BeakGraph,
     query: &Query,
     options: &QueryOptions,
@@ -460,15 +569,16 @@ fn group_run(
     start: usize,
     len: usize,
     shared: &Shared,
-    to: &Sender<Chunk>,
+    to: &Sender<Chunk<P>>,
     run: usize,
+    ids: bool,
 ) -> Result<bool> {
     let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
     let predicate = dataset.internalize_term(predicate.clone().into())?;
     {
         let state = Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own");
         state.part = Some(Part { predicate, start, len });
-        state.send_ids = true;
+        state.send_ids = ids;
     }
     for range in ranges {
         let (node, bound) = match *range {
@@ -488,19 +598,120 @@ fn group_run(
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
     let QueryResults::Solutions(solutions) = prepared.execute(dataset).map_err(query_error)? else {
-        return Ok(to.send((run, Ok(Vec::new()), true)).is_ok());
+        return Ok(shared.may_send(run) && to.send((run, Ok(P::default()), true)).is_ok());
     };
-    let mut rows = Vec::with_capacity(CHUNK);
+    let mut rows = P::default();
     for solution in solutions {
-        rows.push(solution.map_err(query_error)?);
-        if rows.len() == CHUNK
-            && (shared.stop.load(Ordering::Relaxed)
-                || to.send((run, Ok(std::mem::replace(&mut rows, Vec::with_capacity(CHUNK))), false)).is_err())
-        {
+        rows.add(solution.map_err(query_error)?);
+        if rows.full() && !(shared.may_send(run) && to.send((run, Ok(std::mem::take(&mut rows)), false)).is_ok()) {
             return Ok(false);
         }
     }
-    Ok(to.send((run, Ok(rows), true)).is_ok())
+    Ok(shared.may_send(run) && to.send((run, Ok(rows), true)).is_ok())
+}
+
+/// An answer streamed from workers: its variables, and its rows as the
+/// workers wrote them, run after run in their order ([`stream`]).
+pub(super) struct Streamed {
+    variables: Arc<[ox::Variable]>,
+    chunks: InOrder<JsonRows>,
+}
+
+impl Streamed {
+    /// Writes the answer in the JSON results format - the bytes the one
+    /// thread's writer writes - as the runs come; returns how many rows.
+    pub(super) fn write(mut self, mut out: impl std::io::Write) -> Result<u64> {
+        let mut head = Vec::new();
+        super::results::json_head(&mut head, &self.variables);
+        out.write_all(&head)?;
+        let mut rows = 0;
+        while let Some(chunk) = self.chunks.next_chunk() {
+            let chunk = chunk.map_err(query_error)?;
+            if chunk.rows == 0 {
+                continue;
+            }
+            if rows > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(&chunk.bytes)?;
+            rows += chunk.rows;
+        }
+        out.write_all(super::results::JSON_TAIL)?;
+        out.flush()?;
+        Ok(rows)
+    }
+}
+
+/// The answer of `query`, as [`run`] splits it, streamed in the JSON
+/// results format: workers spawned in `scope`, which outlives the answer's
+/// writing, each writing the rows of its runs as JSON, the runs taken in
+/// their order as the answer is written - however many rows, none gathered
+/// first, and no row's terms handed from thread to thread. `None` where
+/// [`run`] would not split it, in another format, with a `DISTINCT` or an
+/// `OFFSET` at the top (taken across the runs), or for an answer sorted
+/// after (gathered whole anyway).
+pub(super) fn stream<'s, 'e>(
+    scope: &'s std::thread::Scope<'s, 'e>,
+    bg: &'e BeakGraph,
+    query: &Query,
+    dataset: &Dataset<'e>,
+    recipe: &Recipe,
+    options: &QueryOptions,
+    format: sparesults::QueryResultsFormat,
+) -> Option<Streamed> {
+    let state = &dataset.state;
+    if format != sparesults::QueryResultsFormat::Json
+        || options.plain
+        || options.one_thread
+        || recipe.sequences
+        || !state.escaped.is_empty()
+        || !state.fast.borrow().is_empty()
+        || !state.spatial.borrow().is_empty()
+        || state.seq.is_some()
+        || !state.patterns.borrow().is_empty()
+    {
+        return None;
+    }
+    let threads = crate::par::threads(0).min(WORKERS);
+    if threads < 2 {
+        return None;
+    }
+    let ranges = state
+        .ranges
+        .borrow()
+        .iter()
+        .map(|(node, bound)| match node {
+            Node::Object(id) => Some(Ranged::Object(*id, *bound)),
+            Node::Predicate(id) => Some(Ranged::Predicate(*id, *bound)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut split = query.clone();
+    let Query::Select { pattern, .. } = &mut split else { return None };
+    let GraphPattern::Project { variables, .. } = &*pattern else { return None };
+    let variables: Arc<[ox::Variable]> = variables.clone().into();
+    let mut set = Vec::new();
+    let first = first_triple(pattern, false, &mut set)?;
+    let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
+    let rows = rows_of(dataset, first, &predicate, &set)?;
+    let runs = (threads * STREAM_RUNS_EACH).min(rows / ROWS_EACH);
+    if runs < 2 {
+        return None;
+    }
+    first.predicate = NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(PART));
+    let each = rows.div_ceil(runs);
+    let shared = Shared::new(threads);
+    let (to, rows_in) = channel::<Chunk<JsonRows>>();
+    let (split, recipe, options, ranges) = (Arc::new(split), Arc::new(recipe.clone()), Arc::new(options.clone()), Arc::new(ranges));
+    for _ in 0..threads.min(runs) {
+        let (split, recipe, options, ranges) = (Arc::clone(&split), Arc::clone(&recipe), Arc::clone(&options), Arc::clone(&ranges));
+        let (shared, to, predicate) = (Arc::clone(&shared), to.clone(), predicate.clone());
+        scope.spawn(move || {
+            runs_worker::<JsonRows>(bg, &split, &options, &recipe, &ranges, &predicate, runs, each, threads, &shared, &to, false)
+        });
+    }
+    drop(to);
+    Some(Streamed { variables, chunks: InOrder::new(rows_in, shared, runs) })
 }
 
 /// A worker's answer: its variables and rows.
@@ -652,6 +863,8 @@ fn worker(
 mod tests {
     use super::*;
 
+    use sparesults::QueryResultsFormat;
+
     fn rows(results: QueryResults<'_>) -> Vec<Vec<Option<ox::Term>>> {
         let QueryResults::Solutions(solutions) = results else { panic!("solutions") };
         solutions.map(|s| s.unwrap().values().to_vec()).collect()
@@ -660,7 +873,7 @@ mod tests {
     /// Split among workers, a query gives the rows one thread gives, in their
     /// order: lookups after the first pattern, filters, `BIND`, `OPTIONAL`, `MINUS`,
     /// `EXISTS`, a `VALUES` of one row before, `BIND`s first, `DISTINCT`, `OFFSET`. A `LIMIT` is
-    /// not split.
+    /// not split. Streamed as JSON (`evaluate_then`), the bytes one thread writes.
     #[test]
     fn split_among_workers_the_rows_are_one_threads_in_their_order() {
         let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5");
@@ -679,7 +892,7 @@ mod tests {
             "SELECT ?s ?o WHERE { ?s p:link0 ?o } OFFSET 17 LIMIT 41",
             "SELECT * WHERE { BIND(2 AS ?k) BIND(STR(?k) AS ?t) ?s p:link0 ?o . ?o p:name1 ?n }",
         ];
-        let mut split = 0;
+        let (mut split, mut streams) = (0, 0);
         for q in queries {
             let query = bg.parse_query(&format!("{p}{q}")).unwrap();
             let options = QueryOptions::default();
@@ -690,10 +903,38 @@ mod tests {
                 assert_eq!(rows(results.unwrap()), one, "{q}");
             }
             assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), one, "{q}");
+            // Streamed as JSON as it is written, the chunks a few rows each, the workers
+            // waiting on the writer: one thread's writer's bytes.
+            let json = |results| {
+                let mut out = Vec::new();
+                crate::sparql::write_results(results, QueryResultsFormat::Json, &mut out).unwrap();
+                out
+            };
+            let one_json = json(bg.evaluate(&query, &QueryOptions { one_thread: true, ..Default::default() }).unwrap());
+            let streamed = std::thread::scope(|scope| {
+                let (planned, dataset, _, recipe) = bg.plan(&query, &options, Vec::new(), None).unwrap();
+                stream(scope, &bg, &planned, &dataset, &recipe, &options, QueryResultsFormat::Json).map(|s| {
+                    let mut out = Vec::new();
+                    s.write(&mut out).unwrap();
+                    out
+                })
+            });
+            if let Some(streamed) = streamed {
+                assert_eq!(String::from_utf8(streamed).unwrap(), String::from_utf8(one_json.clone()).unwrap(), "streamed: {q}");
+                streams += 1;
+            }
+            let answered = bg.evaluate_then(&query, &options, Some(QueryResultsFormat::Json), |answer| {
+                let mut out = Vec::new();
+                answer.unwrap().write(QueryResultsFormat::Json, &mut out).unwrap();
+                out
+            });
+            assert_eq!(answered, one_json, "{q}");
         }
         // All but the LIMIT, and the pattern whose object the VALUES sets: two rows to share.
         if crate::par::threads(0) >= 2 {
             assert!(split == queries.len() - 2, "{split} of {} split", queries.len());
+            // All but those with a DISTINCT or an OFFSET at the top.
+            assert_eq!(streams, split - 2, "streamed as split");
         }
     }
 

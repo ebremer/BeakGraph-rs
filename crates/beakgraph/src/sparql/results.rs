@@ -59,14 +59,7 @@ impl<W: Write> Solutions<W> {
     fn start(&mut self, variables: &[ox::Variable]) -> Result<()> {
         match self {
             Solutions::Json { out, row, .. } => {
-                row.extend_from_slice(b"{\"head\":{\"vars\":[");
-                for (i, v) in variables.iter().enumerate() {
-                    if i > 0 {
-                        row.push(b',');
-                    }
-                    json_string(row, v.as_str());
-                }
-                row.extend_from_slice(b"]},\"results\":{\"bindings\":[");
+                json_head(row, variables);
                 out.write_all(row)?;
                 row.clear();
             }
@@ -136,7 +129,7 @@ impl<W: Write> Solutions<W> {
     fn finish(self) -> Result<()> {
         match self {
             Solutions::Json { mut out, .. } => {
-                out.write_all(b"]}}")?;
+                out.write_all(JSON_TAIL)?;
                 out.flush()?;
             }
             Solutions::Xml(mut w) => {
@@ -189,8 +182,23 @@ fn json_object(out: &mut Vec<u8>, kind: &str, value: &str) {
     json_string(out, value);
 }
 
+/// What a JSON answer starts with, up to its first row.
+pub(super) fn json_head(out: &mut Vec<u8>, variables: &[ox::Variable]) {
+    out.extend_from_slice(b"{\"head\":{\"vars\":[");
+    for (i, v) in variables.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        json_string(out, v.as_str());
+    }
+    out.extend_from_slice(b"]},\"results\":{\"bindings\":[");
+}
+
+/// What a JSON answer ends with, after its last row.
+pub(super) const JSON_TAIL: &[u8] = b"]}}";
+
 /// One solution: `{"variable":term,...}`.
-fn json_row(out: &mut Vec<u8>, values: &[(&ox::Variable, &ox::Term)]) {
+pub(super) fn json_row(out: &mut Vec<u8>, values: &[(&ox::Variable, &ox::Term)]) {
     out.push(b'{');
     for (i, (v, t)) in values.iter().enumerate() {
         if i > 0 {

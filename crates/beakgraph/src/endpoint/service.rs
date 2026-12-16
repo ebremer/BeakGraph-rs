@@ -23,7 +23,7 @@ use spargebra::{Query, SparqlParser};
 use super::http::{Exchange, Request, Response, Stream};
 use super::rdfwrite::{self, Triple};
 use super::{State, problem};
-use crate::sparql::{Cancellation, QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
+use crate::sparql::{Answer, Cancellation, QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
 use crate::term::Term;
 use crate::{BeakGraph, Error};
 
@@ -479,36 +479,39 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     headers.push(("Content-Type".to_owned(), content_type(format).to_owned()));
     let watchdog = Watchdog::start(state.timeout);
     let options = QueryOptions { default_graphs, named_graphs, cancellation: Some(watchdog.cancel.clone()), ..Default::default() };
-    let results = match bg.evaluate(&query, &options) {
-        Ok(r) => r,
-        Err(e) => return ex.send(evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached)),
-    };
-    let extra = ex.extra.to_vec();
-    let mut out = Committer::new(ex.ex, headers, key.is_some().then(|| state.cache.entry_limit()));
-    let written = write_buffered(req, results, format, &text, &mut out);
-    match written {
-        Ok(None) => {
-            let kept = out.finish()?;
-            if let (Some(key), Some(body)) = (key, kept) {
-                if watchdog.within_limit() {
-                    state.cache.put(key, content_type(format).to_owned(), body);
+    // Within the call, so that an answer split among workers is written as their rows come.
+    bg.evaluate_then(&query, &options, Some(results_format(format)), |results| {
+        let results = match results {
+            Ok(r) => r,
+            Err(e) => return ex.send(evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached)),
+        };
+        let extra = ex.extra.to_vec();
+        let mut out = Committer::new(ex.ex, headers, key.is_some().then(|| state.cache.entry_limit()));
+        let written = write_buffered(req, results, format, &text, &mut out);
+        match written {
+            Ok(None) => {
+                let kept = out.finish()?;
+                if let (Some(key), Some(body)) = (key, kept) {
+                    if watchdog.within_limit() {
+                        state.cache.put(key, content_type(format).to_owned(), body);
+                    }
                 }
+                Ok(())
             }
-            Ok(())
+            Ok(Some(refusal)) => out.fail(prepend(extra, refusal.header(CACHE_HEADER, cached))),
+            Err(e) => {
+                if out.client_failed {
+                    return Ok(()); // the client went away: nothing more to say
+                }
+                let committed = out.committed();
+                let response = prepend(extra, evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached));
+                if !committed && response.status == 500 {
+                    eprintln!("SPARQL query execution failed: {e}");
+                }
+                out.fail(response)
+            }
         }
-        Ok(Some(refusal)) => out.fail(prepend(extra, refusal.header(CACHE_HEADER, cached))),
-        Err(e) => {
-            if out.client_failed {
-                return Ok(()); // the client went away: nothing more to say
-            }
-            let committed = out.committed();
-            let response = prepend(extra, evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached));
-            if !committed && response.status == 500 {
-                eprintln!("SPARQL query execution failed: {e}");
-            }
-            out.fail(response)
-        }
-    }
+    })
 }
 
 fn prepend(mut headers: Vec<(String, String)>, mut r: Response) -> Response {
@@ -536,7 +539,7 @@ fn evaluation_error(req: &Request, e: &Error, watchdog: &Watchdog, limit: Durati
 /// refused, which is then answered as before.
 fn write_buffered(
     req: &Request,
-    results: QueryResults<'_>,
+    results: Answer<'_>,
     format: &str,
     text: &str,
     out: &mut Committer<'_, '_>,
@@ -555,13 +558,15 @@ fn write_buffered(
 }
 
 /// Writes an answer; `Ok(Some(response))` when it is refused instead.
-fn write_answer(
-    req: &Request,
-    results: QueryResults<'_>,
-    format: &str,
-    text: &str,
-    out: &mut dyn Write,
-) -> crate::Result<Option<Response>> {
+fn write_answer(req: &Request, answer: Answer<'_>, format: &str, text: &str, out: &mut dyn Write) -> crate::Result<Option<Response>> {
+    let results = match answer {
+        // Solutions the workers wrote already, in the format asked for.
+        Answer::Written(written) => {
+            written.write(out)?;
+            return Ok(None);
+        }
+        Answer::Results(results) => results,
+    };
     match results {
         QueryResults::Graph(triples) => {
             let mut triples = triples.map(|t| {
@@ -777,7 +782,7 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
     };
     let headers = vec![("Vary".to_owned(), FUSEKI_VARY.to_owned()), ("Content-Type".to_owned(), content_type.to_owned())];
     let mut out = Committer::new(ex, headers, None);
-    match write_buffered(req, results, format, &text, &mut out) {
+    match write_buffered(req, Answer::Results(results), format, &text, &mut out) {
         Ok(None) => out.finish().map(|_| ()),
         Ok(Some(refusal)) => out.fail(refusal),
         Err(_) if out.client_failed => Ok(()),

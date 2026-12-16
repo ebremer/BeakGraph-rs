@@ -551,6 +551,15 @@ pub struct QuadIdIter<'a> {
     scan: Scan<'a>,
 }
 
+impl QuadIdIter<'_> {
+    /// Passes over the next `n` quads without reading them one by one
+    /// ([`crate::index::Scan`]'s `skip_rows`); returns how many there were not.
+    #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+    pub(crate) fn skip_rows(&mut self, n: u64) -> u64 {
+        self.scan.skip_rows(n)
+    }
+}
+
 impl Iterator for QuadIdIter<'_> {
     type Item = QuadIds;
 
@@ -588,5 +597,33 @@ mod tests {
         let made: Vec<Result<u32>> =
             Checked::new(|| -> std::iter::Empty<u32> { crate::remote::fail(Error::invalid("no metadata")) }).collect();
         assert!(made.len() == 1 && made[0].is_err());
+    }
+
+    /// Passing over rows in the index leaves a scan where passing over them one
+    /// by one does, from every row, for scans of each index with each place bound.
+    #[test]
+    fn rows_passed_over_in_the_index_are_those_read_one_by_one() {
+        let bg = BeakGraph::open(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5")).unwrap();
+        let g = bg.default_graph_id().unwrap().expect("a default graph");
+        let some: Vec<QuadIds> = bg.quad_ids_raw(g, None, None, None).step_by(97).take(4).collect();
+        assert_eq!(some.len(), 4, "rows to pass over");
+        let mut scans: Vec<(Option<u64>, Option<u64>, Bound)> = vec![(None, None, Bound::Any)];
+        for q in &some {
+            scans.extend([
+                (Some(q.subject), None, Bound::Any),
+                (None, Some(q.predicate), Bound::Any),
+                (None, None, Bound::Is(q.object)),
+                (None, Some(q.predicate), Bound::Within(q.object.saturating_sub(40), q.object + 40)),
+            ]);
+        }
+        for (s, p, o) in scans {
+            let all: Vec<QuadIds> = bg.quad_ids_within_raw(g, s, p, o).collect();
+            for n in (0..=all.len() + 2).step_by(1 + all.len() / 200) {
+                let mut ids = bg.quad_ids_within_raw(g, s, p, o);
+                let left = ids.skip_rows(n as u64) as usize;
+                assert_eq!(left, n.saturating_sub(all.len()), "{s:?} {p:?} {o:?} from {n}");
+                assert_eq!(ids.collect::<Vec<_>>(), all.iter().skip(n).copied().collect::<Vec<_>>(), "{s:?} {p:?} {o:?} from {n}");
+            }
+        }
     }
 }

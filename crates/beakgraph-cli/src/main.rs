@@ -17,7 +17,7 @@ use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::{Exported, has_named_graphs, write_jsonld, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
-use beakgraph::sparql::{QueryResultsFormat, write_results};
+use beakgraph::sparql::QueryResultsFormat;
 use beakgraph::verify::{find_stores, is_zarr_store, verify};
 use beakgraph::void::VoidMode;
 use beakgraph::writer::DiskOptions;
@@ -440,16 +440,20 @@ fn run_query(options: &Options, query: &str) -> u8 {
             eprintln!("{plan}\n{:?} in all", started.elapsed());
             return Ok(0);
         }
-        let results = bg.evaluate(&bg.parse_query(&text)?, &query_options)?;
-        match &options.dest {
-            Some(dest) => {
-                let mut file = std::io::BufWriter::new(std::fs::File::create(dest)?);
-                let n = write_results(results, format, &mut file)?;
-                file.flush()?;
-                Ok(n)
+        // Written within the call, so that an answer split among workers is written as their rows come.
+        let query = bg.parse_query(&text)?;
+        bg.evaluate_then(&query, &query_options, Some(format), |answer| {
+            let answer = answer?;
+            match &options.dest {
+                Some(dest) => {
+                    let mut file = std::io::BufWriter::new(std::fs::File::create(dest)?);
+                    let n = answer.write(format, &mut file)?;
+                    file.flush()?;
+                    Ok(n)
+                }
+                None => answer.write(format, std::io::BufWriter::new(std::io::stdout().lock())),
             }
-            None => write_results(results, format, std::io::BufWriter::new(std::io::stdout().lock())),
-        }
+        })
     })();
     match result {
         Ok(_) => 0,

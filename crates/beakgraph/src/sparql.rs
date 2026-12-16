@@ -292,21 +292,50 @@ impl BeakGraph {
     }
 
     fn evaluate_unguarded(&self, query: &Query, options: &QueryOptions) -> Result<QueryResults<'_>> {
-        self.evaluate_with(query, options, Vec::new())
+        self.evaluate_with(query, options, Vec::new(), None).map(Answer::results)
+    }
+
+    /// [`BeakGraph::evaluate`], its answer handed to `then` within the call,
+    /// to be written in `format`: a query split among workers may then be
+    /// answered as [`Answer::Written`], its rows written by the workers that
+    /// found them, in their order, put out as they come - an answer of
+    /// millions of rows made and written on every thread. What `then`
+    /// returns is returned.
+    pub fn evaluate_then<R>(
+        &self,
+        query: &Query,
+        options: &QueryOptions,
+        format: Option<QueryResultsFormat>,
+        then: impl FnOnce(Result<Answer<'_>>) -> R,
+    ) -> R {
+        std::thread::scope(|scope| {
+            let streaming = format.map(|f| (scope, f));
+            let answer = crate::remote::caught(|| self.evaluate_with(query, options, Vec::new(), streaming)).map(|answer| match answer {
+                Answer::Results(results) => Answer::Results(guarded(results)),
+                written => written,
+            });
+            then(answer)
+        })
     }
 
     /// [`BeakGraph::evaluate`], the [`ESCAPED`] IRIs of `query` standing for
     /// the terms of `escaped`.
-    fn evaluate_with(&self, query: &Query, options: &QueryOptions, mut escaped: Vec<ox::Term>) -> Result<QueryResults<'_>> {
+    fn evaluate_with<'e, 's>(
+        &'e self,
+        query: &Query,
+        options: &QueryOptions,
+        mut escaped: Vec<ox::Term>,
+        streaming: Option<(&'s std::thread::Scope<'s, 'e>, QueryResultsFormat)>,
+    ) -> Result<Answer<'e>> {
         if let Some(name) = called_service(query) {
             return Err(Error::Query(format!("The service {name} is not supported")));
         }
         if let Query::Describe { dataset, pattern, base_iri } = query {
             let select = Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() };
-            return self.describe(&select, options);
+            return self.describe(&select, options).map(Answer::Results);
         }
         if matches!(query, Query::Construct { .. }) {
-            return self.construct(query, options);
+            return self.construct(query, options).map(Answer::Results);
         }
         // The top ORDER BY sorted as Jena sorts, after spareval (order.rs), and the
         // sub-SELECTs' each on its own, their solutions VALUES.
@@ -315,12 +344,19 @@ impl BeakGraph {
         let top = order::take(&mut query);
         let sorting = top.as_ref().map(|t| Sorting { distinct_first: t.distinct_first() });
         let (query, dataset, evaluator, recipe) = self.plan(&query, options, escaped, sorting)?;
-        // Parts of it in workers, where it can be split; the rows in their order, as one thread gives them.
+        // Parts of it in workers, where it can be split; the rows in their order, as one thread gives
+        // them: streamed where they are read within the call and not sorted after, else gathered.
+        if let (Some((scope, format)), None) = (streaming, &top) {
+            if let Some(streamed) = parallel::stream(scope, self, &query, &dataset, &recipe, options, format) {
+                return Ok(Answer::Written(Written(streamed)));
+            }
+        }
         if let Some(results) = parallel::run(self, &query, &dataset, &recipe, options, sorting.is_some()) {
             return match (results?, top) {
                 (results, Some(top)) => top.apply(results).map_err(query_error),
                 (results, None) => Ok(results),
-            };
+            }
+            .map(Answer::Results);
         }
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
@@ -331,6 +367,7 @@ impl BeakGraph {
             Some(top) => top.apply(results).map_err(query_error),
             None => Ok(results),
         }
+        .map(Answer::Results)
     }
 
     /// Evaluates a parsed query to its end and describes how: the plan
@@ -592,7 +629,7 @@ impl BeakGraph {
                     };
                     let pattern = order::in_graph(inner, named.into());
                     let sub = Query::Select { dataset: dataset.clone(), pattern, base_iri: base_iri.clone() };
-                    let QueryResults::Solutions(solutions) = self.evaluate_with(&sub, options, own)? else {
+                    let QueryResults::Solutions(solutions) = self.evaluate_with(&sub, options, own, None)?.results() else {
                         return Err(Error::Query("a subquery gave no solutions".into()));
                     };
                     for solution in solutions {
@@ -793,6 +830,45 @@ fn fill_term(t: &TermPattern, solution: &QuerySolution, blanks: &mut HashMap<Str
         TermPattern::Variable(v) => solution.get(v)?.clone(),
         TermPattern::Triple(t) => fill(t, solution, blanks)?.into(),
     })
+}
+
+/// An answer as [`BeakGraph::evaluate_then`] hands it over.
+pub enum Answer<'a> {
+    /// Results, to be read.
+    Results(QueryResults<'a>),
+    /// Solutions written already, in the format asked for, by the workers that found them.
+    Written(Written),
+}
+
+impl<'a> Answer<'a> {
+    /// The results of an answer that cannot be written ahead: none was asked for.
+    fn results(self) -> QueryResults<'a> {
+        match self {
+            Answer::Results(results) => results,
+            Answer::Written(_) => unreachable!("written only where a format was given"),
+        }
+    }
+
+    /// Writes the answer in `format` - for [`Answer::Written`], the one it was
+    /// written in - as [`write_results`] writes results; returns how many
+    /// solutions or triples there were.
+    pub fn write(self, format: QueryResultsFormat, out: impl Write) -> Result<u64> {
+        match self {
+            Answer::Results(results) => write_results(results, format, out),
+            Answer::Written(written) => written.write(out),
+        }
+    }
+}
+
+/// Solutions written by workers as they found them, in their order: put out
+/// by [`Written::write`] as they come, the bytes [`write_results`] would write.
+pub struct Written(parallel::Streamed);
+
+impl Written {
+    /// Puts the solutions out as they come; returns how many there were.
+    pub fn write(self, out: impl Write) -> Result<u64> {
+        self.0.write(out)
+    }
 }
 
 /// Writes query results to `out`: solutions and booleans in `format`, the
@@ -1250,6 +1326,10 @@ struct State {
     send_ids: bool,
     /// While a group takes the rows of the workers, an id they send is read as the node it is.
     take_ids: std::cell::Cell<bool>,
+    /// The rows the next scan of one graph is to pass over unread, set for a
+    /// worker's run ([`parallel::Part`]), and how many it did.
+    skip: std::cell::Cell<usize>,
+    skipped: std::cell::Cell<usize>,
 }
 
 /// The high 64 bits of the blank node by which a stored term crosses from a
@@ -1365,6 +1445,8 @@ impl<'a> Dataset<'a> {
             part: None,
             send_ids: false,
             take_ids: std::cell::Cell::new(false),
+            skip: std::cell::Cell::new(0),
+            skipped: std::cell::Cell::new(0),
         };
         Ok(Dataset { bg, state: Rc::new(state) })
     }
@@ -1435,7 +1517,15 @@ impl<'a> Dataset<'a> {
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
         let ids: Box<dyn Iterator<Item = QuadIds> + 'a> = match graphs.as_slice() {
             [] => return Box::new(std::iter::empty()),
-            [g] => Box::new(self.bg.quad_ids_within_raw(*g, s, p, o)),
+            [g] => {
+                let mut ids = self.bg.quad_ids_within_raw(*g, s, p, o);
+                let skip = self.state.skip.replace(0);
+                if skip > 0 {
+                    let left = ids.skip_rows(skip as u64) as usize;
+                    self.state.skipped.set(skip - left);
+                }
+                Box::new(ids)
+            }
             _ => Box::new(self.bg.union_quad_ids_within_raw(graphs, s, p, o)),
         };
         let this = self.clone();
@@ -1466,7 +1556,11 @@ impl<'a> Dataset<'a> {
             if matches!(&**p, ox::Term::NamedNode(iri) if iri.as_str() == parallel::PART) {
                 // This worker's rows of the pattern the query was split at, as the pattern's.
                 let marker = Node::Other(Rc::clone(p));
-                let rows = self.quads(subject, Some(&part.predicate), object, graph).skip(part.start).take(part.len);
+                // The rows before the run passed over in the index where the scan can, the rest one by one.
+                self.state.skip.set(part.start);
+                let rows = self.quads(subject, Some(&part.predicate), object, graph);
+                self.state.skip.set(0);
+                let rows = rows.skip(part.start - self.state.skipped.replace(0)).take(part.len);
                 return Box::new(rows.map(move |q| q.map(|q| InternalQuad { predicate: marker.clone(), ..q })));
             }
         }
