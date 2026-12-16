@@ -1169,7 +1169,7 @@ cannot be found.
       split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s; after
       joined groups made for the rows they join and blocks cut by a cross product run apart, 49 s; after a token of its own a worker, 44 s; after groups over a cross product grouped on one side, groups from few rows split a row each and `SAMPLE` on ids, 34 s, Java
       faster on 1, `prokn/alzheimers_associated_genes`, by the run's order; after term caches of 1,048,576, 33.5 s,
-      Java faster on none): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
+      Java faster on none; after joins of groups found already and first patterns of one row split past, 29.1 s): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
       grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
       `STRSTARTS(STR(?v), c)` filters, 2026-12-15) and
@@ -1251,6 +1251,14 @@ cannot be found.
       endpoint). The endpoint's own memory after every example once, 1.47 GB to 1.67 GB. Still decoded
       each time a term is not kept: a label of 64 bytes or more is a zstd frame of its own, and building
       its Huffman and FSE tables was half of `list_diseases`'s time.
+- [x] A join of groups found already (fast paths' rows, given to every worker whole) split at the
+      first pattern of its other side, where `spareval` builds the groups and probes them with that
+      side, its rows in their order - its optimizer picks the sides by its own estimates, and is run
+      to see (`parallel::split_in_order`, `sparopt` a dependency now); first patterns of one row each
+      bound as a `VALUES` of it, the query split at the next. `scales/booking-to-hearing` 3.1 s to
+      1.06 s (a `DISTINCT` over 418,618 rows joined with 95,054 groups, one thread's), and
+      `sockg/avg_temp_increase` 2.5 s to 0.83 s (the one parameter labelled `air_temp_degc`, then
+      132,762 measurements of it, grouped on one thread), 2026-12-16.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s

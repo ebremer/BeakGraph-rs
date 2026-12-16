@@ -47,6 +47,7 @@ dependencies = [
  "sparesults",
  "spareval",
  "spargebra",
+ "sparopt",
  "webpki-roots",
 ]
 

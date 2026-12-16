@@ -34,6 +34,9 @@ num-traits = { version = "0.2", optional = true }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 # The IRI type of spareval's service handlers: a group's rows come from its workers by one.
 oxiri = { version = "0.2.11", optional = true }
+# spareval's optimizer, the one it runs: which side of a join it builds, which it probes in order -
+# a query split among workers at the probed side's rows keeps one thread's order.
+sparopt = { version = "=0.3.10", optional = true, features = ["sparql-12", "sep-0006"] }
 # HTTPS for remote stores and JSON-LD contexts (feature "https"): rustls on graviola's cryptography,
 # pure Rust (with its own assembly, no C compiler; x86_64 and aarch64 with AES and AVX2 or their kin),
 # and Mozilla's root certificates. graviola 0.3 and later need Rust 1.89, so this feature does too.
@@ -45,7 +48,7 @@ quick-xml = { version = "0.42", optional = true }
 
 [features]
 oxrdf = ["dep:oxrdf"]
-sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:sparesults", "dep:oxiri", "dep:quick-xml"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:sparesults", "dep:oxiri", "dep:sparopt", "dep:quick-xml"]
 # The SPARQL endpoint and the directory as Linked Web Storage, over HTTP on the standard library.
 endpoint = ["sparql"]
 # https: URLs for remote stores and JSON-LD contexts.

@@ -15,10 +15,18 @@
 //! matter, and a hash join or an `OPTIONAL` the first pattern is under is
 //! split at it too.
 //!
+//! A join of groups found already - a fast path's rows, which every worker is
+//! given whole - and of what the first pattern is in is split at that
+//! pattern too, where `spareval` builds the join of the groups and probes it
+//! with the other side, whose rows then come in their order, each with the
+//! groups it matches: its optimizer chooses which side by its own estimates,
+//! and is asked ([`split_in_order`]). First patterns of one row each are
+//! bound as a `VALUES` of it, and the query split at the next.
+//!
 //! Not split: a query with an aggregate, a `UNION` or a `GRAPH` above its
 //! first pattern, a `REDUCED`, a `LIMIT` (one thread stops at its last row:
 //! OKN's `federation/articles-about-abdominal-cell-types`, 0.44 s, took 1.3 s
-//! split); a query read by a fast path, the spatial index,
+//! split); a query read by the spatial index,
 //! sequence patterns or escaped terms, whose evaluation keeps what was worked
 //! out once; a query whose first pattern has too few rows to share. An
 //! answer not sorted after is gathered whole, workers' runs held until they
@@ -138,7 +146,12 @@ pub(super) fn run<'a>(
         _ => false,
     };
     let mut set = Vec::new();
-    let first = first_triple(p, sorted, &mut set)?;
+    let ones = one_rows_bound(&mut *p, sorted, dataset)?;
+    let Query::Select { pattern: whole, .. } = query else { return None };
+    if !sorted && !split_in_order(whole, p, &ones) {
+        return None;
+    }
+    let first = first_triple(p, sorted, &mut set, &mut false)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
     let rows = rows_of(dataset, first, &predicate, &set)?;
     let shared = shared_rows(dataset, &predicate, rows)?;
@@ -435,12 +448,17 @@ pub(super) fn group<'a>(
         .collect::<Option<Vec<_>>>()?;
     let mut split = (**inner).clone();
     let mut set = Vec::new();
-    let first = first_triple(&mut split, false, &mut set)?;
+    let ones = one_rows_bound(&mut split, false, dataset)?;
+    if !split_in_order(inner, &split, &ones) {
+        return None;
+    }
+    let first = first_triple(&mut split, false, &mut set, &mut false)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
     if predicate.as_str().starts_with(super::fast::FAST_PREDICATE) {
         return None;
     }
     let rows = rows_of(dataset, first, &predicate, &set)?;
+    let sent = shared_rows(dataset, &predicate, rows)?;
     // Few rows, each of which may lead to many: run here for a while first, and where that is
     // not enough, a run each row.
     let runs = if rows >= GROUP_ROWS {
@@ -454,6 +472,7 @@ pub(super) fn group<'a>(
             Trial::Unheld => return None,
         }
     };
+    let runs = runs_given(runs, threads, rows, sent.as_ref());
     first.predicate = NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(PART));
     let each = rows.div_ceil(runs);
     // The group reads its keys and its aggregates' variables only: the workers' rows are cut to
@@ -485,13 +504,13 @@ pub(super) fn group<'a>(
         variables: variables.clone(),
         aggregates: aggregates.clone(),
     };
-    let (split, ranges, shared) = (&split, &ranges, &shared);
+    let (split, ranges, shared, sent) = (&split, &ranges, &shared, sent.as_ref());
     std::thread::scope(|scope| {
         for _ in 0..threads.min(runs) {
             let (to, predicate) = (to.clone(), predicate.clone());
             scope.spawn(move || {
                 runs_worker::<Vec<QuerySolution>>(
-                    bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true, None,
+                    bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true, sent,
                 )
             });
         }
@@ -565,6 +584,7 @@ fn runs_worker<P: Payload>(
     ids: bool,
     sent: Option<&SentRows>,
 ) {
+    let made = Made::default();
     loop {
         let run = shared.next.fetch_add(1, Ordering::Relaxed);
         if run >= runs {
@@ -579,7 +599,7 @@ fn runs_worker<P: Payload>(
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids, sent) {
+        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids, sent, &made) {
             Ok(sent) => sent,
             Err(e) => shared.may_send(run) && to.send((run, Err(QueryEvaluationError::Service(Box::new(e))), true)).is_ok(),
         };
@@ -606,10 +626,11 @@ fn one_run<P: Payload>(
     run: usize,
     ids: bool,
     sent: Option<&SentRows>,
+    made: &Made,
 ) -> Result<bool> {
     let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
     let predicate = dataset.internalize_term(predicate.clone().into())?;
-    let start = given(&dataset, sent, start, len);
+    let start = given(&dataset, sent, made, start, len);
     {
         let state = Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own");
         state.part = Some(Part { predicate, start, len });
@@ -725,11 +746,16 @@ pub(super) fn stream<'s, 'e>(
     let GraphPattern::Project { variables, .. } = &*pattern else { return None };
     let variables: Arc<[ox::Variable]> = variables.clone().into();
     let mut set = Vec::new();
-    let first = first_triple(pattern, false, &mut set)?;
+    let ones = one_rows_bound(pattern, false, dataset)?;
+    let Query::Select { pattern: whole, .. } = query else { return None };
+    if !split_in_order(whole, pattern, &ones) {
+        return None;
+    }
+    let first = first_triple(pattern, false, &mut set, &mut false)?;
     let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { return None };
     let rows = rows_of(dataset, first, &predicate, &set)?;
     let sent = shared_rows(dataset, &predicate, rows)?;
-    let runs = (threads * STREAM_RUNS_EACH).min(rows / ROWS_EACH);
+    let runs = runs_given((threads * STREAM_RUNS_EACH).min(rows / ROWS_EACH), threads, rows, sent.as_ref());
     if runs < 2 {
         return None;
     }
@@ -763,15 +789,46 @@ pub(super) fn stream<'s, 'e>(
     Some(Streamed { variables, chunks: InOrder::new(rows_in, shared, runs) })
 }
 
-/// Gives a worker's `dataset` the rows of its run, `len` from `start`, as
-/// its fast path, where the query is split at one ([`shared_rows`]): the run
-/// then starts at its first. The run's start otherwise.
-fn given(dataset: &Dataset<'_>, sent: Option<&SentRows>, start: usize, len: usize) -> usize {
+/// Gives a worker's `dataset` the fast paths' rows ([`shared_rows`]): of the
+/// one the query is split at, those of its run, `len` from `start` - the run
+/// then starts at its first - and of the others, all, made into nodes once a
+/// thread (`made`). The run's start where it is not split at one.
+fn given(dataset: &Dataset<'_>, sent: Option<&SentRows>, made: &Made, start: usize, len: usize) -> usize {
     let Some(sent) = sent else { return start };
-    let run = &sent[start.min(sent.len())..(start + len).min(sent.len())];
-    let rows = run.iter().map(|(s, o)| (s.node(), o.node())).collect();
-    *dataset.state.fast.borrow_mut() = vec![super::fast::Fast::Given(Rc::new(rows))];
-    0
+    let mut made = made.borrow_mut();
+    made.resize(sent.paths.len(), None);
+    let nodes = |rows: &[(Sent, Sent)]| rows.iter().map(|(s, o)| (s.node(), o.node())).collect::<Vec<_>>();
+    let fast = sent
+        .paths
+        .iter()
+        .zip(made.iter_mut())
+        .enumerate()
+        .map(|(i, (rows, made))| {
+            super::fast::Fast::Given(if sent.split == Some(i) {
+                Rc::new(nodes(&rows[start.min(rows.len())..(start + len).min(rows.len())]))
+            } else {
+                Rc::clone(made.get_or_insert_with(|| Rc::new(nodes(rows))))
+            })
+        })
+        .collect();
+    *dataset.state.fast.borrow_mut() = fast;
+    if sent.split.is_some() { 0 } else { start }
+}
+
+/// A worker thread's nodes of the fast paths given whole, made at its first run ([`given`]).
+type Made = std::cell::RefCell<Vec<Option<Rc<Vec<(Node, Node)>>>>>;
+
+/// The runs a query is cut into at the most where fast paths are given
+/// whole: each run builds them again, the left of the join it is split under
+/// ([`given_only`]), so a run has a quarter of their rows at the least - or
+/// one run a worker.
+fn runs_given(runs: usize, threads: usize, rows: usize, sent: Option<&SentRows>) -> usize {
+    let Some(sent) = sent else { return runs };
+    let whole: usize = sent.paths.iter().enumerate().filter(|(i, _)| sent.split != Some(*i)).map(|(_, p)| p.len()).sum();
+    if whole == 0 {
+        return runs;
+    }
+    runs.min(threads.max(rows.saturating_mul(4) / whole))
 }
 
 /// A node of a fast path's rows as a worker is given it: without an `Rc`.
@@ -812,32 +869,43 @@ impl Sent {
     }
 }
 
-/// The rows of a fast path - (subject, object) - worked out once and shared
-/// by the workers of a query split at its reserved pattern, each given its
-/// run's as its own fast path.
-type SentRows = Arc<Vec<(Sent, Sent)>>;
+/// The rows of the fast paths - (subject, object) - worked out once and
+/// shared by the workers: each path's, and the one the query is split at, if
+/// it is, whose run each worker is given.
+struct Given {
+    paths: Vec<Vec<(Sent, Sent)>>,
+    split: Option<usize>,
+}
+
+type SentRows = Arc<Given>;
 
 /// The fast paths' state of a query split at `predicate`, its first pattern
-/// having `rows` rows: none, or, where its one fast path is the one
-/// `predicate` reserves and those rows are all of that path's (no place of
-/// the pattern narrowing them), its rows to share - a `GROUP BY` answered on
-/// ids (OKN's `scales/case-duration`, 1.26 million groups, each then run
-/// through three lookups). `None` where workers could not be given what it
-/// needs: another fast path, a value no worker can be given.
+/// having `rows` rows: none, or their rows to share. Where the query is split
+/// at a fast path's pattern, its rows are all of that path's (no place of the
+/// pattern narrowing them) - a `GROUP BY` answered on ids, its groups each run
+/// through the rest (OKN's `scales/case-duration`, 1.26 million groups, each
+/// then run through three lookups); the others are given whole - the groups
+/// a join builds of, its right split (`scales/booking-to-hearing`,
+/// `sockg/avg_temp_increase`). `None` where workers could not be given what
+/// it needs: a value no worker can be given.
 fn shared_rows(dataset: &Dataset<'_>, predicate: &ox::NamedNode, rows: usize) -> Option<Option<SentRows>> {
     let fast = dataset.state.fast.borrow().clone();
-    match (fast.as_slice(), predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE)) {
-        ([], None) => Some(None),
-        ([only], Some("0")) => {
-            let pairs = only.rows(dataset).ok()?;
-            if pairs.len() != rows {
-                return None;
-            }
-            let sent = pairs.iter().map(|(s, o)| Some((Sent::of(s)?, Sent::of(o)?))).collect::<Option<Vec<_>>>()?;
-            Some(Some(Arc::new(sent)))
-        }
-        _ => None,
+    let split = match predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE) {
+        Some(n) => Some(n.parse::<usize>().ok()?),
+        None => None,
+    };
+    if fast.is_empty() {
+        return split.is_none().then_some(None);
     }
+    let mut paths = Vec::with_capacity(fast.len());
+    for (i, path) in fast.iter().enumerate() {
+        let pairs = path.rows(dataset).ok()?;
+        if split == Some(i) && pairs.len() != rows {
+            return None;
+        }
+        paths.push(pairs.iter().map(|(s, o)| Some((Sent::of(s)?, Sent::of(o)?))).collect::<Option<Vec<_>>>()?);
+    }
+    Some(Some(Arc::new(Given { paths, split })))
 }
 
 /// A worker's answer: its variables and rows.
@@ -848,15 +916,175 @@ type Run = (Arc<[ox::Variable]>, Vec<QuerySolution>);
 /// the values a row before it sets - a `VALUES` of one row, constants a
 /// `BIND` over it gives - put in `set`. Not one that a `BIND` before it sets
 /// by an expression: its rows could not be counted.
-fn first_triple<'p>(p: &'p mut GraphPattern, free: bool, set: &mut Vec<(Variable, GroundTerm)>) -> Option<&'p mut TriplePattern> {
-    let mut computed = Vec::new();
-    let t = first_of(p, free, set, &mut computed)?;
-    let reads = |term: &TermPattern| matches!(term, TermPattern::Variable(v) if computed.contains(v));
-    (!reads(&t.subject) && !reads(&t.object)).then_some(t)
+fn first_triple<'p>(
+    p: &'p mut GraphPattern,
+    free: bool,
+    set: &mut Vec<(Variable, GroundTerm)>,
+    joined: &mut bool,
+) -> Option<&'p mut TriplePattern> {
+    let GraphPattern::Bgp { patterns } = first_bgp(p, free, set, joined)? else { unreachable!("a pattern of one triple") };
+    Some(&mut patterns[0])
 }
 
-/// Whether `p` is one row - a `VALUES` of one or no pattern, `BIND`s over it - its values
-/// put in `set`, or, set by an expression, in `computed`.
+/// The pattern of one triple [`first_triple`] finds.
+fn first_bgp<'p>(
+    p: &'p mut GraphPattern,
+    free: bool,
+    set: &mut Vec<(Variable, GroundTerm)>,
+    joined: &mut bool,
+) -> Option<&'p mut GraphPattern> {
+    let mut computed = Vec::new();
+    let bgp = first_of(p, free, set, &mut computed, joined)?;
+    let GraphPattern::Bgp { patterns } = &*bgp else { unreachable!("a pattern of one triple") };
+    let reads = |term: &TermPattern| matches!(term, TermPattern::Variable(v) if computed.contains(v));
+    (!reads(&patterns[0].subject) && !reads(&patterns[0].object)).then_some(bgp)
+}
+
+/// The first patterns of `p` that have one row each made into a `VALUES` of
+/// that row, its values set before the rest as a `BIND` of a constant sets
+/// them: the rest is then split at the next ([`first_triple`]), which may have
+/// many (OKN's `sockg/avg_temp_increase`: the one parameter labelled
+/// `air_temp_degc`, then 132,762 measurements of it). The rows are the same,
+/// in the same order. Returns the patterns bound; `None` for a row of a
+/// blank node or a triple term.
+fn one_rows_bound(p: &mut GraphPattern, free: bool, dataset: &Dataset<'_>) -> Option<Vec<TriplePattern>> {
+    let mut bound = Vec::new();
+    for _ in 0..ONE_ROWS {
+        let mut set = Vec::new();
+        let Some(bgp) = first_bgp(p, free, &mut set, &mut false) else { break };
+        let GraphPattern::Bgp { patterns } = &*bgp else { unreachable!("a pattern of one triple") };
+        let t = patterns[0].clone();
+        let NamedNodePattern::NamedNode(predicate) = &t.predicate else { break };
+        if predicate.as_str().starts_with(super::fast::FAST_PREDICATE) || rows_of(dataset, &t, predicate, &set)? != 1 {
+            break;
+        }
+        let (s, o) = (pattern_node(dataset, &t.subject, &set)?, pattern_node(dataset, &t.object, &set)?);
+        let p = dataset.internalize_term(predicate.clone().into()).ok()?;
+        let quad = dataset.internal_quads_for_pattern(s.as_ref(), Some(&p), o.as_ref(), Some(None)).next()?.ok()?;
+        let (mut variables, mut row) = (Vec::new(), Vec::new());
+        for (place, node) in [(&t.subject, quad.subject), (&t.object, quad.object)] {
+            let TermPattern::Variable(v) = place else { continue };
+            if set.iter().any(|(w, _)| w == v) || variables.contains(v) {
+                continue;
+            }
+            row.push(Some(match dataset.externalize_term(node).ok()? {
+                ox::Term::NamedNode(n) => GroundTerm::NamedNode(n),
+                ox::Term::Literal(l) => GroundTerm::Literal(l),
+                _ => return None,
+            }));
+            variables.push(v.clone());
+        }
+        *bgp = GraphPattern::Values { variables, bindings: vec![row] };
+        bound.push(t);
+    }
+    Some(bound)
+}
+
+/// Whether the rows of `split`, the pattern a query is split at ([`first_triple`]),
+/// come in the order one thread gives them, its first pattern's in turn: so
+/// unless it is found under a join, which `spareval`'s optimizer orders by its
+/// own estimates - its smaller side built, the other probed, or run once a
+/// row of the side before it - and where it is, so if that pattern is found
+/// once, on the side probed in order of every join, in what one thread runs
+/// (`whole`) and what the workers run (`split`). `ones`: patterns of one row
+/// ([`one_rows_bound`]), a lateral's left that gives its right's rows in order.
+fn split_in_order(whole: &GraphPattern, split: &GraphPattern, ones: &[TriplePattern]) -> bool {
+    let mut joined = false;
+    let Some(t) = first_triple(&mut split.clone(), false, &mut Vec::new(), &mut joined).cloned() else { return true };
+    if !joined {
+        return true;
+    }
+    let sparopt = |t: &TriplePattern| SparoptPattern::from(&GraphPattern::Bgp { patterns: vec![t.clone()] });
+    let (t, ones) = (sparopt(&t), ones.iter().map(sparopt).collect::<Vec<_>>());
+    [whole, split].into_iter().all(|p| {
+        let planned = sparopt::Optimizer::optimize_graph_pattern(SparoptPattern::from(p));
+        occurrences(&planned, &t) == 1 && probed(&planned, &t, &ones)
+    })
+}
+
+type SparoptPattern = sparopt::algebra::GraphPattern;
+
+/// Whether `t` is in `p` on the side probed of each join above it - a hash
+/// join's right, a lateral's, an `OPTIONAL`'s or a `MINUS`'s left, or a
+/// lateral's right after one row at the most (`ones`, patterns of one row) -
+/// and under nothing that orders, groups or unites rows.
+fn probed(p: &SparoptPattern, t: &SparoptPattern, ones: &[SparoptPattern]) -> bool {
+    match p {
+        SparoptPattern::QuadPattern { .. } => p == t,
+        SparoptPattern::Join { left, right, .. } => occurrences(left, t) == 0 && probed(right, t, ones),
+        SparoptPattern::Lateral { left, right } if occurrences(left, t) == 0 && one_row_at_most(left, ones) => probed(right, t, ones),
+        SparoptPattern::Lateral { left, right }
+        | SparoptPattern::LeftJoin { left, right, .. }
+        | SparoptPattern::Minus { left, right, .. } => occurrences(right, t) == 0 && probed(left, t, ones),
+        SparoptPattern::Filter { inner, .. }
+        | SparoptPattern::Extend { inner, .. }
+        | SparoptPattern::Project { inner, .. }
+        | SparoptPattern::Distinct { inner }
+        | SparoptPattern::Slice { inner, .. } => probed(inner, t, ones),
+        _ => false,
+    }
+}
+
+/// Whether `p` gives one row at the most: a `VALUES` of one, a pattern of `ones`, and what is
+/// made of them alone.
+fn one_row_at_most(p: &SparoptPattern, ones: &[SparoptPattern]) -> bool {
+    match p {
+        SparoptPattern::QuadPattern { .. } => ones.contains(p),
+        SparoptPattern::Values { bindings, .. } => bindings.len() <= 1,
+        SparoptPattern::Join { left, right, .. } | SparoptPattern::Lateral { left, right } => {
+            one_row_at_most(left, ones) && one_row_at_most(right, ones)
+        }
+        SparoptPattern::Filter { inner, .. }
+        | SparoptPattern::Extend { inner, .. }
+        | SparoptPattern::Project { inner, .. }
+        | SparoptPattern::Distinct { inner } => one_row_at_most(inner, ones),
+        _ => false,
+    }
+}
+
+/// How many times `t` is a pattern of `p`'s, not counting those in its expressions.
+fn occurrences(p: &SparoptPattern, t: &SparoptPattern) -> usize {
+    match p {
+        SparoptPattern::QuadPattern { .. } => usize::from(p == t),
+        SparoptPattern::Join { left, right, .. }
+        | SparoptPattern::Lateral { left, right }
+        | SparoptPattern::LeftJoin { left, right, .. }
+        | SparoptPattern::Minus { left, right, .. } => occurrences(left, t) + occurrences(right, t),
+        SparoptPattern::Union { inner } => inner.iter().map(|q| occurrences(q, t)).sum(),
+        SparoptPattern::Filter { inner, .. }
+        | SparoptPattern::Extend { inner, .. }
+        | SparoptPattern::OrderBy { inner, .. }
+        | SparoptPattern::Project { inner, .. }
+        | SparoptPattern::Distinct { inner }
+        | SparoptPattern::Reduced { inner }
+        | SparoptPattern::Slice { inner, .. }
+        | SparoptPattern::Group { inner, .. }
+        | SparoptPattern::Service { inner, .. } => occurrences(inner, t),
+        SparoptPattern::Path { .. } | SparoptPattern::Graph { .. } | SparoptPattern::Values { .. } => 0,
+    }
+}
+
+/// The first patterns of one row each that [`one_rows_bound`] binds at the most.
+const ONE_ROWS: usize = 4;
+
+/// Whether `p` reads nothing but fast paths' rows, worked out already and
+/// given to every worker whole ([`shared_rows`]), and constants: the left of
+/// a join whose right a query may be split at, which each worker then builds
+/// on its own, the same rows in the same order.
+fn given_only(p: &GraphPattern) -> bool {
+    match p {
+        GraphPattern::Bgp { patterns } => patterns
+            .iter()
+            .all(|t| matches!(&t.predicate, NamedNodePattern::NamedNode(n) if n.as_str().starts_with(super::fast::FAST_PREDICATE))),
+        GraphPattern::Values { .. } => true,
+        GraphPattern::Project { inner, .. } | GraphPattern::Extend { inner, .. } => given_only(inner),
+        GraphPattern::Filter { inner, expr } => !super::reorder::has_exists(expr) && given_only(inner),
+        _ => false,
+    }
+}
+
+/// Whether `p` is one row - a `VALUES` of one or no pattern, `BIND`s over it, two such
+/// joined - its values put in `set`, or, set by an expression, in `computed`.
 fn one_row(p: &GraphPattern, set: &mut Vec<(Variable, GroundTerm)>, computed: &mut Vec<Variable>) -> bool {
     match p {
         GraphPattern::Values { variables, bindings } if bindings.len() == 1 => {
@@ -864,6 +1092,12 @@ fn one_row(p: &GraphPattern, set: &mut Vec<(Variable, GroundTerm)>, computed: &m
             true
         }
         GraphPattern::Bgp { patterns } => patterns.is_empty(),
+        GraphPattern::Lateral { left, right } | GraphPattern::Join { left, right } => {
+            one_row(left, &mut Vec::new(), &mut Vec::new())
+                && one_row(right, &mut Vec::new(), &mut Vec::new())
+                && one_row(left, set, computed)
+                && one_row(right, set, computed)
+        }
         GraphPattern::Extend { inner, variable, expression } => {
             if !one_row(inner, set, computed) {
                 return false;
@@ -884,31 +1118,38 @@ fn first_of<'p>(
     free: bool,
     set: &mut Vec<(Variable, GroundTerm)>,
     computed: &mut Vec<Variable>,
-) -> Option<&'p mut TriplePattern> {
+    joined: &mut bool,
+) -> Option<&'p mut GraphPattern> {
+    if let GraphPattern::Bgp { patterns } = &*p {
+        // A store's predicate, or a fast path's groups found already ([`shared_rows`]).
+        let one = patterns.len() == 1
+            && matches!(&patterns[0].predicate, NamedNodePattern::NamedNode(n)
+                if !n.as_str().starts_with("urn:x-beakgraph:") || n.as_str().starts_with(super::fast::FAST_PREDICATE));
+        return one.then_some(p);
+    }
     match p {
-        GraphPattern::Bgp { patterns } if patterns.len() == 1 => {
-            let t = &mut patterns[0];
-            match &t.predicate {
-                // A store's predicate, or a fast path's groups found already ([`shared_rows`]).
-                NamedNodePattern::NamedNode(n)
-                    if !n.as_str().starts_with("urn:x-beakgraph:") || n.as_str().starts_with(super::fast::FAST_PREDICATE) =>
-                {
-                    Some(t)
-                }
-                _ => None,
+        // A join is built of one side and gives the other's rows in their order, each with the
+        // built side's it matches: where every worker builds the same side, the other is split -
+        // where `spareval` builds that one ([`split_in_order`]).
+        GraphPattern::Join { left, right } if given_only(left) || given_only(right) || free => {
+            if !given_only(left) && !given_only(right) {
+                return first_of(left, free, set, computed, joined);
             }
+            *joined = true;
+            let other = if given_only(left) { right } else { left };
+            first_of(other, free, set, computed, joined)
         }
         GraphPattern::Project { inner, .. }
         | GraphPattern::Filter { inner, .. }
         | GraphPattern::Extend { inner, .. }
-        | GraphPattern::Minus { left: inner, .. } => first_of(inner, free, set, computed),
+        | GraphPattern::Minus { left: inner, .. } => first_of(inner, free, set, computed, joined),
         // One row before the rest - a VALUES of one, BINDs over it: its row with each of theirs.
         GraphPattern::Lateral { left, right } if one_row(left, &mut Vec::new(), &mut Vec::new()) => {
             one_row(left, set, computed);
-            first_of(right, free, set, computed)
+            first_of(right, free, set, computed, joined)
         }
-        GraphPattern::Lateral { left, .. } => first_of(left, free, set, computed),
-        GraphPattern::Join { left, .. } | GraphPattern::LeftJoin { left, .. } if free => first_of(left, free, set, computed),
+        GraphPattern::Lateral { left, .. } => first_of(left, free, set, computed, joined),
+        GraphPattern::LeftJoin { left, .. } if free => first_of(left, free, set, computed, joined),
         _ => None,
     }
 }
@@ -918,22 +1159,25 @@ fn first_of<'p>(
 /// there - the rows the evaluator asks for; `None` for one of a blank node or
 /// a triple term.
 fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode, set: &[(Variable, GroundTerm)]) -> Option<usize> {
-    let node = |term: &TermPattern| -> Option<Option<Node>> {
-        match term {
-            TermPattern::Variable(v) => match set.iter().find(|(w, _)| w == v) {
-                Some((_, GroundTerm::NamedNode(n))) => dataset.internalize_term(n.clone().into()).ok().map(Some),
-                Some((_, GroundTerm::Literal(l))) => dataset.internalize_term(l.clone().into()).ok().map(Some),
-                Some(_) => None,
-                None => Some(None),
-            },
-            TermPattern::NamedNode(n) => dataset.internalize_term(n.clone().into()).ok().map(Some),
-            TermPattern::Literal(l) => dataset.internalize_term(l.clone().into()).ok().map(Some),
-            _ => None,
-        }
-    };
-    let (s, o) = (node(&t.subject)?, node(&t.object)?);
+    let (s, o) = (pattern_node(dataset, &t.subject, set)?, pattern_node(dataset, &t.object, set)?);
     let p = dataset.internalize_term(predicate.clone().into()).ok()?;
     Some(dataset.internal_quads_for_pattern(s.as_ref(), Some(&p), o.as_ref(), Some(None)).count())
+}
+
+/// The node a place of a triple pattern is bound to - a constant, or a variable `set` gives a
+/// value - or `Some(None)` for a free one; `None` for a blank node or a triple term.
+fn pattern_node(dataset: &Dataset<'_>, term: &TermPattern, set: &[(Variable, GroundTerm)]) -> Option<Option<Node>> {
+    match term {
+        TermPattern::Variable(v) => match set.iter().find(|(w, _)| w == v) {
+            Some((_, GroundTerm::NamedNode(n))) => dataset.internalize_term(n.clone().into()).ok().map(Some),
+            Some((_, GroundTerm::Literal(l))) => dataset.internalize_term(l.clone().into()).ok().map(Some),
+            Some(_) => None,
+            None => Some(None),
+        },
+        TermPattern::NamedNode(n) => dataset.internalize_term(n.clone().into()).ok().map(Some),
+        TermPattern::Literal(l) => dataset.internalize_term(l.clone().into()).ok().map(Some),
+        _ => None,
+    }
 }
 
 /// The rows of `query` a worker gives - its run of `len` rows of the split
@@ -955,7 +1199,7 @@ fn worker(
 ) -> Result<Option<Run>> {
     let mut dataset = Dataset::new(bg, query, options, recipe.reads, recipe.sequences)?;
     let predicate = dataset.internalize_term(predicate.clone().into())?;
-    let start = given(&dataset, sent, start, len);
+    let start = given(&dataset, sent, &Made::default(), start, len);
     Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").part = Some(Part { predicate, start, len });
     for range in ranges {
         let (node, bound) = match *range {
@@ -1074,6 +1318,78 @@ mod tests {
         }
     }
 
+    /// A join built of groups found already gives its right's rows in their
+    /// order, each with the groups it matches: every worker given the groups
+    /// whole, the right is split (OKN's `scales/booking-to-hearing`). A first
+    /// pattern of one row is bound as a `VALUES` of it, and the query split at
+    /// the next (`sockg/avg_temp_increase`), a group's rows from workers too.
+    /// The rows one thread gives, in its order.
+    #[test]
+    fn a_join_of_groups_found_already_and_a_first_pattern_of_one_row_are_split_past() {
+        let store = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/gen/gen.h5");
+        let bg = BeakGraph::open(store).unwrap();
+        let p = "PREFIX p: <http://example.org/prop/> ";
+        let one_thread = QueryOptions { one_thread: true, ..Default::default() };
+        let options = QueryOptions::default();
+        let threads = crate::par::threads(0) >= 2;
+        // Two patterns of one row each, the second one row once the first is bound.
+        let item = "BIND(<http://example.org/item/03458> AS ?n) ?k p:name0 ?n . ?k p:name0 ?m .";
+        let group = "{ SELECT ?s (COUNT(*) AS ?c) WHERE { ?s p:value0 ?w } GROUP BY ?s }";
+        let split = [
+            format!("SELECT DISTINCT ?s ?q ?c WHERE {{ ?s p:link0 ?o . ?o ?q ?z . {group} FILTER(?c > 0) }}"),
+            format!("SELECT * WHERE {{ {item} ?s p:link0 ?o . ?o ?q ?z }}"),
+            format!("SELECT ?s ?q ?c WHERE {{ {item} ?s p:link0 ?o . ?o ?q ?z . {group} }}"),
+        ];
+        for q in &split {
+            let query = bg.parse_query(&format!("{p}{q}")).unwrap();
+            let want = rows(bg.evaluate(&query, &one_thread).unwrap());
+            assert!(!want.is_empty(), "{q}");
+            let (planned, dataset, _, recipe) = bg.plan(&query, &options, Vec::new(), None).unwrap();
+            match run(&bg, &planned, &dataset, &recipe, &options, false) {
+                Some(results) => assert_eq!(rows(results.unwrap()), want, "{q}"),
+                None => assert!(!threads, "split: {q}"),
+            }
+            assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), want, "{q}");
+            let json = |options: &QueryOptions| {
+                bg.evaluate_then(&query, options, Some(QueryResultsFormat::Json), |answer| {
+                    let mut out = Vec::new();
+                    answer.unwrap().write(QueryResultsFormat::Json, &mut out).unwrap();
+                    out
+                })
+            };
+            assert_eq!(json(&options), json(&one_thread), "streamed: {q}");
+        }
+        // A join that spareval builds of the block and probes with the groups: their order, not
+        // the block's - the block is not split.
+        let built = "SELECT ?s ?o ?c WHERE { ?s p:link0 ?o . { SELECT ?s (COUNT(*) AS ?c) WHERE { ?s ?q ?w } GROUP BY ?s } }";
+        let query = bg.parse_query(&format!("{p}{built}")).unwrap();
+        let want = rows(bg.evaluate(&query, &one_thread).unwrap());
+        assert!(want.len() > 100, "{built}");
+        let (planned, dataset, _, recipe) = bg.plan(&query, &options, Vec::new(), None).unwrap();
+        assert!(run(&bg, &planned, &dataset, &recipe, &options, false).is_none(), "{built}");
+        assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), want, "{built}");
+        // Aggregates of expressions, which no group on ids takes: their rows from workers.
+        let grouped = [
+            format!(
+                "SELECT ?g (MAX(STRLEN(STR(?z))) AS ?l) (SAMPLE(?q) AS ?e) WHERE {{ {item} ?s p:link0 ?o . ?o ?q ?z }} GROUP BY (STR(?o) AS ?g)"
+            ),
+            format!(
+                "SELECT ?g (MAX(STRLEN(STR(?z))) AS ?l) (SAMPLE(?q) AS ?e) (SUM(?c) AS ?t) \
+                 WHERE {{ {item} ?s p:link0 ?o . ?s ?q ?z . {group} }} GROUP BY (STR(?s) AS ?g)"
+            ),
+        ];
+        for q in &grouped {
+            let query = bg.parse_query(&format!("{p}{q}")).unwrap();
+            let want = rows(bg.evaluate(&query, &one_thread).unwrap());
+            assert!(!want.is_empty(), "{q}");
+            assert_eq!(rows(bg.evaluate(&query, &options).unwrap()), want, "{q}");
+            if threads {
+                let plan = bg.explain(&query, &options).unwrap();
+                assert!(plan.contains("StaticBindings") && !plan.contains("Aggregate"), "{q}\n{plan}");
+            }
+        }
+    }
+
     /// The rows the first pattern is counted by are those the evaluator asks
     /// for: its variables a `VALUES` of one row before it sets, set (OKN's
     /// oard-kg examples, 224 rows, were split as 2.3 million, and every worker
@@ -1087,7 +1403,7 @@ mod tests {
             let (mut planned, dataset, _, _) = bg.plan(&query, &QueryOptions::default(), Vec::new(), None).unwrap();
             let Query::Select { pattern, .. } = &mut planned else { panic!("a SELECT") };
             let mut set = Vec::new();
-            let first = first_triple(pattern, false, &mut set).expect("a first pattern").clone();
+            let first = first_triple(pattern, false, &mut set, &mut false).expect("a first pattern").clone();
             let NamedNodePattern::NamedNode(predicate) = first.predicate.clone() else { panic!("a predicate") };
             rows_of(&dataset, &first, &predicate, &set).unwrap()
         };

@@ -53,7 +53,7 @@ pub(super) enum Fast {
     CountDistinct { graphs: Vec<Named>, of: Key },
     /// Rows found already: (unit, a group's values) - see `group`.
     Rows(std::rc::Rc<Vec<std::rc::Rc<[Option<Node>]>>>),
-    /// The rows of another, worked out already: a worker's run of them (`parallel`).
+    /// The rows of another, worked out already: given to a worker, all or its run of them (`parallel`).
     Given(std::rc::Rc<Vec<(Node, Node)>>),
 }
 
