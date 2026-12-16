@@ -1,6 +1,6 @@
 # BeakGraph-rs against Java BeakGraph on the OKN and Wikidata store
 
-Measured on 2026-12-14 on vulcan.bmi.stonybrook.edu: the 114 example queries of the NSF Open Knowledge
+Measured on 2026-12-14 on one machine (see "Setup"): the 114 example queries of the NSF Open Knowledge
 Network's registry, asked of both endpoints over the same store, one after the other. Asked again of each
 BeakGraph-rs since: "Progress" says where it started and where it is.
 
@@ -94,8 +94,8 @@ The queries that changed most (best of two; *limit*: the 300 s limit reached; *r
 | `prokn/alzheimers_associated_genes` | 3.37 s | 0.45 s | 0.45 s | **0.41 s** | 0.14 s |
 | `federation/fio-spatial-facilities-in-state` | refused | 1.69 s | 0.34 s | **0.52 s** | 0.46 s |
 
-**Asked of both the same day.** On 2026-12-15 Java was asked again, then Rust, one after the other on port
-8891 (`sameday/` in the data). Java was started without `-Dbeakgraph.result.cache.mb=0` this time, and its
+**Asked of both the same day.** On 2026-12-15 Java was asked again, then Rust, one after the other on the same
+port (`sameday/` in the data). Java was started without `-Dbeakgraph.result.cache.mb=0` this time, and its
 result cache, which keeps an answer under the query as parsed, answered 31 of its second runs; so only first
 runs compare. Leaving out the first query asked, where Java's run was 139 s of its starting up, over the 107
 both answered: Java 671 s, Rust 500 s; Rust faster by more than 10% on 77, Java on 19; median 1.60. The
@@ -117,25 +117,25 @@ The sections from here to "Asked again" are the first measurement, of `621a2c5`:
   prefixed name with two dots in its local part (`kwgr:administrativeRegion.USA.13`), and 4 that reached
   Rust's time limit of 300 s where Java answered in 6 to 100 s.
 - **6 were answered by neither**: five call another endpoint (`SERVICE`), which Rust does not support and
-  vulcan's firewall mostly does not allow Java; one reaches the time limit on both.
+  the machine's firewall mostly does not allow Java; one reaches the time limit on both.
 
 ## Setup
 
 | | |
 |---|---|
-| Machine | vulcan (an Azure VM, host name vulcan2): 32 cores, 251 GB of memory, Ubuntu 26.04 |
-| Store | `/data/b/okn-beakgraph/okn.h5`: 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, with VoID statistics (230,693 triples in `urn:x-beakgraph:void`; this said "without" until 2026-12-14) |
-| Java | BeakGraph 0.20.0 (`/opt/beakgraph/BeakGraph-0.20.0.jar`), GraalVM, `-Xmx32g`, port 8891, its result cache off (`-Dbeakgraph.result.cache.mb=0`), started for the test |
-| Rust | BeakGraph-rs at commit `621a2c5` (`/data/a/rustbeakgraph/beakgraph`), the endpoint `rustbeakgraph@okn` serving the store publicly, port 8892 |
-| Both | `-endpoint <store> -base https://vulcan.bmi.stonybrook.edu/beakgraph/okn/ -timeout 300`, run as the `beakgraph` user under the same firewall (its ports reachable on loopback only, outgoing connections only to UniProt's SPARQL endpoint) |
+| Machine | a cloud VM: 32 cores (AMD EPYC 9V74), 251 GB of memory, Ubuntu 26.04 |
+| Store | one HDF5 file, 684 GB, format v6, the registry's 48 graphs and Wikidata, each a named graph `https://purl.org/okn/frink/kg/<name>`, built by BeakGraph 0.20.0, with VoID statistics (230,693 triples in `urn:x-beakgraph:void`; this said "without" until 2026-12-14) |
+| Java | BeakGraph 0.20.0, GraalVM, `-Xmx32g`, its result cache off (`-Dbeakgraph.result.cache.mb=0`), started for the test |
+| Rust | BeakGraph-rs at commit `621a2c5`, the endpoint serving the store publicly |
+| Both | `-endpoint <store> -base <the public URL> -timeout 300`, run as the same unprivileged user under the same firewall (its ports reachable on loopback only, outgoing connections only to UniProt's SPARQL endpoint) |
 
-The queries are the registry's examples for 24 of its graphs, as kept on vulcan in
-`/home/erich/plan-harness/q`: each names its graph with `FROM <https://purl.org/okn/frink/kg/<name>>`, or the
-union of the graphs, so that it runs on the combined store as written for the graph's own endpoint.
+The queries are the registry's examples for 24 of its graphs, as kept for these runs: each names its
+graph with `FROM <https://purl.org/okn/frink/kg/<name>>`, or the union of the graphs, so that it runs on
+the combined store as written for the graph's own endpoint.
 
 ## How
 
-A client on vulcan (`compare_okn.py`) asked each query of each endpoint over HTTP on loopback - a form POST
+A client on the same machine (`compare_okn.py`) asked each query of each endpoint over HTTP on loopback - a form POST
 to `/rdf/query`, `Accept: application/sparql-results+json` - twice, the endpoints taking turns and the one
 asked first changing from query to query. A run that failed was not repeated. The client gave each request
 330 s; the endpoints stop a query at 300 s.
@@ -390,7 +390,7 @@ is faster.
 The same 114 queries, asked twice each of BeakGraph-rs built after `b6d079c` with what `CHANGELOG.md`
 lists since (joins and their order as the reference runs them, filters placed and disjunctions run as
 Jena's optimizer places and runs them, `SERVICE` refused at once, the result cache off) on a test
-endpoint on vulcan, against Java's runs above.
+endpoint on the same machine, against Java's runs above.
 
 | | Before | After |
 |---|--:|--:|
@@ -431,7 +431,7 @@ row once a filter had been placed into its side, its grouped subquery evaluated 
 the command line, the 114 give the answers above, query for query. A build with fat LTO, one codegen unit
 and `x86-64-v4` was 1 to 2% faster on 18 of them, and is not used.
 
-**Then, profiled** (`perf` on vulcan): the union graph's reads made an index lookup in each of the 49
+**Then, profiled** (`perf` on the same machine): the union graph's reads made an index lookup in each of the 49
 graphs once a row, where the reference looks only in the graphs that hold the pattern's predicate and
 object; and `MIN` of dates was left to the evaluator, where the reference's `GroupOnIds` takes it on ids in
 workers. Both are the reference's now (`CHANGELOG.md`). From the command line, the same answers as above,
@@ -453,11 +453,12 @@ on its 23, PFAS is 30.5 s and `scales/jail-population` 22.4 s (dates parsed in i
 
 ## The data
 
-On vulcan, in `/home/sbuadmin/okn-compare`: `runs.tsv` the first asking (one line a run: query, endpoint,
+On the machine the runs were made on, not in this repository, in a working directory `okn-compare/`:
+`runs.tsv` the first asking (one line a run: query, endpoint,
 run, status, seconds, rows, digests of the rows as a set and in order), every answer under `java/` and
 `rust/`; `new6/runs.tsv` the second; `sameday/java/` and `sameday/rust/` the third, with their answers, and
 `sameday/log` how the endpoints were started; `sameday2/rust/` to `sameday9/rust/` the later builds
 alone (`sameday6/` a build since fixed); the queries as asked, `q/`. The clients,
 `compare_okn.py` and `compare_any.py` (any number of endpoints), `sameday.sh`, which ran the third,
 `rustonly.sh`, and `colstats.py`, which makes a column of the progress table from a run and Java's
-times (`okn-compare/progress.tsv`), are in `/home/sbuadmin`.
+times (`okn-compare/progress.tsv`), are beside it.
