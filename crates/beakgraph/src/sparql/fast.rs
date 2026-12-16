@@ -112,40 +112,12 @@ fn rewrite(
                     return Ok(());
                 }
             }
-            // Counts over a join: on ids, in workers (see `group`). The groups are one
-            // reserved pattern's rows, each a tuple whose values bind the group's variables.
+            // Counts over a join: on ids, in workers (see `group`).
             if let Some(rows) = match super::group::plan(inner, variables, aggregates, dataset)? {
                 Some(plan) => plan.rows(dataset, cancel)?,
                 None => None,
             } {
-                let tuple = Variable::new_unchecked(format!("{}group{}", super::array::INTERNAL, found.len()));
-                let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
-                let mut rewritten = reserved(unit, found.len(), TermPattern::Variable(tuple.clone()));
-                // A key every row of the pattern binds, and a count, is bound in every group: said so
-                // (COALESCE with what is never reached) for the evaluator to join on it. A function's
-                // value may be unbound, and a hash join on a variable that may be is a join on none.
-                let mut bound = HashSet::new();
-                super::reorder::certain(inner, &mut bound);
-                let counts = aggregates.iter().map(|(_, a)| {
-                    matches!(
-                        a,
-                        AggregateExpression::CountSolutions { .. }
-                            | AggregateExpression::FunctionCall { name: AggregateFunction::Count, .. }
-                    )
-                });
-                let always = variables.iter().map(|v| bound.contains(v)).chain(counts);
-                for (i, (v, always)) in variables.iter().chain(aggregates.iter().map(|(v, _)| v)).zip(always).enumerate() {
-                    let get = Expression::FunctionCall(
-                        spargebra::algebra::Function::Custom(NamedNode::new_unchecked(super::seq::GET)),
-                        vec![Expression::Variable(tuple.clone()), Expression::Literal(Literal::from(i as i64 + 1))],
-                    );
-                    let expression = if always { Expression::Coalesce(vec![get, Expression::Variable(tuple.clone())]) } else { get };
-                    rewritten = GraphPattern::Extend { inner: Box::new(rewritten), variable: v.clone(), expression };
-                }
-                // The group's variables alone, as a group has: the tuple is no term to give out.
-                let kept: Vec<Variable> = variables.iter().chain(aggregates.iter().map(|(v, _)| v)).cloned().collect();
-                *pattern = GraphPattern::Project { inner: Box::new(rewritten), variables: kept };
-                found.push(Fast::Rows(std::rc::Rc::new(rows)));
+                grouped(pattern, rows, found);
                 return Ok(());
             }
             rewrite(inner, dataset, cancel, found)
@@ -165,8 +137,15 @@ fn rewrite(
         }
         // A GRAPH of its own: its inside is not the default graph's.
         GraphPattern::Graph { .. } | GraphPattern::Service { .. } => Ok(()),
-        GraphPattern::Join { left, right }
-        | GraphPattern::LeftJoin { left, right, .. }
+        GraphPattern::Join { left, right } => {
+            // A grouped subquery joined with a block: only the groups its rows join.
+            if !seeded(right, left, dataset, cancel, found)? {
+                seeded(left, right, dataset, cancel, found)?;
+            }
+            rewrite(left, dataset, cancel, found)?;
+            rewrite(right, dataset, cancel, found)
+        }
+        GraphPattern::LeftJoin { left, right, .. }
         | GraphPattern::Union { left, right }
         | GraphPattern::Minus { left, right }
         | GraphPattern::Lateral { left, right } => {
@@ -180,6 +159,70 @@ fn rewrite(
         | GraphPattern::Slice { inner, .. } => rewrite(inner, dataset, cancel, found),
         GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => Ok(()),
     }
+}
+
+/// `pattern`, a group, made the reserved pattern whose rows are its groups,
+/// `rows`: each a tuple whose values bind the group's variables.
+fn grouped(pattern: &mut GraphPattern, rows: Vec<super::group::GroupRow>, found: &mut Vec<Fast>) {
+    let GraphPattern::Group { inner, variables, aggregates } = &*pattern else { unreachable!("a group") };
+    let tuple = Variable::new_unchecked(format!("{}group{}", super::array::INTERNAL, found.len()));
+    let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
+    let mut rewritten = reserved(unit, found.len(), TermPattern::Variable(tuple.clone()));
+    // A key every row of the pattern binds, and a count, is bound in every group: said so
+    // (COALESCE with what is never reached) for the evaluator to join on it. A function's
+    // value may be unbound, and a hash join on a variable that may be is a join on none.
+    let mut bound = HashSet::new();
+    super::reorder::certain(inner, &mut bound);
+    let counts = aggregates.iter().map(|(_, a)| {
+        matches!(a, AggregateExpression::CountSolutions { .. } | AggregateExpression::FunctionCall { name: AggregateFunction::Count, .. })
+    });
+    let always = variables.iter().map(|v| bound.contains(v)).chain(counts);
+    for (i, (v, always)) in variables.iter().chain(aggregates.iter().map(|(v, _)| v)).zip(always).enumerate() {
+        let get = Expression::FunctionCall(
+            spargebra::algebra::Function::Custom(NamedNode::new_unchecked(super::seq::GET)),
+            vec![Expression::Variable(tuple.clone()), Expression::Literal(Literal::from(i as i64 + 1))],
+        );
+        let expression = if always { Expression::Coalesce(vec![get, Expression::Variable(tuple.clone())]) } else { get };
+        rewritten = GraphPattern::Extend { inner: Box::new(rewritten), variable: v.clone(), expression };
+    }
+    // The group's variables alone, as a group has: the tuple is no term to give out.
+    let kept: Vec<Variable> = variables.iter().chain(aggregates.iter().map(|(v, _)| v)).cloned().collect();
+    *pattern = GraphPattern::Project { inner: Box::new(rewritten), variables: kept };
+    found.push(Fast::Rows(std::rc::Rc::new(rows)));
+}
+
+/// `sub`, a grouped subquery joined on all its keys with `other`, which binds
+/// them in every row: its groups only those `other`'s rows join, made on ids
+/// from the values its keys take there ([`super::group::seeded`]); whether it was.
+fn seeded(
+    sub: &mut GraphPattern,
+    other: &GraphPattern,
+    dataset: &Dataset<'_>,
+    cancel: Option<&super::Cancellation>,
+    found: &mut Vec<Fast>,
+) -> crate::Result<bool> {
+    /// The group under a subquery's projection: past its `HAVING`s and its aggregates' names.
+    fn group_of(p: &mut GraphPattern) -> Option<&mut GraphPattern> {
+        match p {
+            GraphPattern::Extend { inner, .. } | GraphPattern::Filter { inner, .. } => group_of(inner),
+            GraphPattern::Group { .. } => Some(p),
+            _ => None,
+        }
+    }
+    let GraphPattern::Project { inner, variables: projected } = sub else { return Ok(false) };
+    let Some(group) = group_of(inner) else { return Ok(false) };
+    let GraphPattern::Group { inner: block, variables: keys, aggregates } = &*group else { unreachable!("a group") };
+    // Joined on every key: each of `other`'s rows joins one group at most, and groups it joins none of are no answer's.
+    let (mut in_other, mut in_group) = (HashSet::new(), HashSet::new());
+    super::reorder::certain(other, &mut in_other);
+    super::reorder::certain(block, &mut in_group);
+    if !keys.iter().all(|k| projected.contains(k) && in_other.contains(k) && in_group.contains(k)) {
+        return Ok(false);
+    }
+    let Some(plan) = super::group::seeded(block, keys, aggregates, other, dataset, cancel)? else { return Ok(false) };
+    let Some(rows) = plan.rows(dataset, cancel)? else { return Ok(false) };
+    grouped(group, rows, found);
+    Ok(true)
 }
 
 /// The reserved pattern `subject <FAST_PREDICATE n> object`.

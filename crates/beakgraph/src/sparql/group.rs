@@ -161,6 +161,11 @@ pub(super) struct Plan {
     aggs: Vec<Agg>,
     /// The separators of the `GROUP_CONCAT`s.
     separators: Vec<String>,
+    /// Rows that begin at given values of one slot rather than at the first
+    /// pattern's rows: the slot, and its ids, sorted ([`plan_seeded`]).
+    seed: Option<(usize, Vec<u64>)>,
+    /// The groups kept, by their keys' ids; all when `None`.
+    allowed: Option<HashSet<Box<[Option<u64>]>, FastBuild>>,
 }
 
 /// The slots of a plan's variables, by name.
@@ -243,6 +248,94 @@ pub(super) fn plan(
     keys: &[Variable],
     aggregates: &[(Variable, AggregateExpression)],
     dataset: &Dataset<'_>,
+) -> crate::Result<Option<Plan>> {
+    plan_from(inner, keys, aggregates, dataset, None)
+}
+
+/// The fewest times fewer values a group's rows must begin at than its
+/// first pattern has rows, for [`seeded`] to begin there.
+const SEEDED: u64 = 16;
+
+/// The fewest rows a group's first pattern must have for [`seeded`] to look
+/// at what it is joined with.
+const SEEDED_FLOOR: u64 = 1 << 16;
+
+/// The plan of `GROUP BY keys` with `aggregates` over `inner`, a group
+/// joined on all its keys with `other`, which binds them in every row: only
+/// the groups `other`'s rows join made, their rows begun at the values one
+/// key takes in `other` rather than at the first pattern's rows (OKN's
+/// `scales/booking-to-hearing` reads 2.2 million rows of 23 million). A
+/// group's rows are the same, in another order, so only aggregates no order
+/// changes are taken: the counts, and `MIN` and `MAX`, which leave to the
+/// evaluator a choice the order would make. `None` when this does not answer
+/// the group or `other`, or there are not [`SEEDED`] times fewer values to
+/// begin at than rows of the first pattern.
+pub(super) fn seeded(
+    inner: &GraphPattern,
+    keys: &[Variable],
+    aggregates: &[(Variable, AggregateExpression)],
+    other: &GraphPattern,
+    dataset: &Dataset<'_>,
+    cancel: Option<&super::Cancellation>,
+) -> crate::Result<Option<Plan>> {
+    let Some(whole) = plan(inner, keys, aggregates, dataset)? else { return Ok(None) };
+    if keys.is_empty() || whole.aggs.iter().any(|a| matches!(a, Agg::Sum(_) | Agg::Avg(_) | Agg::Concat { .. })) {
+        return Ok(None);
+    }
+    let Some(graph) = whole.graph else { return Ok(None) };
+    let first = whole.required[0];
+    let id = |a: At| match a {
+        At::Id(id) => Some(id),
+        At::Slot(_) => None,
+    };
+    let scanned = dataset.bg.count_ids_raw(Some(graph), id(first[0]), id(first[1]), id(first[2]));
+    if scanned < SEEDED_FLOOR {
+        return Ok(None);
+    }
+    // The keys' values in `other`'s rows, on ids: no more of them than are worth beginning at.
+    let Some(joined) = plan(other, keys, &[], dataset)? else { return Ok(None) };
+    if joined.keys.iter().any(|&s| joined.predicate_slot[s]) {
+        return Ok(None);
+    }
+    let cap = usize::try_from(scanned / SEEDED).unwrap_or(usize::MAX);
+    let Some(groups) = crate::remote::caught(|| joined.groups(dataset.bg, cancel, Some(cap)))? else { return Ok(None) };
+    // A key a row leaves unbound would join any value: no restriction then.
+    let Some(rows) = groups.map.into_keys().map(|key| key.iter().copied().collect::<Option<Box<[u64]>>>()).collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    // The key with the fewest values among them, of those the block's own patterns bind.
+    let mut best: Option<(usize, Vec<u64>)> = None;
+    for (k, &slot) in whole.keys.iter().enumerate() {
+        let in_pattern =
+            whole.required.iter().any(|t| matches!(t[0], At::Slot(s) if s == slot) || matches!(t[2], At::Slot(s) if s == slot));
+        if !in_pattern || whole.predicate_slot[slot] {
+            continue;
+        }
+        let mut ids: Vec<u64> = rows.iter().map(|row| row[k]).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if best.as_ref().is_none_or(|(_, b)| ids.len() < b.len()) {
+            best = Some((k, ids));
+        }
+    }
+    let Some((k, ids)) = best else { return Ok(None) };
+    if (ids.len() as u64).saturating_mul(SEEDED) >= scanned {
+        return Ok(None);
+    }
+    let Some(mut plan) = plan_from(inner, keys, aggregates, dataset, Some(&keys[k]))? else { return Ok(None) };
+    plan.seed = Some((plan.keys[k], ids));
+    plan.allowed = Some(rows.iter().map(|row| row.iter().map(|&id| Some(id)).collect()).collect());
+    Ok(Some(plan))
+}
+
+/// [`plan`], its rows begun at the values of `seed` when there is one.
+fn plan_from(
+    inner: &GraphPattern,
+    keys: &[Variable],
+    aggregates: &[(Variable, AggregateExpression)],
+    dataset: &Dataset<'_>,
+    seed: Option<&Variable>,
 ) -> crate::Result<Option<Plan>> {
     let mut block = Block::default();
     if !block.of(inner) || block.required.is_empty() {
@@ -328,7 +421,8 @@ pub(super) fn plan(
     if let Some(g) = graph {
         // The filters cut the pattern where they are placed, as the planner cuts it, unless an OPTIONAL is between.
         let filters: &[Expression] = if block.optional.is_empty() { &block.filters } else { &[] };
-        let order = super::reorder::order_of(dataset, &block.required, &[g], filters)?;
+        let outer: HashSet<Variable> = seed.into_iter().cloned().collect();
+        let order = super::reorder::order_of(dataset, &block.required, &[g], filters, &outer)?;
         block.required = order.into_iter().map(|i| block.required[i].clone()).collect();
     }
     let Some(required) = triples(&block.required, &mut slots, true)? else { return Ok(None) };
@@ -411,6 +505,8 @@ pub(super) fn plan(
         keys,
         aggs,
         separators,
+        seed: None,
+        allowed: None,
     };
     if let Some(g) = plan.graph {
         plan.order_optional(dataset.bg, g);
@@ -556,7 +652,7 @@ impl Plan {
     /// must answer after all (see [`Values::refused`]).
     pub(super) fn rows(&self, dataset: &Dataset<'_>, cancel: Option<&super::Cancellation>) -> crate::Result<Option<Vec<GroupRow>>> {
         let bg = dataset.bg;
-        let Some(groups) = crate::remote::caught(|| self.groups(bg, cancel))? else { return Ok(None) };
+        let Some(groups) = crate::remote::caught(|| self.groups(bg, cancel, None))? else { return Ok(None) };
         let mut numbers: HashMap<u64, Node> = HashMap::new();
         let mut number = |n: u64| -> crate::Result<Node> {
             if let Some(node) = numbers.get(&n) {
@@ -605,11 +701,29 @@ impl Plan {
 
     /// The groups the rows make: the first pattern's rows read in batches,
     /// each divided among the threads, their groups put together in order;
-    /// `None` when the evaluator must answer after all.
-    fn groups(&self, bg: &BeakGraph, cancel: Option<&super::Cancellation>) -> crate::Result<Option<Groups>> {
+    /// `None` when the evaluator must answer after all, or there are more
+    /// groups than `cap`.
+    fn groups(&self, bg: &BeakGraph, cancel: Option<&super::Cancellation>, cap: Option<usize>) -> crate::Result<Option<Groups>> {
+        let over = |groups: &Groups| cap.is_some_and(|cap| groups.map.len() > cap);
         let mut groups = Groups::new(self, true);
         let mut values = Values::new(bg);
-        if let Some(graph) = self.graph {
+        if let (Some(graph), Some((slot, seeds))) = (self.graph, &self.seed) {
+            let threads = crate::par::threads(0);
+            // Each value begins many rows: parts small enough that the threads end together.
+            let size = seeds.len().div_ceil(threads * 8).max(64);
+            type Job<'j> = Box<dyn FnOnce() -> crate::Result<Option<Groups>> + Send + 'j>;
+            let jobs: Vec<Job<'_>> = seeds
+                .chunks(size)
+                .map(|chunk| Box::new(move || self.work(bg, graph, First::Seeds(*slot, chunk), cancel)) as Job<'_>)
+                .collect();
+            for part in crate::par::run_all(threads, jobs) {
+                let Some(part) = part? else { return Ok(None) };
+                groups.merge(self, part, &mut values)?;
+                if values.refused || over(&groups) {
+                    return Ok(None);
+                }
+            }
+        } else if let Some(graph) = self.graph {
             let first = self.required[0];
             let id = |a: At| match a {
                 At::Id(id) => Some(id),
@@ -626,11 +740,11 @@ impl Plan {
                 let size = batch.len().div_ceil(threads).max(CHUNK);
                 type Job<'j> = Box<dyn FnOnce() -> crate::Result<Option<Groups>> + Send + 'j>;
                 let jobs: Vec<Job<'_>> =
-                    batch.chunks(size).map(|chunk| Box::new(move || self.work(bg, graph, chunk, cancel)) as Job<'_>).collect();
+                    batch.chunks(size).map(|chunk| Box::new(move || self.work(bg, graph, First::Rows(chunk), cancel)) as Job<'_>).collect();
                 for part in crate::par::run_all(threads, jobs) {
                     let Some(part) = part? else { return Ok(None) };
                     groups.merge(self, part, &mut values)?;
-                    if values.refused {
+                    if values.refused || over(&groups) {
                         return Ok(None);
                     }
                 }
@@ -646,31 +760,72 @@ impl Plan {
         Ok(Some(groups))
     }
 
-    /// The groups of the rows that begin with `first`, in order; `None` when
+    /// The groups of the rows that begin at `first`, in order; `None` when
     /// the evaluator must answer after all.
-    fn work(&self, bg: &BeakGraph, graph: u64, first: &[[u64; 3]], cancel: Option<&super::Cancellation>) -> crate::Result<Option<Groups>> {
+    fn work(&self, bg: &BeakGraph, graph: u64, first: First<'_>, cancel: Option<&super::Cancellation>) -> crate::Result<Option<Groups>> {
         let mut groups = Groups::new(self, false);
         let mut values = Values::new(bg);
         let mut memo: Vec<HashMap<u64, bool, FastBuild>> = vec![HashMap::default(); self.tests.len()];
         let mut row = vec![None; self.slots];
         let mut join = Join { plan: self, bg, graph, memo: &mut memo, cancel, steps: 0, refused: false };
-        for (n, ids) in first.iter().enumerate() {
+        let mut key: Vec<Option<u64>> = Vec::with_capacity(self.keys.len());
+        // Set once an aggregate meets what it cannot put together: the rows are no longer needed.
+        let refused = std::cell::Cell::new(false);
+        // A row to its group, if its group is one kept.
+        let mut emit = |row: &Row| -> crate::Result<()> {
+            if refused.get() {
+                return Ok(());
+            }
+            if let Some(allowed) = &self.allowed {
+                key.clear();
+                key.extend(self.keys.iter().map(|&s| row[s]));
+                if !allowed.contains(key.as_slice()) {
+                    return Ok(());
+                }
+            }
+            groups.add(self, row, &mut values)?;
+            refused.set(values.refused);
+            Ok(())
+        };
+        let count = match first {
+            First::Rows(rows) => rows.len(),
+            First::Seeds(_, ids) => ids.len(),
+        };
+        for n in 0..count {
             if n.is_multiple_of(4096) {
                 cancelled(cancel)?;
-                if values.refused || join.refused {
+                if join.refused || refused.get() {
                     return Ok(None);
                 }
             }
-            let mut bound = Vec::new();
-            if join.bind(&self.required[0], *ids, &mut row, &mut bound)? {
-                join.required(1, &mut row, &mut |row| groups.add(self, row, &mut values))?;
-            }
-            for s in bound {
-                row[s] = None;
+            match first {
+                First::Rows(rows) => {
+                    let mut bound = Vec::new();
+                    if join.bind(&self.required[0], rows[n], &mut row, &mut bound)? {
+                        join.required(1, &mut row, &mut emit)?;
+                    }
+                    for s in bound {
+                        row[s] = None;
+                    }
+                }
+                First::Seeds(slot, ids) => {
+                    row[slot] = Some(ids[n]);
+                    if join.passes(slot, ids[n])? {
+                        join.required(0, &mut row, &mut emit)?;
+                    }
+                    row[slot] = None;
+                }
             }
         }
-        Ok((!values.refused && !join.refused).then_some(groups))
+        Ok((!join.refused && !refused.get()).then_some(groups))
     }
+}
+
+/// Where a worker's rows begin: rows of the first pattern, or values of a slot.
+#[derive(Clone, Copy)]
+enum First<'a> {
+    Rows(&'a [[u64; 3]]),
+    Seeds(usize, &'a [u64]),
 }
 
 /// An error when the query was cancelled: a stop between rows, as the evaluator stops.

@@ -538,6 +538,122 @@ fn concatenations_on_ids_in_the_rows_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A grouped subquery joined on all its keys with a block that binds them:
+/// only the groups the block's rows join are made, their rows begun at the
+/// values one key takes there (OKN's `scales/booking-to-hearing`). The
+/// answers are those of the group made whole, in the same order; where an
+/// aggregate's value could depend on the order of its rows (`SUM`,
+/// `GROUP_CONCAT`), or a key is not joined, the group is made whole.
+#[test]
+fn a_group_joined_on_its_keys_is_made_for_the_rows_it_joins() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-seeded-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = "http://ex/";
+    let mut nt = String::new();
+    for c in 0..20_000u32 {
+        for k in 0..4u32 {
+            let action = format!("<{ex}r{c}_{k}>");
+            nt.push_str(&format!("<{ex}c{c}> <{ex}action> {action} .\n"));
+            nt.push_str(&format!("<{ex}p{}> <{ex}action> {action} .\n", (c * 7 + k * 3) % 3000));
+            let day = 1 + (c * 3 + k * 11) % 28;
+            nt.push_str(&format!("{action} <{ex}date> \"2020-01-{day:02}\"^^<http://www.w3.org/2001/XMLSchema#date> .\n"));
+            nt.push_str(&format!("{action} <{ex}weight> \"{}.5e0\"^^<http://www.w3.org/2001/XMLSchema#double> .\n", (c + k) % 7));
+        }
+    }
+    for p in 0..3000u32 {
+        nt.push_str(&format!("<{ex}p{p}> <{ex}entity> <{ex}s{}> .\n", p % 1000));
+    }
+    for i in 0..400u32 {
+        let c = (i * 37) % 20_000;
+        // A party of the case's actions, or another.
+        let p = if i % 5 == 0 { (i * 11) % 3000 } else { (c * 7 + (i % 4) * 3) % 3000 };
+        nt.push_str(&format!("<{ex}ch{i}> <{ex}case> <{ex}c{c}> .\n"));
+        nt.push_str(&format!("<{ex}ch{i}> <{ex}subject> <{ex}p{p}> .\n"));
+        nt.push_str(&format!("<{ex}ch{i}> <{ex}booking> <{ex}b{i}> .\n"));
+        nt.push_str(&format!("<{ex}b{i}> <{ex}start> \"2020-01-{:02}\"^^<http://www.w3.org/2001/XMLSchema#date> .\n", 1 + i % 28));
+    }
+    let source = dir.join("seeded.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("seeded.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let outer = "?charge <http://ex/booking> ?booking ; <http://ex/subject> ?party ; <http://ex/case> ?case . \
+                 ?booking <http://ex/start> ?bookingDate . ?party <http://ex/entity> ?spid";
+    let inner = "?case <http://ex/action> ?a . ?other <http://ex/entity> ?spid ; <http://ex/action> ?a . ?a <http://ex/date> ?d";
+    let weighed = "?case <http://ex/action> ?a . ?other <http://ex/entity> ?spid ; <http://ex/action> ?a . ?a <http://ex/weight> ?d";
+    let query = |aggregates: &str, block: &str, keys: &str, after: &str| {
+        format!("SELECT DISTINCT * WHERE {{ {outer} {{ SELECT {keys} {aggregates} WHERE {{ {block} }} GROUP BY {keys} }} {after} }}")
+    };
+    let seeded = [
+        query("(MIN(?d) AS ?first)", inner, "?case ?spid", "FILTER(?first >= ?bookingDate)"),
+        query("(MAX(?d) AS ?last) (COUNT(*) AS ?n) (COUNT(DISTINCT ?a) AS ?k)", inner, "?case ?spid", ""),
+        format!(
+            "SELECT * WHERE {{ {outer} {{ SELECT ?case ?spid (COUNT(*) AS ?n) WHERE {{ {inner} }} GROUP BY ?case ?spid HAVING (COUNT(*) < 2) }} }}"
+        ),
+    ];
+    let whole = [
+        query("(SUM(?d) AS ?total)", weighed, "?case ?spid", ""),
+        query("(GROUP_CONCAT(?d) AS ?all)", inner, "?case ?spid", ""),
+        // ?spid not joined: a key of the group that the outer rows do not share.
+        format!("SELECT * WHERE {{ {outer} {{ SELECT ?case (MIN(?d) AS ?first) WHERE {{ {inner} }} GROUP BY ?case ?spid }} }}"),
+    ];
+    // The rows as the endpoint gives them, in order.
+    let rows = |q: &str| -> Vec<String> {
+        let parsed = bg.parse_query(q).unwrap();
+        let QueryResults::Solutions(solutions) = bg.evaluate(&parsed, &QueryOptions::default()).unwrap() else { panic!("solutions") };
+        let vars: Vec<String> = solutions.variables().iter().map(|v| v.as_str().to_owned()).collect();
+        solutions
+            .map(|s| {
+                let s = s.unwrap();
+                vars.iter().map(|v| s.get(v.as_str()).map(|t| t.to_string()).unwrap_or_default()).collect::<Vec<_>>().join("\t")
+            })
+            .collect()
+    };
+    // The groups the reserved pattern gives, as the plan counts them.
+    let groups = |q: &str| -> Option<usize> {
+        let plan = bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+        let at = plan.find("<urn:x-beakgraph:fast#")?;
+        let tail = &plan[at..];
+        let n = tail.find("number of results: ")? + "number of results: ".len();
+        tail[n..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    };
+    let all_groups = groups(&format!("SELECT ?case ?spid (MIN(?d) AS ?first) WHERE {{ {inner} }} GROUP BY ?case ?spid")).unwrap();
+    for (i, q) in seeded.iter().chain(&whole).enumerate() {
+        // The group made by the evaluator, whole: a BIND keeps it from the store's plan of aggregates.
+        let baseline = q.replacen("?a <http://ex/date> ?d", "?a <http://ex/date> ?d BIND(1 AS ?unused)", 1).replacen(
+            "?a <http://ex/weight> ?d",
+            "?a <http://ex/weight> ?d BIND(1 AS ?unused)",
+            1,
+        );
+        assert_ne!(&baseline, q);
+        let (mut expected, mut got) = (rows(&baseline), rows(q));
+        assert!(!expected.is_empty(), "{q}");
+        if i >= seeded.len() {
+            // A row joined with several groups: they come in the order the evaluator's table gives them.
+            expected.sort();
+            got.sort();
+        }
+        assert_eq!(expected, got, "{q}");
+        let made = groups(q);
+        if i < seeded.len() {
+            assert!(made.is_some_and(|n| n * 10 < all_groups), "{q}: {made:?} of {all_groups} groups made");
+        } else {
+            assert!(made.is_none_or(|n| n == all_groups), "{q}: {made:?} of {all_groups} groups made");
+        }
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
 /// dates all without a timezone, date-times all with one (OKN's
 /// scales/booking-to-hearing, the earliest hearing of each case and party).

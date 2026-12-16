@@ -1210,10 +1210,16 @@ cannot be found.
       (`BeakGraph::evaluate_then`: the workers write JSON, scoped to the call; the ontology answers
       15 s and 23 s to 3.4 s and 5.0 s), and a sequence after a group of many rows split at the
       group's rows (`scales/case-duration` 16 s to 3.9 s), 2026-12-15.
+- [x] A grouped subquery joined on all its keys with a block that binds them: only the groups the
+      block's rows join, made on ids from the values one key takes there (`group::seeded`; counts, `MIN`
+      and `MAX` only, which no order of the rows changes). `scales/booking-to-hearing` 12.3 s to 3.3 s
+      (91,601 of 4.4 million cases, 2.2 of 23 million rows), `sockg/avg_soc_stock_by_state` 2.0 s to
+      0.46 s, 2026-12-15.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
-      with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s) and
-      `scales/booking-to-hearing` (12 s), each a hash join in the middle, not yet profiled.
+      with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s: profiled
+      2026-12-15, a cross product inside its block, 68 perturbations each with the 248,928 compounds'
+      lookups again).
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release

@@ -274,13 +274,14 @@ fn opaque(p: &GraphPattern) -> bool {
 }
 
 /// The order a block of `triples` over `graphs` under the filters `filters`
-/// is joined in: the chain of lookups [`query`] makes of them, as indexes
-/// into `triples`.
+/// is joined in, the variables in `outer` set before it: the chain of
+/// lookups [`query`] makes of them, as indexes into `triples`.
 pub(super) fn order_of(
     dataset: &Dataset<'_>,
     triples: &[TriplePattern],
     graphs: &[u64],
     filters: &[Expression],
+    outer: &HashSet<Variable>,
 ) -> crate::Result<Vec<usize>> {
     if triples.len() < 2 {
         return Ok((0..triples.len()).collect());
@@ -290,7 +291,7 @@ pub(super) fn order_of(
     planner.name_blank_nodes(&mut triples);
     let mut conjuncts = Vec::new();
     filters.iter().for_each(|f| conjuncts_of(f, &mut conjuncts));
-    Ok(planner.order(&triples, graphs, &HashSet::new(), &conjuncts)?.0)
+    Ok(planner.order(&triples, graphs, outer, &conjuncts)?.0)
 }
 
 /// Sets of graphs whose counts a store keeps.
