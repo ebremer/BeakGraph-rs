@@ -1166,7 +1166,8 @@ cannot be found.
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
       late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
       all; after the JSON writer and the parallel groups, 129 s; after the streamed answers and the
-      split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s, Java
+      split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s; after
+      joined groups made for the rows they join and blocks cut by a cross product run apart, 49 s, Java
       faster on 1, `prokn/alzheimers_associated_genes`, by the run's order): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
       grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
@@ -1213,8 +1214,7 @@ cannot be found.
 - [x] A grouped subquery joined on all its keys with a block that binds them: only the groups the
       block's rows join, made on ids from the values one key takes there (`group::seeded`; counts, `MIN`
       and `MAX` only, which no order of the rows changes). `scales/booking-to-hearing` 12.3 s to 3.3 s
-      (91,601 of 4.4 million cases, 2.2 of 23 million rows), `sockg/avg_soc_stock_by_state` 2.0 s to
-      0.46 s, 2026-12-15.
+      (91,601 of 4.4 million cases, 2.2 of 23 million rows), 2026-12-15.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s
