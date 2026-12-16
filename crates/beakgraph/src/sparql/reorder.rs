@@ -1449,7 +1449,7 @@ fn sequence_parts(p: GraphPattern, out: &mut Vec<GraphPattern>) {
     }
 }
 
-fn has_exists(e: &Expression) -> bool {
+pub(super) fn has_exists(e: &Expression) -> bool {
     match e {
         Expression::Exists(_) => true,
         Expression::Or(a, b)
@@ -1473,7 +1473,7 @@ fn has_exists(e: &Expression) -> bool {
 }
 
 /// The variables in scope in `p`.
-fn visible(p: &GraphPattern) -> HashSet<Variable> {
+pub(super) fn visible(p: &GraphPattern) -> HashSet<Variable> {
     let mut out = HashSet::new();
     p.on_in_scope_variable(|v| {
         out.insert(v.clone());
@@ -1851,7 +1851,7 @@ impl Usage {
 
 /// The variables `e` mentions, as Jena's `ExprVars` gives them: with those
 /// in scope in its `EXISTS` patterns, or (`exists` false) without them.
-fn expression_vars(e: &Expression, exists: bool, out: &mut HashSet<Variable>) {
+pub(super) fn expression_vars(e: &Expression, exists: bool, out: &mut HashSet<Variable>) {
     match e {
         Expression::Variable(v) | Expression::Bound(v) => {
             out.insert(v.clone());
@@ -1983,7 +1983,7 @@ fn fixed(p: &GraphPattern, out: &mut HashSet<Variable>) {
 }
 
 /// The conjuncts of `e` (Jena's `TransformFilterConjunction`).
-fn conjuncts_of(e: &Expression, out: &mut Vec<Expression>) {
+pub(super) fn conjuncts_of(e: &Expression, out: &mut Vec<Expression>) {
     match e {
         Expression::And(a, b) => {
             conjuncts_of(a, out);
@@ -1995,7 +1995,7 @@ fn conjuncts_of(e: &Expression, out: &mut Vec<Expression>) {
 
 /// Whether `e` gives the same value each time it is asked (Jena's
 /// `ExprLib.isStable`): a filter that does not is not placed.
-fn stable(e: &Expression) -> bool {
+pub(super) fn stable(e: &Expression) -> bool {
     match e {
         Expression::FunctionCall(Function::Rand | Function::Uuid | Function::StrUuid | Function::BNode, _) => false,
         Expression::Or(a, b)

@@ -735,6 +735,110 @@ fn a_cross_product_in_a_block_runs_each_side_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A group over parts its pattern does not join, whose aggregates read one
+/// part and give the same value however many times a row comes: grouped on
+/// that part, joined with the others' distinct keys, not over their product
+/// (OKN's `sockg` changes of SOC, 2,840 samples by the irrigation of 774
+/// treatments). Other groups as before. The answers are the evaluator's.
+#[test]
+fn a_group_over_a_cross_product_is_grouped_on_its_side() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-product-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (ex, xsd) = ("http://ex/", "http://www.w3.org/2001/XMLSchema#");
+    let mut nt = String::new();
+    for i in 0..600u32 {
+        nt.push_str(&format!("<{ex}s{i}> <{ex}field> \"f{}\" .\n", i % 9));
+        nt.push_str(&format!("<{ex}s{i}> <{ex}date> \"20{:02}-{:02}-{:02}\"^^<{xsd}date> .\n", i % 23, 1 + i % 12, 1 + i % 28));
+        if i % 4 != 0 {
+            nt.push_str(&format!("<{ex}s{i}> <{ex}depth> \"{}\"^^<{xsd}integer> .\n", i % 7));
+        }
+    }
+    for j in 0..50u32 {
+        nt.push_str(&format!("<{ex}t{j}> <{ex}id> \"t{j}\" .\n<{ex}t{j}> <{ex}irrigation> <{ex}irr{}> .\n", j % 2));
+        if j % 3 == 0 {
+            nt.push_str(&format!("<{ex}t{j}> <{ex}irrigation> <{ex}irr2> .\n"));
+        }
+    }
+    for k in 0..4u32 {
+        nt.push_str(&format!("<{ex}g{k}> <{ex}kind> <{ex}G> .\n"));
+    }
+    let source = dir.join("product.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("product.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let p = "PREFIX ex: <http://ex/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>";
+    let samples = "?s ex:field ?f ; ex:date ?d .";
+    let treatments = "?t ex:id ?tid ; ex:irrigation ?m .";
+    let apart = [
+        format!("{p} SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} }} GROUP BY ?f ?m ORDER BY ?f ?m"),
+        // BINDs and filters of each part, a count of distinct values.
+        format!(
+            "{p} SELECT ?f ?m (MAX(?d) AS ?last) (COUNT(DISTINCT ?x) AS ?n) WHERE {{ BIND(4 AS ?most) {samples} ?s ex:depth ?x \
+             FILTER(?x <= ?most) {treatments} FILTER(?m != ex:irr0) }} GROUP BY ?f ?m ORDER BY ?f ?m"
+        ),
+        // Three parts.
+        format!("{p} SELECT ?f ?m ?g (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} ?g ex:kind ex:G }} GROUP BY ?f ?m ?g"),
+        // No key in the other part.
+        format!("{p} SELECT ?f (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} }} GROUP BY ?f"),
+        // An OPTIONAL and a group with a filter of its own, each a part whole.
+        format!(
+            "{p} SELECT ?f ?m (MIN(?d) AS ?first) (MAX(?x) AS ?deepest) WHERE {{ {samples} OPTIONAL {{ ?s ex:depth ?x }} \
+             {{ ?t ex:irrigation ?m FILTER(?m != ex:irr1) }} }} GROUP BY ?f ?m"
+        ),
+        // A blank node of the triples.
+        format!("{p} SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ _:b ex:field ?f ; ex:date ?d . {treatments} }} GROUP BY ?f ?m"),
+        // In a subquery, with a HAVING.
+        format!(
+            "{p} SELECT * WHERE {{ {{ SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} }} GROUP BY ?f ?m \
+             HAVING (MIN(?d) != \"2000-01-01\"^^xsd:date) }} }} ORDER BY ?f ?m"
+        ),
+    ];
+    let empty = [
+        // The other part without a row: no group.
+        format!("{p} SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ {samples} ?t ex:none ?m }} GROUP BY ?f ?m"),
+        // The grouped part without one.
+        format!("{p} SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ ?s ex:none ?f ; ex:date ?d . {treatments} }} GROUP BY ?f ?m"),
+    ];
+    let together = [
+        // How many times a row comes counts.
+        format!("{p} SELECT ?f ?m (COUNT(*) AS ?n) WHERE {{ {samples} {treatments} }} GROUP BY ?f ?m"),
+        format!("{p} SELECT ?f ?m (SUM(?x) AS ?n) WHERE {{ {samples} ?s ex:depth ?x . {treatments} }} GROUP BY ?f ?m"),
+        // An aggregate of both parts.
+        format!("{p} SELECT ?f (MIN(CONCAT(STR(?d), STR(?m))) AS ?first) WHERE {{ {samples} {treatments} }} GROUP BY ?f"),
+        // A filter that joins them.
+        format!("{p} SELECT ?f ?m (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} FILTER(?tid != ?f) }} GROUP BY ?f ?m"),
+        // No key in the aggregates' part.
+        format!("{p} SELECT ?m (MIN(?d) AS ?first) WHERE {{ {samples} {treatments} }} GROUP BY ?m"),
+    ];
+    let mut failures = Vec::new();
+    for (i, q) in apart.iter().chain(&empty).chain(&together).enumerate() {
+        let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
+        assert_ne!(plain, "error", "{q}");
+        assert_eq!(plain.lines().count() > 1, !(apart.len()..apart.len() + empty.len()).contains(&i), "{q}\n{plain}");
+        if plain != planned {
+            failures.push(format!("{q}\nplain:   {}\nplanned: {}", &plain[..plain.len().min(400)], &planned[..planned.len().min(400)]));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    for (i, q) in apart.iter().chain(&empty).chain(&together).enumerate() {
+        let plan = plan(q);
+        assert_eq!(plan.contains("name: \"Distinct"), i < apart.len() + empty.len(), "{q}\n{plan}");
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
 /// dates all without a timezone, date-times all with one (OKN's
 /// scales/booking-to-hearing, the earliest hearing of each case and party).

@@ -1221,6 +1221,11 @@ cannot be found.
       block's rows join, made on ids from the values one key takes there (`group::seeded`; counts, `MIN`
       and `MAX` only, which no order of the rows changes). `scales/booking-to-hearing` 12.3 s to 3.3 s
       (91,601 of 4.4 million cases, 2.2 of 23 million rows), 2026-12-15.
+- [x] A group over a cross product whose aggregates read one part, and give the same value however
+      many times a row comes (`MIN`, `MAX`, `COUNT(DISTINCT ...)`): that part grouped on its own keys,
+      joined with the distinct keys of the others (`sparql/product.rs`). The sockg changes of SOC 3.9 s
+      to 1.2 s (2,840 samples by the irrigation of 774 treatments, 2.2 million rows for 18 groups),
+      2026-12-16. Their heavy subquery, asked twice, takes 0.33 s: run once, not worth it.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s

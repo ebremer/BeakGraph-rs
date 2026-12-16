@@ -95,6 +95,7 @@ mod group;
 mod numeric;
 mod order;
 mod parallel;
+mod product;
 mod range;
 mod reorder;
 pub(crate) use reorder::Planning;
@@ -451,6 +452,8 @@ impl BeakGraph {
         let compiled = patterns.iter().map(|p| dataset.compile(p)).collect::<Result<Vec<_>>>()?;
         *dataset.state.patterns.borrow_mut() = compiled;
         if !options.plain {
+            // A group over a cross product grouped on one side: before the fast paths, which may then take that side.
+            product::query(walk::pattern_of(&mut query));
             // Fast paths first: a pattern they answer is no other's.
             *dataset.state.fast.borrow_mut() = fast::query(&mut query, &dataset, options.cancellation.as_ref())?;
             for (predicate, values) in range::ranges(&query) {
