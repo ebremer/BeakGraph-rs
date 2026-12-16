@@ -69,6 +69,18 @@ pub(super) const KEPT: &str = "urn:x-beakgraph:kept";
 /// The datatype of what stands for no value in [`SAMPLE`]'s argument.
 const NONE: &str = "urn:x-beakgraph:none";
 
+/// The variable whose values [`SAMPLE`]'s argument `e` passes on, as
+/// [`query`] makes it from `SAMPLE(?v)`; `None` for any other.
+pub(super) fn sampled(e: &Expression) -> Option<&Variable> {
+    match e {
+        Expression::Coalesce(list) => match list.as_slice() {
+            [Expression::Variable(v), Expression::Literal(l)] if l.datatype().as_str() == NONE => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
 /// The casts rewritten, by their local names: those whose lexical forms

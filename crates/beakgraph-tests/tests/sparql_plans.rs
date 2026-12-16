@@ -476,9 +476,11 @@ fn double_sums_over_many_rows_add_in_the_rows_order() {
 /// filters that a value's string begin with a constant's (OKN's
 /// `sockg/location`): the strings in the order of the rows, each distinct
 /// string once - an IRI's, a string's, a tagged string's, a number's lexical
-/// form as written - over rows read in several chunks by several threads.
-/// Blank nodes, whose strings are the labels they go out with, and a
-/// `GROUP_CONCAT` with an `OPTIONAL`, are left to the evaluator. The answers are those the
+/// form as written - over rows read in several chunks by several threads;
+/// and `SAMPLE`, the first value in that order, as stored (OKN's
+/// `sockg/avg_temp_increase`). Blank nodes' strings, which are the labels they
+/// go out with, and a `GROUP_CONCAT` or `SAMPLE` with an `OPTIONAL`, whose rows
+/// come in another order, are left to the evaluator. The answers are those the
 /// evaluator gives under the same planner (a `BIND` keeps the query from the
 /// store's plan of aggregates).
 #[test]
@@ -523,11 +525,17 @@ fn concatenations_on_ids_in_the_rows_order() {
         "SELECT DISTINCT ?g (GROUP_CONCAT(DISTINCT ?x; separator=\", \") AS ?xs) (GROUP_CONCAT(DISTINCT ?n) AS ?ns) (GROUP_CONCAT(DISTINCT ?c) AS ?cs) WHERE { ?i <http://ex/group> ?g ; <http://ex/link> ?x ; <http://ex/name> ?n ; <http://ex/cell> ?c FILTER strstarts(str(?c), str(<http://ex/s2>)) } GROUP BY ?g ORDER BY ?g LIMIT 3",
         "SELECT ?g (GROUP_CONCAT(DISTINCT ?v) AS ?vs) WHERE { ?i <http://ex/group> ?g ; <http://ex/num> ?v } GROUP BY ?g",
         "SELECT ?g (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/num> ?v FILTER strstarts(str(?v), \"0\") } GROUP BY ?g",
+        // SAMPLE: the first value in the rows' order, as stored ("05" or "5").
+        "SELECT ?g (SAMPLE(?n) AS ?s) WHERE { ?i <http://ex/group> ?g ; <http://ex/name> ?n } GROUP BY ?g",
+        "SELECT ?g (SAMPLE(?v) AS ?s) (MIN(?v) AS ?least) (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/num> ?v } GROUP BY ?g",
+        "SELECT ?x (SAMPLE(?c) AS ?s) WHERE { ?i <http://ex/link> ?x ; <http://ex/cell> ?c FILTER strstarts(str(?c), str(<http://ex/s2>)) } GROUP BY ?x",
+        "SELECT ?g (SAMPLE(?o) AS ?s) WHERE { ?i <http://ex/group> ?g ; <http://ex/odd> ?o } GROUP BY ?g",
     ];
     let evaluated = [
         "SELECT ?g (GROUP_CONCAT(DISTINCT ?o) AS ?os) WHERE { ?i <http://ex/group> ?g ; <http://ex/odd> ?o } GROUP BY ?g",
         "SELECT ?g (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/odd> ?o FILTER strstarts(str(?o), \"_\") } GROUP BY ?g",
         "SELECT ?g (GROUP_CONCAT(DISTINCT ?x) AS ?xs) WHERE { ?i <http://ex/group> ?g OPTIONAL { ?i <http://ex/link> ?x } } GROUP BY ?g",
+        "SELECT ?g (SAMPLE(?x) AS ?s) WHERE { ?i <http://ex/group> ?g OPTIONAL { ?i <http://ex/link> ?x } } GROUP BY ?g",
     ];
     let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
     for (i, q) in on_ids.iter().chain(&evaluated).enumerate() {
@@ -911,8 +919,10 @@ fn a_group_over_a_cross_product_is_grouped_on_its_side() {
 
 /// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
 /// dates all without a timezone, date-times all with one (OKN's
-/// scales/booking-to-hearing, the earliest hearing of each case and party).
-/// Dates with and without a timezone mixed are left to the evaluator. Either
+/// scales/booking-to-hearing, the earliest hearing of each case and party);
+/// dates and date-times mixed, each in a value space of its own (OKN's
+/// sockg/avg_temp_increase). Dates with and without a timezone mixed are
+/// left to the evaluator. Either
 /// way the answers are the evaluator's.
 #[test]
 fn extremes_of_dates_on_ids_where_their_order_is_total() {
@@ -934,6 +944,13 @@ fn extremes_of_dates_on_ids_where_their_order_is_total() {
         nt.push_str(&format!("<http://ex/i{i}> <http://ex/at> \"{y}-{m:02}-{d:02}T{h:02}:15:00{zone}\"^^<{xsd}dateTime> .\n"));
         let mixed = if i % 2 == 0 { "" } else { "Z" };
         nt.push_str(&format!("<http://ex/i{i}> <http://ex/mixed> \"{y}-{m:02}-{d:02}{mixed}\"^^<{xsd}date> .\n"));
+        // Dates and date-times, all without a timezone: two value spaces, each ordered.
+        let when = if i % 3 == 0 {
+            format!("\"{y}-{m:02}-{d:02}T{h:02}:15:00\"^^<{xsd}dateTime>")
+        } else {
+            format!("\"{y}-{m:02}-{d:02}\"^^<{xsd}date>")
+        };
+        nt.push_str(&format!("<http://ex/i{i}> <http://ex/when> {when} .\n"));
     }
     let source = dir.join("dates.nt");
     std::fs::write(&source, nt).unwrap();
@@ -952,6 +969,7 @@ fn extremes_of_dates_on_ids_where_their_order_is_total() {
         "SELECT ?g (MIN(?d) AS ?lo) (MAX(?d) AS ?hi) WHERE { ?i <http://ex/group> ?g ; <http://ex/day> ?d } GROUP BY ?g",
         "SELECT ?g (MIN(?t) AS ?lo) (MAX(?t) AS ?hi) (COUNT(*) AS ?n) WHERE { ?i <http://ex/group> ?g ; <http://ex/at> ?t } GROUP BY ?g",
         "SELECT (MIN(?d) AS ?lo) (MAX(?t) AS ?hi) WHERE { ?i <http://ex/day> ?d ; <http://ex/at> ?t }",
+        "SELECT ?g (MIN(?w) AS ?lo) (MAX(?w) AS ?hi) WHERE { ?i <http://ex/group> ?g ; <http://ex/when> ?w } GROUP BY ?g",
     ];
     let mixed = ["SELECT ?g (MIN(?d) AS ?lo) WHERE { ?i <http://ex/group> ?g ; <http://ex/mixed> ?d } GROUP BY ?g"];
     for q in total.iter().chain(&mixed) {
@@ -1244,7 +1262,7 @@ fn a_group_from_workers_is_one_threads() {
     let bg = BeakGraph::open(&store).unwrap();
     let queries = [
         "SELECT ?u (SUM(?v * 1) AS ?total) (AVG(?v) AS ?mean) (COUNT(*) AS ?n) WHERE { ?s ex:unit ?u ; ex:value ?v } GROUP BY ?u",
-        "SELECT ?u (SAMPLE(?t) AS ?one) (GROUP_CONCAT(?t) AS ?all) (COUNT(DISTINCT ?t) AS ?tags) WHERE { ?s ex:unit ?u ; ex:tag ?t } GROUP BY ?u",
+        "SELECT ?u (SAMPLE(UCASE(?t)) AS ?one) (GROUP_CONCAT(?t) AS ?all) (COUNT(DISTINCT ?t) AS ?tags) WHERE { ?s ex:unit ?u ; ex:tag ?t } GROUP BY ?u",
         "SELECT ?u (MIN(?d) AS ?first) (MAX(?d) AS ?last) (SUM(DISTINCT ?v) AS ?once) WHERE { ?s ex:unit ?u ; ex:day ?d ; ex:value ?v FILTER(?v > 100) } GROUP BY ?u",
         "SELECT ?k (AVG(?v * 2) AS ?m) WHERE { ?s ex:unit ?u ; ex:value ?v BIND(STRLEN(STR(?u)) + FLOOR(?v / 1000) AS ?k) } GROUP BY ?k",
         "SELECT ?c (SUM(?total) AS ?all) WHERE { { SELECT ?u (SUM(?v * 1) AS ?total) WHERE { ?s ex:unit ?u ; ex:value ?v } GROUP BY ?u } ?u ex:within ?c } GROUP BY ?c",

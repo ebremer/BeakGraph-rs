@@ -1232,6 +1232,12 @@ cannot be found.
       `sawgraph/samples_longchain_biota`, 15 PFAS and 334,296 observations of them on one thread, 2.6 s
       to 0.63 s), 2026-12-16. The trial before every group of fewer first rows than the runs (up to
       65,536) was tried: the sockg SOC groups, cut in runs of 32 at once before, 25 to 50% slower; not kept.
+- [x] `SAMPLE` on ids in `GroupOnIds`: the first value in the rows' order, as stored (not with an
+      `OPTIONAL`, nor in a seeded group, whose rows come in another order); and `MIN` and `MAX` of dates
+      and date-times mixed, which Jena orders by their value spaces first - only two kinds of one space,
+      with a timezone and without, are left to the evaluator. `sockg/avg_temp_increase` 5.4 s to 2.5 s:
+      its subquery's 856 groups, aggregated on one thread from the workers' rows, 2.95 s to 0.17 s,
+      2026-12-16.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s

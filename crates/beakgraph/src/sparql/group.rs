@@ -50,7 +50,8 @@
 //! Where the order of the rows could change an answer and the parts cannot be
 //! put together as the rows would - a `MIN` or `MAX` of times, durations or
 //! the `g` types, or of dates with a timezone and dates without, which Jena's
-//! order does not order transitively (dates of one kind it does); two distinct
+//! order does not order transitively (dates of one kind it does, and dates,
+//! date-times and the rest by their value spaces); two distinct
 //! terms equal in that order; exact values added after a double in a part
 //! that was not the first - the query is left to the evaluator, as are a key
 //! that is an expression, `DISTINCT` in an aggregate but a count or a
@@ -140,6 +141,9 @@ enum Agg {
     Min(usize),
     /// `MAX(?v)`
     Max(usize),
+    /// `SAMPLE(?v)`, as `stored` makes it: the first value in the order of
+    /// the rows, a row without one passed over.
+    Sample(usize),
     /// `GROUP_CONCAT(STR(?v))`, `DISTINCT` or not, as the query's rewrite
     /// gives it (`scope`), with the plan's separator `sep`: the strings in
     /// the order of the rows, each distinct one once in the order first met.
@@ -279,7 +283,7 @@ pub(super) fn seeded(
     cancel: Option<&super::Cancellation>,
 ) -> crate::Result<Option<Plan>> {
     let Some(whole) = plan(inner, keys, aggregates, dataset)? else { return Ok(None) };
-    if keys.is_empty() || whole.aggs.iter().any(|a| matches!(a, Agg::Sum(_) | Agg::Avg(_) | Agg::Concat { .. })) {
+    if keys.is_empty() || whole.aggs.iter().any(|a| matches!(a, Agg::Sum(_) | Agg::Avg(_) | Agg::Concat { .. } | Agg::Sample(_))) {
         return Ok(None);
     }
     let Some(graph) = whole.graph else { return Ok(None) };
@@ -471,6 +475,17 @@ fn plan_from(
                 }
                 separators.push(separator.clone().unwrap_or_else(|| " ".to_owned()));
                 Agg::Concat { slot, distinct: *distinct, sep: separators.len() - 1 }
+            }
+            // SAMPLE, the first of the values in the order of the rows: no OPTIONAL's, as above.
+            AggregateExpression::FunctionCall { name: AggregateFunction::Custom(f), expr, distinct: false }
+                if f.as_str() == super::stored::SAMPLE && block.optional.is_empty() =>
+            {
+                let Some(v) = super::stored::sampled(expr) else { return Ok(None) };
+                let s = slots.slot(v.as_str());
+                if slots.predicate[s] {
+                    return Ok(None);
+                }
+                Agg::Sample(s)
             }
             AggregateExpression::CountSolutions { distinct: false } => Agg::Rows,
             AggregateExpression::FunctionCall { name: AggregateFunction::Count, expr: Expression::Variable(v), distinct } => {
@@ -1086,7 +1101,7 @@ impl Tally {
                 Agg::Distinct(_) => Tally::Distinct(HashSet::default()),
                 Agg::Sum(_) | Agg::Avg(_) if global => Tally::Total { error: false, total: None, count: 0, first: None },
                 Agg::Sum(_) | Agg::Avg(_) => Tally::Sum { error: false, exact: None, exact_count: 0, first: None, then: Vec::new() },
-                Agg::Min(_) | Agg::Max(_) => Tally::Pick { error: false, best: None },
+                Agg::Min(_) | Agg::Max(_) | Agg::Sample(_) => Tally::Pick { error: false, best: None },
                 Agg::Concat { .. } if global => Tally::Joined { error: false, text: String::new(), seen: HashSet::default(), empty: true },
                 Agg::Concat { .. } => Tally::Concat { error: false, ids: Vec::new(), seen: HashSet::default() },
             })
@@ -1169,8 +1184,11 @@ impl<'b> Values<'b> {
             return Ok(false);
         }
         let (b, c) = (self.term(best)?, self.term(candidate)?);
-        if b.2 != c.2 && (b.2 != Kind::Other || c.2 != Kind::Other) {
-            // A date and what is not a date of its kind: an order that may not be transitive.
+        // A date with a timezone and one without, or so two date-times: an order that may not be
+        // transitive. Values of two value spaces Jena orders by their spaces, a date-time before
+        // a date (`ValueSpace`): so the kept value is of the first space among a group's, and two
+        // kinds of it - the only order that may not be transitive and matter - meet somewhere.
+        if b.2 != c.2 && b.2.space() == c.2.space() {
             self.refused = true;
         }
         let order = b.0.compare(&b.1, &c.0, &c.1);
@@ -1195,6 +1213,15 @@ enum Kind {
 }
 
 impl Kind {
+    /// Its value space: dates, date-times, the rest.
+    fn space(self) -> u8 {
+        match self {
+            Kind::Date { .. } => 0,
+            Kind::DateTime { .. } => 1,
+            Kind::Other => 2,
+        }
+    }
+
     /// The kind of the temporal literal `l`; `None` for a time, a duration, a
     /// `g` type, or a lexical form that is not one.
     fn of(l: &oxrdf::Literal) -> Option<Kind> {
@@ -1318,6 +1345,14 @@ impl Groups {
                         Some(b) => b,
                     });
                 }
+                (Agg::Sample(s), Tally::Pick { best, .. }) => {
+                    if best.is_none() {
+                        if let Some(id) = row[s] {
+                            values.term(id)?;
+                            *best = Some(id);
+                        }
+                    }
+                }
                 (Agg::Concat { slot, distinct, .. }, Tally::Concat { error, ids, seen }) => {
                     if *error {
                         continue;
@@ -1397,6 +1432,8 @@ impl Groups {
                         *best = match (*best, b) {
                             (None, b) => b,
                             (a, None) => a,
+                            // The first, from the rows before.
+                            (a, Some(_)) if matches!(agg, Agg::Sample(_)) => a,
                             (Some(a), Some(b)) if values.better(a, b, least)? => Some(b),
                             (a, Some(_)) => a,
                         };
