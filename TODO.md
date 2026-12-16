@@ -1166,7 +1166,8 @@ cannot be found.
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
       late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
       all; after the JSON writer and the parallel groups, 129 s; after the streamed answers and the
-      split at a fast path's rows, 82 s): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
+      split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s, Java
+      faster on 1, `prokn/alzheimers_associated_genes`, by the run's order): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
       grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
       `STRSTARTS(STR(?v), c)` filters, 2026-12-15) and
