@@ -1180,10 +1180,11 @@ cannot be found.
       it takes 0.35 s, but `spoke-genelab/...-osd48` then took 17.8 s for 0.84 s - tried 2026-12-15 and
       taken out: an order of the whole that beats the pieces' needs a check of the two estimates, and
       estimates that see a reified graph's fan-outs);
-      `spoke-genelab/spaceflight-vs-ground-control-60day-deg` (9.7 s, Java 12.4 s: both build the right
-      side of its `MINUS`, 7 million lookups, for a left side of a few rows - a `MINUS` whose shared
-      variables are bound in every row on both sides, its filters on its own variables, run as `FILTER
-      NOT EXISTS` once a left row, would read a few hundred). Done 2026-12-15, each as the reference
+      `spoke-genelab/spaceflight-vs-ground-control-60day-deg` (9.7 s, Java 12.4 s: both built the right
+      side of its `MINUS`, 7 million lookups, for a left side of a few rows; 0.25 s since its `MINUS` is a
+      `FILTER NOT EXISTS` checked once a row of the left, where the two have the same rows in spareval - a
+      variable bound in every row of both sides, each of the left's that the right names bound by it -
+      2026-12-15). Done 2026-12-15, each as the reference
       does it: a join decided before a filter is placed into its side (the sockg two, 86 s to 21 s); a read of several graphs
       only in those that hold its predicate and object (the sawgraph hydrology two, 62 s to 5 s and
       38 s to 2.6 s); `MIN` and `MAX` of dates of one kind on ids in `GroupOnIds`

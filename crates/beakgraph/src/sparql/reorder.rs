@@ -526,6 +526,27 @@ impl<'d, 'a> Planner<'d, 'a> {
                     }
                     // The reference's `MinusJoin`: `(minus (join A C) B)`, a sequence when it can be one.
                     let (sequence, set) = (before.is_some(), before.map(|a| with_fixed(outer, a)).unwrap_or_default());
+                    if let Some(b) = take_minus_right(left) {
+                        // `B` a check once a row of `A`, before `C`: `C` still ordered against `A`'s first row.
+                        self.pattern(left, graphs, outer)?;
+                        let mut check = not_exists(b);
+                        let checked = with_fixed(outer, left);
+                        self.after(left, |p| p.expression(&mut check, graphs, &checked))?;
+                        if sequence {
+                            self.after(left, |p| p.pattern(right, graphs, &set))?;
+                        } else {
+                            self.alone(|p| p.pattern(right, graphs, &set))?;
+                        }
+                        let mut a = Box::new(GraphPattern::Filter { expr: check, inner: std::mem::take(left) });
+                        *pattern = if sequence {
+                            GraphPattern::Lateral { left: a, right: std::mem::take(right) }
+                        } else {
+                            hash_join(&mut a);
+                            hash_join(right);
+                            GraphPattern::Join { left: a, right: std::mem::take(right) }
+                        };
+                        return Ok(());
+                    }
                     self.pattern(left, graphs, outer)?;
                     if sequence {
                         self.after(&minus_left(left), |p| p.pattern(right, graphs, &set))?;
@@ -560,6 +581,16 @@ impl<'d, 'a> Planner<'d, 'a> {
                 self.pattern(right, graphs, outer)
             }
             GraphPattern::Minus { left, right } => {
+                if minus_as_not_exists(left, right) {
+                    // The same rows as `FILTER NOT EXISTS`: the right side looked up once a row of
+                    // the left, not built whole.
+                    self.pattern(left, graphs, outer)?;
+                    let mut check = not_exists(std::mem::take(right));
+                    let set = with_fixed(outer, left);
+                    self.after(left, |p| p.expression(&mut check, graphs, &set))?;
+                    *pattern = GraphPattern::Filter { expr: check, inner: std::mem::take(left) };
+                    return Ok(());
+                }
                 self.pattern(left, graphs, outer)?;
                 self.outside(|p| p.alone(|p| p.pattern(right, graphs, &HashSet::new())))
             }
@@ -1079,6 +1110,71 @@ fn minus_join<'p>(left: &'p GraphPattern, right: &GraphPattern) -> Option<Option
         return None;
     }
     Some(linear_join(a, right).then_some(&**a))
+}
+
+/// Whether `(minus A B)` has the rows of `(filter (not (exists B)) A)`, so
+/// that `B` may be looked up once a row of `A` rather than built whole
+/// (OKN's `spoke-genelab/spaceflight-vs-ground-control-60day-deg` built 7
+/// million rows of it for a few of `A`'s). In spareval both sides of a
+/// `MINUS` start from the row it is handed and an `EXISTS` from the row it
+/// checks, which `A`'s row extends; the two agree when some variable is bound
+/// in every row of both sides - never disjoint, a row of `B` compatible with
+/// one of `A` exactly when it is a row of `B` from it - and every variable of
+/// `A` that `B` names is bound in every row of `B`, by the pattern under each
+/// filter that reads it ([`settled`]): what `A` sets in `B` then only narrows
+/// `B` to its compatible rows.
+fn minus_as_not_exists(a: &GraphPattern, b: &GraphPattern) -> bool {
+    let (mut in_a, mut in_b) = (HashSet::new(), HashSet::new());
+    certain(a, &mut in_a);
+    certain(b, &mut in_b);
+    if !in_a.iter().any(|v| in_b.contains(v)) {
+        return false;
+    }
+    let shown = visible(a);
+    let mut named = true;
+    walk::variables(b, &mut |v| named &= !shown.contains(v) || in_b.contains(v));
+    named && settled(b, &shown)
+}
+
+/// Whether `p` is triples, paths, joins, unions and graphs under filters
+/// each of which reads, of the variables in `shown`, only those bound in
+/// every row of the pattern it is over.
+fn settled(p: &GraphPattern, shown: &HashSet<Variable>) -> bool {
+    match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } => true,
+        GraphPattern::Join { left, right } | GraphPattern::Lateral { left, right } | GraphPattern::Union { left, right } => {
+            settled(left, shown) && settled(right, shown)
+        }
+        GraphPattern::Graph { inner, .. } => settled(inner, shown),
+        GraphPattern::Filter { expr, inner } => {
+            let mut bound = HashSet::new();
+            certain(inner, &mut bound);
+            let mut read = true;
+            walk::expression_variables(expr, &mut |v| read &= !shown.contains(v) || bound.contains(v));
+            read && settled(inner, shown)
+        }
+        _ => false,
+    }
+}
+
+/// `NOT EXISTS { p }`.
+fn not_exists(p: GraphPattern) -> Expression {
+    Expression::Not(Box::new(Expression::Exists(Box::new(p))))
+}
+
+/// `left`, `(filter F (minus A B))` of a [`minus_join`], made
+/// `(filter F A)` when the `MINUS` is a `NOT EXISTS` ([`minus_as_not_exists`]):
+/// its `B`, else `None` and `left` as it was.
+fn take_minus_right(left: &mut GraphPattern) -> Option<GraphPattern> {
+    match left {
+        GraphPattern::Filter { inner, .. } => take_minus_right(inner),
+        GraphPattern::Minus { left: a, right: b } if minus_as_not_exists(a, b) => {
+            let b = std::mem::take(&mut **b);
+            *left = std::mem::take(&mut **a);
+            Some(b)
+        }
+        _ => None,
+    }
 }
 
 /// `p`, a side of a join Jena hashes - each side run once, on its own - as

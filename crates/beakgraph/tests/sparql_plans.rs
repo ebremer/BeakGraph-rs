@@ -278,9 +278,10 @@ fn joins_run_as_the_reference_runs_them() {
         assert!(!plan.contains("HashBuild") || q.contains("MINUS"), "a hash join: {q}\n{plan}");
         assert!(plan.contains("Lateral") || plan.contains("ForLoop"), "not run once a row: {q}\n{plan}");
     }
-    // The pattern after a MINUS is looked up once a row, the MINUS hashed.
+    // The pattern after a MINUS is looked up once a row, the MINUS a `NOT EXISTS` checked once a row
+    // before it ([`a_minus_that_is_a_not_exists_is_looked_up`]).
     let minus = plan(looped[10]);
-    assert!(minus.contains("AntiJoin(HashBuild") && !minus.contains("\"Join(HashBuild"), "{minus}");
+    assert!(minus.contains("Filter(NOT EXISTS") && !minus.contains("HashBuild"), "{minus}");
     // A group counted on ids is joined on its keys, not as a cross product.
     let grouped = plan(hashed[1]);
     assert!(grouped.contains("urn:x-beakgraph:fast#") && !grouped.contains("keys = )"), "{grouped}");
@@ -610,13 +611,79 @@ fn a_variable_read_once_is_checked_for_existence_under_distinct() {
 /// evaluator's, none.
 #[test]
 fn a_minus_from_nothing_builds_nothing() {
-    let empty = "SELECT * WHERE { ?s p:nothing ?o MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }";
-    let full = "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t } ?o p:name1 ?n }";
+    // A right side that a `NOT EXISTS` would not answer for ([`a_minus_that_is_a_not_exists_is_looked_up`]).
+    let empty = "SELECT * WHERE { ?s p:nothing ?o MINUS { ?s p:tag0 ?t OPTIONAL { ?t p:name1 ?m } } ?o p:name1 ?n }";
+    let full = "SELECT * WHERE { ?s p:link0 ?o MINUS { ?s p:tag0 ?t OPTIONAL { ?t p:name1 ?m } } ?o p:name1 ?n }";
     same("gen/gen.h5", &[format!("{P}{empty}"), format!("{P}{full}")]);
     let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
     let plan = |q: &str| bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
     assert!(!plan(empty).contains("AntiJoin"), "{}", plan(empty));
     assert!(plan(full).contains("AntiJoin"), "{}", plan(full));
+}
+
+/// A `MINUS` that has the rows of a `FILTER NOT EXISTS` is one: its right
+/// side looked up once a row of its left rather than built whole (OKN's
+/// `spoke-genelab/spaceflight-vs-ground-control-60day-deg`, the same shape
+/// as the first query). It is not where the right side reads a variable of
+/// the left that it does not bind itself, shares none with it, or is not
+/// triples under filters. The answers are the evaluator's either way.
+#[test]
+fn a_minus_that_is_a_not_exists_is_looked_up() {
+    use beakgraph::convert::{BuildOptions, convert_with};
+    use beakgraph::void::VoidMode;
+    let dir = std::env::temp_dir().join(format!("beakgraph-minus-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = "http://ex/";
+    let mut nt = String::new();
+    for i in 0..60u32 {
+        let (study, assay) = (i % 7, i);
+        nt.push_str(&format!("<{ex}st{study}> <{ex}did> <{ex}a{assay}> .\n"));
+        nt.push_str(&format!("<{ex}a{assay}> <{ex}f1> \"d{}\" .\n", i % 4));
+        if i % 3 != 0 {
+            nt.push_str(&format!("<{ex}a{assay}> <{ex}f2> \"d{}\" .\n", i % 5));
+        }
+        if i % 4 == 1 {
+            nt.push_str(&format!("<{ex}a{assay}> <{ex}ground> \"yes\" .\n"));
+        }
+        for g in 0..(i % 3) {
+            nt.push_str(&format!("<{ex}a{assay}> <{ex}out> <{ex}gene{}> .\n", (i + g) % 11));
+        }
+    }
+    let source = dir.join("minus.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("minus.h5");
+    let options = BuildOptions { void: Some(VoidMode::Exact), ..Default::default() };
+    convert_with(&[source.as_path()], None, &store, None, &options).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let looked_up = [
+        "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?st ex:did ?a . ?a ex:f1 ?f . ?st ex:did ?g . ?g ex:ground \"yes\" ; ex:f2 ?f FILTER NOT EXISTS { ?a ex:f2 ?f } } ?a ex:out ?o }",
+        "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?st ex:did ?a . ?a ex:f1 ?f . ?st ex:did ?g . ?g ex:ground \"yes\" ; ex:f2 ?f FILTER NOT EXISTS { ?a ex:f2 ?f } } ?a ex:out ?o } ORDER BY ?o ?a",
+        "SELECT * WHERE { ?st ex:did ?a MINUS { ?a ex:f2 ?f FILTER(?f != \"d1\") } }",
+        "SELECT * WHERE { ?st ex:did ?a OPTIONAL { ?a ex:f1 ?x } MINUS { ?a ex:f2 ?x } }",
+        "SELECT * WHERE { ?st ex:did ?a MINUS { { ?a ex:f2 \"d2\" } UNION { ?a ex:ground ?y } } ?a ex:f1 ?x }",
+    ];
+    let built = [
+        "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?a ex:f2 ?f FILTER(?f != ?x) } }",
+        "SELECT * WHERE { ?a ex:f1 ?x MINUS { ?b ex:f2 ?y } }",
+        "SELECT * WHERE { ?st ex:did ?a MINUS { ?a ex:f2 ?f OPTIONAL { ?a ex:ground ?x } } }",
+        "SELECT * WHERE { ?st ex:did ?a OPTIONAL { ?a ex:ground ?y } MINUS { ?a ex:f2 ?f FILTER(!BOUND(?y)) } }",
+    ];
+    let all: Vec<String> = looked_up.iter().chain(&built).map(|q| format!("PREFIX ex: <{ex}> {q}")).collect();
+    let mut failures = Vec::new();
+    for q in &all {
+        let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
+        assert_ne!(plain, "error", "{q}");
+        if plain != planned {
+            failures.push(format!("{q}\nplain:   {plain}\nplanned: {planned}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    for (i, q) in all.iter().enumerate() {
+        assert_eq!(plan(q).contains("AntiJoin"), i >= looked_up.len(), "{q}\n{}", plan(q));
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A subquery that groups, run once before the triples after it and nothing
