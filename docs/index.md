@@ -100,8 +100,8 @@ texts](reference-patches/) are here.
 ## Speed
 
 On the 108 example queries of the OKN registry that both answer, over the same 684 GB store of OKN's
-graphs and Wikidata on the same machine, BeakGraph-rs takes 49 s where the Java reference takes 615 s:
-faster on 98 queries, within 10% on 9. [Performance](performance.md) has the details and how they were
+graphs and Wikidata on the same machine, BeakGraph-rs takes 44 s where the Java reference takes 615 s:
+faster on 100 queries, within 10% on 7. [Performance](performance.md) has the details and how they were
 measured.
 
 ## License

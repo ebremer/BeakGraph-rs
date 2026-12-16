@@ -7,13 +7,13 @@ by run, with every change and what it did, is
 
 ## Where it stands
 
-Over the 108 queries both answer (2026-12-15):
+Over the 108 queries both answer (2026-12-16):
 
 | | |
 |---|--:|
-| BeakGraph-rs's time, Java's | **49 s, 615 s** |
-| BeakGraph-rs faster by more than 10% | 98 |
-| Within 10% | 9 |
+| BeakGraph-rs's time, Java's | **44 s, 615 s** |
+| BeakGraph-rs faster by more than 10% | 100 |
+| Within 10% | 7 |
 | Java faster by more than 10% | 1 |
 | Median of Java's time over BeakGraph-rs's | 3.0 |
 
@@ -24,14 +24,14 @@ Where the difference is largest:
 
 | Query | BeakGraph-rs | Java |
 |---|--:|--:|
-| `prokn/lincs_kinase_perturbations` | 2.2 s | 141.9 s |
-| `scales/ontology-and-nature-of-suit` | 4.6 s | 101.4 s |
-| `scales/case-duration` | 4.1 s | 100.2 s |
-| `scales/ontology-by-docket-entry` | 3.2 s | 64.5 s |
-| `federation/sawgraph-samples-near-PFAS-facilities` | 4.1 s | 46.9 s |
-| `sockg/average_change_soc_stock` | 5.0 s | 25.1 s |
-| `sockg/greatest_soc_increase` | 4.6 s | 24.7 s |
-| `scales/booking-to-hearing` | 3.3 s | 20.2 s |
+| `prokn/lincs_kinase_perturbations` | 1.8 s | 141.9 s |
+| `scales/ontology-and-nature-of-suit` | 4.4 s | 101.4 s |
+| `scales/case-duration` | 3.9 s | 100.2 s |
+| `scales/ontology-by-docket-entry` | 2.8 s | 64.5 s |
+| `federation/sawgraph-samples-near-PFAS-facilities` | 3.5 s | 46.8 s |
+| `sockg/average_change_soc_stock` | 3.9 s | 25.1 s |
+| `sockg/greatest_soc_increase` | 3.9 s | 24.7 s |
+| `scales/booking-to-hearing` | 3.4 s | 20.2 s |
 | `spoke-genelab/spaceflight-vs-ground-control-60day-deg` | 0.3 s | 12.4 s |
 
 The answers are the reference's: of the 108, 100 are the same rows in the same order and 6 the same rows
