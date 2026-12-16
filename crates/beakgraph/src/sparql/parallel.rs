@@ -186,8 +186,12 @@ const ROWS_SERVICE: &str = "urn:x-beakgraph:rows";
 /// few, as each may lead to many (OKN's sockg groups start from 3,863 units).
 const GROUP_ROWS: usize = 256;
 /// The runs a group's first pattern is cut into, a worker: short runs keep
-/// the workers busy while the group takes them in order.
-const RUNS_EACH: usize = 8;
+/// the workers busy while the group takes them in order (a worker reaches its
+/// run in the index).
+const RUNS_EACH: usize = 64;
+/// The chunks of a group's rows that may wait, a worker: its rows are few
+/// values each, the variables it reads.
+const GROUP_WAITING_EACH: usize = if cfg!(test) { 1 } else { 64 };
 /// The runs a worker may be ahead of the one the group takes rows from, a worker.
 const AHEAD: usize = 4;
 /// The rows a worker hands over at a time (a few in the unit tests, to wait often).
@@ -217,13 +221,14 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(threads: usize) -> Arc<Self> {
+    /// For `threads` workers, each of whose chunks may wait `waiting_each`.
+    fn new(threads: usize, waiting_each: usize) -> Arc<Self> {
         Arc::new(Shared {
             next: AtomicUsize::new(0),
             at: Mutex::new((0, 0)),
             moved: Condvar::new(),
             stop: AtomicBool::new(false),
-            waiting: WAITING_EACH * threads,
+            waiting: waiting_each * threads,
         })
     }
 
@@ -446,7 +451,7 @@ pub(super) fn group<'a>(
     }
     let split = if whole { split } else { GraphPattern::Project { inner: Box::new(split), variables: read } };
     let split = Query::Select { dataset: from.cloned(), pattern: split, base_iri: None };
-    let shared = Shared::new(threads);
+    let shared = Shared::new(threads, GROUP_WAITING_EACH);
     let (to, rows_in) = channel::<Chunk<Vec<QuerySolution>>>();
     let in_order = RowsInOrder { chunks: InOrder::new(rows_in, Arc::clone(&shared), runs), rows: Vec::new().into_iter() };
     let grouped = GraphPattern::Group {
@@ -708,7 +713,7 @@ pub(super) fn stream<'s, 'e>(
     }
     first.predicate = NamedNodePattern::NamedNode(ox::NamedNode::new_unchecked(PART));
     let each = rows.div_ceil(runs);
-    let shared = Shared::new(threads);
+    let shared = Shared::new(threads, WAITING_EACH);
     let (to, rows_in) = channel::<Chunk<JsonRows>>();
     let (split, recipe, options, ranges) = (Arc::new(split), Arc::new(recipe.clone()), Arc::new(options.clone()), Arc::new(ranges));
     for _ in 0..threads.min(runs) {
