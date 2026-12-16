@@ -209,7 +209,7 @@ fn one_store_answers_at_rdf() {
     {
         let a = get(port, &format!("/sparql/{file}"), "*/*");
         assert_eq!((a.status, a.header("Content-Type")), (200, Some(media_type)), "{file}");
-        assert_eq!(a.body, std::fs::read(format!("{}/assets/sparql/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap(), "{file}");
+        assert_eq!(a.body, std::fs::read(format!("{}/../beakgraph/assets/sparql/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap(), "{file}");
     }
     assert!(get(port, "/sparql/yasgui.min.js.LICENSE.txt", "*/*").text().contains("jQuery JavaScript Library"));
     assert_eq!(get(port, "/sparql/../rdf", "*/*").status, 404);

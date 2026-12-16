@@ -59,6 +59,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "beakgraph-tests"
+version = "0.0.0"
+dependencies = [
+ "beakgraph",
+ "flate2",
+ "num-bigint",
+ "oxrdf",
+ "rustls",
+ "rustls-graviola",
+ "serde_json",
+ "sparesults",
+ "spareval",
+ "spargebra",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

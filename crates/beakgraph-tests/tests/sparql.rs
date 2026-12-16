@@ -562,6 +562,7 @@ fn the_functions_listed_are_the_references() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let listed = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/sparql/jena-functions.txt")).unwrap();
+    let listed =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../beakgraph/src/sparql/jena-functions.txt")).unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"), listed);
 }

@@ -3,7 +3,7 @@
 //! `-jsonLdRemote`. One test: which certificates are trusted is the
 //! process's, so the steps go in order.
 
-#![cfg(feature = "https")]
+#![cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;

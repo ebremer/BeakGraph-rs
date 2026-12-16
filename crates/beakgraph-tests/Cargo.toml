@@ -1,0 +1,38 @@
+[package]
+name = "beakgraph-tests"
+version = "0.0.0"
+edition.workspace = true
+# 1.89, as the command line's: it takes the library's "https" where graviola builds.
+rust-version = "1.89"
+license.workspace = true
+description = "The library's integration tests: against testdata/'s fixtures and the Java reference"
+# Never published: the tests read the fixtures of ../../testdata, which no package holds. They are a
+# crate of their own so that the library's package has no tests/ to leave out.
+publish = false
+
+[features]
+default = ["sparql", "endpoint"]
+oxrdf = ["beakgraph/oxrdf"]
+sparql = ["oxrdf", "beakgraph/sparql"]
+endpoint = ["sparql", "beakgraph/endpoint"]
+
+[dependencies]
+beakgraph.workspace = true
+
+# What the tests read and compare with, at the library's versions.
+[dev-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+num-bigint = "0.4"
+oxrdf = { version = "0.3", features = ["rdf-12"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sparesults = { version = "0.3.6", features = ["sparql-12"] }
+spareval = { version = "0.2.10", features = ["sparql-12", "sep-0002", "sep-0006"] }
+spargebra = { version = "0.4.9", features = ["sparql-12", "sep-0006"] }
+
+# https: where graviola's cryptography builds (x86_64 and aarch64), as in the command line.
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dependencies]
+beakgraph = { workspace = true, features = ["https"] }
+
+[target.'cfg(any(target_arch = "x86_64", target_arch = "aarch64"))'.dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = "0.4"

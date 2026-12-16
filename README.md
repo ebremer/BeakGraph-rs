@@ -11,7 +11,7 @@ Java reference are read here, and stores written here are read by the Java refer
 underneath: HDF5, Zarr, ZIP and zstd are all Rust.
 
 The project's site, with the compatibility matrix and the performance against the Java reference, is
-<https://ebremer.github.io/BeakGraph-rs/> (from [`docs/`](docs/)).
+<https://ebremer.github.io/BeakGraph-rs/> (from [`docs/`](https://github.com/ebremer/BeakGraph-rs/tree/main/docs)).
 
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
 reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,
@@ -19,7 +19,7 @@ SPARQL-array among them, run on the store's ids, from the command line or the en
 one store or a whole directory as Linked Web Storage; a store is read locally or in place over HTTP;
 builds write the VoID statistics and the spatial index on request, in memory on every processor or
 sorting on disk with bounded memory; export writes every syntax the reference does. Native arrays are
-not written yet. [`TODO.md`](TODO.md) is the plan and the
+not written yet. [`TODO.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/TODO.md) is the plan and the
 state of it, step by step.
 
 ## What works
@@ -36,9 +36,12 @@ state of it, step by step.
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
 | Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `-features`: each polygon's 2-D shape features, those measured on the polygon the reference's to the bit, those on its pixels close; `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
 | Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; the reference's query page, YASGUI, at `/sparql/`. HTTP on the standard library |
-| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT|NQ|TTL|TRIG|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
+| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT\|NQ\|TTL\|TRIG\|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
+
+The command line from crates.io: `cargo install beakgraph-cli` (the program is `beakgraph`). The library
+is the crate `beakgraph`. From source:
 
 ```
 cargo build --release          # target/release/beakgraph
@@ -153,8 +156,8 @@ serves a store or a directory as `-endpoint` does.
 
 ## Compatibility is tested, not assumed
 
-[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md) is the matrix: each format version, container and part
-of a store, read and written, and the test that holds it to the reference. [`CHANGELOG.md`](CHANGELOG.md)
+[`docs/COMPATIBILITY.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/docs/COMPATIBILITY.md) is the matrix: each format version, container and part
+of a store, read and written, and the test that holds it to the reference. [`CHANGELOG.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/CHANGELOG.md)
 records what each stage added. `testdata/` holds stores built by the Java reference, and the tests
 compare against them:
 
@@ -204,11 +207,11 @@ compare against them:
 
 That testing found two defects in the reference's term order (timezoned `xsd:time` and friends are
 not ordered transitively; some literals are classified differently by its writers and its reader).
-They are written up in [`TODO.md`](TODO.md), "Defects found in the reference".
+They are written up in [`TODO.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/TODO.md), "Defects found in the reference".
 
 ## License
 
-MIT - see [`LICENSE`](LICENSE). (The Java reference is Apache-2.0; this is an independent
+MIT - see [`LICENSE`](https://github.com/ebremer/BeakGraph-rs/blob/main/LICENSE). (The Java reference is Apache-2.0; this is an independent
 implementation of its file format.) The test suites under `testdata/suites/`,
 `testdata/sparql-suites/` and `testdata/sparql-array/` are W3C's and rdf-array's, under the W3C
 test-suite license: see the `LICENSE.md` in each. The parsers follow

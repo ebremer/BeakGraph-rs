@@ -9,9 +9,8 @@ description.workspace = true
 keywords.workspace = true
 categories.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "../../README.md"
-# The tests read the fixtures of ../../testdata, which a package does not hold.
-exclude = ["tests/"]
 
 [dependencies]
 memmap2 = "0.9"

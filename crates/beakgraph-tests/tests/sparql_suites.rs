@@ -284,10 +284,11 @@ impl T {
         match self {
             T::Literal { lexical, datatype, language, direction } => {
                 let mut lexical = lexical.clone();
-                if by_value && language.is_none() {
-                    if let Some(value) = numeric_value(&lexical, datatype) {
-                        lexical = value;
-                    }
+                if by_value
+                    && language.is_none()
+                    && let Some(value) = numeric_value(&lexical, datatype)
+                {
+                    lexical = value;
                 }
                 T::Literal {
                     lexical,
@@ -717,10 +718,10 @@ fn documents(test: &Test, query: Option<&spargebra::Query>) -> Vec<(Option<Strin
     }) {
         for graph in dataset.default.iter().chain(dataset.named.iter().flatten()) {
             let name = graph.as_str().to_owned();
-            if documents.iter().all(|(n, _)| n.as_deref() != Some(&name)) {
-                if let Some(path) = path_of(&name) {
-                    documents.push((Some(name), path));
-                }
+            if documents.iter().all(|(n, _)| n.as_deref() != Some(&name))
+                && let Some(path) = path_of(&name)
+            {
+                documents.push((Some(name), path));
             }
         }
     }

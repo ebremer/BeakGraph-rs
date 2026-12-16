@@ -9,6 +9,7 @@ license.workspace = true
 authors.workspace = true
 description = "Command-line tool for BeakGraph stores: convert, export, query, serve, verify"
 repository.workspace = true
+homepage.workspace = true
 keywords.workspace = true
 categories = ["command-line-utilities", "database-implementations", "science"]
 readme = "../../README.md"

@@ -2,7 +2,7 @@
 
 What of BeakGraph's file format this implementation reads and writes, and how each line is held to
 the Java reference (BeakGraph 0.20.0 on Falcon 0.3.0). "Tested" names the test under
-`crates/beakgraph/tests/` (or the `cargo ci` step) and the reference-built fixtures under `testdata/`
+`crates/beakgraph-tests/tests/` (or the `cargo ci` step) and the reference-built fixtures under `testdata/`
 it compares against; [`testdata/README.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/testdata/README.md) says how each fixture was built.
 Tests marked *ref* also run the reference jar itself when `BEAKGRAPH_REF_JAR` is set (`cargo ci --ref`).
 

@@ -102,6 +102,11 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- For publishing: the library's integration tests are a crate of their own, `crates/beakgraph-tests`,
+  never published, so that the library's package has no `tests/` to leave out (they read the fixtures
+  of `testdata/`, which no package holds); the crates' `homepage` is the project's site; the README's
+  links are absolute, as crates.io shows it for both crates, its table's `|`s escaped, and it says
+  `cargo install beakgraph-cli`.
 - The library's API, for a first release: what the documentation shows. The modules `convert`, `dict`,
   `export`, `ingest`, `rdf`, `term`, `verify`, `void` and `writer`, and with their features `sparql`,
   `endpoint` and `interop`; at the root `BeakGraph`, its iterators, the terms, `Container`, `Error` and
