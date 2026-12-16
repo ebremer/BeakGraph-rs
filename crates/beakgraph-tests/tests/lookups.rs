@@ -18,7 +18,9 @@ type Pattern = (u64, Option<u64>, Option<u64>, Option<u64>);
 
 fn by_filter(all: &[QuadIds], (g, s, p, o): Pattern) -> BTreeSet<QuadIds> {
     all.iter()
-        .filter(|q| q.graph == g && s.is_none_or(|s| q.subject == s) && p.is_none_or(|p| q.predicate == p) && o.is_none_or(|o| q.object == o))
+        .filter(|q| {
+            q.graph == g && s.is_none_or(|s| q.subject == s) && p.is_none_or(|p| q.predicate == p) && o.is_none_or(|o| q.object == o)
+        })
         .copied()
         .collect()
 }
