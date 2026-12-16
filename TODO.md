@@ -1227,11 +1227,15 @@ cannot be found.
       to 1.2 s (2,840 samples by the irrigation of 774 treatments, 2.2 million rows for 18 groups),
       2026-12-16. Their heavy subquery, asked twice, takes 0.33 s: run once, not worth it.
 - [x] A group whose first pattern has fewer than 256 rows, each of which may lead to many: run on its
-      own first, for 20 ms or 20,000 rows, its rows kept for the group where it gets through them, and
+      own first, for 20 ms, its groups kept where it gets through them (20,000 at the most), and
       split among workers a run each row of the first pattern where it does not (`parallel::Trial`;
       `sawgraph/samples_longchain_biota`, 15 PFAS and 334,296 observations of them on one thread, 2.6 s
       to 0.63 s), 2026-12-16. The trial before every group of fewer first rows than the runs (up to
       65,536) was tried: the sockg SOC groups, cut in runs of 32 at once before, 25 to 50% slower; not kept.
+      The trial first kept the group's rows, made into terms and back: 0.3 to 0.8 ms more on the sockg
+      groups of a few ms (`field_location`, `who_works_agcros`); its groups kept, and one thread
+      watching every pattern run on its own for its time limit rather than a thread started for each,
+      0.1 to 0.2 ms.
 - [x] `SAMPLE` on ids in `GroupOnIds`: the first value in the rows' order, as stored (not with an
       `OPTIONAL`, nor in a seeded group, whose rows come in another order); and `MIN` and `MAX` of dates
       and date-times mixed, which Jena orders by their value spaces first - only two kinds of one space,

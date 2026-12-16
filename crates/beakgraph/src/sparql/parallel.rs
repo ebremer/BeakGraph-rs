@@ -190,11 +190,11 @@ const GROUP_ROWS: usize = 256;
 
 /// A group's pattern run here for a while, where its first pattern has few rows ([`GROUP_ROWS`]).
 pub(super) enum Trial {
-    /// It got through its rows: the group over them, to run here.
+    /// It got through: its groups, as the `VALUES` of them.
     Rows(GraphPattern),
     /// It did not within the while: its rows many, the group split, a run each row of the first pattern.
     Slow,
-    /// Its rows are none a `VALUES` holds: it runs here.
+    /// Its groups are none a `VALUES` holds: it runs here.
     Unheld,
 }
 /// The runs a group's first pattern is cut into, a worker: short runs keep

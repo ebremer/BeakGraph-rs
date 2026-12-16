@@ -492,18 +492,8 @@ impl BeakGraph {
                 let dated = temporal::query(&mut group);
                 let Query::Select { pattern: group, .. } = group else { unreachable!("made a SELECT") };
                 let recipe = Recipe { temporal: dated, ..recipe.clone() };
-                // Where its first pattern has few rows: run here for a while first, the rows kept where it gets through them.
-                let trial = || {
-                    let GraphPattern::Group { inner, variables, aggregates } = pattern else { return parallel::Trial::Unheld };
-                    match values_of(&evaluator, &dataset, inner, options.cancellation.as_ref(), TRIAL_ROWS, TRIAL_TIME) {
-                        parallel::Trial::Rows(values) => parallel::Trial::Rows(GraphPattern::Group {
-                            inner: Box::new(values),
-                            variables: variables.clone(),
-                            aggregates: aggregates.clone(),
-                        }),
-                        other => other,
-                    }
-                };
+                // Where its first pattern has few rows: run here for a while first, its groups kept where it gets through.
+                let trial = || values_of(&evaluator, &dataset, pattern, options.cancellation.as_ref(), TRIAL_ROWS, TRIAL_TIME);
                 parallel::group(self, &group, from.as_ref(), &dataset, &recipe, options, &trial)?.ok()
             };
             reorder::query(&mut query, &dataset, &probe, &count, &keep, &grouped, sorting)?;
@@ -1152,8 +1142,7 @@ fn first_row(
 /// The rows [`kept_rows`] keeps at most.
 const KEPT_ROWS: usize = 1_000_000;
 /// How long a group whose first pattern has few rows runs here before it is
-/// split among workers ([`parallel::Trial`]), and the rows it may make:
-/// more, made again as terms, would cost what the workers save.
+/// split among workers ([`parallel::Trial`]), and the groups it may make.
 const TRIAL_TIME: std::time::Duration = std::time::Duration::from_millis(20);
 const TRIAL_ROWS: usize = 20_000;
 
@@ -1252,27 +1241,87 @@ fn alone<R>(
     read: impl FnOnce(QuerySolutionIter<'_>) -> Option<R>,
 ) -> Option<R> {
     let token = spareval::CancellationToken::new();
-    let (done, wait) = std::sync::mpsc::channel::<()>();
-    let (switch, query_stop) = (token.clone(), cancel.cloned());
-    let started = std::time::Instant::now();
-    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || {
-        while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(std::time::Duration::from_millis(20)) {
-            if started.elapsed() >= limit || query_stop.as_ref().is_some_and(Cancellation::is_cancelled) {
-                switch.cancel();
-                return;
-            }
-        }
-    });
+    let _watched = watch::Watched::new(token.clone(), cancel.cloned(), limit);
     let query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
     let evaluator = evaluator.clone().with_cancellation_token(token);
     let mut prepared = evaluator.prepare(&query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
-    let read = match prepared.execute(dataset.clone()) {
+    match prepared.execute(dataset.clone()) {
         Ok(QueryResults::Solutions(solutions)) => read(solutions),
         _ => None,
-    };
-    drop(done);
-    read
+    }
+}
+
+/// The time limits of the patterns run on their own ([`alone`]): one thread
+/// watches them all, rather than one each - a thread started for each of a
+/// small query's probes cost a tenth of a millisecond or more of a few.
+mod watch {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Condvar, Mutex, Once};
+    use std::time::{Duration, Instant};
+
+    use super::Cancellation;
+
+    /// How often the thread looks at the queries' switches, while any is watched.
+    const TICK: Duration = Duration::from_millis(20);
+
+    struct Watch {
+        token: spareval::CancellationToken,
+        query: Option<Cancellation>,
+        until: Option<Instant>,
+        done: Arc<AtomicBool>,
+    }
+
+    static WATCHED: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
+    static WAKE: Condvar = Condvar::new();
+
+    /// A pattern watched while this lives: its token thrown past its limit,
+    /// or once the query's switch is.
+    pub(super) struct Watched(Arc<AtomicBool>);
+
+    impl Watched {
+        pub(super) fn new(token: spareval::CancellationToken, query: Option<Cancellation>, limit: Duration) -> Self {
+            static STARTED: Once = Once::new();
+            STARTED.call_once(|| {
+                let _ = std::thread::Builder::new().name("probes".into()).spawn(watch);
+            });
+            let done = Arc::new(AtomicBool::new(false));
+            let until = Instant::now().checked_add(limit);
+            WATCHED.lock().unwrap_or_else(|e| e.into_inner()).push(Watch { token, query, until, done: Arc::clone(&done) });
+            WAKE.notify_one();
+            Watched(done)
+        }
+    }
+
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn watch() {
+        let mut watched = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let now = Instant::now();
+            watched.retain(|w| {
+                if w.done.load(Ordering::Relaxed) {
+                    return false;
+                }
+                if w.until.is_some_and(|until| now >= until) || w.query.as_ref().is_some_and(Cancellation::is_cancelled) {
+                    w.token.cancel();
+                    return false;
+                }
+                true
+            });
+            // Until the first limit, a tick at the most: a query's switch is looked at each tick.
+            let next = watched.iter().filter_map(|w| w.until).min().map_or(TICK, |until| until.saturating_duration_since(now).min(TICK));
+            watched = if watched.is_empty() {
+                WAKE.wait(watched).unwrap_or_else(|e| e.into_inner())
+            } else {
+                WAKE.wait_timeout(watched, next).unwrap_or_else(|e| e.into_inner()).0
+            };
+        }
+    }
 }
 
 fn query_error(e: QueryEvaluationError) -> Error {

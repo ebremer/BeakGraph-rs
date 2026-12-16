@@ -744,7 +744,7 @@ fn a_cross_product_in_a_block_runs_each_side_once() {
 }
 
 /// A group whose first pattern has few rows, each leading to many: run on its
-/// own first, its rows kept where it gets through them; where they are too
+/// own first, its groups kept where it gets through them; where they are too
 /// many, split among workers a run each row of the first pattern (OKN's
 /// `sawgraph/samples_longchain_biota`, 15 PFAS and 334,296 observations of
 /// them, on one thread before). The answers are the evaluator's, in its order.
@@ -760,8 +760,9 @@ fn a_group_from_few_rows_is_tried_then_split_a_row_each() {
         let a = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>";
         nt.push_str(&format!("<{ex}c{c}> {a} <{ex}Cat> .\n<{ex}k{c}> {a} <{ex}Kind> .\n"));
     }
-    // Under each Cat 10,000 items, 30,000 in all; under each Kind 100.
-    for i in 0..30_000u32 {
+    // Under each Cat 100,000 items, 300,000 in all - far more than one thread gets through in the
+    // trial's 20 ms, on any machine; under each Kind 100.
+    for i in 0..300_000u32 {
         nt.push_str(&format!("<{ex}i{i}> <{ex}in> <{ex}c{}> .\n<{ex}i{i}> <{ex}name> \"n{}\" .\n", i % 3, (i * 7919) % 1013));
     }
     for i in 0..300u32 {
@@ -804,10 +805,10 @@ fn a_group_from_few_rows_is_tried_then_split_a_row_each() {
     }
     if std::thread::available_parallelism().map_or(1, |n| n.get()) >= 2 {
         let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
-        // Split: the groups made by the time the query runs. Tried: grouped over the rows kept, no index read.
-        let (split, tried) = (plan(&split), plan(&kept));
-        assert!(split.contains("StaticBindings") && !split.contains("Aggregate"), "{split}");
-        assert!(tried.contains("StaticBindings") && tried.contains("Aggregate") && !tried.contains("QuadPattern"), "{tried}");
+        // The groups made by the time the query runs - by the workers, or by the trial - and no index read then.
+        for plan in [plan(&split), plan(&kept)] {
+            assert!(plan.contains("StaticBindings") && !plan.contains("Aggregate") && !plan.contains("QuadPattern"), "{plan}");
+        }
     }
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
