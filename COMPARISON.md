@@ -10,23 +10,23 @@ The 114 queries, asked of BeakGraph-rs builds through the endpoint (best of two 
 off), against Java's best of two on 2026-12-14 (its result cache off) - the same machine, store and Java
 jar throughout. A query a build does not answer it refused (did not parse), or ran to the 300 s limit.
 
-| | First, 2026-12-14 (`621a2c5`) | After the joins, 2026-12-14 (`e2bff4e` but its last fix) | 2026-12-15, noon (`ae4751e`) | 2026-12-15, evening (`5ef01f6`) | Night (`99b40f8`) | Late night (`567b0cd`) | Later (`8990c85`) | Streamed (`578f2ed`) | Concatenations (`3b27e5e`) | Cross products (`4b5259e`) | Tokens (`2b59c8a`) | Groups (`ef382e3`) | Last (`44bcf7f`) |
-|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| Answered by both | 90 | 107 | 108 | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** |
-| By Java alone | 18 | 1 | 0 | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** |
-| By neither | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 |
-| Rust faster by more than 10% | 51 | 60 | 71 | **78** | **91** | **95** | **96** | **97** | **99** | **98** | **100** | **99** | **101** |
-| Within 10% | 21 | 20 | 19 | 16 | 13 | 11 | 9 | 9 | 8 | 9 | 7 | 8 | 7 |
-| Java faster by more than 10% | 18 | 27 | 18 | **14** | **4** | **2** | **3** | **2** | **1** | **1** | **1** | **1** | **0** |
-| Median of Java's time over Rust's | 1.17 | 1.16 | 1.33 | **1.80** | **2.00** | **2.00** | **3.00** | **2.90** | **3.10** | **3.00** | **3.00** | **3.23** | **3.33** |
-| Rust's time, Java's, over the queries both answer | 529 s, 367 s | 895 s, 568 s | 495 s, 615 s | **255 s, 615 s** | **252 s, 615 s** | **206 s, 615 s** | **129 s, 615 s** | **82 s, 615 s** | **73 s, 615 s** | **49 s, 615 s** | **44 s, 615 s** | **34 s, 615 s** | **33.5 s, 615 s** |
-| What Java's faster queries cost Rust | 292 s | 473 s | 56 s | **2.7 s** | **2.1 s** | **0.07 s** | **0.13 s** | **0.13 s** | **0.07 s** | **0.08 s** | **0.08 s** | **0.13 s** | **0 s** |
-| Rust over all 108 Java answers, one it does not answer at the 300 s limit (Java 615 s) | 5,929 s | 1,195 s | 495 s | **255 s** | **252 s** | **206 s** | **129 s** | **82 s** | **73 s** | **49 s** | **44 s** | **34 s** | **33.5 s** |
-| Rust over the 90 both answered at first (Java 367 s) | 529 s | 570 s | 319 s | **153 s** | **152 s** | **130 s** | **80 s** | **48 s** | **47 s** | **24 s** | **22 s** | **20 s** | **19 s** |
+| | First, 2026-12-14 (`621a2c5`) | After the joins, 2026-12-14 (`e2bff4e` but its last fix) | 2026-12-15, noon (`ae4751e`) | 2026-12-15, evening (`5ef01f6`) | Night (`99b40f8`) | Late night (`567b0cd`) | Later (`8990c85`) | Streamed (`578f2ed`) | Concatenations (`3b27e5e`) | Cross products (`4b5259e`) | Tokens (`2b59c8a`) | Groups (`ef382e3`) | Term caches (`44bcf7f`) | Last (`aa27bf4`) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| Answered by both | 90 | 107 | 108 | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** | **108** |
+| By Java alone | 18 | 1 | 0 | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** | **0** |
+| By neither | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 | 6 |
+| Rust faster by more than 10% | 51 | 60 | 71 | **78** | **91** | **95** | **96** | **97** | **99** | **98** | **100** | **99** | **101** | **100** |
+| Within 10% | 21 | 20 | 19 | 16 | 13 | 11 | 9 | 9 | 8 | 9 | 7 | 8 | 7 | 8 |
+| Java faster by more than 10% | 18 | 27 | 18 | **14** | **4** | **2** | **3** | **2** | **1** | **1** | **1** | **1** | **0** | **0** |
+| Median of Java's time over Rust's | 1.17 | 1.16 | 1.33 | **1.80** | **2.00** | **2.00** | **3.00** | **2.90** | **3.10** | **3.00** | **3.00** | **3.23** | **3.33** | **3.55** |
+| Rust's time, Java's, over the queries both answer | 529 s, 367 s | 895 s, 568 s | 495 s, 615 s | **255 s, 615 s** | **252 s, 615 s** | **206 s, 615 s** | **129 s, 615 s** | **82 s, 615 s** | **73 s, 615 s** | **49 s, 615 s** | **44 s, 615 s** | **34 s, 615 s** | **33.5 s, 615 s** | **28.6 s, 615 s** |
+| What Java's faster queries cost Rust | 292 s | 473 s | 56 s | **2.7 s** | **2.1 s** | **0.07 s** | **0.13 s** | **0.13 s** | **0.07 s** | **0.08 s** | **0.08 s** | **0.13 s** | **0 s** | **0 s** |
+| Rust over all 108 Java answers, one it does not answer at the 300 s limit (Java 615 s) | 5,929 s | 1,195 s | 495 s | **255 s** | **252 s** | **206 s** | **129 s** | **82 s** | **73 s** | **49 s** | **44 s** | **34 s** | **33.5 s** | **28.6 s** |
+| Rust over the 90 both answered at first (Java 367 s) | 529 s | 570 s | 319 s | **153 s** | **152 s** | **130 s** | **80 s** | **48 s** | **47 s** | **24 s** | **22 s** | **20 s** | **19 s** | **15 s** |
 
 **Overall: Rust went from 9.6 times Java's time on the queries Java answers (5,929 s against 615 s, a query
-it could not answer counted at the limit) to 0.05 times it (33.5 s against 615 s)**, and from 18 queries it
-could not answer to none. On the 90 it answered at first, its time fell from 529 s to 19 s, where Java's
+it could not answer counted at the limit) to 0.05 times it (28.6 s against 615 s)**, and from 18 queries it
+could not answer to none. On the 90 it answered at first, its time fell from 529 s to 15 s, where Java's
 is 367 s. In the last run Java is faster on none; the last query it was faster on,
 `prokn/alzheimers_associated_genes`, takes 0.086 s (Java 0.14 s). The night's build fixed the
 dictionaries' cache, which dropped each new entry once full - a small query after large ones read its
@@ -75,7 +75,16 @@ run: `prokn/list_diseases` (54,291 diseases and their labels) in 0.18 s from 0.3
 after the queries before it, Java 0.14 s; the endpoint's own memory after every query once, 1.67 GB
 from 1.47 GB; every answer is the last but one's, byte for byte (`sameday13/`). The scales ontology
 queries' answers, 4.0 GB and 2.2 GB of JSON (Java's 4.9 GB and 2.7 GB), are read by `curl` in 1.9 s
-and 1.5 to 2.0 s: most of their 4.6 s and 3.1 s in the run is the Python client reading them.
+and 1.5 to 2.0 s: most of their 4.6 s and 3.1 s in the run is the Python client reading them. The last
+column's splits among workers a join of groups worked out already and a block, where `spareval`
+builds the join of the groups and probes it with the block - its rows then in their order, each with
+the groups it matches; its optimizer picks the sides by its own estimates, and is run to see - and a
+query whose first pattern has one row at the next: `scales/booking-to-hearing` (418,618 rows joined with
+95,054 groups, on one thread before) in 1.0 s from 3.1 s, Java 20.2 s, and `sockg/avg_temp_increase`
+(the one parameter labelled `air_temp_degc`, then 132,762 measurements of it) in 0.72 s from 2.5 s, Java
+13.1 s; and sends a group's rows to the workers with each term once, not once a row
+(`scales/case-duration`, 2.2 million groups, in 3.2 s from 3.7 s, Java 100 s); every answer is the last
+but one's, byte for byte (`sameday15/`; `sameday14/` the split alone, 29.1 s).
 
 The answers: 100 the same rows as Java's in the same order, 6 the same rows in another order, and the 2
 known differences (the order `GROUP_CONCAT` joins in; which 100 groups a `LIMIT` keeps of a `GROUP BY`
@@ -477,7 +486,7 @@ On the machine the runs were made on, not in this repository, in a working direc
 `runs.tsv` the first asking (one line a run: query, endpoint,
 run, status, seconds, rows, digests of the rows as a set and in order), every answer under `java/` and
 `rust/`; `new6/runs.tsv` the second; `sameday/java/` and `sameday/rust/` the third, with their answers, and
-`sameday/log` how the endpoints were started; `sameday2/rust/` to `sameday13/rust/` the later builds
+`sameday/log` how the endpoints were started; `sameday2/rust/` to `sameday15/rust/` the later builds
 alone (`sameday6/` a build since fixed); the queries as asked, `q/`. The clients,
 `compare_okn.py` and `compare_any.py` (any number of endpoints), `sameday.sh`, which ran the third,
 `rustonly.sh`, and `colstats.py`, which makes a column of the progress table from a run and Java's
