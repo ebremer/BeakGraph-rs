@@ -797,7 +797,10 @@ fn given(dataset: &Dataset<'_>, sent: Option<&SentRows>, made: &Made, start: usi
     let Some(sent) = sent else { return start };
     let mut made = made.borrow_mut();
     made.resize(sent.paths.len(), None);
-    let nodes = |rows: &[(Sent, Sent)]| rows.iter().map(|(s, o)| (s.node(), o.node())).collect::<Vec<_>>();
+    let nodes = |rows: &[(Sent, Sent)]| {
+        let mut terms = Terms::default();
+        rows.iter().map(|(s, o)| (s.node(&mut terms), o.node(&mut terms))).collect::<Vec<_>>()
+    };
     let fast = sent
         .paths
         .iter()
@@ -835,23 +838,35 @@ fn runs_given(runs: usize, threads: usize, rows: usize, sent: Option<&SentRows>)
 enum Sent {
     Object(u64),
     Predicate(u64),
-    Term(ox::Term),
+    Term(Arc<ox::Term>),
     Tuple(Vec<Option<Sent>>),
+}
+
+/// The terms of nodes made into [`Sent`]s, or back, by the node they were
+/// made of: one a term however many rows hold it - a fast path's unit, a
+/// group's count (OKN's `scales/case-duration`, 2.2 million groups) - each
+/// copied once.
+struct Terms<F, T>(std::collections::HashMap<*const F, T, crate::par::FastBuild>);
+
+impl<F, T> Default for Terms<F, T> {
+    fn default() -> Self {
+        Terms(std::collections::HashMap::default())
+    }
 }
 
 impl Sent {
     /// `node` to give a worker; `None` for one no worker can be given.
-    fn of(node: &Node) -> Option<Sent> {
+    fn of(node: &Node, terms: &mut Terms<ox::Term, Arc<ox::Term>>) -> Option<Sent> {
         Some(match node {
             Node::Object(id) => Sent::Object(*id),
             Node::Predicate(id) => Sent::Predicate(*id),
-            Node::Other(t) => Sent::Term((**t).clone()),
+            Node::Other(t) => Sent::Term(Arc::clone(terms.0.entry(Rc::as_ptr(t)).or_insert_with(|| Arc::new((**t).clone())))),
             Node::Tuple(values) => Sent::Tuple(
                 values
                     .iter()
                     .map(|v| match v {
                         None => Some(None),
-                        Some(n) => Sent::of(n).map(Some),
+                        Some(n) => Sent::of(n, terms).map(Some),
                     })
                     .collect::<Option<_>>()?,
             ),
@@ -859,12 +874,12 @@ impl Sent {
         })
     }
 
-    fn node(&self) -> Node {
+    fn node(&self, terms: &mut Terms<ox::Term, Rc<ox::Term>>) -> Node {
         match self {
             Sent::Object(id) => Node::Object(*id),
             Sent::Predicate(id) => Node::Predicate(*id),
-            Sent::Term(t) => Node::Other(Rc::new(t.clone())),
-            Sent::Tuple(values) => Node::Tuple(values.iter().map(|v| v.as_ref().map(Sent::node)).collect()),
+            Sent::Term(t) => Node::Other(Rc::clone(terms.0.entry(Arc::as_ptr(t)).or_insert_with(|| Rc::new((**t).clone())))),
+            Sent::Tuple(values) => Node::Tuple(values.iter().map(|v| v.as_ref().map(|n| n.node(terms))).collect()),
         }
     }
 }
@@ -903,7 +918,8 @@ fn shared_rows(dataset: &Dataset<'_>, predicate: &ox::NamedNode, rows: usize) ->
         if split == Some(i) && pairs.len() != rows {
             return None;
         }
-        paths.push(pairs.iter().map(|(s, o)| Some((Sent::of(s)?, Sent::of(o)?))).collect::<Option<Vec<_>>>()?);
+        let mut terms = Terms::default();
+        paths.push(pairs.iter().map(|(s, o)| Some((Sent::of(s, &mut terms)?, Sent::of(o, &mut terms)?))).collect::<Option<Vec<_>>>()?);
     }
     Some(Some(Arc::new(Given { paths, split })))
 }
@@ -1160,6 +1176,16 @@ fn first_of<'p>(
 /// a triple term.
 fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode, set: &[(Variable, GroundTerm)]) -> Option<usize> {
     let (s, o) = (pattern_node(dataset, &t.subject, set)?, pattern_node(dataset, &t.object, set)?);
+    // A group's rows found already, each its unit and its values: as many as there are groups,
+    // not made to be counted.
+    if let Some(n) = predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE).and_then(|n| n.parse::<usize>().ok()) {
+        if let Some(super::fast::Fast::Rows(rows)) = dataset.state.fast.borrow().get(n) {
+            let unit = super::node_of(dataset.bg, ox::NamedNode::new_unchecked(super::fast::FAST_UNIT).into()).ok()?;
+            if o.is_none() && s.as_ref().is_none_or(|s| *s == unit) {
+                return Some(rows.len());
+            }
+        }
+    }
     let p = dataset.internalize_term(predicate.clone().into()).ok()?;
     Some(dataset.internal_quads_for_pattern(s.as_ref(), Some(&p), o.as_ref(), Some(None)).count())
 }

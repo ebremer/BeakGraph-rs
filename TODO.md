@@ -1169,7 +1169,7 @@ cannot be found.
       split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s; after
       joined groups made for the rows they join and blocks cut by a cross product run apart, 49 s; after a token of its own a worker, 44 s; after groups over a cross product grouped on one side, groups from few rows split a row each and `SAMPLE` on ids, 34 s, Java
       faster on 1, `prokn/alzheimers_associated_genes`, by the run's order; after term caches of 1,048,576, 33.5 s,
-      Java faster on none; after joins of groups found already and first patterns of one row split past, 29.1 s): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
+      Java faster on none; after joins of groups found already and first patterns of one row split past, 29.1 s; after a fast path's rows sent to workers with each term once, 28.6 s): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
       grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
       `STRSTARTS(STR(?v), c)` filters, 2026-12-15) and
@@ -1259,6 +1259,14 @@ cannot be found.
       1.06 s (a `DISTINCT` over 418,618 rows joined with 95,054 groups, one thread's), and
       `sockg/avg_temp_increase` 2.5 s to 0.83 s (the one parameter labelled `air_temp_degc`, then
       132,762 measurements of it, grouped on one thread), 2026-12-16.
+- [x] A fast path's rows given to workers with each term made once, not once a row (its unit, a
+      count), and a group's rows counted, not made, to find the runs: `scales/case-duration` (2.2
+      million groups, sent to the workers from the thread that asked) 3.7 s to 3.1 s, 2026-12-16.
+      `scales/drug-demographics`, which reads no fast path, 0.54 s to 0.60 s in the same build: the
+      index's word reads inlined otherwise (`Data::u64_be`, the same profile). Left: putting the
+      workers' 2.2 million groups together (a quarter of that thread; reserving room in the map and
+      taking the first part whole gained nothing) - split by key among threads, the order put back
+      after.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s
