@@ -55,9 +55,20 @@ const CASES: [Case; 4] = [
 
 impl Case {
     fn options(&self) -> BuildOptions {
-        let arrays =
-            ArrayOptions { min_rows: 3, min_leaves: self.min_leaves, compress: self.compress, only: true, ..ArrayOptions::default() };
-        BuildOptions { arrays: Some(arrays), sequence_index: true, ..BuildOptions::default() }
+        let arrays = {
+            let mut o = ArrayOptions::default();
+            o.min_rows = 3;
+            o.min_leaves = self.min_leaves;
+            o.compress = self.compress;
+            o.only = true;
+            o
+        };
+        {
+            let mut o = BuildOptions::default();
+            o.arrays = Some(arrays);
+            o.sequence_index = true;
+            o
+        }
     }
 
     fn reference_store(&self) -> PathBuf {
@@ -202,7 +213,15 @@ fn v8_stores_built_here_are_the_references() {
         let disk = dir.join(format!("{}-disk.zarr", case.store));
         let work = dir.join("work");
         std::fs::create_dir_all(&work).unwrap();
-        let options = BuildOptions { disk: Some(DiskOptions { workdir: Some(work), ..DiskOptions::default() }), ..case.options() };
+        let options = {
+            let mut o = case.options();
+            o.disk = Some({
+                let mut o = DiskOptions::default();
+                o.workdir = Some(work);
+                o
+            });
+            o
+        };
         convert_with(&[&src], None, &disk, None, &options).unwrap_or_else(|e| panic!("{}, on disk: {e}", case.store));
         same_store(&format!("{} on disk", case.store), &disk, &theirs);
         assert!(files(&disk) == files(&dir.join(format!("{}.zarr", case.store))), "{}: on disk, the in-memory store", case.store);

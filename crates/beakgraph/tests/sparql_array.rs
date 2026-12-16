@@ -62,6 +62,7 @@ impl T {
             ),
             Term::Triple(t) => T::Triple(Box::new([T::of_store(&t.subject), T::of_store(&t.predicate), T::of_store(&t.object)])),
             Term::Sequence(e) => T::Seq(e.iter().map(|x| x.as_ref().map(T::of_store)).collect()),
+            _ => unreachable!("a kind of term this test does not know"),
         }
     }
 
@@ -462,7 +463,13 @@ fn build(data: &[(Option<String>, PathBuf)], dest: &Path, layout: Layout) -> Res
     let mut builder = StoreBuilder::new();
     if let Layout::ArraysOnly { seqindex } = layout {
         // Every numeric sequence its own class's row, however few share its shape.
-        let options = ArrayOptions { min_rows: 1, min_leaves: 1, only: true, ..ArrayOptions::default() };
+        let options = {
+            let mut o = ArrayOptions::default();
+            o.min_rows = 1;
+            o.min_leaves = 1;
+            o.only = true;
+            o
+        };
         builder = builder.arrays(Some(options)).sequence_index(seqindex);
     }
     for (graph, path) in data {

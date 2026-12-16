@@ -43,6 +43,7 @@ use crate::{Error, Result};
 
 /// What the engine may hold in memory, and where it writes the rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiskOptions {
     /// The directory the workspace is made in (`-workdir`); the destination's when `None`.
     pub workdir: Option<PathBuf>,

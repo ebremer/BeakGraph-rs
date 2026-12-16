@@ -32,8 +32,10 @@ use std::time::Duration;
 
 use crate::{Error, Result};
 
+#[doc(hidden)]
 pub mod http;
 mod lws;
+#[doc(hidden)]
 pub mod meta;
 mod page;
 mod rdfwrite;
@@ -41,12 +43,15 @@ mod service;
 mod sha256;
 
 use http::{Exchange, Handler, Request, Server};
+#[doc(hidden)]
 pub use lws::problem;
 use meta::{Model, Refresher};
+#[doc(hidden)]
 pub use service::{CACHE_HEADER, COMMIT_THRESHOLD, CONSTRUCT_MAX_TRIPLES};
 
 /// What to serve, and how.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Config {
     /// A store, or a directory of files and stores.
     pub path: PathBuf,
@@ -109,6 +114,7 @@ enum Mode {
 }
 
 /// What every request shares.
+#[doc(hidden)]
 pub struct State {
     mode: Mode,
     base: Option<String>,

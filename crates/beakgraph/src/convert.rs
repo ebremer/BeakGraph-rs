@@ -11,8 +11,11 @@ use crate::term::Quad;
 use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
 use crate::writer::{DiskOptions, DiskStoreBuilder, StoreBuilder};
 
+pub use crate::arrays::{ArrayOptions, TimeUnit};
+
 /// What a conversion read and wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Converted {
     /// Statements read from the sources.
     pub source_quads: u64,
@@ -24,6 +27,7 @@ pub struct Converted {
 /// sources' common directory when there is none - so that `<>` in `a/x.ttl`
 /// is stored as `a/x.ttl` and the documents' equal relative references stay
 /// the different resources they are.
+#[doc(hidden)]
 pub fn parse_base(source: &Path, sources: &[&Path], root: Option<&Path>) -> String {
     if sources.len() <= 1 {
         return iri::sentinel_base();
@@ -77,6 +81,7 @@ pub fn convert(sources: &[&Path], root: Option<&Path>, dest: &Path, container: O
 
 /// What a build writes besides the dataset: the reference's optional structures.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BuildOptions {
     /// The element index of the sequences (`-seqindex`, SPEC §7.6d).
     pub sequence_index: bool,
@@ -215,6 +220,7 @@ const BATCH: usize = 4096;
 /// document is parsed in pieces at once ([`rdf::read_file_parallel`]), and
 /// several documents are parsed at once, each a thread, up to a few batches
 /// ahead of `sink`; the first error in the documents' order is the one given.
+#[doc(hidden)]
 pub fn read_documents(
     sources: &[&Path],
     root: Option<&Path>,

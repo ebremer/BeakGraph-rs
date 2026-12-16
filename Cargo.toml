@@ -16,7 +16,8 @@ keywords = ["rdf", "hdt", "hdf5", "zarr", "sparql"]
 categories = ["database-implementations", "encoding", "science"]
 
 [workspace.dependencies]
-beakgraph = { path = "crates/beakgraph", version = "0.1.0" }
+# Exactly this version: the command line also uses what the library hides from its API.
+beakgraph = { path = "crates/beakgraph", version = "=0.1.0" }
 
 [profile.release]
 opt-level = 3

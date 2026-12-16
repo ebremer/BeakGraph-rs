@@ -90,6 +90,7 @@ impl ToOx {
                 }
                 node.into()
             }
+            _ => unreachable!("a kind of term this test does not know"),
         }
     }
 }

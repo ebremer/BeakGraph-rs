@@ -24,7 +24,9 @@ mod xmlchar;
 pub(crate) use jsonld::{graph_mem_fast_order, hash_set_order};
 pub use jsonld::{write_graph_jsonld, write_jsonld};
 pub use rdfxml::write_graph_rdfxml;
-pub use turtle::{jena_str_of_triple, write_turtle, write_turtle_pretty, write_turtle_stream};
+#[doc(hidden)]
+pub use turtle::jena_str_of_triple;
+pub use turtle::{write_turtle, write_turtle_pretty, write_turtle_stream};
 
 /// The graph the writers keep VoID statistics in (SPEC §10.1).
 pub const VOID_GRAPH: &str = "urn:x-beakgraph:void";
@@ -41,6 +43,7 @@ pub fn is_metadata_graph(graph: &Term) -> bool {
 
 /// What an export wrote.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Exported {
     /// Statements written.
     pub quads: u64,

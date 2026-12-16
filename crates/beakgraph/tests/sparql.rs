@@ -384,15 +384,31 @@ fn query_options_replace_the_dataset_clauses() {
         _ => panic!(),
     };
     assert_eq!(count(&QueryOptions::default()), 1);
-    let g2 = QueryOptions { default_graphs: vec!["http://ex/g2".into()], ..Default::default() };
+    let g2 = {
+        let mut o = QueryOptions::default();
+        o.default_graphs = vec!["http://ex/g2".into()];
+        o
+    };
     assert_eq!(count(&g2), 1);
-    let both = QueryOptions { default_graphs: vec!["http://ex/g1".into(), "http://ex/g3".into()], ..Default::default() };
+    let both = {
+        let mut o = QueryOptions::default();
+        o.default_graphs = vec!["http://ex/g1".into(), "http://ex/g3".into()];
+        o
+    };
     // The same triple in two graphs of the merge: once.
     assert_eq!(count(&both), 1);
-    let named_only = QueryOptions { named_graphs: vec!["http://ex/g1".into()], ..Default::default() };
+    let named_only = {
+        let mut o = QueryOptions::default();
+        o.named_graphs = vec!["http://ex/g1".into()];
+        o
+    };
     assert_eq!(count(&named_only), 0);
     let union = bg.parse_query("SELECT ?o WHERE { <http://ex/s> <http://ex/p> ?o }").unwrap();
-    let options = QueryOptions { union_default_graph: true, ..Default::default() };
+    let options = {
+        let mut o = QueryOptions::default();
+        o.union_default_graph = true;
+        o
+    };
     let QueryResults::Solutions(s) = bg.evaluate(&union, &options).unwrap() else { panic!() };
     // ex:o in g1, g3 and the blank graph, "o"@en-US in g2: two values.
     assert_eq!(s.count(), 2);

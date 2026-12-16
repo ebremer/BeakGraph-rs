@@ -548,7 +548,11 @@ fn run(target: &str, input: &[u8], store: Option<&BeakGraph>) {
                 }
                 stop.cancel();
             });
-            let options = QueryOptions { cancellation: Some(cancellation), ..QueryOptions::default() };
+            let options = {
+                let mut o = QueryOptions::default();
+                o.cancellation = Some(cancellation);
+                o
+            };
             match bg.evaluate(&query, &options) {
                 Ok(QueryResults::Solutions(s)) => s.take(2000).for_each(drop),
                 Ok(QueryResults::Graph(t)) => t.take(2000).for_each(drop),

@@ -43,7 +43,11 @@ fn bytes_of(store: &Path) -> Vec<(String, Vec<u8>)> {
 
 /// Builds `sources` on `threads` threads into `dest`, giving the error's text when it fails.
 fn build(sources: &[&Path], root: Option<&Path>, dest: &Path, container: Container, threads: usize) -> Result<(), String> {
-    let options = BuildOptions { threads, ..Default::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.threads = threads;
+        o
+    };
     convert_with(sources, root, dest, Some(container), &options).map(|_| ()).map_err(|e| e.to_string())
 }
 

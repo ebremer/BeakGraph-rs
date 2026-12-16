@@ -41,46 +41,81 @@
 //! # std::fs::remove_dir_all(&dir)?;
 //! # Ok::<_, Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! # API
+//!
+//! The API is what this documentation shows: the crate root's types, and the
+//! modules listed below it - building ([`convert`], [`writer`], [`ingest`],
+//! [`rdf`], [`void`]), exporting ([`export`]), checking ([`verify`]), the
+//! dictionary by ids ([`dict`]), and with their features SPARQL (`sparql`),
+//! the endpoint (`endpoint`) and oxrdf's model (`interop`). Until 1.0 a
+//! release that changes it is a new minor version (0.2 after 0.1). What the
+//! documentation does not show - modules and items marked hidden, which this
+//! workspace's command line and tests use - is no part of it and may change in
+//! any release. Errors, the public enums and the option structs are
+//! `#[non_exhaustive]`: match them with a wildcard, and make an option struct
+//! from its `Default`, then set its fields.
 // `unsafe` is for the two memory mappings alone: the store read (`io.rs`) and
 // the blank node labels spilled to a file (`labels.rs`), each allowed where it is.
 #![deny(unsafe_code)]
 // Every public item documented: `cargo ci` turns the warning into an error.
 #![warn(missing_docs)]
 
-pub mod arrays;
-pub mod bits;
-mod cache;
-pub mod cdt;
-pub mod container;
+// The API: what these modules and the re-exports below make public, but for
+// what the documentation hides.
 pub mod convert;
 pub mod dict;
 #[cfg(feature = "endpoint")]
 pub mod endpoint;
-pub mod error;
 pub mod export;
-pub mod find;
-pub mod index;
 pub mod ingest;
 #[cfg(feature = "oxrdf")]
 pub mod interop;
-pub mod io;
-pub mod iri;
-pub mod javafmt;
-mod labels;
-pub mod order;
-pub mod par;
 pub mod rdf;
-pub mod remote;
 #[cfg(feature = "sparql")]
 pub mod sparql;
-pub mod spatial;
-pub mod store;
 pub mod term;
 pub mod verify;
 pub mod void;
 pub mod writer;
 
+// The implementation: public for this workspace's command line, tests and
+// tools, hidden from the documentation, and no part of the API (see "API").
+#[doc(hidden)]
+pub mod arrays;
+#[doc(hidden)]
+pub mod bits;
+mod cache;
+#[doc(hidden)]
+pub mod cdt;
+#[doc(hidden)]
+pub mod container;
+#[doc(hidden)]
+pub mod error;
+#[doc(hidden)]
+pub mod find;
+#[doc(hidden)]
+pub mod index;
+#[doc(hidden)]
+pub mod io;
+#[doc(hidden)]
+pub mod iri;
+#[doc(hidden)]
+pub mod javafmt;
+mod labels;
+#[doc(hidden)]
+pub mod order;
+#[doc(hidden)]
+pub mod par;
+#[doc(hidden)]
+pub mod remote;
+#[doc(hidden)]
+pub mod spatial;
+#[doc(hidden)]
+pub mod store;
+
+pub use container::Container;
 pub use error::{Error, Result};
 pub use find::QuadsMatching;
-pub use store::{BeakGraph, Checked, QuadIds};
+pub use store::{BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, QuadIdIter, QuadIds, UnionQuadIds};
 pub use term::{Direction, Literal, Quad, Term, TripleTerm};

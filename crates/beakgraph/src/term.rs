@@ -109,6 +109,7 @@ pub struct TripleTerm {
 
 /// An RDF term.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Term {
     /// An IRI, absolute or - without a scheme - a document-relative reference kept as written.
     Iri(Arc<str>),
@@ -291,6 +292,7 @@ impl From<Literal> for Term {
 
 /// Whether `iri` starts with an RFC 3986 scheme: `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`.
 /// An IRI without one is a relative reference (SPEC §9.2); the empty string is one.
+#[doc(hidden)]
 pub fn has_scheme(iri: &str) -> bool {
     let bytes = iri.as_bytes();
     if !bytes.first().is_some_and(u8::is_ascii_alphabetic) {

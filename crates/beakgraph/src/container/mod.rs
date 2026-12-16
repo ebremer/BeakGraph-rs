@@ -26,6 +26,7 @@ pub const STORE_GROUP: &str = ".BG";
 
 /// Which container a store is kept in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Container {
     /// One HDF5 file.
     Hdf5,

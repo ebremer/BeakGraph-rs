@@ -550,6 +550,7 @@ impl StoreBuilder {
 /// start; and the sequences' ordinals, ascending within an element and each
 /// once however often the sequence holds it. A function of the sequences
 /// alone, so every writer writes the same bytes.
+#[doc(hidden)]
 pub fn sequence_index(starts: &[u64], elements: &[u64]) -> [Vec<u64>; 3] {
     let mut pairs: Vec<(u64, u64)> = Vec::with_capacity(elements.len());
     for (k, w) in starts.windows(2).enumerate() {

@@ -21,12 +21,15 @@ use crate::term::Term;
 use crate::{Error, Result};
 
 /// Ids of a section the structural pass checks.
+#[doc(hidden)]
 pub const ORDER_SAMPLE: u64 = 128;
 /// Quads of a graph the deep pass looks up again through `GPOS`.
+#[doc(hidden)]
 pub const PROBE_SAMPLE: usize = 64;
 
 /// What a verification found.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Verdict {
     /// What is wrong with the store; empty when nothing is.
     pub problems: Vec<String>,

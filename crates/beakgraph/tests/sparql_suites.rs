@@ -251,6 +251,7 @@ impl T {
             },
             Term::Triple(t) => T::Triple(Box::new([T::of_store(&t.subject), T::of_store(&t.predicate), T::of_store(&t.object)])),
             Term::Sequence(_) => T::Iri(format!("{term}")),
+            _ => unreachable!("a kind of term this test does not know"),
         }
     }
 

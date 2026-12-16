@@ -18,7 +18,11 @@ fn testdata(name: &str) -> PathBuf {
 
 /// Our store of `geo.trig`, with its index or without.
 fn ours(name: &str, spatial: bool) -> BeakGraph {
-    built(name, &BuildOptions { spatial, ..Default::default() })
+    built(name, &{
+        let mut o = BuildOptions::default();
+        o.spatial = spatial;
+        o
+    })
 }
 
 fn built(name: &str, options: &BuildOptions) -> BeakGraph {
@@ -51,7 +55,12 @@ const ON_PIXELS: [&str; 4] = ["PixelSurface", "MajorAxisLength", "MinorAxisLengt
 
 #[test]
 fn the_shape_features_are_the_reference_s() {
-    let bg = built("features", &BuildOptions { spatial: true, features: true, ..Default::default() });
+    let bg = built("features", &{
+        let mut o = BuildOptions::default();
+        o.spatial = true;
+        o.features = true;
+        o
+    });
     let query = format!(
         "SELECT ?s ?p ?o WHERE {{ ?s ?p ?o FILTER(STRSTARTS(STR(?p), '{HAL}pyr/') || ?p IN (<{HAL}centroid>, <{HAL}majorAxis>, <{HAL}minorAxis>)) }}"
     );

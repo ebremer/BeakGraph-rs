@@ -72,7 +72,12 @@ fn reference(name: &str) -> Vec<String> {
 
 fn build(source: &std::path::Path, dest: &str, mode: VoidMode, base: Option<&str>) -> PathBuf {
     let dest = scratch(dest);
-    let options = BuildOptions { void: Some(mode), void_base: base.map(str::to_owned), ..Default::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.void = Some(mode);
+        o.void_base = base.map(str::to_owned);
+        o
+    };
     let converted = convert_with(&[source], None, &dest, None, &options).unwrap();
     let bg = BeakGraph::open(&dest).unwrap();
     // The statistics are indexed, and not counted as source quads.

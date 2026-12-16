@@ -38,7 +38,15 @@ const CASES: [Case; 3] = [
 
 impl Case {
     fn options(&self, compress: bool) -> ArrayOptions {
-        ArrayOptions { min_rows: self.min_rows, min_leaves: self.min_leaves, compress, time_unit: self.unit, only: false }
+        {
+            let mut o = ArrayOptions::default();
+            o.min_rows = self.min_rows;
+            o.min_leaves = self.min_leaves;
+            o.compress = compress;
+            o.time_unit = self.unit;
+            o.only = false;
+            o
+        }
     }
 
     fn layouts(&self) -> Vec<bool> {
@@ -104,7 +112,11 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn build(source: &Path, dest: &Path, arrays: Option<ArrayOptions>) {
-    let options = BuildOptions { arrays, ..BuildOptions::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.arrays = arrays;
+        o
+    };
     convert_with(&[source], None, dest, None, &options).unwrap_or_else(|e| panic!("building {}: {e}", dest.display()));
 }
 
@@ -283,6 +295,7 @@ fn regenerate_oracle_fixtures() {
                 TimeUnit::Ms => "ms",
                 TimeUnit::Us => "us",
                 TimeUnit::Ns => "ns",
+                _ => unreachable!("a unit the reference does not write"),
             };
             let status = std::process::Command::new("java")
                 .args(["-cp", classpath.trim(), "com.ebremer.beakgraph.hdf5.writers.Oracle"])

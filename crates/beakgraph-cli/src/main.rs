@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use beakgraph::BeakGraph;
-use beakgraph::arrays::{ArrayOptions, TimeUnit};
-use beakgraph::container::Container;
+use beakgraph::Container;
+use beakgraph::convert::{ArrayOptions, TimeUnit};
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::{Exported, has_named_graphs, write_jsonld, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
@@ -282,7 +282,7 @@ fn main() -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    beakgraph::rdf::jsonld::allow_remote_contexts(options.json_ld_remote);
+    beakgraph::rdf::allow_remote_contexts(options.json_ld_remote);
     let code = if let Some(path) = &options.endpoint {
         run_endpoint(&options, path)
     } else if let Some(path) = &options.verify {
@@ -425,7 +425,11 @@ fn run_query(options: &Options, query: &str) -> u8 {
         if options.base.is_some() {
             bg.set_base(options.base.as_deref())?;
         }
-        let mut query_options = beakgraph::sparql::QueryOptions { plain: options.plain, ..Default::default() };
+        let mut query_options = {
+            let mut o = beakgraph::sparql::QueryOptions::default();
+            o.plain = options.plain;
+            o
+        };
         if let Some(limit) = limit {
             let switch = beakgraph::sparql::Cancellation::new();
             query_options.cancellation = Some(switch.clone());
@@ -715,12 +719,14 @@ fn disk_options(options: &Options) -> Option<DiskOptions> {
     }
     let first = method == 1;
     let defaults = DiskOptions::default();
-    Some(DiskOptions {
-        workdir: options.workdir.clone(),
-        spill_bytes: options.spill_mb.map_or(defaults.spill_bytes, |mb| mb << 20),
-        term_batch: options.term_batch.unwrap_or(if first { 262_144 } else { defaults.term_batch }),
-        id_batch: options.id_batch.unwrap_or(if first { 2 << 20 } else { defaults.id_batch }),
-        fan_in: options.fan_in.unwrap_or(if first { 64 } else { defaults.fan_in }).max(2),
+    Some({
+        let mut o = DiskOptions::default();
+        o.workdir = options.workdir.clone();
+        o.spill_bytes = options.spill_mb.map_or(defaults.spill_bytes, |mb| mb << 20);
+        o.term_batch = options.term_batch.unwrap_or(if first { 262_144 } else { defaults.term_batch });
+        o.id_batch = options.id_batch.unwrap_or(if first { 2 << 20 } else { defaults.id_batch });
+        o.fan_in = options.fan_in.unwrap_or(if first { 64 } else { defaults.fan_in }).max(2);
+        o
     })
 }
 
@@ -741,12 +747,14 @@ fn array_options(options: &Options) -> Result<Option<ArrayOptions>, String> {
     };
     let unit = options.arrays_time_unit.as_deref().unwrap_or("us");
     let time_unit = TimeUnit::of(unit).ok_or_else(|| format!("-arrays-time-unit is s, ms, us or ns, not '{unit}'"))?;
-    Ok(Some(ArrayOptions {
-        min_rows: int("-arrays-min-rows", &options.arrays_min_rows, 16)?,
-        min_leaves: int("-arrays-min", &options.arrays_min, 2)?,
-        compress: options.arrays_compress,
-        time_unit,
-        only: options.arrays_only,
+    Ok(Some({
+        let mut o = ArrayOptions::default();
+        o.min_rows = int("-arrays-min-rows", &options.arrays_min_rows, 16)?;
+        o.min_leaves = int("-arrays-min", &options.arrays_min, 2)?;
+        o.compress = options.arrays_compress;
+        o.time_unit = time_unit;
+        o.only = options.arrays_only;
+        o
     }))
 }
 
@@ -758,21 +766,23 @@ fn run_convert(options: &Options) -> u8 {
             return 1;
         }
     };
-    let build = BuildOptions {
-        sequence_index: options.seqindex,
-        void: if options.void {
+    let build = {
+        let mut o = BuildOptions::default();
+        o.sequence_index = options.seqindex;
+        o.void = if options.void {
             Some(VoidMode::Exact)
         } else if options.voidsketch {
             Some(VoidMode::Sketch)
         } else {
             None
-        },
-        void_base: options.voidbase.clone().filter(|b| !b.trim().is_empty()),
-        threads: options.cores,
-        disk: disk_options(options),
-        spatial: options.spatial,
-        features: options.features,
-        arrays,
+        };
+        o.void_base = options.voidbase.clone().filter(|b| !b.trim().is_empty());
+        o.threads = options.cores;
+        o.disk = disk_options(options);
+        o.spatial = options.spatial;
+        o.features = options.features;
+        o.arrays = arrays;
+        o
     };
     if options.features && !options.spatial {
         eprintln!("Error: -features needs -spatial\n\n{USAGE}");

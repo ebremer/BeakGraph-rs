@@ -138,7 +138,8 @@ write_results(results, QueryResultsFormat::Json, std::io::stdout().lock())?;
 
 // the protocol's default-graph-uri and named-graph-uri replace the query's FROM and FROM NAMED
 let query = bg.parse_query("SELECT * WHERE { ?s ?p ?o }")?;
-let options = QueryOptions { default_graphs: vec!["http://example.org/g1".into()], ..Default::default() };
+let mut options = QueryOptions::default();
+options.default_graphs = vec!["http://example.org/g1".into()];
 let results = bg.evaluate(&query, &options)?;
 ```
 

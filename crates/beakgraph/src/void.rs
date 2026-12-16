@@ -31,6 +31,7 @@ const SD: &str = "http://www.w3.org/ns/sparql-service-description#";
 
 /// How distinct nodes are counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum VoidMode {
     /// Every node held: exact counts (`-void`).
     Exact,
@@ -39,10 +40,12 @@ pub enum VoidMode {
 }
 
 /// Distinct nodes a counter holds in [`VoidMode::Sketch`] before it spills into a sketch.
+#[doc(hidden)]
 pub const SKETCH_EXACT_LIMIT: usize = 1 << 16;
 
 /// The statistics of a build, quad by quad.
 #[derive(Debug)]
+#[doc(hidden)]
 pub struct VoidStats {
     dataset: String,
     limit: usize,
@@ -328,6 +331,7 @@ const M: usize = 1 << P;
 /// choosing one and the rest's leading zeros its rank, with linear counting
 /// for small cardinalities.
 #[derive(Debug)]
+#[doc(hidden)]
 pub struct HyperLogLog {
     registers: Box<[u8]>,
 }
@@ -375,6 +379,7 @@ impl HyperLogLog {
 }
 
 /// splitmix64's finalizer.
+#[doc(hidden)]
 pub fn mix64(z: u64) -> u64 {
     let z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
     let z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
@@ -395,6 +400,7 @@ fn poly(seed: u64, s: &str) -> u64 {
 /// The reference's hash of a node (`DistinctNodeCounter.hash`): a polynomial
 /// over its kind and text, structural for triple terms and sequences,
 /// finished by [`mix64`].
+#[doc(hidden)]
 pub fn node_hash(term: &Term) -> u64 {
     let h = match term {
         Term::Iri(iri) => poly(11, iri),
@@ -430,6 +436,7 @@ pub fn node_hash(term: &Term) -> u64 {
 
 /// Counts what the statistics of `quads` would say, by predicate: a helper
 /// for tests and tools that read a statistics graph back.
+#[doc(hidden)]
 pub fn counts(quads: &[Quad]) -> HashMap<String, Vec<String>> {
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
     for q in quads {

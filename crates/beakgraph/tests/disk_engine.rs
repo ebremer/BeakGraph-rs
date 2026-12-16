@@ -47,14 +47,24 @@ fn bytes_of(store: &Path) -> Vec<(String, Vec<u8>)> {
 /// and merges them two or three at a time, in passes.
 fn budgets(workdir: &Path, quads: usize) -> Vec<DiskOptions> {
     let records = (quads / 10).max(3);
-    let tiny = |bytes: usize, fan_in: usize| DiskOptions {
-        workdir: Some(workdir.to_owned()),
-        spill_bytes: bytes,
-        term_batch: records,
-        id_batch: records,
-        fan_in,
+    let tiny = |bytes: usize, fan_in: usize| {
+        let mut o = DiskOptions::default();
+        o.workdir = Some(workdir.to_owned());
+        o.spill_bytes = bytes;
+        o.term_batch = records;
+        o.id_batch = records;
+        o.fan_in = fan_in;
+        o
     };
-    vec![DiskOptions { workdir: Some(workdir.to_owned()), ..Default::default() }, tiny(usize::MAX, 2), tiny(records * 40, 3)]
+    vec![
+        {
+            let mut o = DiskOptions::default();
+            o.workdir = Some(workdir.to_owned());
+            o
+        },
+        tiny(usize::MAX, 2),
+        tiny(records * 40, 3),
+    ]
 }
 
 fn same_as_in_memory(name: &str, sources: &[PathBuf], root: Option<&Path>, quads: usize, options: BuildOptions) {
@@ -68,7 +78,12 @@ fn same_as_in_memory(name: &str, sources: &[PathBuf], root: Option<&Path>, quads
         let expected = bytes_of(&memory);
         for (i, disk) in budgets(&work, quads).into_iter().enumerate() {
             let built = dir.join(format!("disk{i}{}", container.suffix()));
-            let opts = BuildOptions { disk: Some(disk.clone()), threads: if i == 1 { 1 } else { 0 }, ..options.clone() };
+            let opts = {
+                let mut o = options.clone();
+                o.disk = Some(disk.clone());
+                o.threads = if i == 1 { 1 } else { 0 };
+                o
+            };
             convert_with(&refs, root, &built, Some(container), &opts).unwrap_or_else(|e| panic!("{name}, {disk:?}: {e}"));
             assert!(bytes_of(&built) == expected, "{name}: the disk engine's store differs with {disk:?} ({container:?})");
             assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0, "{name}: the workspace is removed");
@@ -82,22 +97,18 @@ fn every_fixture_is_the_in_memory_store() {
     same_as_in_memory("gen", &[testdata("gen/gen.src.nq.gz")], None, 40_000, BuildOptions::default());
     // Triple terms, sequences, numbers stored by value, relative IRIs, base directions.
     same_as_in_memory("rich", &[testdata("rich/rich.trig")], None, 400, BuildOptions::default());
-    same_as_in_memory(
-        "rich-seqindex",
-        &[testdata("rich/rich.trig")],
-        None,
-        400,
-        BuildOptions { sequence_index: true, ..Default::default() },
-    );
+    same_as_in_memory("rich-seqindex", &[testdata("rich/rich.trig")], None, 400, {
+        let mut o = BuildOptions::default();
+        o.sequence_index = true;
+        o
+    });
     same_as_in_memory("stress", &[testdata("stress/stress.nt.gz")], None, 5_780, BuildOptions::default());
     same_as_in_memory("appendix", &[testdata("appendix_a/appendixA.trig")], None, 40, BuildOptions::default());
-    same_as_in_memory(
-        "void",
-        &[testdata("appendix_a/appendixA.trig")],
-        None,
-        40,
-        BuildOptions { void: Some(VoidMode::Exact), ..Default::default() },
-    );
+    same_as_in_memory("void", &[testdata("appendix_a/appendixA.trig")], None, 40, {
+        let mut o = BuildOptions::default();
+        o.void = Some(VoidMode::Exact);
+        o
+    });
 }
 
 #[test]
@@ -112,7 +123,11 @@ fn sequences_and_an_empty_store_are_the_in_memory_ones() {
     let probe = scratch("probe");
     sources.retain(|p| convert_with(&[p.as_path()], None, &probe.join("p.h5"), Some(Container::Hdf5), &BuildOptions::default()).is_ok());
     assert!(sources.len() > 20, "the suite's documents are there: {}", sources.len());
-    same_as_in_memory("arrays", &sources, Some(&testdata("")), 400, BuildOptions { sequence_index: true, ..Default::default() });
+    same_as_in_memory("arrays", &sources, Some(&testdata("")), 400, {
+        let mut o = BuildOptions::default();
+        o.sequence_index = true;
+        o
+    });
     let empty = scratch("empty-source").join("empty.nt");
     std::fs::write(&empty, "").unwrap();
     same_as_in_memory("empty", &[empty], None, 1, BuildOptions::default());
@@ -138,8 +153,20 @@ fn native_arrays_are_the_in_memory_ones() {
     for (tag, only, compress, seqindex) in
         [("arrays", false, false, false), ("arrays-only", true, false, true), ("arrays-only-compressed", true, true, false)]
     {
-        let arrays = ArrayOptions { min_rows: 2, min_leaves: 2, compress, only, ..ArrayOptions::default() };
-        let options = BuildOptions { arrays: Some(arrays), sequence_index: seqindex, ..Default::default() };
+        let arrays = {
+            let mut o = ArrayOptions::default();
+            o.min_rows = 2;
+            o.min_leaves = 2;
+            o.compress = compress;
+            o.only = only;
+            o
+        };
+        let options = {
+            let mut o = BuildOptions::default();
+            o.arrays = Some(arrays);
+            o.sequence_index = seqindex;
+            o
+        };
         for source in &all {
             let name = format!("{tag}-{}", source.file_stem().unwrap().to_string_lossy());
             same_as_in_memory(&name, std::slice::from_ref(source), None, 400, options.clone());
@@ -161,13 +188,15 @@ fn what_cannot_be_stored_is_refused_alike() {
     )
     .unwrap();
     let memory = convert_with(&[source.as_path()], None, &dir.join("m.h5"), None, &BuildOptions::default());
-    let disk = convert_with(
-        &[source.as_path()],
-        None,
-        &dir.join("d.h5"),
-        None,
-        &BuildOptions { disk: Some(DiskOptions { workdir: Some(dir.clone()), ..Default::default() }), ..Default::default() },
-    );
+    let disk = convert_with(&[source.as_path()], None, &dir.join("d.h5"), None, &{
+        let mut o = BuildOptions::default();
+        o.disk = Some({
+            let mut o = DiskOptions::default();
+            o.workdir = Some(dir.clone());
+            o
+        });
+        o
+    });
     assert_eq!(memory.is_ok(), disk.is_ok(), "{memory:?} / {disk:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -15,12 +15,14 @@ use crate::term::{Direction, Literal, Term, XSD};
 use crate::{Error, Result};
 
 /// How deep triple terms and sequences may nest (SPEC §9.5).
+#[doc(hidden)]
 pub const MAX_NESTING: usize = 1000;
 
 /// The `datatypes` column's values (SPEC §7.4). The ordinals are on-disk
 /// values: appended to, never reordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum DataType {
     /// A blank node: no payload, its label regenerated from its id.
     Bnode = 0,
@@ -68,6 +70,7 @@ impl DataType {
 }
 
 /// The blank node label a reader gives an id: `b` and the id in 20 digits (SPEC §7.6).
+#[doc(hidden)]
 pub fn blank_node_label(id: u64) -> String {
     format!("b{id:020}")
 }
@@ -156,6 +159,7 @@ fn raw_values(group: &Group, name: &str, element: u64) -> Result<Option<Data>> {
 
 /// One sorted section of the dictionary (SPEC §7.2).
 #[derive(Debug)]
+#[doc(hidden)]
 pub struct Section {
     path: String,
     len: u64,

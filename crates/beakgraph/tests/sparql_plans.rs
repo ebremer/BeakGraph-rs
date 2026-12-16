@@ -15,7 +15,11 @@ fn testdata(path: &str) -> PathBuf {
 
 /// The answer as text: rows sorted unless the query orders them; an error as "error".
 fn answer(bg: &BeakGraph, query: &str, plain: bool) -> String {
-    let options = QueryOptions { plain, ..Default::default() };
+    let options = {
+        let mut o = QueryOptions::default();
+        o.plain = plain;
+        o
+    };
     let run = || -> beakgraph::Result<String> {
         let parsed = bg.parse_query(query)?;
         Ok(match bg.evaluate(&parsed, &options)? {
@@ -915,7 +919,11 @@ fn a_minus_that_is_a_not_exists_is_looked_up() {
     let source = dir.join("minus.nt");
     std::fs::write(&source, nt).unwrap();
     let store = dir.join("minus.h5");
-    let options = BuildOptions { void: Some(VoidMode::Exact), ..Default::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.void = Some(VoidMode::Exact);
+        o
+    };
     convert_with(&[source.as_path()], None, &store, None, &options).unwrap();
     let bg = BeakGraph::open(&store).unwrap();
     let looked_up = [
@@ -986,7 +994,11 @@ fn a_grouped_subquery_before_triples_is_run_once() {
     let source = dir.join("kept.nt");
     std::fs::write(&source, nt).unwrap();
     let store = dir.join("kept.h5");
-    let options = BuildOptions { void: Some(VoidMode::Exact), ..Default::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.void = Some(VoidMode::Exact);
+        o
+    };
     convert_with(&[source.as_path()], None, &store, None, &options).unwrap();
     let bg = BeakGraph::open(&store).unwrap();
     let grouped = "{ SELECT ?e ?d (SUM(?v) AS ?total) WHERE { ?s ex:unit ?e ; ex:date ?d ; ex:value ?v ; ex:taken ?t FILTER(?d = ?t) } GROUP BY ?e ?d }";
@@ -1066,7 +1078,11 @@ fn a_group_from_workers_is_one_threads() {
         "SELECT ?u (SUM(?v * ?k) AS ?t) WHERE { BIND(2 AS ?k) BIND(\"x\" AS ?x) ?s ex:unit ?u ; ex:value ?v FILTER(?v > ?k) } GROUP BY ?u",
     ];
     let rows = |q: &str, one_thread: bool| -> Vec<Vec<Option<String>>> {
-        let options = QueryOptions { one_thread, ..Default::default() };
+        let options = {
+            let mut o = QueryOptions::default();
+            o.one_thread = one_thread;
+            o
+        };
         let QueryResults::Solutions(solutions) = bg.evaluate(&bg.parse_query(q).unwrap(), &options).unwrap() else { panic!("rows") };
         solutions.map(|s| s.unwrap().values().iter().map(|t| t.as_ref().map(ToString::to_string)).collect()).collect()
     };

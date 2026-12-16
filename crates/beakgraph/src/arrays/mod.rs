@@ -42,6 +42,7 @@ pub const ARRAYS: &str = "arrays";
 /// What a record class's `xsd:dateTime` column counts since 1970-01-01T00:00:00
 /// (`-arrays-time-unit`), one unit a store.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TimeUnit {
     /// Seconds.
     S,
@@ -104,6 +105,7 @@ impl TimeUnit {
 
 /// `-arrays` and its settings (the reference's `SequenceArrays.Options`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ArrayOptions {
     /// Rows an outer length (a record signature) needs for a class of its own (`-arrays-min-rows`, 16).
     pub min_rows: u64,

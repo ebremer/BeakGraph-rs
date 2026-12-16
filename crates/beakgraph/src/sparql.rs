@@ -114,6 +114,7 @@ pub use seq::{SEQUENCE, sequence_of};
 /// parameters, which replace the query's `FROM` and `FROM NAMED` when either
 /// is given, and Jena's union default graph.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct QueryOptions {
     /// `default-graph-uri`: the graphs whose merge is the default graph.
     pub default_graphs: Vec<String>,
@@ -833,6 +834,7 @@ fn fill_term(t: &TermPattern, solution: &QuerySolution, blanks: &mut HashMap<Str
 }
 
 /// An answer as [`BeakGraph::evaluate_then`] hands it over.
+#[non_exhaustive]
 pub enum Answer<'a> {
     /// Results, to be read.
     Results(QueryResults<'a>),

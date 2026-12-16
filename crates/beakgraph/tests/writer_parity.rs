@@ -188,7 +188,11 @@ fn rich_fixture() {
 #[test]
 fn rich_fixture_with_the_element_index() {
     // `-seqindex` (SPEC §7.6d): the transpose of the sequences, after `sequenceElements`.
-    let options = BuildOptions { sequence_index: true, ..BuildOptions::default() };
+    let options = {
+        let mut o = BuildOptions::default();
+        o.sequence_index = true;
+        o
+    };
     build_with("rich-seqindex", "write/rich.src.nq", "write/rich-seqindex.zarr", false, &options);
 }
 

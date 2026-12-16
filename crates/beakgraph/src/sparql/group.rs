@@ -162,7 +162,7 @@ pub(super) struct Plan {
     /// The separators of the `GROUP_CONCAT`s.
     separators: Vec<String>,
     /// Rows that begin at given values of one slot rather than at the first
-    /// pattern's rows: the slot, and its ids, sorted ([`plan_seeded`]).
+    /// pattern's rows: the slot, and its ids, sorted ([`seeded`]).
     seed: Option<(usize, Vec<u64>)>,
     /// The groups kept, by their keys' ids; all when `None`.
     allowed: Option<HashSet<Box<[Option<u64>]>, FastBuild>>,

@@ -102,6 +102,16 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- The library's API, for a first release: what the documentation shows. The modules `convert`, `dict`,
+  `export`, `ingest`, `rdf`, `term`, `verify`, `void` and `writer`, and with their features `sparql`,
+  `endpoint` and `interop`; at the root `BeakGraph`, its iterators, the terms, `Container`, `Error` and
+  the format versions. The implementation's modules (`bits`, `index`, `io`, `order`, `par`, `store`, ...)
+  and items stay public for the command line and the tests but are hidden from the documentation and are
+  no part of the API. `Error`, the public enums and the option structs (`BuildOptions`, `QueryOptions`,
+  the endpoint's `Config`, `DiskOptions`, `ArrayOptions`) and result structs are `#[non_exhaustive]`: an
+  option struct is made from its `Default` and its fields set. `ArrayOptions` and `TimeUnit` are
+  `convert`'s, `Statement` and `allow_remote_contexts` `rdf`'s. The command line takes the library at
+  exactly its own version.
 - SPARQL: a sequence whose left side is a group or a sort - a subquery that aggregates, one sorted and
   cut by a `LIMIT` - at the top of the query with nothing before it is run once. The planner runs that
   side to order the triples after it against its first row, which comes only with its last; its rows

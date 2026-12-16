@@ -20,6 +20,7 @@ use crate::{Error, Result};
 /// The canonical term of a literal the format stores by value (SPEC §9.3):
 /// `"042"^^xsd:int` is `"42"^^xsd:int`. `None` for every other literal, an
 /// ill-typed one among them, which is stored as it is written.
+#[doc(hidden)]
 pub fn canonical_numeric(literal: &Literal) -> Option<Literal> {
     let local = literal.datatype().strip_prefix(XSD)?;
     if literal.language().is_some() {

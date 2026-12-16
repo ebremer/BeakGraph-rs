@@ -1,10 +1,18 @@
 //! Reading RDF documents.
 
+#[doc(hidden)]
 pub mod jsonld;
+#[doc(hidden)]
 pub mod ntriples;
+#[doc(hidden)]
 pub mod rdfxml;
+#[doc(hidden)]
 pub mod turtle;
+#[doc(hidden)]
 pub mod xml;
+
+pub use jsonld::allow_remote_contexts;
+pub use ntriples::Statement;
 
 /// A language tag in the case the reference's Jena gives it (and stores, and
 /// sorts by) - its `LangTagX.formatLanguageTag`. `EN-us` and `en-US` are one
@@ -15,6 +23,7 @@ pub mod xml;
 /// lower case; a private-use tag, `x-...`, all in lower case. A tag it does
 /// not take, but which is letters, digits and hyphens, is written by the
 /// lengths of its subtags; anything else stays as it is.
+#[doc(hidden)]
 pub fn format_language_tag(tag: &str) -> String {
     if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return tag.to_owned();
@@ -326,6 +335,7 @@ mod tests {
 
 /// The syntax of an RDF document, told by its file name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Syntax {
     /// `.nt`
     NTriples,
@@ -343,6 +353,7 @@ pub enum Syntax {
 
 /// How a source file is packed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Packing {
     /// As it is.
     Plain,

@@ -98,6 +98,7 @@ impl BeakGraph {
     }
 
     /// Opens the store in `bg`, the `.BG` group of an open container.
+    #[doc(hidden)]
     pub fn from_group(bg: &Group, container: Container) -> Result<Self> {
         // A file with no formatVersion attribute is version 1 (SPEC §4.1).
         let format_version = if bg.has_attr("formatVersion") { bg.int_attr("formatVersion")? } else { 1 };
@@ -208,11 +209,13 @@ impl BeakGraph {
     }
 
     /// The `GSPO` index.
+    #[doc(hidden)]
     pub fn gspo(&self) -> &Index {
         &self.gspo
     }
 
     /// The `GPOS` index.
+    #[doc(hidden)]
     pub fn gpos(&self) -> &Index {
         &self.gpos
     }

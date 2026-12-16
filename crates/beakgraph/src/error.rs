@@ -4,6 +4,7 @@ use std::fmt;
 
 /// What can go wrong reading or writing a store.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The operating system refused a read or a write.
     Io(std::io::Error),
