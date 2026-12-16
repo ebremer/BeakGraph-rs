@@ -1203,7 +1203,13 @@ cannot be found.
       narrowed by samples of the superblock counts (soc_stock 0.51 s to 0.39 s, PFAS 6.6 s to 4.4 s) -
       and a grouped or sorted subquery before triples run once, its rows kept for the planner's looks
       and the query (avg_soc_stock_by_state 4.0 s to 2.0 s, booking-to-hearing 17 s to 13 s). A release build with fat LTO, one codegen unit
-      and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is.
+      and `x86-64-v4`, tried on 18 of the examples, was 1 to 2% faster: kept as it is. A cursor a
+      thread keeps in each index, a lookup whose id is no smaller than the last one's starting where that
+      one went (steps of 1, 2, 4, ... rows, a run a few rows on stepped to without `select1`), tried
+      2026-12-16 on 14 of the examples: 2 to 10% faster on half of them, PFAS 4% slower, 1 to 2% in all -
+      most lookups' ids do not come rising and near; not kept (`tests/lookups.rs`, which it passed, kept).
+      Each worker's own cancellation token, 2026-12-16: spareval clones it at each lookup, and the workers'
+      one shared token was a fifth of the sockg changes of SOC; 10 to 20% on the split queries.
 - [x] Aggregates split among workers beyond `GroupOnIds`'s shapes (2026-12-15): a group that runs
       once takes its rows from workers, in one thread's order, aggregated by `spareval` on the
       thread that asked (`parallel::group`; the sockg changes of SOC 15.7 s to 5.2 s).
