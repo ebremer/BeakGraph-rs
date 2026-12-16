@@ -414,7 +414,7 @@ pub struct Dictionary {
     predicates: Option<Section>,
     literals: Option<Section>,
     /// What `locate` found, by id space (entity, predicate, object): the
-    /// reference's search cache, of the same size.
+    /// reference's search cache.
     located: [Cache<Term, Option<u64>>; 3],
     /// What `term` made of an id, by id space.
     extracted: [Cache<u64, Term>; 3],
@@ -426,8 +426,13 @@ pub struct Dictionary {
 }
 
 /// Terms each of a dictionary's caches holds, in weight (a term weighs 1,
-/// and 1 more for each 256 bytes of text): the reference's 65,536.
-const CACHED_TERMS: u64 = 65_536;
+/// and 1 more for each 256 bytes of text). The reference keeps 65,536, in
+/// caches that admit an entry by how often it is asked for; this one keeps
+/// what came last, and a query that writes more terms than it holds (OKN's
+/// `prokn/list_diseases`: 54,291 diseases and their labels, all object ids)
+/// found none of them kept on its next run (0.45 s, 0.17 s with 1,048,576).
+/// A cache fills only as terms are asked for.
+const CACHED_TERMS: u64 = 1 << 20;
 
 fn space_no(space: IdSpace) -> usize {
     match space {

@@ -1168,7 +1168,8 @@ cannot be found.
       all; after the JSON writer and the parallel groups, 129 s; after the streamed answers and the
       split at a fast path's rows, 82 s; after a `MINUS` looked up as a `NOT EXISTS` and concatenations on ids, 73 s; after
       joined groups made for the rows they join and blocks cut by a cross product run apart, 49 s; after a token of its own a worker, 44 s; after groups over a cross product grouped on one side, groups from few rows split a row each and `SAMPLE` on ids, 34 s, Java
-      faster on 1, `prokn/alzheimers_associated_genes`, by the run's order): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
+      faster on 1, `prokn/alzheimers_associated_genes`, by the run's order; after term caches of 1,048,576, 33.5 s,
+      Java faster on none): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
       `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
       grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
       `STRSTARTS(STR(?v), c)` filters, 2026-12-15) and
@@ -1242,6 +1243,14 @@ cannot be found.
       with a timezone and without, are left to the evaluator. `sockg/avg_temp_increase` 5.4 s to 2.5 s:
       its subquery's 856 groups, aggregated on one thread from the workers' rows, 2.95 s to 0.17 s,
       2026-12-16.
+- [x] Term caches of 1,048,576 rather than the reference's 65,536 (2026-12-16). Ours keeps what came
+      last, the reference's admits by how often a term is asked for; a query that writes more terms than
+      it holds found none kept on its next run: `prokn/list_diseases` (54,291 diseases and their labels,
+      all object ids) 0.45 s to 0.17 s, `prokn/alzheimers_associated_genes` after the examples before it
+      in the full run 0.22 s to 0.086 s (its filter reads every disease's label; 0.07 s on a fresh
+      endpoint). The endpoint's own memory after every example once, 1.47 GB to 1.67 GB. Still decoded
+      each time a term is not kept: a label of 64 bytes or more is a zstd frame of its own, and building
+      its Huffman and FSE tables was half of `list_diseases`'s time.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s
