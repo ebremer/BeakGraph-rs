@@ -1,11 +1,13 @@
 //! Aggregates over joins, on ids, in workers: the reference's `GroupOnIds`.
 //!
 //! A `GROUP BY` of plain variables (or none) whose aggregates are counts,
-//! `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, or `SUM`, `AVG`, `MIN`
-//! and `MAX` of a variable, over a block of triple patterns in the active
-//! graph, with `OPTIONAL` blocks of triple patterns after them and filters
-//! that compare a variable of the block with a number (`?v > 5`, `?v <=
-//! 2.5e0`, ... and their conjunctions), is answered here rather than by the
+//! `COUNT(*)`, `COUNT(?v)` and `COUNT(DISTINCT ?v)`, `SUM`, `AVG`, `MIN`
+//! and `MAX` of a variable, or `GROUP_CONCAT` of one, `DISTINCT` or not, over
+//! a block of triple patterns in the active graph, with `OPTIONAL` blocks of
+//! triple patterns after them and filters that compare a variable of the
+//! block with a number (`?v > 5`, `?v <= 2.5e0`, ...) or ask that its string
+//! begin with a constant's (`STRSTARTS(STR(?v), STR(<iri>))`), and their
+//! conjunctions, is answered here rather than by the
 //! evaluator: the rows are read as the ids they are stored as, joined by index
 //! lookups, filtered, and aggregated, and the groups found are handed to the
 //! evaluator as one reserved pattern whose rows are the groups, so that
@@ -23,6 +25,12 @@
 //!   rows.
 //! - **`MIN` and `MAX`** are Jena's `AccMin` and `AccMax` (`stored`): the
 //!   stored terms compared by `ORDER BY`'s order, the first of equals kept.
+//! - **`GROUP_CONCAT`** is of `STR` of its values (`scope` makes it so, as
+//!   Jena's `AccGroupConcat` reads them), the lexical form as stored
+//!   (`EXACT_STR`): the strings joined in the order of the rows, a
+//!   `DISTINCT` one's each once where first met, compared as strings, as
+//!   `spareval`'s `DISTINCT` compares `STR`'s values. A blank node's string is
+//!   the label it goes out with: where one is met, the evaluator answers.
 //! - **A missing value**, or one `SUM` or `AVG` cannot read as a number,
 //!   fails its aggregate, as it fails the evaluator's.
 //! - **A filter** compares as the evaluator compares: the stored term made the
@@ -45,7 +53,9 @@
 //! order does not order transitively (dates of one kind it does); two distinct
 //! terms equal in that order; exact values added after a double in a part
 //! that was not the first - the query is left to the evaluator, as are a key
-//! that is an expression, `DISTINCT` in an aggregate but a count, a `GRAPH`,
+//! that is an expression, `DISTINCT` in an aggregate but a count or a
+//! `GROUP_CONCAT`, a `GROUP_CONCAT` with an `OPTIONAL` (whose rows may come
+//! in another order than its left join gives them), a `GRAPH`,
 //! a `UNION`, a merged default graph, a pattern after an `OPTIONAL`, a filter
 //! over what an `OPTIONAL` binds, and a variable both predicate and subject
 //! or object.
@@ -54,6 +64,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use oxrdf::{Literal, Variable};
@@ -70,6 +81,8 @@ use crate::BeakGraph;
 use crate::par::FastHasher;
 
 type FastBuild = BuildHasherDefault<FastHasher>;
+
+const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 
 /// The rows of the first pattern read at once, then divided among the threads.
 const BATCH: usize = 1 << 18;
@@ -94,12 +107,20 @@ enum Op {
     Ge,
 }
 
-/// `?v op c`: the variable's slot, and the constant as the evaluator holds it.
+/// A filter on a variable's slot.
 #[derive(Clone)]
 struct Test {
     slot: usize,
-    op: Op,
-    constant: ExpressionTerm,
+    check: Check,
+}
+
+/// What a filter asks of a value.
+#[derive(Clone)]
+enum Check {
+    /// `?v op c`: the constant as the evaluator holds it.
+    Compare { op: Op, constant: ExpressionTerm },
+    /// `STRSTARTS(STR(?v), "c")`: the string `STR` makes of the value begins with `c`.
+    Starts(String),
 }
 
 /// An aggregate, of a variable's slot.
@@ -119,6 +140,10 @@ enum Agg {
     Min(usize),
     /// `MAX(?v)`
     Max(usize),
+    /// `GROUP_CONCAT(STR(?v))`, `DISTINCT` or not, as the query's rewrite
+    /// gives it (`scope`), with the plan's separator `sep`: the strings in
+    /// the order of the rows, each distinct one once in the order first met.
+    Concat { slot: usize, distinct: bool, sep: usize },
 }
 
 /// A grouped count over a join, planned: its graph, its patterns in the order
@@ -134,6 +159,8 @@ pub(super) struct Plan {
     tests: Vec<Test>,
     keys: Vec<usize>,
     aggs: Vec<Agg>,
+    /// The separators of the `GROUP_CONCAT`s.
+    separators: Vec<String>,
 }
 
 /// The slots of a plan's variables, by name.
@@ -320,7 +347,7 @@ pub(super) fn plan(
     // The filters: conjunctions of comparisons of a variable the block's patterns bind with a number.
     let mut tests = Vec::new();
     for f in &block.filters {
-        if !conjunction(f, &mut |v, op, constant| {
+        if !conjunction(f, &mut |v, check| {
             if !required_names.contains(v.as_str()) {
                 return false;
             }
@@ -328,7 +355,7 @@ pub(super) fn plan(
             if slots.predicate[slot] {
                 return false;
             }
-            tests.push(Test { slot, op, constant });
+            tests.push(Test { slot, check });
             true
         }) {
             return Ok(None);
@@ -336,8 +363,21 @@ pub(super) fn plan(
     }
     let keys: Vec<usize> = keys.iter().map(|k| slots.slot(k.as_str())).collect();
     let mut aggs = Vec::new();
+    let mut separators = Vec::new();
     for (_, aggregate) in aggregates {
         aggs.push(match aggregate {
+            // In the order of the rows, which is the evaluator's but for an OPTIONAL's (see above).
+            AggregateExpression::FunctionCall { name: AggregateFunction::GroupConcat { separator }, expr, distinct }
+                if block.optional.is_empty() =>
+            {
+                let Some(v) = exact_str_of(expr) else { return Ok(None) };
+                let slot = slots.slot(v.as_str());
+                if slots.predicate[slot] {
+                    return Ok(None);
+                }
+                separators.push(separator.clone().unwrap_or_else(|| " ".to_owned()));
+                Agg::Concat { slot, distinct: *distinct, sep: separators.len() - 1 }
+            }
             AggregateExpression::CountSolutions { distinct: false } => Agg::Rows,
             AggregateExpression::FunctionCall { name: AggregateFunction::Count, expr: Expression::Variable(v), distinct } => {
                 let s = slots.slot(v.as_str());
@@ -361,8 +401,17 @@ pub(super) fn plan(
         });
     }
     let n = slots.predicate.len();
-    let mut plan =
-        Plan { graph: if empty { None } else { graph }, slots: n, predicate_slot: slots.predicate, required, optional, tests, keys, aggs };
+    let mut plan = Plan {
+        graph: if empty { None } else { graph },
+        slots: n,
+        predicate_slot: slots.predicate,
+        required,
+        optional,
+        tests,
+        keys,
+        aggs,
+        separators,
+    };
     if let Some(g) = plan.graph {
         plan.order_optional(dataset.bg, g);
     }
@@ -390,13 +439,42 @@ fn number(e: &Expression) -> Option<ExpressionTerm> {
     }
 }
 
-/// Calls `each` with each comparison of a variable and a number in the
-/// conjunction `e`; false when `e` is something else, or `each` refused one.
-fn conjunction(e: &Expression, each: &mut dyn FnMut(&Variable, Op, ExpressionTerm) -> bool) -> bool {
-    let compare = |a: &Expression, b: &Expression, op: Op, flipped: Op| -> Option<(Variable, Op, ExpressionTerm)> {
+/// The string a constant is to a string function: `STR` of an IRI, a
+/// literal of `xsd:string`; `None` for anything else.
+fn constant_string(e: &Expression) -> Option<String> {
+    match e {
+        Expression::Literal(l) if l.datatype().as_str() == XSD_STRING => Some(l.value().to_owned()),
+        Expression::FunctionCall(spargebra::algebra::Function::Str, args) => match args.as_slice() {
+            [Expression::NamedNode(n)] => Some(n.as_str().to_owned()),
+            [Expression::Literal(l)] if l.language().is_none() => Some(l.value().to_owned()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `?v` of `STR(?v)` as the query's rewrites leave it: the stored lexical
+/// form's [`super::EXACT_STR`].
+fn exact_str_of(e: &Expression) -> Option<&Variable> {
+    match e {
+        Expression::FunctionCall(spargebra::algebra::Function::Custom(f), args) if f.as_str() == super::EXACT_STR => {
+            match args.as_slice() {
+                [Expression::Variable(v)] => Some(v),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Calls `each` with each comparison of a variable and a number, and each
+/// `STRSTARTS(STR(?v), c)`, in the conjunction `e`; false when `e` is
+/// something else, or `each` refused one.
+fn conjunction(e: &Expression, each: &mut dyn FnMut(&Variable, Check) -> bool) -> bool {
+    let compare = |a: &Expression, b: &Expression, op: Op, flipped: Op| -> Option<(Variable, Check)> {
         match (a, b) {
-            (Expression::Variable(v), c) => Some((v.clone(), op, number(c)?)),
-            (c, Expression::Variable(v)) => Some((v.clone(), flipped, number(c)?)),
+            (Expression::Variable(v), c) => Some((v.clone(), Check::Compare { op, constant: number(c)? })),
+            (c, Expression::Variable(v)) => Some((v.clone(), Check::Compare { op: flipped, constant: number(c)? })),
             _ => None,
         }
     };
@@ -406,10 +484,17 @@ fn conjunction(e: &Expression, each: &mut dyn FnMut(&Variable, Op, ExpressionTer
         Expression::LessOrEqual(a, b) => compare(a, b, Op::Le, Op::Ge),
         Expression::Greater(a, b) => compare(a, b, Op::Gt, Op::Lt),
         Expression::GreaterOrEqual(a, b) => compare(a, b, Op::Ge, Op::Le),
+        Expression::FunctionCall(spargebra::algebra::Function::StrStarts, args) => match args.as_slice() {
+            [of, prefix] => match (exact_str_of(of), constant_string(prefix)) {
+                (Some(v), Some(prefix)) => Some((v.clone(), Check::Starts(prefix))),
+                _ => None,
+            },
+            _ => None,
+        },
         _ => None,
     };
     match found {
-        Some((v, op, c)) => each(&v, op, c),
+        Some((v, check)) => each(&v, check),
         None => false,
     }
 }
@@ -508,7 +593,9 @@ impl Plan {
                         None => None,
                     },
                     (_, Tally::Pick { best, .. }) => best.map(Node::Object),
-                    (_, Tally::Sum { .. }) => unreachable!("a worker's sum is put together before"),
+                    (_, Tally::Joined { error: true, .. }) => None,
+                    (_, Tally::Joined { text, .. }) => Some(computed(Literal::new_simple_literal(text))?),
+                    (_, Tally::Sum { .. } | Tally::Concat { .. }) => unreachable!("a worker's tally is put together before"),
                 });
             }
             rows.push(values.into());
@@ -566,11 +653,11 @@ impl Plan {
         let mut values = Values::new(bg);
         let mut memo: Vec<HashMap<u64, bool, FastBuild>> = vec![HashMap::default(); self.tests.len()];
         let mut row = vec![None; self.slots];
-        let mut join = Join { plan: self, bg, graph, memo: &mut memo, cancel, steps: 0 };
+        let mut join = Join { plan: self, bg, graph, memo: &mut memo, cancel, steps: 0, refused: false };
         for (n, ids) in first.iter().enumerate() {
             if n.is_multiple_of(4096) {
                 cancelled(cancel)?;
-                if values.refused {
+                if values.refused || join.refused {
                     return Ok(None);
                 }
             }
@@ -582,7 +669,7 @@ impl Plan {
                 row[s] = None;
             }
         }
-        Ok((!values.refused).then_some(groups))
+        Ok((!values.refused && !join.refused).then_some(groups))
     }
 }
 
@@ -603,6 +690,9 @@ struct Join<'p> {
     cancel: Option<&'p super::Cancellation>,
     /// The rows looked at, which a cancelled query stops between.
     steps: u64,
+    /// Set when a filter meets a value it does not judge as the evaluator
+    /// would: the evaluator answers the query.
+    refused: bool,
 }
 
 type Row = Vec<Option<u64>>;
@@ -646,11 +736,16 @@ impl Join<'_> {
             }
             let verdict = match self.memo[i].get(&id) {
                 Some(v) => *v,
-                None => {
-                    let v = holds(self.bg, test, id)?;
-                    self.memo[i].insert(id, v);
-                    v
-                }
+                None => match holds(self.bg, test, id)? {
+                    Some(v) => {
+                        self.memo[i].insert(id, v);
+                        v
+                    }
+                    None => {
+                        self.refused = true;
+                        false
+                    }
+                },
             };
             if !verdict {
                 return Ok(false);
@@ -726,29 +821,54 @@ impl Join<'_> {
     }
 }
 
-/// Whether the stored term with object id `id` passes `test`, as the evaluator decides it.
-fn holds(bg: &BeakGraph, test: &Test, id: u64) -> crate::Result<bool> {
+/// Whether the stored term with object id `id` passes `test`, as the
+/// evaluator decides it; `None` when it is not known to decide so.
+fn holds(bg: &BeakGraph, test: &Test, id: u64) -> crate::Result<Option<bool>> {
+    let (op, constant) = match &test.check {
+        Check::Compare { op, constant } => (*op, constant),
+        Check::Starts(prefix) => {
+            return Ok(str_of(bg, id)?.map(|text| text.starts_with(prefix.as_str())));
+        }
+    };
     let term = bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?;
     let ox = match term.to_oxrdf() {
         Ok(t) => t,
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(Some(false)),
     };
     let value = match ExpressionTerm::from(ox) {
         // As the dataset gives it: a decimal past spareval's 18 digits after the point, rounded to them.
         ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
             match super::numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<Decimal>().ok()) {
                 Some(d) => ExpressionTerm::DecimalLiteral(d),
-                None => return Ok(false),
+                None => return Ok(Some(false)),
             }
         }
         other => other,
     };
-    let Some(order) = compare_numbers(&value, &test.constant) else { return Ok(false) };
-    Ok(match test.op {
+    let Some(order) = compare_numbers(&value, constant) else { return Ok(Some(false)) };
+    Ok(Some(match op {
         Op::Lt => order == Ordering::Less,
         Op::Le => order != Ordering::Greater,
         Op::Gt => order == Ordering::Greater,
         Op::Ge => order != Ordering::Less,
+    }))
+}
+
+/// `STR` of the stored term with object id `id`, as the query's rewrite of
+/// it reads it ([`super::EXACT_STR`]): an IRI's own, resolved against the
+/// base, a literal's lexical form as stored. `None` for what is left to the
+/// evaluator: a blank node, whose string is the label it is given out with,
+/// a sequence, a triple term.
+fn str_of(bg: &BeakGraph, id: u64) -> crate::Result<Option<String>> {
+    let term = bg.to_absolute(bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?);
+    if matches!(term, crate::Term::Sequence(_)) {
+        return Ok(None);
+    }
+    let Ok(ox) = term.to_oxrdf_with(crate::interop::Mode::AsJena) else { return Ok(None) };
+    Ok(match ox {
+        oxrdf::Term::NamedNode(n) => Some(n.into_string()),
+        oxrdf::Term::Literal(l) => Some(l.destruct().0),
+        _ => None,
     })
 }
 
@@ -793,6 +913,12 @@ enum Tally {
     Total { error: bool, total: Option<Number>, count: u64, first: Option<u64> },
     /// `MIN` or `MAX`: the value chosen so far; whether a value was missing.
     Pick { error: bool, best: Option<u64> },
+    /// `GROUP_CONCAT` in a worker: the values in the order of the rows, each
+    /// once if `DISTINCT` (`seen`); whether a value was missing.
+    Concat { error: bool, ids: Vec<u64>, seen: HashSet<u64, FastBuild> },
+    /// `GROUP_CONCAT` put together: the text so far, the strings in it if
+    /// `DISTINCT`; whether a value was missing.
+    Joined { error: bool, text: String, seen: HashSet<Arc<str>, FastBuild>, empty: bool },
 }
 
 impl Tally {
@@ -806,6 +932,8 @@ impl Tally {
                 Agg::Sum(_) | Agg::Avg(_) if global => Tally::Total { error: false, total: None, count: 0, first: None },
                 Agg::Sum(_) | Agg::Avg(_) => Tally::Sum { error: false, exact: None, exact_count: 0, first: None, then: Vec::new() },
                 Agg::Min(_) | Agg::Max(_) => Tally::Pick { error: false, best: None },
+                Agg::Concat { .. } if global => Tally::Joined { error: false, text: String::new(), seen: HashSet::default(), empty: true },
+                Agg::Concat { .. } => Tally::Concat { error: false, ids: Vec::new(), seen: HashSet::default() },
             })
             .collect()
     }
@@ -817,6 +945,8 @@ struct Values<'b> {
     bg: &'b BeakGraph,
     numbers: HashMap<u64, Option<Number>, FastBuild>,
     terms: HashMap<u64, Rc<(Key, oxrdf::Term, Kind)>, FastBuild>,
+    /// `STR` of a value, for `GROUP_CONCAT`: `None` for one left to the evaluator.
+    strings: HashMap<u64, Option<Arc<str>>, FastBuild>,
     /// Set when an aggregate meets what it cannot put together exactly: the
     /// evaluator answers the query, as before.
     refused: bool,
@@ -824,7 +954,7 @@ struct Values<'b> {
 
 impl<'b> Values<'b> {
     fn new(bg: &'b BeakGraph) -> Self {
-        Values { bg, numbers: HashMap::default(), terms: HashMap::default(), refused: false }
+        Values { bg, numbers: HashMap::default(), terms: HashMap::default(), strings: HashMap::default(), refused: false }
     }
 
     /// The number the value `id` is to `SUM` and `AVG`: the stored term made
@@ -840,6 +970,18 @@ impl<'b> Values<'b> {
         };
         self.numbers.insert(id, n.clone());
         Ok(n)
+    }
+
+    /// `STR` of the value `id`, as `GROUP_CONCAT` is given it ([`str_of`]);
+    /// `None`, and the query left to the evaluator, for what it is not.
+    fn string(&mut self, id: u64) -> crate::Result<Option<Arc<str>>> {
+        if let Some(s) = self.strings.get(&id) {
+            return Ok(s.clone());
+        }
+        let s = str_of(self.bg, id)?.map(Arc::from);
+        self.refused |= s.is_none();
+        self.strings.insert(id, s.clone());
+        Ok(s)
     }
 
     /// The term `MIN` and `MAX` compare, as the dataset gives it, its key and its kind.
@@ -1021,6 +1163,19 @@ impl Groups {
                         Some(b) => b,
                     });
                 }
+                (Agg::Concat { slot, distinct, .. }, Tally::Concat { error, ids, seen }) => {
+                    if *error {
+                        continue;
+                    }
+                    // A value missing fails `STR`, and so the aggregate.
+                    let Some(id) = row[slot] else {
+                        *error = true;
+                        continue;
+                    };
+                    if !distinct || seen.insert(id) {
+                        ids.push(id);
+                    }
+                }
                 _ => unreachable!("a tally of its aggregate's kind"),
             }
         }
@@ -1090,6 +1245,25 @@ impl Groups {
                             (Some(a), Some(b)) if values.better(a, b, least)? => Some(b),
                             (a, Some(_)) => a,
                         };
+                    }
+                    (Tally::Joined { error, text, seen, empty }, Tally::Concat { error: e, ids, .. }) => {
+                        if *error || e {
+                            *error = true;
+                            continue;
+                        }
+                        let Agg::Concat { distinct, sep, .. } = *agg else { unreachable!("a concat's tally") };
+                        for id in ids {
+                            let Some(string) = values.string(id)? else { return Ok(()) };
+                            // Distinct strings, as the evaluator's `DISTINCT` compares `STR`'s values.
+                            if distinct && !seen.insert(Arc::clone(&string)) {
+                                continue;
+                            }
+                            if !*empty {
+                                text.push_str(&plan.separators[sep]);
+                            }
+                            *empty = false;
+                            text.push_str(&string);
+                        }
                     }
                     _ => unreachable!("a tally of its aggregate's kind"),
                 }

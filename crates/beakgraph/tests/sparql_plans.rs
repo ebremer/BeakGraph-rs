@@ -468,6 +468,76 @@ fn double_sums_over_many_rows_add_in_the_rows_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `GROUP_CONCAT` of `STR` of a variable on ids, `DISTINCT` or not, and
+/// filters that a value's string begin with a constant's (OKN's
+/// `sockg/location`): the strings in the order of the rows, each distinct
+/// string once - an IRI's, a string's, a tagged string's, a number's lexical
+/// form as written - over rows read in several chunks by several threads.
+/// Blank nodes, whose strings are the labels they go out with, and a
+/// `GROUP_CONCAT` with an `OPTIONAL`, are left to the evaluator. The answers are those the
+/// evaluator gives under the same planner (a `BIND` keeps the query from the
+/// store's plan of aggregates).
+#[test]
+fn concatenations_on_ids_in_the_rows_order() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-concat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut nt = String::new();
+    for i in 0..20_000u32 {
+        let item = format!("<http://ex/i{i}>");
+        nt.push_str(&format!("{item} <http://ex/group> <http://ex/g{}> .\n", i % 5));
+        nt.push_str(&format!("{item} <http://ex/link> <http://ex/x{}> .\n", (i * 7) % 37));
+        let name = if i % 13 == 0 { format!("\"n{}\"@en", i % 11) } else { format!("\"n{}\"", i % 11) };
+        nt.push_str(&format!("{item} <http://ex/name> {name} .\n"));
+        let cell = if i % 3 == 0 { format!("<http://ex/other/{}>", i % 7) } else { format!("<http://ex/s2/{}>", i % 23) };
+        nt.push_str(&format!("{item} <http://ex/cell> {cell} .\n"));
+        let odd = if i % 1000 == 5 { format!("_:b{i}") } else { format!("<http://ex/o{}>", i % 4) };
+        nt.push_str(&format!("{item} <http://ex/odd> {odd} .\n"));
+        // "05" and "5": one value, two strings.
+        let zero = if i % 2 == 0 { "0" } else { "" };
+        nt.push_str(&format!("{item} <http://ex/num> \"{zero}{}\"^^<http://www.w3.org/2001/XMLSchema#integer> .\n", i % 9));
+    }
+    let source = dir.join("concat.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("concat.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let on_ids = [
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?x; separator=\", \") AS ?xs) WHERE { ?i <http://ex/group> ?g ; <http://ex/link> ?x } GROUP BY ?g",
+        "SELECT ?g (GROUP_CONCAT(?n) AS ?ns) WHERE { ?i <http://ex/group> ?g ; <http://ex/name> ?n } GROUP BY ?g",
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?n; separator=\"|\") AS ?ns) WHERE { ?i <http://ex/group> ?g ; <http://ex/name> ?n } GROUP BY ?g",
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?c) AS ?cs) (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/cell> ?c FILTER strstarts(str(?c), str(<http://ex/s2>)) } GROUP BY ?g",
+        "SELECT (GROUP_CONCAT(DISTINCT ?c) AS ?cs) WHERE { ?i <http://ex/group> ?g ; <http://ex/cell> ?c FILTER strstarts(str(?c), \"http://ex/oth\") }",
+        "SELECT DISTINCT ?g (GROUP_CONCAT(DISTINCT ?x; separator=\", \") AS ?xs) (GROUP_CONCAT(DISTINCT ?n) AS ?ns) (GROUP_CONCAT(DISTINCT ?c) AS ?cs) WHERE { ?i <http://ex/group> ?g ; <http://ex/link> ?x ; <http://ex/name> ?n ; <http://ex/cell> ?c FILTER strstarts(str(?c), str(<http://ex/s2>)) } GROUP BY ?g ORDER BY ?g LIMIT 3",
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?v) AS ?vs) WHERE { ?i <http://ex/group> ?g ; <http://ex/num> ?v } GROUP BY ?g",
+        "SELECT ?g (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/num> ?v FILTER strstarts(str(?v), \"0\") } GROUP BY ?g",
+    ];
+    let evaluated = [
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?o) AS ?os) WHERE { ?i <http://ex/group> ?g ; <http://ex/odd> ?o } GROUP BY ?g",
+        "SELECT ?g (COUNT(*) AS ?k) WHERE { ?i <http://ex/group> ?g ; <http://ex/odd> ?o FILTER strstarts(str(?o), \"_\") } GROUP BY ?g",
+        "SELECT ?g (GROUP_CONCAT(DISTINCT ?x) AS ?xs) WHERE { ?i <http://ex/group> ?g OPTIONAL { ?i <http://ex/link> ?x } } GROUP BY ?g",
+    ];
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    for (i, q) in on_ids.iter().chain(&evaluated).enumerate() {
+        let baseline = q.replacen(" }", " BIND(1 AS ?unused) }", 1);
+        assert!(!plan(&baseline).contains("urn:x-beakgraph:fast#"), "{baseline}");
+        let (expected, planned) = (answer(&bg, &baseline, false), answer(&bg, q, false));
+        assert_ne!(expected, "error", "{q}");
+        assert_eq!(expected, planned, "{q}");
+        assert_eq!(plan(q).contains("urn:x-beakgraph:fast#"), i < on_ids.len(), "{q}\n{}", plan(q));
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
 /// dates all without a timezone, date-times all with one (OKN's
 /// scales/booking-to-hearing, the earliest hearing of each case and party).

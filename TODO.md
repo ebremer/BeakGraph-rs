@@ -1166,10 +1166,10 @@ cannot be found.
 - [ ] The OKN registry's examples where Java is still faster (`COMPARISON.md`, asked again 2026-12-15
       late at night: Rust 206 s over the 108 both answer, Java 615 s; Java faster on 2, by 0.07 s in
       all; after the JSON writer and the parallel groups, 129 s; after the streamed answers and the
-      split at a fast path's rows, 82 s): `sockg/location` (0.15 s since, Java 0.10 s: a star of five triples per location, four
-      `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row; profiled, two thirds of it is
-      spareval's grouping - each row's values made into terms and put in the four sets - so
-      `GROUP_CONCAT(DISTINCT ?v)` on ids in `GroupOnIds`, first come first written, would take it) and
+      split at a fast path's rows, 82 s): `sockg/location` (0.15 s, Java 0.10 s: a star of five triples per location, four
+      `GROUP_CONCAT(DISTINCT ...)` and `strstarts(str(?s2), ...)` a row, two thirds of it spareval's
+      grouping; 0.025 s since `GroupOnIds` takes `GROUP_CONCAT` of `STR`, `DISTINCT` or not, and
+      `STRSTARTS(STR(?v), c)` filters, 2026-12-15) and
       `nasa-gesdisc-kg/count-publications-use-each-dataset` (12 ms, Java 10 ms). Faster than Java now
       but with more to take: `sockg/avg_soc_stock_by_state` (2.0 s, Java 2.8 s: the samples of a unit
       looked up and then checked for a date and a type, 2 million lookups for 92,000 rows; the unit's
