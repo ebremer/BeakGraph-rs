@@ -654,6 +654,83 @@ fn a_group_joined_on_its_keys_is_made_for_the_rows_it_joins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A block whose order is cut by a cross product, the order of the answer
+/// free: what is after the cut is run once and hash-joined, not run again
+/// for each row before it (OKN's `prokn/lincs_kinase_perturbations`). Where
+/// the answer keeps the order of the rows, or the block is joined
+/// throughout, it is a chain as before. The answers are the evaluator's.
+#[test]
+fn a_cross_product_in_a_block_runs_each_side_once() {
+    use beakgraph::ingest::Normalizer;
+    use beakgraph::writer::StoreBuilder;
+    let dir = std::env::temp_dir().join(format!("beakgraph-apart-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = "http://ex/";
+    let mut nt = String::new();
+    for i in 0..12u32 {
+        nt.push_str(&format!("<{ex}p{i}> <{ex}kind> <{ex}P> .\n<{ex}p{i}> <{ex}src> \"L\" .\n<{ex}p{i}> <{ex}ref> <{ex}u{}> .\n", i % 25));
+    }
+    for i in 0..3000u32 {
+        nt.push_str(&format!("<{ex}c{i}> <{ex}src> \"D\" .\n<{ex}c{i}> <{ex}label> \"l{}\" .\n", i % 50));
+        if i % 3 == 0 {
+            nt.push_str(&format!("<{ex}c{i}> <{ex}kind> <{ex}C> .\n"));
+        }
+        if i % 7 == 0 {
+            nt.push_str(&format!("<{ex}c{i}> <{ex}match> <{ex}u{}> .\n", i % 25));
+        }
+        nt.push_str(&format!("<{ex}c{i}> <{ex}gene> <{ex}g{}> .\n<{ex}g{}> <{ex}kind> <{ex}G> .\n", i % 8, i % 8));
+    }
+    let source = dir.join("apart.nt");
+    std::fs::write(&source, nt).unwrap();
+    let store = dir.join("apart.h5");
+    let mut normalizer = Normalizer::new();
+    let mut builder = StoreBuilder::new();
+    beakgraph::rdf::read_file(&source, |st| {
+        builder.add(&normalizer.quad(st.graph, st.subject, st.predicate, st.object)?);
+        Ok(())
+    })
+    .unwrap();
+    builder.write(&store).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let pert = "?p <http://ex/kind> <http://ex/P> ; <http://ex/src> \"L\" ; <http://ex/ref> ?u .";
+    let comp = "?c <http://ex/src> \"D\" ; <http://ex/kind> <http://ex/C> ; <http://ex/label> ?l .";
+    let apart = [
+        format!("SELECT DISTINCT ?l ?u WHERE {{ {pert} {comp} }} ORDER BY ?l ?u"),
+        format!(
+            "SELECT DISTINCT ?l ?u ?m WHERE {{ {pert} {comp} OPTIONAL {{ ?c <http://ex/match> ?m FILTER(?m = ?u) }} }} ORDER BY ?l ?u ?m"
+        ),
+        format!(
+            "SELECT DISTINCT ?l ?u WHERE {{ {pert} {comp} OPTIONAL {{ ?c <http://ex/match> ?u }} \
+             {{ ?c <http://ex/gene> ?g }} UNION {{ ?c <http://ex/label> \"l3\" BIND(?c AS ?g) }} }} ORDER BY ?l ?u LIMIT 100"
+        ),
+        // Three parts.
+        format!("SELECT DISTINCT ?l ?u ?g WHERE {{ {pert} {comp} ?g <http://ex/kind> <http://ex/G> }} ORDER BY ?g ?l ?u LIMIT 500"),
+    ];
+    let chained = [
+        // The answer in the order of the rows.
+        format!("SELECT ?l ?u WHERE {{ {pert} {comp} }}"),
+        // Joined throughout.
+        format!("SELECT DISTINCT ?l ?u WHERE {{ {comp} ?c <http://ex/match> ?u }} ORDER BY ?l ?u"),
+    ];
+    let mut failures = Vec::new();
+    for q in apart.iter().chain(&chained) {
+        let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
+        assert_ne!(plain, "error", "{q}");
+        assert!(plain.lines().count() > 1, "{q}");
+        if plain != planned {
+            failures.push(format!("{q}\nplain:   {}\nplanned: {}", &plain[..plain.len().min(400)], &planned[..planned.len().min(400)]));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
+    for (i, q) in apart.iter().chain(&chained).enumerate() {
+        let plan = plan(q);
+        assert_eq!(plan.contains("keys = )"), i < apart.len(), "{q}\n{plan}");
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `MIN` and `MAX` of dates on ids, where Jena's order of them is total:
 /// dates all without a timezone, date-times all with one (OKN's
 /// scales/booking-to-hearing, the earliest hearing of each case and party).

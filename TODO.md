@@ -1217,9 +1217,9 @@ cannot be found.
       0.46 s, 2026-12-15.
 - [ ] A `UNION` or `GRAPH` above the first pattern, and a group in a `GRAPH` or once a row
       (`sparql/parallel.rs` leaves them to one thread); a streamed answer in XML, CSV or TSV, and one
-      with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s: profiled
-      2026-12-15, a cross product inside its block, 68 perturbations each with the 248,928 compounds'
-      lookups again).
+      with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s
+      since a block cut by a cross product, the answer's order free, runs each part once, hash-joined -
+      it looked its 248,928 compounds up again for each of 68 perturbations, 2026-12-15).
 - [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
 
 ## Phase 17 - Documentation and release

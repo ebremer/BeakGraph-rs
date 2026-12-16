@@ -828,6 +828,9 @@ impl<'d, 'a> Planner<'d, 'a> {
             Some(NamedNodePattern::Variable(g)) => outer.contains(g),
             _ => true,
         };
+        if let Some(parts) = self.apart(&triples, &order, outer, &equal)? {
+            return Ok(parts);
+        }
         let mut set = outer.clone();
         let mut chain: Option<GraphPattern> = None;
         for (k, i) in order.into_iter().enumerate() {
@@ -856,6 +859,73 @@ impl<'d, 'a> Planner<'d, 'a> {
             chain = Some(done);
         }
         Ok(chain.expect("a triple"))
+    }
+
+    /// `triples` in `order` as chains of their own, hash-joined, where the
+    /// order is cut by a cross product - a triple that shares no variable
+    /// with those before it, which the order takes only once none that does
+    /// is left: what is after the cut run once rather than once a row of
+    /// what is before it (OKN's `prokn/lincs_kinase_perturbations` looked its
+    /// 248,928 compounds up again for each of 68 perturbations, 17 million
+    /// lookups). Only where the order of the answer is free, the pattern runs
+    /// once with nothing set before it, what is before a cut has more than
+    /// one row and what is after it gets through its rows within
+    /// [`RIGHT_TIME`]; `None` otherwise.
+    fn apart(
+        &self,
+        triples: &[TriplePattern],
+        order: &[usize],
+        outer: &HashSet<Variable>,
+        equal: &[Equal],
+    ) -> crate::Result<Option<GraphPattern>> {
+        let Some(count) = self.count else { return Ok(None) };
+        if !self.free || !self.once || !self.before.is_empty() || !outer.is_empty() || !equal.is_empty() || self.graph.is_some() {
+            return Ok(None);
+        }
+        // The runs of the order, each joined to none before it.
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut set: HashSet<Variable> = HashSet::new();
+        for &i in order {
+            let mut vars = Vec::new();
+            variables(&triples[i], &mut vars);
+            if runs.is_empty() || !vars.iter().any(|v| set.contains(v)) {
+                runs.push(Vec::new());
+            }
+            runs.last_mut().expect("a run").push(i);
+            set.extend(vars);
+        }
+        if runs.len() < 2 {
+            return Ok(None);
+        }
+        let chained = |run: &[usize]| {
+            run.iter()
+                .map(|&i| GraphPattern::Bgp { patterns: vec![triples[i].clone()] })
+                .reduce(|l, r| GraphPattern::Lateral { left: Box::new(l), right: Box::new(r) })
+                .expect("a triple")
+        };
+        let runs: Vec<GraphPattern> = runs.iter().map(|r| chained(r)).collect();
+        // Worth it: more than one row before the cut, and what is after it run whole in time.
+        if count(&self.in_graph(runs[0].clone()), 2, LEFT_TIME).is_some_and(|n| n < 2) {
+            return Ok(None);
+        }
+        for run in &runs[1..] {
+            if count(&self.in_graph(run.clone()), RIGHT_ROWS, RIGHT_TIME).is_none() {
+                return Ok(None);
+            }
+        }
+        let joined = runs
+            .into_iter()
+            .map(|mut run| {
+                hash_join(&mut run);
+                run
+            })
+            .reduce(|l, r| {
+                let mut l = l;
+                hash_join(&mut l);
+                GraphPattern::Join { left: Box::new(l), right: Box::new(r) }
+            })
+            .expect("two runs");
+        Ok(Some(joined))
     }
 
     /// The stored graphs `GRAPH name { }` reads.
