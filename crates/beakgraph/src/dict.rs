@@ -601,6 +601,12 @@ impl Dictionary {
         self.entities.is_none() && self.predicates.is_none() && self.literals.is_none()
     }
 
+    /// See [`crate::BeakGraph::set_cached_terms`].
+    pub(crate) fn set_cached_terms(&mut self, terms: u64) {
+        self.located = std::array::from_fn(|_| Cache::new(terms));
+        self.extracted = std::array::from_fn(|_| Cache::new(terms));
+    }
+
     /// The term with id `id` in `space` (SPEC §7.7).
     pub fn term(&self, space: IdSpace, id: u64) -> Result<Term> {
         crate::remote::caught(|| self.extract_kept(space, id))

@@ -282,6 +282,12 @@ impl Store {
         Ok(Store { container: Container::Hdf5, root })
     }
 
+    /// Opens the HDF5 store whose bytes `blocks` gives (see [`crate::remote::Blocks`]).
+    pub fn open_blocks(blocks: std::sync::Arc<dyn crate::remote::Blocks>, name: &str) -> Result<Store> {
+        let file = crate::remote::RemoteFile::from_blocks(blocks, name)?;
+        Ok(Store { container: Container::Hdf5, root: hdf5::read_tree_remote(file, name)? })
+    }
+
     /// Which container the store is kept in.
     pub fn container(&self) -> Container {
         self.container

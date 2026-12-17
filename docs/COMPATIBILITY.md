@@ -24,6 +24,7 @@ Tests marked *ref* also run the reference jar itself when `BEAKGRAPH_REF_JAR` is
 | Zarr v3 directory | yes | yes | `container_writers.rs`: our Zarr tree is the reference's file for file where no zstd frame is involved. `cargo ci readers`: zarr-python reads ours as it reads the reference's |
 | Zarr in one ZIP archive | yes | yes | `containers.rs`, `container_writers.rs`; `cargo ci zip64`: a store read from past 4 GiB of an archive, by our reader and by Python's `zipfile` |
 | Any of them over `http:` / `https:` | yes, in place by range requests | - | `remote.rs`, `https.rs`; `endpoint.rs` (*ref*): the reference's reader opens stores over HTTP from our endpoint |
+| HDF5 through blocks the caller gives (`open_blocks`) | yes, in place | - | `blocks.rs` |
 
 A zstd frame is ours, not the reference's: SPEC §5.4 leaves its bytes to the encoder. Ours decode with
 the reference's decoder (aircompressor), checked on 3,000 frames of real strings; the stores come out

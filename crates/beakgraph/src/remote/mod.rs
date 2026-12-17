@@ -190,9 +190,33 @@ impl Session {
     }
 }
 
+/// A store's bytes as its caller reads them, a block at a time: content a
+/// server keeps behind an interface of its own, say, which is neither a path
+/// nor a URL ([`crate::BeakGraph::open_blocks`]). Blocks are asked for often
+/// and again: what is worth keeping of them, the implementation keeps.
+pub trait Blocks: Send + Sync {
+    /// How many bytes there are.
+    fn len(&self) -> u64;
+
+    /// Whether there are none.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The bytes of every block but the last, which may be shorter; the same at every call.
+    fn block_size(&self) -> u64;
+
+    /// The block `index`, whole: the bytes from `index * block_size()` on. An
+    /// error is what the call that needed the block answers.
+    fn block(&self, index: u64) -> io::Result<Arc<[u8]>>;
+}
+
 /// One object read by its ranges: an HDF5 file, a Zarr key.
 pub struct RemoteFile {
     id: u64,
+    /// The bytes as the caller reads them, instead of over HTTP.
+    blocks: Option<Arc<dyn Blocks>>,
+    block_size: u64,
     session: Session,
     original: Url,
     display: String,
@@ -328,6 +352,8 @@ impl RemoteFile {
     ) -> Arc<RemoteFile> {
         Arc::new(RemoteFile {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            blocks: None,
+            block_size: BLOCK_SIZE,
             session: session.clone(),
             original,
             display,
@@ -335,6 +361,22 @@ impl RemoteFile {
             absent_is_zero,
             state: Mutex::new(State { target, validator, seen, absent: false, last_miss: None }),
         })
+    }
+
+    /// The bytes `blocks` gives; `name` is for messages.
+    pub fn from_blocks(blocks: Arc<dyn Blocks>, name: &str) -> Result<Arc<RemoteFile>> {
+        quiet_caught_failures();
+        let (size, block_size) = (blocks.len(), blocks.block_size());
+        if block_size == 0 {
+            return Err(Error::invalid("blocks of 0 bytes"));
+        }
+        // Never asked: every read goes through `blocks`.
+        let url = Url::parse("http://localhost/").ok_or_else(|| Error::invalid("not a URL"))?;
+        let file = Self::with(&Session::new(), url.clone(), name.to_owned(), size, url, None, true, false);
+        let mut file = Arc::into_inner(file).expect("made just now");
+        file.blocks = Some(blocks);
+        file.block_size = block_size;
+        Ok(Arc::new(file))
     }
 
     /// How many bytes the object holds.
@@ -360,9 +402,9 @@ impl RemoteFile {
         let mut out = Vec::with_capacity((end - start) as usize);
         let mut at = start;
         while at < end {
-            let index = at / BLOCK_SIZE;
+            let index = at / self.block_size;
             let block = self.block(index)?;
-            let within = (at - index * BLOCK_SIZE) as usize;
+            let within = (at - index * self.block_size) as usize;
             let n = ((block.len() - within) as u64).min(end - at) as usize;
             out.extend_from_slice(&block[within..within + n]);
             at += n as u64;
@@ -372,6 +414,15 @@ impl RemoteFile {
 
     /// The block `index`, from the cache or fetched (with the next ones, when reads run in order).
     fn block(&self, index: u64) -> Result<Arc<[u8]>> {
+        if let Some(blocks) = &self.blocks {
+            let start = index.checked_mul(self.block_size).filter(|s| *s < self.size);
+            let want = start.map(|s| self.block_size.min(self.size - s));
+            let block = blocks.block(index).map_err(Error::Io)?;
+            if want != Some(block.len() as u64) {
+                return Err(io_error(format!("{}: block {index} holds {} bytes, not {want:?}", self.display, block.len())));
+            }
+            return Ok(block);
+        }
         if let Some(b) = self.session.cache.get((self.id, index)) {
             return Ok(b);
         }
@@ -527,9 +578,9 @@ impl RemoteFile {
     /// The byte at `at`, which must lie inside the object; fails ([`fail`])
     /// when it cannot be read.
     pub(crate) fn byte(&self, at: u64) -> u8 {
-        let index = at / BLOCK_SIZE;
+        let index = at / self.block_size;
         let block = self.block_or_fail(index);
-        block[(at - index * BLOCK_SIZE) as usize]
+        block[(at - index * self.block_size) as usize]
     }
 
     /// Bytes `at..at + out.len()`; fails ([`fail`]) when they cannot be read.
@@ -537,9 +588,9 @@ impl RemoteFile {
         let mut pos = at;
         let mut done = 0;
         while done < out.len() {
-            let index = pos / BLOCK_SIZE;
+            let index = pos / self.block_size;
             let block = self.block_or_fail(index);
-            let within = (pos - index * BLOCK_SIZE) as usize;
+            let within = (pos - index * self.block_size) as usize;
             let n = (block.len() - within).min(out.len() - done);
             out[done..done + n].copy_from_slice(&block[within..within + n]);
             done += n;

@@ -97,6 +97,47 @@ impl BeakGraph {
         Self::from_group(store.store_group()?, store.container())
     }
 
+    /// Opens the HDF5 store whose bytes `blocks` gives, read in place as they
+    /// are needed; `name` is for messages. A block that cannot be read is the
+    /// error of the call that needed it.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use beakgraph::{BeakGraph, Blocks};
+    ///
+    /// struct InMemory(Vec<u8>);
+    /// impl Blocks for InMemory {
+    ///     fn len(&self) -> u64 {
+    ///         self.0.len() as u64
+    ///     }
+    ///     fn block_size(&self) -> u64 {
+    ///         4096
+    ///     }
+    ///     fn block(&self, index: u64) -> std::io::Result<Arc<[u8]>> {
+    ///         let start = index as usize * 4096;
+    ///         Ok(self.0[start..(start + 4096).min(self.0.len())].into())
+    ///     }
+    /// }
+    ///
+    /// let bytes = std::fs::read("../../testdata/appendix_a/appendixA.h5").unwrap();
+    /// let bg = BeakGraph::open_blocks(Arc::new(InMemory(bytes)), "appendixA.h5")?;
+    /// assert_eq!(bg.num_quads(), 24);
+    /// assert_eq!(bg.quads_matching(None, None, None, None)?.count(), BeakGraph::open("../../testdata/appendix_a/appendixA.h5")?.quads_matching(None, None, None, None)?.count());
+    /// # Ok::<_, beakgraph::Error>(())
+    /// ```
+    pub fn open_blocks(blocks: Arc<dyn crate::remote::Blocks>, name: &str) -> Result<Self> {
+        crate::remote::caught(|| {
+            let store = Store::open_blocks(blocks, name)?;
+            Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, name))
+        })
+    }
+
+    /// How many terms each of the dictionary's caches keeps (1,048,576 unless
+    /// set): fewer where many stores are open at once. What they hold is dropped.
+    pub fn set_cached_terms(&mut self, terms: u64) {
+        self.dictionary.set_cached_terms(terms);
+    }
+
     /// Opens the store in `bg`, the `.BG` group of an open container.
     #[doc(hidden)]
     pub fn from_group(bg: &Group, container: Container) -> Result<Self> {

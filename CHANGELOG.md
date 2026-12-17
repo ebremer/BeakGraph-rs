@@ -7,6 +7,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- `BeakGraph::open_blocks`: an HDF5 store read in place through blocks the caller gives
+  (`beakgraph::Blocks`: the length, the blocks' size, a block by its index), for bytes that are neither
+  a path nor a URL - behind a server's own storage, with its access checks. It takes the path of a
+  store read over HTTP, without HTTP's cache: what is worth keeping, the caller keeps. A block that
+  cannot be read, or is not the length it should be, is the error of the call that needed it.
+- `BeakGraph::set_cached_terms`: how many terms each of the dictionary's caches keeps, 1,048,576
+  unless set; fewer where many stores are open at once.
 - `BeakGraph::evaluate_then`: a query's answer handed to a closure within the call, in a format
   given ahead - as results, or as an `Answer::Written`: the solutions of a query split among workers
   written in the JSON results format by the workers that found them, each its runs, put out in their

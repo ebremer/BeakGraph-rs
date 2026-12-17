@@ -117,5 +117,6 @@ pub mod store;
 pub use container::Container;
 pub use error::{Error, Result};
 pub use find::QuadsMatching;
+pub use remote::Blocks;
 pub use store::{BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, QuadIdIter, QuadIds, UnionQuadIds};
 pub use term::{Direction, Literal, Quad, Term, TripleTerm};
