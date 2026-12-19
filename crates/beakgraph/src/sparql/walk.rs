@@ -17,6 +17,7 @@ pub(super) fn pattern_of(query: &mut Query) -> &mut GraphPattern {
 /// Calls `f` on every pattern of `p` - those of `EXISTS` too - inner ones
 /// first and `p` last, so that `f` may replace each.
 pub(super) fn patterns(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
+    super::limits::step();
     match p {
         GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => {}
         GraphPattern::Join { left, right }
@@ -65,6 +66,13 @@ pub(super) fn patterns(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern
         | GraphPattern::Service { inner, .. } => patterns(inner, f),
     }
     f(p);
+}
+
+/// How many patterns `p` is made of.
+pub(super) fn size(p: &mut GraphPattern) -> usize {
+    let mut n = 0;
+    patterns(p, &mut |_| n += 1);
+    n
 }
 
 /// The patterns of the `EXISTS` in `e`, walked as [`patterns`] walks.

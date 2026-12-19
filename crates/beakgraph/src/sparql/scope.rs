@@ -161,18 +161,38 @@ pub(super) fn graphs(query: &mut Query, names: &[ox::NamedNode], is_graph: &dyn 
             return;
         }
         let g = g.clone();
-        let inner = std::mem::replace(&mut **inner, GraphPattern::Bgp { patterns: Vec::new() });
-        let branches = names.iter().map(|name| GraphPattern::Join {
-            left: Box::new(GraphPattern::Values {
-                variables: vec![g.clone()],
-                bindings: vec![vec![Some(GroundTerm::NamedNode(name.clone()))]],
-            }),
-            right: Box::new(GraphPattern::Graph { name: NamedNodePattern::NamedNode(name.clone()), inner: Box::new(inner.clone()) }),
-        });
-        *p = branches
-            .reduce(|left, right| GraphPattern::Union { left: Box::new(left), right: Box::new(right) })
-            .unwrap_or(GraphPattern::Values { variables: vec![g], bindings: Vec::new() });
+        let mut inner = std::mem::replace(&mut **inner, GraphPattern::Bgp { patterns: Vec::new() });
+        super::limits::copying(walk::size(&mut inner), names.len());
+        let branches: Vec<_> = names
+            .iter()
+            .map(|name| GraphPattern::Join {
+                left: Box::new(GraphPattern::Values {
+                    variables: vec![g.clone()],
+                    bindings: vec![vec![Some(GroundTerm::NamedNode(name.clone()))]],
+                }),
+                right: Box::new(GraphPattern::Graph { name: NamedNodePattern::NamedNode(name.clone()), inner: Box::new(inner.clone()) }),
+            })
+            .collect();
+        *p = union(branches).unwrap_or(GraphPattern::Values { variables: vec![g], bindings: Vec::new() });
     });
+}
+
+/// The union of `branches`, in their order, no deeper than it must be: one
+/// for each graph of a store of thousands, each inside the next, is deeper
+/// than the stack of what reads it.
+fn union(mut branches: Vec<GraphPattern>) -> Option<GraphPattern> {
+    while branches.len() > 1 {
+        let mut pairs = Vec::with_capacity(branches.len().div_ceil(2));
+        let mut each = branches.into_iter();
+        while let Some(left) = each.next() {
+            pairs.push(match each.next() {
+                Some(right) => GraphPattern::Union { left: Box::new(left), right: Box::new(right) },
+                None => left,
+            });
+        }
+        branches = pairs;
+    }
+    branches.pop()
 }
 
 /// Whether `p` holds what gives solutions without its triples, or what

@@ -7,6 +7,14 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- `sparql::Cancellation::after`: a switch that throws itself once an evaluation has taken so many steps
+  (`Cancellation::is_spent`): a bound on its work, and on what it may hold. And a cancelled
+  `BeakGraph::evaluate_then` stops where it computes, not only where it reads: a product of `VALUES`
+  ran on for hours past its time, an `ORDER BY` over one holding every solution. A term copied from
+  one solution to another is a step, and so is a pattern the planner visits; one it copies, as `GRAPH
+  ?g` is made into each named graph, is many, since four of those in one another took 64 GB. Every 64
+  steps the switch is looked at. The thread that asks is watched, not the workers of a split query,
+  which stop where they read, as before. No query timed was slower.
 - `BeakGraph::open_blocks`: an HDF5 store read in place through blocks the caller gives
   (`beakgraph::Blocks`: the length, the blocks' size, a block by its index), for bytes that are neither
   a path nor a URL - behind a server's own storage, with its access checks. It takes the path of a
@@ -98,6 +106,12 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- `OPTIONAL`s in one another took twice as long to plan for each: how the inner pattern uses its
+  variables was found again at each level. 24 of them took 12 s, and 60 would
+  not have ended; now they plan at once.
+- `GRAPH ?g` made into each of a store's named graphs was one union inside the next, as deep as the store
+  has graphs: past some tens of thousands the planner could run out of stack. It is a balanced one now,
+  in the same order.
 - The cache of the dictionaries' decoded blocks and terms kept its old entries once full and dropped each
   new one at the next insert: the CLOCK rule filled the slot it freed with the entry inserted last, which
   the hand then met first. A small query run after large ones decoded its dictionary blocks again every

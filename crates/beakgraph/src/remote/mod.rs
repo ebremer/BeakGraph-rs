@@ -81,6 +81,15 @@ pub(crate) fn fail(e: Error) -> ! {
     std::panic::panic_any(ReadFailure(e))
 }
 
+/// Ends what this thread computes: unwinds with `e` to the nearest
+/// [`caught`], the panic hook not called; nothing where there is none.
+#[cfg_attr(not(feature = "sparql"), allow(dead_code))]
+pub(crate) fn stop(e: Error) {
+    if CATCHING.with(Cell::get) > 0 {
+        std::panic::resume_unwind(Box::new(ReadFailure(e)));
+    }
+}
+
 /// Keeps the panic hook quiet for a [`ReadFailure`] that a [`caught`] will
 /// catch; one that nothing catches is told, then given to the hook there was.
 /// Installed once, when the first remote object is opened.

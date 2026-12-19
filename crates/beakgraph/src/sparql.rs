@@ -92,6 +92,7 @@ use crate::{Error, Result};
 mod array;
 mod fast;
 mod group;
+mod limits;
 mod numeric;
 mod order;
 mod parallel;
@@ -138,12 +139,41 @@ pub struct QueryOptions {
 /// it: an endpoint's time limit, a client gone. Any two compare equal - a
 /// switch is not part of what a query asks.
 #[derive(Clone, Default)]
-pub struct Cancellation(spareval::CancellationToken, Arc<Mutex<Vec<spareval::CancellationToken>>>);
+pub struct Cancellation(spareval::CancellationToken, Arc<Mutex<Vec<spareval::CancellationToken>>>, Arc<Steps>);
+
+/// How many steps a [`Cancellation`] allows, and whether they were used up.
+#[derive(Default)]
+struct Steps {
+    most: Option<u64>,
+    spent: std::sync::atomic::AtomicBool,
+}
 
 impl Cancellation {
     /// A switch not thrown.
     pub fn new() -> Self {
-        Cancellation(spareval::CancellationToken::new(), Arc::default())
+        Self::default()
+    }
+
+    /// A switch that throws itself once the thread that evaluates
+    /// ([`BeakGraph::evaluate_then`]) has copied `most` terms from one
+    /// solution to another, which an evaluation does whatever it computes:
+    /// a bound on its work, and on what it may hold.
+    pub fn after(most: u64) -> Self {
+        Cancellation(spareval::CancellationToken::new(), Arc::default(), Arc::new(Steps { most: Some(most), ..Steps::default() }))
+    }
+
+    /// Whether it threw itself, its steps used up ([`Cancellation::after`]).
+    pub fn is_spent(&self) -> bool {
+        self.2.spent.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn steps(&self) -> Option<u64> {
+        self.2.most
+    }
+
+    fn spend(&self) {
+        self.2.spent.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel();
     }
 
     /// Throws the switch: the evaluation stops at its next step, in every worker.
@@ -319,7 +349,8 @@ impl BeakGraph {
     /// answered as [`Answer::Written`], its rows written by the workers that
     /// found them, in their order, put out as they come - an answer of
     /// millions of rows made and written on every thread. What `then`
-    /// returns is returned.
+    /// returns is returned. A cancellation in `options` stops what this
+    /// thread computes too, not only what it reads, until the call ends.
     pub fn evaluate_then<R>(
         &self,
         query: &Query,
@@ -327,6 +358,7 @@ impl BeakGraph {
         format: Option<QueryResultsFormat>,
         then: impl FnOnce(Result<Answer<'_>>) -> R,
     ) -> R {
+        let _watching = options.cancellation.as_ref().map(limits::within);
         std::thread::scope(|scope| {
             let streaming = format.map(|f| (scope, f));
             let answer = crate::remote::caught(|| self.evaluate_with(query, options, Vec::new(), streaming)).map(|answer| match answer {
@@ -1332,7 +1364,7 @@ fn query_error(e: QueryEvaluationError) -> Error {
 /// term itself. One RDF term has one node - a term the store holds outside
 /// the predicates section is its object-space id in a predicate position too -
 /// so that equal terms are equal nodes, which is what joins compare.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 enum Node {
     /// An object-space id: an entity (an IRI, a blank node), a literal, a
     /// triple term or a sequence.
@@ -1346,6 +1378,21 @@ enum Node {
     /// A match of a sequence pattern or a member of `UNNEST`: the values it
     /// binds, `None` where it binds nothing (see `seq`).
     Tuple(Rc<[Option<Node>]>),
+}
+
+impl Clone for Node {
+    /// A copy, which is a step of the evaluation (see `limits`).
+    #[inline]
+    fn clone(&self) -> Self {
+        limits::step();
+        match self {
+            Node::Object(id) => Node::Object(*id),
+            Node::Predicate(id) => Node::Predicate(*id),
+            Node::Other(t) => Node::Other(t.clone()),
+            Node::Seq(s) => Node::Seq(s.clone()),
+            Node::Tuple(t) => Node::Tuple(t.clone()),
+        }
+    }
 }
 
 /// A region `geof:sfIntersects` is seeded with, and its candidates once found (see `spatial`).
@@ -2447,7 +2494,53 @@ fn with_spatial_functions(evaluator: QueryEvaluator) -> QueryEvaluator {
 
 #[cfg(test)]
 mod tests {
-    use super::Cancellation;
+    use super::{BeakGraph, Cancellation, QueryOptions, QueryResultsFormat};
+
+    /// A query that reads nothing stops when its switch is thrown, and one
+    /// whose steps are limited by itself.
+    #[test]
+    fn computing_stops_as_reading_does() {
+        let bg = BeakGraph::open("../../testdata/appendix_a/appendixA.h5").unwrap();
+        let block = |i: usize| format!("VALUES ?v{i} {{ {} }}", (0..300).map(|n| n.to_string()).collect::<Vec<_>>().join(" "));
+        let product: String = (0..5).map(block).collect();
+        for text in [format!("SELECT (COUNT(*) AS ?n) {{ {product} }}"), format!("SELECT * {{ {product} }} ORDER BY ?v3")] {
+            let query = bg.parse_query(&text).unwrap();
+            let run = |cancel: &Cancellation| {
+                let options = QueryOptions { one_thread: true, cancellation: Some(cancel.clone()), ..Default::default() };
+                bg.evaluate_then(&query, &options, None, |answer| answer?.write(QueryResultsFormat::Json, std::io::sink()))
+            };
+            let began = std::time::Instant::now();
+            let switch = Cancellation::new();
+            let thrown = switch.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                thrown.cancel();
+            });
+            assert!(run(&switch).is_err() && !switch.is_spent(), "{text:.40}");
+            let few = Cancellation::after(1_000_000);
+            assert!(run(&few).is_err() && few.is_spent() && few.is_cancelled(), "{text:.40}");
+            assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
+        }
+        // Planned into more patterns than there is room for, over a store of few graphs.
+        let nested = format!("SELECT * {{ {}{} }}", "?s ?p ?o GRAPH ?g { ".repeat(40), "}".repeat(40));
+        let graphs: String = (0..20).map(|i| format!("<http://ex/g{i}> {{ <http://ex/s> <http://ex/p> {i} }}\n")).collect();
+        let dir = std::env::temp_dir().join(format!("beakgraph-limits-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.trig"), graphs).unwrap();
+        crate::convert::convert_with(&[&dir.join("a.trig")], None, &dir.join("a.h5"), None, &Default::default()).unwrap();
+        let many = BeakGraph::open(dir.join("a.h5")).unwrap();
+        let few = Cancellation::after(10_000_000);
+        let options = QueryOptions { one_thread: true, cancellation: Some(few.clone()), ..Default::default() };
+        let query = many.parse_query(&nested).unwrap();
+        assert!(many.evaluate_then(&query, &options, None, |answer| answer.map(drop)).is_err() && few.is_spent());
+        drop(many);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Enough steps, and after a stop: evaluation goes on as ever.
+        let enough = QueryOptions { cancellation: Some(Cancellation::after(1_000_000)), ..Default::default() };
+        let query = bg.parse_query("SELECT * { ?s ?p ?o }").unwrap();
+        let n = bg.evaluate_then(&query, &enough, None, |answer| answer?.write(QueryResultsFormat::Json, std::io::sink())).unwrap();
+        assert!(n > 0 && !enough.cancellation.unwrap().is_spent());
+    }
 
     /// A worker's token is thrown with the switch, whether it was made before the switch was thrown or after.
     #[test]

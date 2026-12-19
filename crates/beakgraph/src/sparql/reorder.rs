@@ -495,6 +495,7 @@ impl<'d, 'a> Planner<'d, 'a> {
 
     /// Plans `pattern`, read over `graphs`, its variables in `outer` set before it.
     fn pattern(&mut self, pattern: &mut GraphPattern, graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<()> {
+        super::limits::step();
         merge_bgps(pattern);
         if let Some(joined) = self.hashed(pattern, graphs, outer)? {
             *pattern = joined;
@@ -1616,6 +1617,13 @@ fn linear_join(left: &GraphPattern, right: &GraphPattern) -> bool {
 /// `right` may leave unbound or filters on, nor does `right` bind one by an
 /// expression of what it does not bind.
 fn linear_left_join(left: &GraphPattern, right: &GraphPattern) -> bool {
+    linear_left_join_of(left, right, &Usage::of(right))
+}
+
+/// [`linear_left_join`], how `right` uses its variables found already: found
+/// again at each level, as [`Usage::visit`] asks at each, an `OPTIONAL` in an
+/// `OPTIONAL` took twice as long to plan for each one around it.
+fn linear_left_join_of(left: &GraphPattern, right: &GraphPattern, r: &Usage) -> bool {
     if matches!(
         right,
         GraphPattern::Project { .. }
@@ -1627,7 +1635,6 @@ fn linear_left_join(left: &GraphPattern, right: &GraphPattern) -> bool {
     {
         return false;
     }
-    let r = Usage::of(right);
     if !r.filter_only.is_empty() {
         return false;
     }
@@ -1692,6 +1699,7 @@ impl Usage {
     }
 
     fn visit(&mut self, p: &GraphPattern) {
+        super::limits::step();
         match p {
             // Every variable of a triple is bound by it.
             GraphPattern::Bgp { patterns } => patterns.iter().for_each(|t| bind_all(t, &mut self.defines)),
@@ -1712,7 +1720,7 @@ impl Usage {
             }
             GraphPattern::LeftJoin { left, right, expression } => {
                 let mut r = Usage::of(right);
-                if linear_left_join(left, right) {
+                if linear_left_join_of(left, right, &r) {
                     // Jena has made it an `OpConditional` by then, its condition a filter on the right.
                     if let Some(e) = expression {
                         r.expression(e, None);
@@ -2717,6 +2725,23 @@ mod tests {
             None => TermPattern::NamedNode(NamedNode::new_unchecked(t)),
         };
         TriplePattern { subject: term(s), predicate: NamedNodePattern::NamedNode(NamedNode::new_unchecked(p)), object: term(o) }
+    }
+
+    /// Planning `OPTIONAL`s in one another takes as long for each: 60 of
+    /// them took longer than anyone would wait.
+    #[test]
+    fn optionals_in_optionals_are_planned_once_each() {
+        let bg = crate::BeakGraph::open("../../testdata/appendix_a/appendixA.h5").unwrap();
+        for filter in ["", "FILTER(?o > 1) "] {
+            let query = format!(
+                "SELECT * {{ ?s <http://ex/p> ?x {}{} }}",
+                format!("OPTIONAL {{ ?s <http://ex/q> ?o {filter}").repeat(60),
+                "}".repeat(60)
+            );
+            let began = std::time::Instant::now();
+            bg.query(&query).unwrap();
+            assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
+        }
     }
 
     /// A check comes as soon as its variables are set, the others in their order; the triples before
