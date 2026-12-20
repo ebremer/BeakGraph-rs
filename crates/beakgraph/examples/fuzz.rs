@@ -496,7 +496,7 @@ fn mutate(rng: &mut Rng, input: &mut Vec<u8>, seeds: &[Vec<u8>], tokens: &[&str]
 
 /// A store to ask the SPARQL target's queries of.
 fn query_store() -> Option<BeakGraph> {
-    BeakGraph::open(testdata().join("sparql/sq.h5")).ok()
+    BeakGraph::open(testdata().join("sparql/sq.h5")).ok().map(|bg| bg.with_rdf_array(true))
 }
 
 /// Gives `input` to the reader of `target`. Errors are answers; only a panic is a failure.
@@ -530,7 +530,15 @@ fn run(target: &str, input: &[u8], store: Option<&BeakGraph>) {
                 "rdfxml" => Syntax::RdfXml,
                 _ => Syntax::JsonLd,
             };
-            let _ = beakgraph::rdf::read_bytes(syntax, input, base, Path::new("fuzz.jsonld"), sink);
+            // A collection as a list, and as a sequence.
+            for rdf_array in [false, true] {
+                let options = {
+                    let mut o = beakgraph::rdf::ReadOptions::default();
+                    o.rdf_array = rdf_array;
+                    o
+                };
+                let _ = beakgraph::rdf::read_bytes(syntax, input, base, Path::new("fuzz.jsonld"), &options, sink);
+            }
         }
         "sparql" => {
             let Some(bg) = store else { return };

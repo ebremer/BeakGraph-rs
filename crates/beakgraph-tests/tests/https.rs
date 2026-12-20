@@ -145,7 +145,7 @@ fn stores_and_contexts_over_https() {
     let statements = |reference: &str| {
         let doc = format!(r#"{{ "@context": "{reference}", "@id": "http://ex/s", "name": "x", "knows": "http://ex/o" }}"#);
         let mut out = Vec::new();
-        beakgraph::rdf::read_bytes(Syntax::JsonLd, doc.as_bytes(), "http://ex/base/", Path::new("doc.jsonld"), |st| {
+        beakgraph::rdf::read_bytes(Syntax::JsonLd, doc.as_bytes(), "http://ex/base/", Path::new("doc.jsonld"), &Default::default(), |st| {
             out.push(format!("{} {} {}", st.subject, st.predicate, st.object));
             Ok(())
         })

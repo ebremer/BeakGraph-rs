@@ -1,10 +1,11 @@
 //! Turtle and TriG (RDF 1.2), as the reference reads them.
 //!
-//! The reference parses with a Jena that implements rdf-array, and three
-//! things follow that no other Turtle parser gives:
+//! The reference parses with Jena, and three things follow that no other
+//! Turtle parser gives:
 //!
-//! * a collection, `( 1 2 3 )`, is ONE term, a sequence - not a ladder of
-//!   `rdf:first` / `rdf:rest` triples - and `undef` inside one is an empty slot;
+//! * a collection, `( 1 2 3 )`, is a ladder of `rdf:first` / `rdf:rest`
+//!   triples, stated as Jena states them, unless rdf-array is on: then it is
+//!   ONE term, a sequence, and `undef` inside one is an empty slot;
 //! * statements leave the parser in Jena's order, which decides the order
 //!   blank nodes are first met in, and with it their ids in a store (SPEC §7.6);
 //! * Jena's leniencies are the format's too: a directive without its full
@@ -21,7 +22,7 @@ use std::io::Read;
 use super::format_language_tag;
 use super::ntriples::Statement;
 use crate::iri::resolve_lenient;
-use crate::term::{Direction, Literal, RDF, Term, XSD};
+use crate::term::{Direction, Literal, RDF, RDF_FIRST, RDF_NIL, RDF_REST, Term, XSD};
 use crate::{Error, Result};
 
 /// How deep collections, blank node property lists, triple terms and
@@ -687,6 +688,8 @@ struct Parser<'a, F> {
     tok: Tok,
     tok_at: usize,
     trig: bool,
+    /// Whether a collection is a sequence term (rdf-array), not a list of triples.
+    rdf_array: bool,
     base: String,
     prefixes: HashMap<String, String>,
     /// The graph statements go to: `None` is the default graph.
@@ -1021,7 +1024,8 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
         self.compound()
     }
 
-    /// `[ ... ]`, a blank node and what is said of it, or `( ... )`, a sequence.
+    /// `[ ... ]`, a blank node and what is said of it, or `( ... )`, a list
+    /// or, with rdf-array on, a sequence.
     fn compound(&mut self) -> Result<Term> {
         self.nested("structures", |p| match p.tok {
             Tok::LBracket => {
@@ -1030,7 +1034,8 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
                 p.blank_node_body(&subject)?;
                 Ok(subject)
             }
-            Tok::LParen => p.sequence(),
+            Tok::LParen if p.rdf_array => p.sequence(),
+            Tok::LParen => p.list(),
             Tok::LBrace => Err(p.error("formulae and graph literals are not RDF")),
             _ => Err(p.error(format!("expected an RDF term: found {}", p.tok.describe()))),
         })
@@ -1044,7 +1049,43 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
         self.expect(Tok::RBracket, "triples not terminated properly in a []-list")
     }
 
-    /// `( e1 e2 ... )`: one term, a sequence; `undef` is an empty slot.
+    /// `( e1 e2 ... )` with rdf-array off: its first cell, the `rdf:first` /
+    /// `rdf:rest` triples stated as Jena's `triplesList` states them - an
+    /// element's own before its cell's, a cell linked from the one before it
+    /// and then given its element. `()` is `rdf:nil`.
+    fn list(&mut self) -> Result<Term> {
+        let (first, rest, nil) = (Term::iri(RDF_FIRST), Term::iri(RDF_REST), Term::iri(RDF_NIL));
+        self.advance()?; // (
+        let mut head = None;
+        let mut last: Option<Term> = None;
+        loop {
+            match &self.tok {
+                Tok::Eof => return Err(self.error("unterminated list")),
+                Tok::RParen => {
+                    self.advance()?;
+                    break;
+                }
+                Tok::Keyword(word) if word.eq_ignore_ascii_case("undef") => {
+                    return Err(self.error(format!("'{word}' is an empty slot of an RDF-array sequence, and rdf-array is off")));
+                }
+                _ => {}
+            }
+            let element = self.triples_node()?;
+            let cell = self.fresh();
+            match &last {
+                Some(last) => self.emit(last, &rest, cell.clone())?,
+                None => head = Some(cell.clone()),
+            }
+            self.emit(&cell, &first, element)?;
+            last = Some(cell);
+        }
+        if let Some(last) = &last {
+            self.emit(last, &rest, nil.clone())?;
+        }
+        Ok(head.unwrap_or(nil))
+    }
+
+    /// `( e1 e2 ... )` with rdf-array on: one term, a sequence; `undef` is an empty slot.
     fn sequence(&mut self) -> Result<Term> {
         self.advance()?; // (
         let mut elements = Vec::new();
@@ -1273,24 +1314,26 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
 
 /// Parses a Turtle document - a TriG one when `trig` - whose IRIs are
 /// resolved against `base`, and hands each statement to `sink` in the order
-/// the reference's parser states them.
-pub fn parse_str(text: &str, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+/// the reference's parser states them. With `rdf_array` a collection is one
+/// sequence term, without it an `rdf:first` / `rdf:rest` list.
+pub fn parse_str(text: &str, trig: bool, base: &str, rdf_array: bool, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    parse_with(Lexer::of_str(text), trig, base, sink)
+    parse_with(Lexer::of_str(text), trig, base, rdf_array, sink)
 }
 
 /// [`parse_str`] over the UTF-8 text `reader` gives, read as the parser goes:
 /// the document is never held whole.
-pub fn parse_reader(reader: impl Read, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
-    parse_with(Lexer::of_reader(reader), trig, base, sink)
+pub fn parse_reader(reader: impl Read, trig: bool, base: &str, rdf_array: bool, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+    parse_with(Lexer::of_reader(reader), trig, base, rdf_array, sink)
 }
 
-fn parse_with(lexer: Lexer<'_>, trig: bool, base: &str, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+fn parse_with(lexer: Lexer<'_>, trig: bool, base: &str, rdf_array: bool, sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let mut parser = Parser {
         lexer,
         tok: Tok::Eof,
         tok_at: 0,
         trig,
+        rdf_array,
         base: base.to_owned(),
         prefixes: HashMap::new(),
         graph: None,
@@ -1328,7 +1371,7 @@ mod tests {
         let mut lexer = Lexer::of_reader(Trickle(text.as_bytes(), step));
         lexer.keep = 1;
         let mut out = Vec::new();
-        parse_with(lexer, trig, BASE, |st| {
+        parse_with(lexer, trig, BASE, true, |st| {
             let graph = st.graph.map(|g| format!(" {g}")).unwrap_or_default();
             out.push(format!("{} {} {}{graph} .", st.subject, st.predicate, st.object));
             Ok(())
@@ -1360,18 +1403,22 @@ mod tests {
         // Bytes that are not UTF-8, and a character cut off at the end.
         let mut lexer = Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xff\" .", 1));
         assert!(lexer.token().is_ok());
-        let not_utf8 = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xff\" .", 1)), false, BASE, |_| Ok(()));
+        let not_utf8 = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xff\" .", 1)), false, BASE, true, |_| Ok(()));
         assert!(not_utf8.unwrap_err().to_string().contains("not UTF-8"));
-        let cut = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xc3", 1)), false, BASE, |_| Ok(()));
+        let cut = parse_with(Lexer::of_reader(Trickle(b"<http://ex/s> <http://ex/p> \"\xc3", 1)), false, BASE, true, |_| Ok(()));
         assert!(cut.unwrap_err().to_string().contains("not UTF-8"));
     }
 
     const BASE: &str = "http://example.org/base/doc.ttl";
 
-    /// The statements of a document, each as an N-Quads line.
+    /// The statements of a document, rdf-array on, each as an N-Quads line.
     fn lines(text: &str, trig: bool) -> Result<Vec<String>> {
+        lines_with(text, trig, true)
+    }
+
+    fn lines_with(text: &str, trig: bool, rdf_array: bool) -> Result<Vec<String>> {
         let mut out = Vec::new();
-        parse_str(text, trig, BASE, |st| {
+        parse_str(text, trig, BASE, rdf_array, |st| {
             let graph = st.graph.map(|g| format!(" {g}")).unwrap_or_default();
             out.push(format!("{} {} {}{graph} .", st.subject, st.predicate, st.object));
             Ok(())
@@ -1428,6 +1475,48 @@ ng""" .
                 "<http://ex/s> <http://ex/p> () .".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn a_collection_is_a_list_with_rdf_array_off() {
+        // The triples and their order are Jena's: an element's own first, then the link
+        // to its cell, then the cell's element; the list before the triple that holds it.
+        let list = |text: &str| -> Vec<String> {
+            let rdf = |local: &str| format!("<{RDF}{local}>");
+            let read = lines_with(text, true, false).unwrap_or_else(|e| panic!("{text}\n{e}"));
+            read.iter().map(|l| l.replace(&rdf("first"), "first").replace(&rdf("rest"), "rest").replace(&rdf("nil"), "nil")).collect()
+        };
+        let b = |n: u32| format!("_:BX5BX5D{n}");
+        assert_eq!(
+            list("PREFIX : <http://ex/>\n:s :p ( :a ( :b ) [ :q :c ] ) , () ."),
+            [
+                format!("{} first <http://ex/a> .", b(1)),
+                format!("{} first <http://ex/b> .", b(2)),
+                format!("{} rest nil .", b(2)),
+                format!("{} rest {} .", b(1), b(3)),
+                format!("{} first {} .", b(3), b(2)),
+                format!("{} <http://ex/q> <http://ex/c> .", b(4)),
+                format!("{} rest {} .", b(3), b(5)),
+                format!("{} first {} .", b(5), b(4)),
+                format!("{} rest nil .", b(5)),
+                format!("<http://ex/s> <http://ex/p> {} .", b(1)),
+                "<http://ex/s> <http://ex/p> nil .".to_owned(),
+            ]
+        );
+        // A subject, which a sequence may not be, in the graph it is written in.
+        assert_eq!(
+            list("PREFIX : <http://ex/>\n:g { ( :a ) :p :o . } () :p :o ."),
+            [
+                format!("{} first <http://ex/a> <http://ex/g> .", b(1)),
+                format!("{} rest nil <http://ex/g> .", b(1)),
+                format!("{} <http://ex/p> <http://ex/o> <http://ex/g> .", b(1)),
+                "nil <http://ex/p> <http://ex/o> .".to_owned(),
+            ]
+        );
+        // An empty slot is rdf-array's alone.
+        let error = lines_with("<s> <p> ( 1 undef ) .", false, false).unwrap_err().to_string();
+        assert!(error.contains("rdf-array is off"), "{error}");
+        assert!(lines_with("<s> <p> ( 1 2", false, false).unwrap_err().to_string().contains("unterminated list"));
     }
 
     #[test]

@@ -5,7 +5,8 @@
 bitmap-plus-sequence quad indexes - kept in an [HDF5](https://www.hdfgroup.org/solutions/hdf5/) file
 or, the same store, in a [Zarr](https://zarr.dev/) v3 directory or ZIP archive.
 
-The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v7). Stores written by the
+The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v6, or v7 with RDF-array
+sequences, which are off unless [turned on](#rdf-array)). Stores written by the
 Java reference are read here, and stores written here are read by the Java reference: its
 `-verify -deep` passes on them and its `-export` gives the source back. There is no C library
 underneath: HDF5, Zarr, ZIP and zstd are all Rust.
@@ -15,7 +16,7 @@ The project's site, with the compatibility matrix and the performance against th
 
 **Status: early.** Reading is complete for the canonical format; writing works from every syntax the
 reference takes: Turtle, TriG, N-Triples, N-Quads, RDF/XML and JSON-LD. SPARQL 1.1 and 1.2 queries,
-SPARQL-array among them, run on the store's ids, from the command line or the endpoint, which serves
+SPARQL-array among them when it is turned on, run on the store's ids, from the command line or the endpoint, which serves
 one store or a whole directory as Linked Web Storage; a store is read locally or in place over HTTP;
 builds write the VoID statistics and the spatial index on request, in memory on every processor or
 sorting on disk with bounded memory; export writes every syntax the reference does. Native arrays are
@@ -29,14 +30,14 @@ state of it, step by step.
 | Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
 | Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from; a store at an `http://` or `https://` URL read in place by range requests, as the reference reads one (an HDF5 file by its ranges, a Zarr store by its keys; TLS by [rustls](https://crates.io/crates/rustls) on a pure-Rust provider, the `https` feature, on x86-64 and AArch64), a failed read an error at every level, ids included |
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
-| Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, and from the network with `-jsonLdRemote`, as the reference loads them); Turtle, TriG and RDF/XML read as streams; each also `.gz`, or the one document of a `.zip` |
+| Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is an `rdf:first`/`rdf:rest` list, or with `-rdfarray true` one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, and from the network with `-jsonLdRemote`, as the reference loads them); Turtle, TriG and RDF/XML read as streams; each also `.gz`, or the one document of a `.zip` |
 | Writing | the reference's datasets, to the byte: in memory on every processor (`-cores`; the same bytes on any number of threads), or sorting on disk with bounded memory (`-method 1/4/5`, `-workdir`, `-spillMB`, ...), the same store again |
 | Export | N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export of the same store |
-| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
+| SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. With `-rdfarray true`, SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
 | Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `-features`: each polygon's 2-D shape features, those measured on the polygon the reference's to the bit, those on its pixels close; `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
 | Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; the reference's query page, YASGUI, at `/sparql/`. HTTP on the standard library |
-| Commands | convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT\|NQ\|TTL\|TRIG\|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
+| Commands | `-rdfarray true\|false` for all of them; convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT\|NQ\|TTL\|TRIG\|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
 
@@ -96,6 +97,30 @@ beakgraph -endpoint stores/ -timeout 60         # the directory as storage: ever
 
 `-query` is this tool's own (the reference answers SPARQL only from its endpoint, `-endpoint`).
 
+### RDF-array
+
+RDF-array makes a collection, `( 1 2 )`, one term - a sequence - instead of a list of triples. It is off
+unless `-rdfarray true` turns it on, as in the reference:
+
+```
+beakgraph -rdfarray true -src data.ttl -dest data.h5                    # sequences, format v7
+beakgraph -rdfarray true -src data.ttl -dest data.h5 -arrays -seqindex  # with the native arrays, the element index
+beakgraph -rdfarray true -src data.h5 -query 'SELECT * { ?s ?p ( 1 ?x ... ) }'
+beakgraph -rdfarray true -endpoint data.h5
+```
+
+| | Off, the default | `-rdfarray true` |
+|---|---|---|
+| Turtle, TriG | a collection is an `rdf:first`/`rdf:rest` list, `()` is `rdf:nil` | a collection is one sequence term, `undef` in it an empty slot |
+| N-Triples, N-Quads | `( ... )` is an error | `( ... )` is a sequence |
+| SPARQL | a collection is a list; the rest of SPARQL-array (`UNNEST`, `SEQ`, gaps, `s[i]`, ...) is an error | SPARQL-array |
+| Stores | format v6, which builds before v7 read | format v7; v8 with `-arrays-only` |
+| `-seqindex`, `-arrays`, `-arrays-only` | an error | written |
+
+RDF/XML's and JSON-LD's lists are lists either way. So is what is read of a store: the sequences it holds
+are found, exported and given in query results with RDF-array off too; only a query cannot spell one. A
+store of lists is therefore to be queried with it off, and a store of sequences with it on.
+
 ## In your code
 
 ```rust
@@ -146,8 +171,12 @@ options.default_graphs = vec!["http://example.org/g1".into()];
 let results = bg.evaluate(&query, &options)?;
 ```
 
+RDF-array is off in the library too, and turned on each place on its own: `BuildOptions::rdf_array` for a
+build, `BeakGraph::set_rdf_array` for an open store's queries, `Config::rdf_array` for an endpoint,
+`ReadOptions::rdf_array` for a document read on its own.
+
 Writing: `beakgraph::convert::convert(&[source], None, dest, None)` (`convert_with` and `BuildOptions`
-for `-seqindex`, the statistics, the spatial index and its features, the threads, building on disk),
+for RDF-array, `-seqindex`, the statistics, the spatial index and its features, the threads, building on disk),
 or a `beakgraph::writer::StoreBuilder` fed with quads normalized by `beakgraph::ingest::Normalizer`.
 The API docs (`cargo doc --open`) have examples that run as tests.
 
@@ -169,7 +198,8 @@ compare against them:
   read the reference's;
 - every Turtle, TriG, N-Triples, N-Quads and RDF/XML document of the W3C RDF 1.1 and 1.2 suites, of
   the rdf-array suite, and every JSON-LD document of the W3C JSON-LD API suite - 3,628 in all - is
-  refused or stored exactly as the reference refuses or stores it, blank node order included; so are
+  refused or stored exactly as the reference refuses or stores it, blank node order included, with
+  RDF-array on and with it off; so are
   489 probes of our own, but for seven the reference refuses for reasons of its Java runtime
   (`TODO.md`, the defects);
 - of 239 SPARQL queries of our own (`testdata/sparql`), 237 get the reference endpoint's answers - two
@@ -185,7 +215,7 @@ compare against them:
   the reference's; every stored sequence is found again by its elements' ids, and the element index
   of `-seqindex` is the transpose of the sequences it indexes;
 - the W3C SPARQL 1.0, 1.1 and 1.2 query suites (`testdata/sparql-suites`) run over stores built here
-  from their datasets: 1,081 of 1,090 tests pass, and the reference endpoint, over its own stores of
+  from their datasets: 1,082 of 1,090 tests pass (1,081 with RDF-array on), and the reference endpoint, over its own stores of
   the same datasets, answers 582 of their 602 queries as we do. Each other test is listed with the
   reason: the store keeps some numbers by value, a collection is a sequence, or Jena's ways;
 - the VoID statistics graph is the reference's, blank nodes aside, for a source of every kind of term
@@ -197,9 +227,8 @@ compare against them:
   (`tests/endpoint.rs`, with `BEAKGRAPH_REF_JAR`);
 - `-export JSON-LD` writes the reference's bytes: on its fixtures, and on the 2,969 stores the reference
   builds from the suites - the same 2,789 files, the same 180 refused (`testdata/export/jsonld`);
-- 2,914 stores built here from the suites' documents are the reference's, dataset for dataset; the other
-  55 have a Turtle collection, a sequence in format 7 and a list in the format-6 jar at hand
-  (`tests/suite_stores.rs`); a composite literal is refused, or stored, as the reference has it;
+- the 2,969 stores the reference builds from the suites' documents are built here the same, dataset for
+  dataset, with RDF-array off, and so are the 2,967 it builds with it on (`tests/suite_stores.rs`); a composite literal is refused, or stored, as the reference has it;
 - our reader opens stores over HTTP from the reference's endpoint, and its reader opens them from ours,
   and both read what the local copies hold;
 - the term order agrees with the reference's comparator on 217,470 pairs of deliberately awkward literals;

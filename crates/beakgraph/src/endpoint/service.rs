@@ -819,6 +819,8 @@ fn graph_store_read(req: &Request, ex: &mut Exchange<'_>, dataset: &oxrdf::Datas
 pub struct Stores {
     open: Mutex<std::collections::HashMap<(std::path::PathBuf, String), Opened>>,
     next_id: std::sync::atomic::AtomicU64,
+    /// Whether their queries are read as SPARQL-array.
+    rdf_array: bool,
 }
 
 struct Opened {
@@ -831,12 +833,6 @@ struct Opened {
 /// Stores kept open at once.
 const MAX_OPEN: usize = 64;
 
-impl Default for Stores {
-    fn default() -> Self {
-        Stores { open: Mutex::new(std::collections::HashMap::new()), next_id: std::sync::atomic::AtomicU64::new(1) }
-    }
-}
-
 /// What tells a store's file has been replaced: the size and time of the file, or of a Zarr store's `zarr.json`.
 fn signature(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let file = if path.is_dir() { path.join("zarr.json") } else { path.to_owned() };
@@ -845,6 +841,11 @@ fn signature(path: &Path) -> Option<(u64, std::time::SystemTime)> {
 }
 
 impl Stores {
+    /// No store opened yet; `rdf_array` for those to come ([`BeakGraph::set_rdf_array`]).
+    pub fn new(rdf_array: bool) -> Stores {
+        Stores { open: Mutex::new(std::collections::HashMap::new()), next_id: std::sync::atomic::AtomicU64::new(1), rdf_array }
+    }
+
     /// The store at `path` with `base`, and the number of this opening of it.
     pub fn get(&self, path: &Path, base: &str) -> crate::Result<(Arc<BeakGraph>, u64)> {
         let key = (path.to_owned(), base.to_owned());
@@ -858,7 +859,7 @@ impl Stores {
                 }
             }
         }
-        let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?);
+        let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?.with_rdf_array(self.rdf_array));
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut open = self.open.lock().expect("not poisoned");
         if open.len() >= MAX_OPEN && !open.contains_key(&key) {

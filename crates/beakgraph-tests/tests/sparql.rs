@@ -292,6 +292,19 @@ fn select_star_lists_variables_as_jena_does() {
     // Listed, they stay as listed.
     assert_eq!(vars("SELECT ?o ?g ?s { GRAPH ?g { ?s ?p ?o } }"), ["o", "g", "s"]);
     assert_eq!(vars("SELECT * { { SELECT ?z ?y { ?y ?p ?z } } }"), ["z", "y"]);
+    // What an object's [ ... ] or ( ... ) holds comes after the triple, as the reference's endpoint answers.
+    assert_eq!(vars("SELECT * { ?s <http://ex/p> [ <http://ex/q> ?r ; <http://ex/k> [ <http://ex/q> ?k ] ] }"), ["s", "r", "k"]);
+    assert_eq!(vars("SELECT * { ?s <http://ex/p> ( ?a ( ?b ?c ) ?d ) }"), ["s", "a", "b", "c", "d"]);
+    assert_eq!(
+        vars("SELECT * { ( ?x ?y ) <http://ex/r> ?z . GRAPH ?g { ?s ?p ( ( ?a ) ?b ) , ?o } }"),
+        ["x", "y", "z", "s", "p", "a", "b", "o", "g"]
+    );
+    assert_eq!(
+        vars("SELECT * { ?s <http://ex/q>/<http://ex/r> ( ?x ) . BIND(1 AS ?one) ( ?e ) <http://ex/p> ?f }"),
+        ["s", "x", "one", "e", "f"]
+    );
+    // A blank node the query labels holds nothing.
+    assert_eq!(vars("SELECT * { _:b <http://ex/p> ?x . ?s <http://ex/q> _:b }"), ["x", "s"]);
 }
 
 #[test]

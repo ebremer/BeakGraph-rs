@@ -244,7 +244,7 @@ pub fn sequence_of(term: &ox::Term) -> Option<Term> {
 /// A term in N-Triples-array syntax, read by the N-Triples parser.
 fn parse_spelling(text: &str) -> Option<Term> {
     let line = format!("<urn:x-beakgraph:s> <urn:x-beakgraph:p> {text} .");
-    crate::rdf::ntriples::parse_line(&line).ok().flatten().map(|st| st.object)
+    crate::rdf::ntriples::parse_line(&line, true).ok().flatten().map(|st| st.object)
 }
 
 // ---------------------------------------------------------------------------

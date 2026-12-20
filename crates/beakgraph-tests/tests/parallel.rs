@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use beakgraph::container::Container;
-use beakgraph::convert::{BuildOptions, convert_with};
+use beakgraph::convert::convert_with;
+use beakgraph_tests::with_sequences;
 
 fn testdata(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(name)
@@ -44,7 +45,7 @@ fn bytes_of(store: &Path) -> Vec<(String, Vec<u8>)> {
 /// Builds `sources` on `threads` threads into `dest`, giving the error's text when it fails.
 fn build(sources: &[&Path], root: Option<&Path>, dest: &Path, container: Container, threads: usize) -> Result<(), String> {
     let options = {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.threads = threads;
         o
     };

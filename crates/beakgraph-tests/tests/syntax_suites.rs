@@ -19,12 +19,20 @@
 //! must build a store whose export is the same bytes - the same terms in the
 //! same spelling, and the same order of blank nodes, which only a parser that
 //! states its triples in the reference's order gives.
+//!
+//! That is with rdf-array on (`-rdfarray true`), as the reference was when it
+//! was recorded. `expected-off.txt` records the sources it treats otherwise
+//! with it off, the default: those with a collection, a list then (69 of the
+//! suites' documents; none of the probes, which have no such file). The
+//! syntaxes that have collections are held to both.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use beakgraph::BeakGraph;
-use beakgraph::convert::convert;
+use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::write_lines;
+use beakgraph_tests::with_sequences;
 
 const BASE: &str = "http://example.org/base/doc.ttl";
 
@@ -32,13 +40,34 @@ fn testdata(tree: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(tree)
 }
 
-/// Holds this implementation to `expected.txt` of `tree`, but for the sources
-/// in `converted_here`: ones the reference refuses and we convert. Returns how
+/// The record `name` of `tree`: each source's path, what the reference did with it, and its export.
+fn recorded(tree: &Path, name: &str) -> BTreeMap<String, (String, String)> {
+    let text = std::fs::read_to_string(tree.join(name)).unwrap();
+    let entries = text.split("### ").skip(1).map(|entry| {
+        let (header, body) = entry.split_once('\n').unwrap_or((entry, ""));
+        let (path, status) = header.rsplit_once(' ').expect("a path and a status");
+        (path.to_owned(), (status.to_owned(), body.to_owned()))
+    });
+    entries.collect()
+}
+
+/// Holds this implementation to the reference's record of `tree`, but for the
+/// sources in `converted_here`: ones the reference refuses and we convert.
+/// With rdf-array off, the sources whose syntax has collections. Returns how
 /// many sources the reference stored, refused and skipped.
-fn check(tree: &Path, converted_here: &[&str]) -> (usize, usize, usize) {
-    let expected = std::fs::read_to_string(tree.join("expected.txt")).unwrap();
+fn check(tree: &Path, rdf_array: bool, converted_here: &[&str]) -> (usize, usize, usize) {
+    let mut expected = recorded(tree, "expected.txt");
+    let options = if rdf_array { with_sequences() } else { BuildOptions::default() };
+    if !rdf_array {
+        if tree.join("expected-off.txt").exists() {
+            expected.extend(recorded(tree, "expected-off.txt"));
+        }
+        // RDF/XML and JSON-LD are read the same either way.
+        expected.retain(|path, _| ![".rdf", ".jsonld"].iter().any(|e| path.to_ascii_lowercase().contains(e)));
+    }
+    let convert = |source: &Path, store: &Path| convert_with(&[source], None, store, None, &options);
     let dir = std::env::temp_dir().join("beakgraph-tests").join(format!(
-        "suites-{}-{}",
+        "suites-{}-{}-{rdf_array}",
         std::process::id(),
         tree.file_name().unwrap().to_string_lossy()
     ));
@@ -48,18 +77,17 @@ fn check(tree: &Path, converted_here: &[&str]) -> (usize, usize, usize) {
 
     let (mut stores, mut rejected, mut skipped) = (0, 0, 0);
     let mut wrong: Vec<String> = Vec::new();
-    for entry in expected.split("### ").skip(1) {
-        let (header, body) = entry.split_once('\n').unwrap_or((entry, ""));
-        let (path, status) = header.rsplit_once(' ').expect("a path and a status");
+    for (path, (status, body)) in &expected {
+        let (path, body) = (path.as_str(), body.as_str());
         let source = tree.join(path);
-        match status {
+        match status.as_str() {
             "SKIPPED" => {
                 assert_eq!(std::fs::metadata(&source).unwrap().len(), 0, "{path}: only an empty file is skipped");
                 skipped += 1;
             }
             "REJECTED" => {
                 rejected += 1;
-                match (convert(&[&source], None, &store, None), converted_here.contains(&path)) {
+                match (convert(&source, &store), converted_here.contains(&path)) {
                     (Ok(_), false) => wrong.push(format!("{path}: the reference refuses it, and it was converted")),
                     (Err(e), true) => wrong.push(format!("{path}: it is one we convert where the reference does not, and: {e}")),
                     _ => {}
@@ -67,11 +95,12 @@ fn check(tree: &Path, converted_here: &[&str]) -> (usize, usize, usize) {
             }
             "STORE" => {
                 stores += 1;
-                if let Err(e) = convert(&[&source], None, &store, None) {
+                if let Err(e) = convert(&source, &store) {
                     wrong.push(format!("{path}: the reference converts it, and here: {e}"));
                     continue;
                 }
                 let bg = BeakGraph::open(&store).unwrap();
+                assert_eq!(bg.format_version(), if rdf_array { 7 } else { 6 }, "{path}");
                 let mut out = Vec::new();
                 write_lines(&bg, &mut out, true, Some(BASE)).unwrap();
                 let ours = String::from_utf8(out).unwrap();
@@ -95,7 +124,12 @@ fn check(tree: &Path, converted_here: &[&str]) -> (usize, usize, usize) {
 
 #[test]
 fn every_document_as_the_reference_treats_it() {
-    assert_eq!(check(&testdata("suites"), &[]), (2967, 657, 4));
+    assert_eq!(check(&testdata("suites"), true, &[]), (2967, 657, 4));
+}
+
+#[test]
+fn every_document_as_the_reference_treats_it_with_rdf_array_off() {
+    assert_eq!(check(&testdata("suites"), false, &[]), (905, 372, 4));
 }
 
 /// The probes the reference refuses for a reason that is not in the document:
@@ -116,5 +150,10 @@ const REFUSED_BY_THE_RUNTIME: [&str; 7] = [
 
 #[test]
 fn every_probe_as_the_reference_treats_it() {
-    assert_eq!(check(&testdata("probes"), &REFUSED_BY_THE_RUNTIME), (294, 195, 0));
+    assert_eq!(check(&testdata("probes"), true, &REFUSED_BY_THE_RUNTIME), (294, 195, 0));
+}
+
+#[test]
+fn every_probe_as_the_reference_treats_it_with_rdf_array_off() {
+    assert_eq!(check(&testdata("probes"), false, &REFUSED_BY_THE_RUNTIME), (18, 20, 0));
 }

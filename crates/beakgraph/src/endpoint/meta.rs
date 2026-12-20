@@ -407,7 +407,7 @@ pub fn write_cache(model: &Model, path: &Path) -> io::Result<()> {
 /// Reads a cache back; `None` when it cannot be read.
 pub fn read_cache(path: &Path) -> Option<Model> {
     let mut triples = Vec::new();
-    let read = crate::rdf::read_file_with_base(path, CANONICAL_BASE, |st| {
+    let read = crate::rdf::read_file_with(path, CANONICAL_BASE, &Default::default(), |st| {
         triples.push((st.subject, st.predicate, st.object));
         Ok(())
     });

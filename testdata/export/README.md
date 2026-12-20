@@ -36,7 +36,7 @@ java -jar $JAR -src src/triples.ttl -dest triples.h5      # and quads, named, em
 java -jar $JAR -src triples.h5 -export TTL                # -> triples.ttl; TRIG -> triples.trig
 java -jar $JAR -src triples.h5 -export TTL -base http://example.org/base/doc
 java -jar $JAR -src ../gen/gen.src.nq.gz -dest gen.h5 && java -jar $JAR -src gen.h5 -export TRIG -compress
-java -jar $JAR -src src/sequences.ttl -dest sequences.h5 && java -jar $JAR -src sequences.h5 -export TTL
+java -jar $JAR -rdfarray true -src src/sequences.ttl -dest sequences.h5 && java -jar $JAR -src sequences.h5 -export TTL
 java -jar $JAR -src rich.h5 -export TRIG                  # a copy of ../rich/rich.h5; and with -base
 ```
 

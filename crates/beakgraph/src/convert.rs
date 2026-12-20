@@ -6,7 +6,7 @@ use crate::Result;
 use crate::container::Container;
 use crate::ingest::Normalizer;
 use crate::iri;
-use crate::rdf;
+use crate::rdf::{self, ReadOptions};
 use crate::term::Quad;
 use crate::void::{VOID_DATASET_IRI, VoidMode, VoidStats};
 use crate::writer::{DiskOptions, DiskStoreBuilder, StoreBuilder};
@@ -83,6 +83,13 @@ pub fn convert(sources: &[&Path], root: Option<&Path>, dest: &Path, container: O
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BuildOptions {
+    /// Read and store RDF-array sequences (`-rdfarray true`): a collection
+    /// `( 1 2 )` of Turtle, TriG, N-Triples or N-Quads is one term, and the
+    /// store is format v7 (SPEC §7.6b). Off, the default, a Turtle or TriG
+    /// collection is an `rdf:first` / `rdf:rest` list, N-Triples and N-Quads
+    /// refuse one, and the store is format v6, which builds before v7 read.
+    /// `sequence_index` and `arrays` need it on.
+    pub rdf_array: bool,
     /// The element index of the sequences (`-seqindex`, SPEC §7.6d).
     pub sequence_index: bool,
     /// The VoID statistics graph, counted so (`-void`, `-voidsketch`, SPEC §10.1).
@@ -155,6 +162,7 @@ pub fn convert_with(
     container: Option<Container>,
     options: &BuildOptions,
 ) -> Result<Converted> {
+    crate::writer::check_rdf_array(options.rdf_array, options.sequence_index, options.arrays.is_some())?;
     // On disk, a document's table of blank nodes may go to disk too.
     let mut normalizer = match &options.disk {
         None => Normalizer::new(),
@@ -166,19 +174,26 @@ pub fn convert_with(
     };
     let mut builder = match &options.disk {
         None => Builder::Memory(Box::new(
-            StoreBuilder::new().sequence_index(options.sequence_index).threads(options.threads).arrays(options.arrays.clone()),
+            StoreBuilder::new()
+                .rdf_array(options.rdf_array)
+                .sequence_index(options.sequence_index)
+                .threads(options.threads)
+                .arrays(options.arrays.clone()),
         )),
         Some(disk) => {
             let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             std::fs::create_dir_all(near)?;
             Builder::Disk(Box::new(
-                DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?.arrays(options.arrays.clone()),
+                DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?
+                    .rdf_array(options.rdf_array)
+                    .arrays(options.arrays.clone()),
             ))
         }
     };
     let mut stats = options.void.map(|mode| VoidStats::new(mode, options.void_base.as_deref().unwrap_or(VOID_DATASET_IRI)));
     let mut document = None;
-    read_documents(sources, root, crate::par::threads(options.threads), |i, st| {
+    let read = ReadOptions { rdf_array: options.rdf_array, threads: crate::par::threads(options.threads) };
+    read_documents(sources, root, &read, |i, st| {
         if document != Some(i) {
             // Each document's blank node labels are its own (SPEC §9.4).
             normalizer.new_document();
@@ -216,26 +231,29 @@ const BATCH: usize = 4096;
 
 /// Reads the documents `sources`, in their order, handing `sink` each
 /// statement with the index of its document, on this thread, as one thread
-/// reading them in turn would. On `threads` threads one N-Triples or N-Quads
-/// document is parsed in pieces at once ([`rdf::read_file_parallel`]), and
+/// reading them in turn would. On several threads (`options`) one N-Triples or
+/// N-Quads document is parsed in pieces at once ([`rdf::read_file_with`]), and
 /// several documents are parsed at once, each a thread, up to a few batches
 /// ahead of `sink`; the first error in the documents' order is the one given.
 #[doc(hidden)]
 pub fn read_documents(
     sources: &[&Path],
     root: Option<&Path>,
-    threads: usize,
+    options: &ReadOptions,
     mut sink: impl FnMut(usize, rdf::ntriples::Statement) -> Result<()>,
 ) -> Result<()> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+    let threads = options.threads;
     if threads <= 1 || sources.len() == 1 {
         for (i, source) in sources.iter().enumerate() {
-            rdf::read_file_parallel(source, &parse_base(source, sources, root), threads, |st| sink(i, st))?;
+            rdf::read_file_with(source, &parse_base(source, sources, root), options, |st| sink(i, st))?;
         }
         return Ok(());
     }
+    // Each document on one thread, of several at once.
+    let each = &ReadOptions { threads: 1, ..*options };
     type Batch = Result<Vec<rdf::ntriples::Statement>>;
     type Senders = Vec<Mutex<Option<SyncSender<Batch>>>>;
     let (senders, receivers): (Senders, Vec<Receiver<Batch>>) = sources
@@ -254,7 +272,7 @@ pub fn read_documents(
                     let Some(source) = sources.get(i) else { break };
                     let tx = senders[i].lock().unwrap_or_else(|e| e.into_inner()).take().expect("each document once");
                     let mut batch = Vec::with_capacity(BATCH);
-                    let read = rdf::read_file_parallel(source, &parse_base(source, sources, root), 1, |st| {
+                    let read = rdf::read_file_with(source, &parse_base(source, sources, root), each, |st| {
                         batch.push(st);
                         if batch.len() == BATCH {
                             // `sink` has stopped when no one receives: stop too.

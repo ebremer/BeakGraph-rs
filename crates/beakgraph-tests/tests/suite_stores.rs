@@ -8,22 +8,19 @@
 //!
 //! and run with `BEAKGRAPH_SUITE_STORES=<dir>`. Every store the reference
 //! built is built here from the same document and compared: the same groups
-//! and datasets, the same attributes (but `formatVersion`: the reference at
-//! hand writes format 6, this build 7), the same bytes - a string dictionary's
-//! zstd frames by what they decode to (SPEC §5.4) - and the same quads. A
-//! document with a Turtle collection is left out when the store here holds a
-//! sequence: format 7 reads a collection as one sequence term, where the
-//! format-6 reference at hand reads `rdf:first` and `rdf:rest`; so is one
-//! whose collection becomes a sequence where a sequence cannot stand (a
-//! subject), or no statement at all (a collection alone).
+//! and datasets, the same attributes, the same bytes - a string dictionary's
+//! zstd frames by what they decode to (SPEC §5.4) - and the same quads. The
+//! stores are format v6, or v7 when the reference was run with `-rdfarray
+//! true`; each is compared with one built here in the same mode.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use beakgraph::BeakGraph;
 use beakgraph::container::{Array, Group, Store};
-use beakgraph::convert::convert;
+use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::write_lines;
+use beakgraph_tests::with_sequences;
 
 fn testdata(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(path)
@@ -60,10 +57,7 @@ fn difference(ours: &Path, theirs: &Path) -> Option<String> {
         return Some(format!("datasets {:?} vs {:?}", ours_arrays.keys().collect::<Vec<_>>(), their_arrays.keys().collect::<Vec<_>>()));
     }
     for (path, g) in &their_groups {
-        let mut x = ours_groups[path].attrs().clone();
-        let mut y = g.attrs().clone();
-        x.remove("formatVersion");
-        y.remove("formatVersion");
+        let (x, y) = (ours_groups[path].attrs(), g.attrs());
         if x != y {
             return Some(format!("attributes of {path}: {x:?} vs {y:?}"));
         }
@@ -123,7 +117,7 @@ fn suite_stores_are_the_references() {
     let mut stores = Vec::new();
     walk(&root, &mut stores);
     stores.sort();
-    let (mut same, mut sequences, mut refused) = (0, 0, Vec::new());
+    let (mut same, mut refused) = (0, Vec::new());
     let mut differ = Vec::new();
     for (i, theirs) in stores.iter().enumerate() {
         let rel = theirs.strip_prefix(&root).unwrap();
@@ -132,36 +126,19 @@ fn suite_stores_are_the_references() {
             continue;
         };
         let ours = scratch.join(format!("{i}.h5"));
-        if let Err(e) = convert(&[src.as_path()], None, &ours, None) {
-            // A collection read as one sequence term, where a statement needs an IRI or a blank node.
-            if e.to_string().contains("must be an IRI or a blank node") && e.to_string().contains(": (") {
-                sequences += 1;
-            } else {
-                refused.push(format!("{}: {e}", rel.display()));
-            }
+        let on = BeakGraph::open(theirs).unwrap().format_version() >= beakgraph::FORMAT_VERSION;
+        let options = if on { with_sequences() } else { BuildOptions::default() };
+        if let Err(e) = convert_with(&[src.as_path()], None, &ours, None, &options) {
+            refused.push(format!("{}: {e}", rel.display()));
             continue;
         }
-        let first = beakgraph::Term::iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#first");
-        let theirs_has_lists = BeakGraph::open(theirs).unwrap().quads_matching(None, None, Some(&first), None).unwrap().next().is_some();
-        let ours_bg = BeakGraph::open(&ours).unwrap();
-        let ours_has_lists = ours_bg.quads_matching(None, None, Some(&first), None).unwrap().next().is_some();
-        if ours_bg.dictionary().num_sequences() > 0 || (theirs_has_lists && !ours_has_lists) {
-            sequences += 1;
-            continue;
-        }
-        drop(ours_bg);
         match difference(&ours, theirs) {
             None => same += 1,
             Some(why) => differ.push(format!("{}: {why}", rel.display())),
         }
         let _ = std::fs::remove_file(&ours);
     }
-    eprintln!(
-        "{} stores: {same} the same, {} different, {sequences} left out (a collection, a sequence here), {} refused here",
-        stores.len(),
-        differ.len(),
-        refused.len()
-    );
+    eprintln!("{} stores: {same} the same, {} different, {} refused here", stores.len(), differ.len(), refused.len());
     for d in differ.iter().chain(&refused).take(40) {
         eprintln!("  {d}");
     }

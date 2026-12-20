@@ -8,11 +8,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use beakgraph::convert::convert;
+use beakgraph::convert::convert_with;
 use beakgraph::export::write_lines;
 use beakgraph::ingest::Normalizer;
 use beakgraph::term::Direction;
 use beakgraph::{BeakGraph, Literal, Quad, Term};
+use beakgraph_tests::{reading_sequences, with_sequences};
 use oxrdf as ox;
 use oxrdf::dataset::CanonicalizationAlgorithm;
 
@@ -26,7 +27,7 @@ fn normalized(path: &Path) -> Vec<Quad> {
     normalizer.new_document();
     let mut seen = BTreeSet::new();
     let mut quads = Vec::new();
-    beakgraph::rdf::read_file(path, |st| {
+    beakgraph::rdf::read_file_with(path, &beakgraph::iri::sentinel_base(), &reading_sequences(), |st| {
         let quad = normalizer.quad(st.graph, st.subject, st.predicate, st.object)?;
         if seen.insert(quad.to_string()) {
             quads.push(quad);
@@ -140,7 +141,7 @@ fn every_fixture_comes_back_as_its_source_states_it() {
         let source = testdata(source);
         let name = source.file_name().unwrap().to_string_lossy().replace('.', "-");
         let store = work.join(format!("{name}.h5"));
-        convert(&[source.as_path()], None, &store, None).unwrap_or_else(|e| panic!("{}: {e}", source.display()));
+        convert_with(&[source.as_path()], None, &store, None, &with_sequences()).unwrap_or_else(|e| panic!("{}: {e}", source.display()));
         // Our export of our store, against the sentinel base, read back as the source was.
         let exported = work.join(format!("{name}.nq"));
         let bg = BeakGraph::open(&store).unwrap();

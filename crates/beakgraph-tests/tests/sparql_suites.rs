@@ -26,6 +26,9 @@
 //! pass that the reference shares; every other test must be one. With
 //! `BEAKGRAPH_SUITE_DUMP=<dir>` the test also writes, for the reference, each
 //! test's dataset as N-Quads and the queries (`README.md` there).
+//!
+//! All of it twice: with rdf-array off, the default, and on, when a collection
+//! of the data or of a query is a sequence.
 
 #![cfg(feature = "sparql")]
 
@@ -34,11 +37,13 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use beakgraph::ingest::Normalizer;
+use beakgraph::rdf::ReadOptions;
 use beakgraph::rdf::ntriples::Statement;
 use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, write_results};
 use beakgraph::term::DEFAULT_GRAPH;
 use beakgraph::writer::StoreBuilder;
 use beakgraph::{BeakGraph, Quad, Term};
+use beakgraph_tests::reading_sequences;
 use oxrdf as ox;
 use serde_json::Value;
 use spargebra::algebra::GraphPattern;
@@ -86,7 +91,7 @@ struct Graph(HashMap<Term, Vec<(String, Term)>>);
 impl Graph {
     fn load(path: &Path) -> Graph {
         let mut by_subject: HashMap<Term, Vec<(String, Term)>> = HashMap::new();
-        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+        beakgraph::rdf::read_file_with(path, &url_of(path), &ReadOptions::default(), |st| {
             by_subject.entry(st.subject).or_default().push((st.predicate.as_iri().unwrap_or_default().to_owned(), st.object));
             Ok(())
         })
@@ -102,12 +107,8 @@ impl Graph {
         self.objects(subject, predicate).first().copied()
     }
 
-    /// A list: a collection, which this parser reads as one RDF-array
-    /// sequence as the reference's does, or a chain of `rdf:first` and `rdf:rest`.
+    /// A list: a chain of `rdf:first` and `rdf:rest`.
     fn list(&self, head: &Term) -> Vec<Term> {
-        if let Term::Sequence(items) = head {
-            return items.iter().flatten().cloned().collect();
-        }
         let mut items = Vec::new();
         let mut node = head.clone();
         while let Some(first) = self.object(&node, RDF_FIRST) {
@@ -608,14 +609,14 @@ fn same_answer(expected: &Answer, actual: &Answer, fold: bool, by_value: bool, l
 // ---------------------------------------------------------------------------
 // Expected results
 
-fn expected_answer(path: &Path, ordered: bool) -> Answer {
+fn expected_answer(path: &Path, ordered: bool, rdf_array: bool) -> Answer {
     let format = match path.extension().and_then(|e| e.to_str()) {
         Some("srx") => Some(QueryResultsFormat::Xml),
         Some("srj") => Some(QueryResultsFormat::Json),
         Some("tsv") => Some(QueryResultsFormat::Tsv),
         _ => None,
     };
-    let Some(format) = format else { return rdf_answer(path) };
+    let Some(format) = format else { return rdf_answer(path, rdf_array) };
     let file = std::fs::File::open(path).unwrap();
     match sparesults::QueryResultsParser::from_format(format).for_reader(file).unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
         sparesults::ReaderQueryResultsParserOutput::Boolean(b) => Answer::Boolean(b),
@@ -631,10 +632,15 @@ fn expected_answer(path: &Path, ordered: bool) -> Answer {
     }
 }
 
+/// How documents are read with rdf-array on or off.
+fn reading(rdf_array: bool) -> ReadOptions {
+    if rdf_array { reading_sequences() } else { ReadOptions::default() }
+}
+
 /// Expected results given as RDF: a result set in the `rs:` vocabulary, or a graph.
-fn rdf_answer(path: &Path) -> Answer {
+fn rdf_answer(path: &Path, rdf_array: bool) -> Answer {
     let mut statements = Vec::new();
-    beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+    beakgraph::rdf::read_file_with(path, &url_of(path), &reading(rdf_array), |st| {
         statements.push(st);
         Ok(())
     })
@@ -741,17 +747,16 @@ fn apart(term: Term, doc: usize) -> Term {
 }
 
 /// Builds the store of `documents` at `dest`, and spareval's dataset of
-/// them; and says whether they hold a collection, which the store keeps as
-/// one RDF-array sequence, as the reference's parser reads it, and spareval's
-/// dataset leaves out.
-fn build(documents: &[(Option<String>, PathBuf)], dest: &Path) -> Result<(ox::Dataset, bool), String> {
+/// them; and says whether they hold a sequence, as a collection is with
+/// rdf-array on, which spareval's dataset leaves out.
+fn build(documents: &[(Option<String>, PathBuf)], dest: &Path, rdf_array: bool) -> Result<(ox::Dataset, bool), String> {
     let mut normalizer = Normalizer::new();
-    let mut builder = StoreBuilder::new();
+    let mut builder = StoreBuilder::new().rdf_array(rdf_array);
     let mut dataset = ox::Dataset::new();
     let mut sequences = false;
     for (doc, (graph, path)) in documents.iter().enumerate() {
         normalizer.new_document();
-        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st: Statement| {
+        beakgraph::rdf::read_file_with(path, &url_of(path), &reading(rdf_array), |st: Statement| {
             let graph = st.graph.clone().or_else(|| graph.as_ref().map(|g| Term::iri(g.as_str())));
             let raw = Quad {
                 graph: graph.clone().map_or_else(|| Term::iri(DEFAULT_GRAPH), |g| apart(g, doc)),
@@ -798,6 +803,7 @@ struct Run {
     dump: Option<PathBuf>,
     corpus: Vec<Value>,
     dir: PathBuf,
+    rdf_array: bool,
 }
 
 impl Run {
@@ -807,7 +813,7 @@ impl Run {
         let query_url = url_of(&test.query);
         let parsed = spargebra::SparqlParser::new().with_base_iri(&query_url).unwrap().parse_query(&text);
         let store = self.dir.join(format!("{n}.h5"));
-        let (dataset, sequences) = match build(&documents(test, parsed.as_ref().ok()), &store) {
+        let (dataset, sequences) = match build(&documents(test, parsed.as_ref().ok()), &store, self.rdf_array) {
             Ok(d) => d,
             Err(e) => {
                 outcome.w3c = "ERROR";
@@ -817,11 +823,11 @@ impl Run {
             }
         };
         let ordered = parsed.as_ref().is_ok_and(orders);
-        let expected = test.result.as_ref().filter(|_| test.kind == Kind::Evaluation).map(|r| expected_answer(r, ordered));
+        let expected = test.result.as_ref().filter(|_| test.kind == Kind::Evaluation).map(|r| expected_answer(r, ordered, self.rdf_array));
 
         // Ours: the answer, and for a CSV test also its CSV, the suite's question.
         let ask = |csv: bool| -> Result<Answer, String> {
-            let mut bg = BeakGraph::open(&store).map_err(|e| e.to_string())?;
+            let mut bg = BeakGraph::open(&store).map_err(|e| e.to_string())?.with_rdf_array(self.rdf_array);
             bg.set_base(Some(&query_url)).map_err(|e| e.to_string())?;
             let query = bg.parse_query(&text).map_err(|e| e.to_string())?;
             let results = bg.evaluate(&query, &QueryOptions::default()).map_err(|e| e.to_string())?;
@@ -877,12 +883,12 @@ impl Run {
                 "ERROR"
             }
         };
-        // An expected graph with a collection, which this repository's Turtle parser reads as a sequence.
+        // An expected graph with a collection, which is a sequence with rdf-array on.
         let expected_sequences = test.kind == Kind::Evaluation
             && test.result.as_ref().is_some_and(|r| {
                 let mut found = false;
                 if !matches!(r.extension().and_then(|e| e.to_str()), Some("srx" | "srj" | "tsv")) {
-                    let _ = beakgraph::rdf::read_file_with_base(r, &url_of(r), |st| {
+                    let _ = beakgraph::rdf::read_file_with(r, &url_of(r), &reading(self.rdf_array), |st| {
                         found |= matches!(st.object, Term::Sequence(_)) || matches!(st.subject, Term::Sequence(_));
                         Ok(())
                     });
@@ -994,7 +1000,7 @@ fn reference_answer(recorded: &Value, ordered: bool) -> Result<Answer, String> {
     }
     if let Some(nt) = recorded.get("nt").and_then(Value::as_str) {
         let mut rows = Vec::new();
-        beakgraph::rdf::ntriples::parse(nt.as_bytes(), |st| {
+        beakgraph::rdf::ntriples::parse(nt.as_bytes(), true, |st| {
             rows.push(vec![Some(T::of_store(&st.subject)), Some(T::of_store(&st.predicate)), Some(T::of_store(&st.object))]);
             Ok(())
         })
@@ -1058,13 +1064,17 @@ fn syntax(empty: &mut BeakGraph, test: &Test) -> Outcome {
 
 /// `expected.txt`: a test's key, its outcome against the suite and against
 /// the reference, and why, for every test that is not `PASS SAME`.
-fn expected_outcomes() -> BTreeMap<String, (String, String)> {
+/// With rdf-array off no test is `ARRAY`: one that is so with it on must pass.
+fn expected_outcomes(rdf_array: bool) -> BTreeMap<String, (String, String)> {
     let text = std::fs::read_to_string(root().join("expected.txt")).unwrap_or_default();
     let mut outcomes = BTreeMap::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let line = line.split_once(" #").map_or(line, |(l, _)| l);
         let fields: Vec<&str> = line.split_whitespace().collect();
         let [key, w3c, reference] = fields[..] else { panic!("expected.txt: not a key and two outcomes: {line}") };
+        if w3c == "ARRAY" && !rdf_array {
+            continue;
+        }
         assert!(outcomes.insert(key.to_owned(), (w3c.to_owned(), reference.to_owned())).is_none(), "expected.txt: {key} twice");
     }
     outcomes
@@ -1072,29 +1082,49 @@ fn expected_outcomes() -> BTreeMap<String, (String, String)> {
 
 #[test]
 fn w3c_sparql_query_suites() {
+    hold_to_the_suites(false);
+}
+
+#[test]
+fn w3c_sparql_query_suites_with_rdf_array_on() {
+    hold_to_the_suites(true);
+}
+
+/// The reference's recorded answers, by test: to `reference.json`, recorded with
+/// rdf-array on, `reference-off.json` has those that are others with it off.
+fn recorded_answers(rdf_array: bool) -> HashMap<String, Value> {
+    let read = |name: &str| -> HashMap<String, Value> {
+        let text = std::fs::read_to_string(root().join(name));
+        text.ok().map(|t| serde_json::from_str(&t).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap_or_default()
+    };
+    let mut answers = read("reference.json");
+    if !rdf_array {
+        answers.extend(read("reference-off.json"));
+    }
+    answers
+}
+
+fn hold_to_the_suites(rdf_array: bool) {
+    let mode = if rdf_array { "on" } else { "off" };
     let tests = tests();
     let mut keys = BTreeSet::new();
     for t in &tests {
         assert!(keys.insert(&t.key), "two tests are {}", t.key);
     }
-    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("sparql-suites-{}", std::process::id()));
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("sparql-suites-{mode}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let dump = std::env::var_os("BEAKGRAPH_SUITE_DUMP").map(PathBuf::from);
+    let dump = std::env::var_os("BEAKGRAPH_SUITE_DUMP").map(|d| PathBuf::from(d).join(mode));
     if let Some(d) = &dump {
         std::fs::create_dir_all(d.join("data")).unwrap();
     }
-    let reference: HashMap<String, Value> = std::fs::read_to_string(root().join("reference.json"))
-        .ok()
-        .map(|t| serde_json::from_str(&t).expect("reference.json"))
-        .unwrap_or_default();
-    let mut run = Run { reference, dump, corpus: Vec::new(), dir: dir.clone() };
+    let mut run = Run { reference: recorded_answers(rdf_array), dump, corpus: Vec::new(), dir: dir.clone(), rdf_array };
 
     let empty_store = dir.join("empty.h5");
     StoreBuilder::new().write(&empty_store).unwrap();
-    let mut empty = BeakGraph::open(&empty_store).unwrap();
+    let mut empty = BeakGraph::open(&empty_store).unwrap().with_rdf_array(rdf_array);
 
-    let expected = expected_outcomes();
+    let expected = expected_outcomes(rdf_array);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
     let mut listing = String::new();
@@ -1135,9 +1165,9 @@ fn w3c_sparql_query_suites() {
         std::fs::write(d.join("corpus.json"), serde_json::to_string_pretty(&run.corpus).unwrap()).unwrap();
     }
     if let Some(out) = std::env::var_os("BEAKGRAPH_SUITE_LISTING") {
-        std::fs::write(out, &listing).unwrap();
+        std::fs::write(PathBuf::from(out).with_extension(mode), &listing).unwrap();
     }
     let _ = std::fs::remove_dir_all(&dir);
-    eprintln!("{} tests: {counts:?}", tests.len());
+    eprintln!("rdf-array {mode}, {} tests: {counts:?}", tests.len());
     assert!(wrong.is_empty(), "{} tests are not as expected.txt says:\n{}", wrong.len(), wrong.join("\n"));
 }

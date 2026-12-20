@@ -111,7 +111,7 @@ Defaults taken so that work can start. Each can be revisited; the phase that dep
 | D2 | **Our own HDF5 and Zarr code**, for the narrow profiles of SPEC §3 and §3a, as modules with no knowledge of RDF (`container::hdf5`, `container::zarr`). No third-party HDF5 crate: the pure-Rust ones are read-only or incomplete, and the profile is small. They can be split into crates of their own later. | Phases 2, 3 |
 | D3 | **HDF5 as Falcon writes it**: superblock v3, version-2 object headers, link messages in the header (compact groups). The reader also takes what older stores hold (jHDF and libhdf5 output: superblock v0-v3, version-1 object headers, symbol-table groups, dense groups in a fractal heap). | Phase 2 |
 | D4 | **Our own term model** (`Term`: IRI, blank node, literal, triple term, sequence with slots), converted to and from `oxrdf` at the parser and SPARQL boundaries. `oxrdf` has no sequences. | Phase 6 |
-| D5 | **Parsers of our own**, each the reference's parser followed function by function. N-Triples and N-Quads take RDF 1.2 triple terms and rdf-array sequences (what the reference's exports write). Turtle and TriG need their own: the reference reads a collection `( 1 2 3 )` as ONE sequence term, not as an `rdf:first`/`rdf:rest` ladder, and no parser crate does (`oxttl` cannot be made to). RDF/XML and JSON-LD were to be `oxrdfxml` and `oxjsonld`; they are our own too - an XML reader, `java.net.URI` and Titanium's JSON-LD algorithms included - because a store is the reference's only if the statements leave the parser in the reference's order (blank nodes are numbered in it), and because Jena's RDF/XML parser and Titanium are not their specifications in a dozen small ways each. Where the reference behaves differently from a specification (language-tag case, what an IRI is, a number in an `rdf:JSON` literal), our layer reproduces the reference. | Phase 7, 10 |
+| D5 | **Parsers of our own**, each the reference's parser followed function by function. N-Triples and N-Quads take RDF 1.2 triple terms and rdf-array sequences (what the reference's exports write). Turtle and TriG need their own: with rdf-array on, the reference reads a collection `( 1 2 3 )` as ONE sequence term, not as an `rdf:first`/`rdf:rest` ladder, and no parser crate does (`oxttl` cannot be made to). RDF/XML and JSON-LD were to be `oxrdfxml` and `oxjsonld`; they are our own too - an XML reader, `java.net.URI` and Titanium's JSON-LD algorithms included - because a store is the reference's only if the statements leave the parser in the reference's order (blank nodes are numbered in it), and because Jena's RDF/XML parser and Titanium are not their specifications in a dozen small ways each. Where the reference behaves differently from a specification (language-tag case, what an IRI is, a number in an `rdf:JSON` literal), our layer reproduces the reference. | Phase 7, 10 |
 | D6 | **zstd decoded by `ruzstd`** (pure Rust), and encoded by a compressor of our own (`bits/zstd.rs`, since 2026-12-13: ruzstd's encoder has only its fastest level). Frames differ from the reference's bytes, which SPEC §5.4 allows. | Phase 1 |
 | D7 | **Two writer engines, six method numbers.** An in-memory engine (parallel) and an external-memory engine (spill and merge). `-method 0/2/3` select the first, `1/4/5` the second, so scripts written for the Java CLI keep working. | Phases 8, 12 |
 | D8 | **Dataset-level byte parity** is the bar for a writer: for a source without blank nodes and without fragments of 64 bytes or more, every dataset and attribute equals the reference's, and the Zarr tree is the same file for file. HDF5 *file* bytes are not compared (metadata layout is the library's own). | Phase 8 |
@@ -483,11 +483,10 @@ cannot be found.
       refuses them; held to the reference's verdict on 20 literals and in five syntaxes. Two spellings
       of one value stay two terms, ordered by their text)
 - [x] **Gate:** stores built here from the suites' documents equal the reference's, dataset for dataset
-      (`tests/suite_stores.rs`, opt-in: of the 2,969 stores the reference's main line builds from
-      `testdata/suites`, 2,914 are built here the same - groups, datasets, attributes but
-      `formatVersion`, bytes (zstd frames by what they decode to), quads - and 55 are left out, each a
-      document with a Turtle collection, which format 7 reads as one sequence term where the format-6
-      jar at hand reads `rdf:first` and `rdf:rest`. Found on the way, and fixed: a graph named
+      (`tests/suite_stores.rs`, opt-in: the 2,969 stores the reference builds from `testdata/suites`
+      are built here the same - groups, datasets, attributes, bytes (zstd frames by what they decode
+      to), quads - and so are the 2,967 it builds with rdf-array on (2026-12-20; before rdf-array was an
+      option here, 55 documents with a Turtle collection were left out). Found on the way, and fixed: a graph named
       `urn:x-arq:DefaultGraphNode` is the default graph, as Jena's `Quad.isDefaultGraph` has it)
 
 ## Phase 10 - RDF-array sequences (format v7, SPEC §7.6b-§7.6d)
@@ -520,6 +519,15 @@ cannot be found.
       (`turtle_export.rs`, `testdata/export/README.md`); and read back to the same statements)
 - [x] **Gate:** the rdf-array contrib suites' documents build stores equal to the reference's
       (its Turtle, TriG, N-Triples and N-Quads documents, in `tests/syntax_suites.rs`)
+- [x] An option, off unless it is turned on: `-rdfarray true|false`, as the reference has it since
+      2026-12-18
+      (off: collections are `rdf:first`/`rdf:rest` lists, stated in stock Jena's order, N-Triples and
+      N-Quads refuse a sequence, SPARQL-array is refused, stores are stamped v6. The reference's switch
+      is its process's; here each build, open store, endpoint and document read has its own
+      (`rdf_array` in `BuildOptions`, `BeakGraph`, `Config`, `ReadOptions`), so there is nothing like
+      its system property `jena.rdfarray`. `tests/rdf_array.rs`; and against the reference with the
+      switch off, the syntax suites (`expected-off.txt`), the W3C SPARQL suites (`reference-off.json`)
+      and the suites' stores)
 
 ## Phase 11 - Native arrays (format v7 `-arrays`, v8 `-arrays-only`, SPEC §7.6c, §7.6e)
 
@@ -1449,6 +1457,9 @@ the first, a format v9 whose order puts these kinds on a timeline.
 java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.h5
 java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.zarr
 java -jar BeakGraph-0.20.0.jar -src data.trig -dest data.zarr.zip
+# with rdf-array on (-rdfarray true), format v7; without, v6 (a jar from before 2026-12-18 has no such
+# option: rdf-array is always on in it, or not there)
+java -jar BeakGraph-0.20.0.jar -rdfarray true -src data.trig -dest data.h5
 
 # the two oracles for a store written here
 java -jar BeakGraph-0.20.0.jar -verify ours.h5 -deep
@@ -1462,14 +1473,17 @@ SPARQL answers come from the reference's endpoint, `java -jar BeakGraph-0.20.0.j
 graph. It caches answers by the parsed query, so a timing must change the query (a `LIMIT` that cuts
 nothing), not only a comment. `testdata/sparql/make_expected.py` records a query set's answers.
 
-Building the reference: BeakGraph 0.20.0 with format v7 is the `rdfarray` branch of
-`github.com/ebremer/BeakGraph`. It needs Falcon 0.3.0 (`github.com/ebremer/falcon`, tag `0.3.0`:
-`mvn install -pl core,hdf5,zarr -am`) and a build of Jena's `rdf-array` branch installed as
-`6.3.0-array-SNAPSHOT`, which is on no public repository. Without that Jena, the `master` branch builds
-with stock Jena 6.2.0 and writes format v6 with no sequences: an oracle for everything else, as
-`testdata/export/` uses it (the export code is the same).
+Building the reference: BeakGraph 0.20.0's `master` branch, `github.com/ebremer/BeakGraph`, on stock Jena
+(6.4.0 since 2026-12-18), with Falcon 0.3.0 (`github.com/ebremer/falcon`, tag `0.3.0`: `mvn install -pl
+core,hdf5,zarr -am`). It writes v6, or v7 and v8 with `-rdfarray true`. Before 2026-12-18 format v7 was the
+`rdfarray` branch's, on a build of Jena's `rdf-array` branch (`6.3.0-array-SNAPSHOT`), and `master` wrote
+v6 with no sequences, as `testdata/export/` uses it.
 
-On this machine (2026-12-14) the jar at hand is the v7 reference, formats v7 and v8: built from the
+On this machine (2026-12-20) the jar at hand is `master`'s of 2026-12-18, on Jena 6.4.0. With rdf-array on
+it does with the suites, the probes and the W3C SPARQL queries what the one before it was recorded doing;
+with it off, what `testdata/suites/expected-off.txt` and `testdata/sparql-suites/reference-off.json` say.
+
+Before that (2026-12-14) the jar at hand is the v7 reference, formats v7 and v8: built from the
 `rdfarray` branch on 2026-11-25, after its format-v8 work (`-arrays-only`, sequence patterns matched by
 term), with the Jena fork inside it (`jena-arq` 6.3.0-array-SNAPSHOT, installed in the local Maven
 repository). Some fixtures and answers were recorded with a v6 build of the main line before this was

@@ -1,10 +1,11 @@
-//! N-Triples and N-Quads (RDF 1.2), with rdf-array's sequences.
+//! N-Triples and N-Quads (RDF 1.2), with rdf-array's sequences when it is on.
 //!
 //! One statement a line: subject, predicate, object, an optional graph name,
-//! a full stop. Objects may be triple terms, `<<( s p o )>>`, and sequences,
-//! `( e1 e2 ... )`, whose elements may be `undef`, an empty slot. This is the
-//! syntax the reference's `-export NT|NQ` writes, so a store exported there
-//! is read here, and one exported here there.
+//! a full stop. Objects may be triple terms, `<<( s p o )>>`, and, with
+//! rdf-array on, sequences, `( e1 e2 ... )`, whose elements may be `undef`, an
+//! empty slot; with it off a `(` is an error, as these syntaxes have no lists.
+//! This is the syntax the reference's `-export NT|NQ` writes, so a store
+//! exported there is read here, and one exported here there.
 
 use super::turtle::{Lexer, Tok, language_literal};
 use crate::term::{Literal, Term};
@@ -34,6 +35,8 @@ struct Line<'a> {
     lexer: Lexer<'a>,
     tok: Tok,
     tok_at: usize,
+    /// Whether `( ... )` is a sequence (rdf-array) or an error.
+    rdf_array: bool,
 }
 
 impl Line<'_> {
@@ -79,6 +82,9 @@ impl Line<'_> {
                 self.advance()?;
                 Term::triple(subject, predicate, object)
             }
+            Tok::LParen if !self.rdf_array => {
+                return Err(self.error("'( ... )' is an RDF-array sequence, and rdf-array is off"));
+            }
             Tok::LParen => {
                 let mut elements = Vec::new();
                 loop {
@@ -101,9 +107,10 @@ impl Line<'_> {
 }
 
 /// Parses one line. `None` for a line that holds no statement: an empty one,
-/// a comment, a `VERSION` directive.
-pub fn parse_line(line: &str) -> Result<Option<Statement>> {
-    let mut l = Line { lexer: Lexer::of_str(line), tok: Tok::Eof, tok_at: 0 };
+/// a comment, a `VERSION` directive. `( ... )` is a sequence with `rdf_array`,
+/// an error without.
+pub fn parse_line(line: &str, rdf_array: bool) -> Result<Option<Statement>> {
+    let mut l = Line { lexer: Lexer::of_str(line), tok: Tok::Eof, tok_at: 0, rdf_array };
     let in_line = |e: Error| match e {
         // The lexer counts lines in what it is given, which is one line.
         Error::Invalid(m) => Error::Invalid(format!("{}: {}", m.strip_prefix("line 1, ").unwrap_or(&m), line.trim_end())),
@@ -141,14 +148,14 @@ pub fn parse_line(line: &str) -> Result<Option<Statement>> {
     statement().map_err(in_line)
 }
 
-/// Reads statements from `input`, one a line, and hands each to `sink`. An
-/// error names the line.
-pub fn parse(input: impl std::io::BufRead, mut sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+/// Reads statements from `input`, one a line ([`parse_line`]), and hands each
+/// to `sink`. An error names the line.
+pub fn parse(input: impl std::io::BufRead, rdf_array: bool, mut sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
     let mut number = 0u64;
     for line in input.lines() {
         number += 1;
         let line = line?;
-        if let Some(statement) = numbered_line(number, &line)? {
+        if let Some(statement) = numbered_line(number, &line, rdf_array)? {
             sink(statement)?;
         }
     }
@@ -156,9 +163,9 @@ pub fn parse(input: impl std::io::BufRead, mut sink: impl FnMut(Statement) -> Re
 }
 
 /// Line `number` (from 1), its line end taken off: its statement, if it holds one.
-fn numbered_line(number: u64, line: &str) -> Result<Option<Statement>> {
+fn numbered_line(number: u64, line: &str, rdf_array: bool) -> Result<Option<Statement>> {
     let line = if number == 1 { line.trim_start_matches('\u{feff}') } else { line };
-    match parse_line(line) {
+    match parse_line(line, rdf_array) {
         Err(Error::Invalid(what)) => Err(Error::invalid(format!("line {number}: {what}"))),
         other => other,
     }
@@ -176,7 +183,7 @@ struct Parsed {
 
 /// The lines of `text`, a piece whose first line is line `first`, as
 /// [`std::io::BufRead::lines`] cuts them.
-fn parse_piece(text: &[u8], first: u64) -> Parsed {
+fn parse_piece(text: &[u8], first: u64, rdf_array: bool) -> Parsed {
     let mut parsed = Parsed { statements: Vec::new(), error: None };
     let (mut rest, mut number) = (text, first);
     while !rest.is_empty() {
@@ -193,7 +200,7 @@ fn parse_piece(text: &[u8], first: u64) -> Parsed {
             parsed.error = Some(std::io::Error::new(std::io::ErrorKind::InvalidData, "stream did not contain valid UTF-8").into());
             return parsed;
         };
-        match numbered_line(number, line) {
+        match numbered_line(number, line, rdf_array) {
             Ok(Some(statement)) => parsed.statements.push(statement),
             Ok(None) => {}
             Err(e) => {
@@ -210,12 +217,17 @@ fn parse_piece(text: &[u8], first: u64) -> Parsed {
 /// into pieces at line ends, the pieces parsed at once, and their statements
 /// handed to `sink` in their order, on this thread. What `sink` sees, and the
 /// error that stops it, are what [`parse`] gives.
-pub fn parse_parallel(mut input: impl std::io::Read + Send, threads: usize, mut sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
+pub fn parse_parallel(
+    mut input: impl std::io::Read + Send,
+    threads: usize,
+    rdf_array: bool,
+    mut sink: impl FnMut(Statement) -> Result<()>,
+) -> Result<()> {
     use std::collections::BTreeMap;
     use std::sync::mpsc::{Receiver, channel, sync_channel};
     use std::sync::{Arc, Mutex};
     if threads <= 1 {
-        return parse(std::io::BufReader::new(input), sink);
+        return parse(std::io::BufReader::new(input), rdf_array, sink);
     }
     // Pieces read but not yet given to `sink`, at most: enough to keep the
     // parsers ahead of `sink`, which is slower than they are, and few enough
@@ -290,7 +302,7 @@ pub fn parse_parallel(mut input: impl std::io::Read + Send, threads: usize, mut 
                     loop {
                         let next = work_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                         let Ok((seq, first, piece)) = next else { break };
-                        if done_tx.send((seq, parse_piece(&piece, first))).is_err() {
+                        if done_tx.send((seq, parse_piece(&piece, first, rdf_array))).is_err() {
                             break;
                         }
                     }
@@ -335,7 +347,7 @@ mod tests {
     use crate::term::XSD;
 
     fn one(line: &str) -> Statement {
-        parse_line(line).unwrap_or_else(|e| panic!("{line}: {e}")).expect("a statement")
+        parse_line(line, true).unwrap_or_else(|e| panic!("{line}: {e}")).expect("a statement")
     }
 
     #[test]
@@ -376,9 +388,20 @@ mod tests {
         let st = one("<http://ex/s> <http://ex/p> <http://ex/caf\\u00E9> <http://ex/g>.");
         assert_eq!(st.object, Term::iri("http://ex/café"));
         assert_eq!(st.graph, Some(Term::iri("http://ex/g")));
-        assert_eq!(parse_line("").unwrap(), None);
-        assert_eq!(parse_line("   # nothing here").unwrap(), None);
-        assert_eq!(parse_line("VERSION \"1.2\"").unwrap(), None);
+        assert_eq!(parse_line("", true).unwrap(), None);
+        assert_eq!(parse_line("   # nothing here", true).unwrap(), None);
+        assert_eq!(parse_line("VERSION \"1.2\"", true).unwrap(), None);
+    }
+
+    #[test]
+    fn a_sequence_is_refused_with_rdf_array_off() {
+        let triple = "<http://ex/s> <http://ex/p> <<( <http://ex/a> <http://ex/b> 'x' )>> .";
+        assert_eq!(parse_line(triple, false).unwrap(), parse_line(triple, true).unwrap());
+        for line in ["<http://ex/s> <http://ex/p> () .", "<http://ex/s> <http://ex/p> ( <http://ex/a> undef ) ."] {
+            assert!(parse_line(line, true).is_ok(), "{line}");
+            let e = parse_line(line, false).unwrap_err().to_string();
+            assert!(e.contains("rdf-array is off"), "{line}: {e}");
+        }
     }
 
     #[test]
@@ -396,11 +419,11 @@ mod tests {
             "<http://ex/s> <http://ex/p> <http://ex/o> . extra",
             "<http://ex/s <http://ex/p> <http://ex/o> .",
         ] {
-            let e = parse_line(bad).unwrap_err().to_string();
+            let e = parse_line(bad, true).unwrap_err().to_string();
             assert!(e.contains("column"), "{bad}: {e}");
         }
         let input = "<http://ex/s> <http://ex/p> <http://ex/o> .\n\nbroken\n";
-        let e = parse(input.as_bytes(), |_| Ok(())).unwrap_err().to_string();
+        let e = parse(input.as_bytes(), true, |_| Ok(())).unwrap_err().to_string();
         assert!(e.starts_with("line 3:"), "{e}");
     }
 }

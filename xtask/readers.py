@@ -120,7 +120,8 @@ def main():
             shutil.rmtree(dest)
         elif os.path.exists(dest):
             os.remove(dest)
-        built = subprocess.run([binary, "-src", os.path.join(testdata, source), "-dest", dest], capture_output=True, text=True)
+        built = subprocess.run([binary, "-rdfarray", "true", "-src", os.path.join(testdata, source), "-dest", dest],
+                               capture_output=True, text=True)
         if built.returncode != 0 or not os.path.exists(dest):
             print(f"readers: {source}: our build failed\n{built.stdout}{built.stderr}")
             return 2

@@ -564,30 +564,36 @@ fn zip_document(path: &std::path::Path) -> crate::Result<(String, crate::contain
     Ok((name.clone(), entry.clone(), start))
 }
 
+/// How a document is read, besides its syntax and its base.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadOptions {
+    /// Read RDF-array sequences: a collection `( 1 2 )` of Turtle, TriG,
+    /// N-Triples or N-Quads is one term ([`crate::Term::Sequence`]), and
+    /// `undef` in it an empty slot. Off, the default, as in RDF 1.2: a Turtle
+    /// or TriG collection is an `rdf:first` / `rdf:rest` list and `()` is
+    /// `rdf:nil`, and N-Triples and N-Quads refuse one. RDF/XML's and
+    /// JSON-LD's lists are lists either way.
+    pub rdf_array: bool,
+    /// Threads an N-Triples or N-Quads document is parsed on; 0, the default,
+    /// and 1 are the caller's alone. The other syntaxes are read on one.
+    pub threads: usize,
+}
+
 /// Reads the RDF document at `path` and hands each statement to `sink`.
 /// Relative IRIs are resolved against the sentinel base of SPEC §9.2, from
 /// which ingest takes them back to the references they were.
 pub fn read_file(path: &std::path::Path, sink: impl FnMut(ntriples::Statement) -> crate::Result<()>) -> crate::Result<()> {
-    read_file_with_base(path, &crate::iri::sentinel_base(), sink)
+    read_file_with(path, &crate::iri::sentinel_base(), &ReadOptions::default(), sink)
 }
 
-/// As [`read_file`], with the base IRI the document's relative references are resolved against.
-pub fn read_file_with_base(
+/// As [`read_file`], with the base IRI the document's relative references are
+/// resolved against, and `options`. `sink` is called on this thread, with the
+/// statements in the document's order.
+pub fn read_file_with(
     path: &std::path::Path,
     base: &str,
-    sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
-) -> crate::Result<()> {
-    read_file_parallel(path, base, 1, sink)
-}
-
-/// As [`read_file_with_base`], an N-Triples or N-Quads document parsed on up
-/// to `threads` threads ([`ntriples::parse_parallel`]); `sink` is called on
-/// this thread, with the statements in the document's order. The other
-/// syntaxes are read on one thread.
-pub fn read_file_parallel(
-    path: &std::path::Path,
-    base: &str,
-    threads: usize,
+    options: &ReadOptions,
     sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
 ) -> crate::Result<()> {
     use crate::Error;
@@ -598,11 +604,12 @@ pub fn read_file_parallel(
         other => other,
     };
     let unreadable = |e: std::io::Error| Error::invalid(format!("{}: {e}", path.display()));
+    let ReadOptions { rdf_array, threads } = *options;
     match syntax {
-        Syntax::NTriples | Syntax::NQuads if threads > 1 => ntriples::parse_parallel(reader, threads, sink).map_err(located),
-        Syntax::NTriples | Syntax::NQuads => ntriples::parse(reader, sink).map_err(located),
+        Syntax::NTriples | Syntax::NQuads if threads > 1 => ntriples::parse_parallel(reader, threads, rdf_array, sink).map_err(located),
+        Syntax::NTriples | Syntax::NQuads => ntriples::parse(reader, rdf_array, sink).map_err(located),
         // Read as the parser goes, through a window of the text.
-        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(reader, syntax == Syntax::TriG, base, sink).map_err(located),
+        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(reader, syntax == Syntax::TriG, base, rdf_array, sink).map_err(located),
         Syntax::RdfXml => rdfxml::parse_reader(reader, base, sink).map_err(located),
         Syntax::JsonLd => {
             let mut bytes = Vec::new();
@@ -613,18 +620,19 @@ pub fn read_file_parallel(
 }
 
 /// Reads an RDF document held in memory, of the syntax `syntax`, and hands
-/// each statement to `sink`, as [`read_file_with_base`] does a file's.
+/// each statement to `sink`, as [`read_file_with`] does a file's, on one thread.
 /// `source` names it, for a JSON-LD document's local contexts and for messages.
 pub fn read_bytes(
     syntax: Syntax,
     bytes: &[u8],
     base: &str,
     source: &std::path::Path,
+    options: &ReadOptions,
     sink: impl FnMut(ntriples::Statement) -> crate::Result<()>,
 ) -> crate::Result<()> {
     match syntax {
-        Syntax::NTriples | Syntax::NQuads => ntriples::parse(bytes, sink),
-        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(bytes, syntax == Syntax::TriG, base, sink),
+        Syntax::NTriples | Syntax::NQuads => ntriples::parse(bytes, options.rdf_array, sink),
+        Syntax::Turtle | Syntax::TriG => turtle::parse_reader(bytes, syntax == Syntax::TriG, base, options.rdf_array, sink),
         Syntax::RdfXml => rdfxml::parse_reader(bytes, base, sink),
         Syntax::JsonLd => jsonld::parse(bytes, base, source, sink),
     }

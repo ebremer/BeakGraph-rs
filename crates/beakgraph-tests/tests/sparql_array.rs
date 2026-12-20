@@ -19,6 +19,7 @@ use beakgraph::ingest::Normalizer;
 use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
 use beakgraph::writer::StoreBuilder;
 use beakgraph::{BeakGraph, Term};
+use beakgraph_tests::reading_sequences;
 use oxrdf as ox;
 use serde_json::Value;
 
@@ -373,7 +374,7 @@ fn srx(text: &str) -> Answer {
 
 fn ntriples(path: &Path) -> Answer {
     let mut rows = Vec::new();
-    beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+    beakgraph::rdf::read_file_with(path, &url_of(path), &reading_sequences(), |st| {
         rows.push(vec![Some(T::of_store(&st.subject)), Some(T::of_store(&st.predicate)), Some(T::of_store(&st.object))]);
         Ok(())
     })
@@ -387,7 +388,7 @@ struct Graph(HashMap<Term, Vec<(String, Term)>>);
 impl Graph {
     fn load(path: &Path) -> Graph {
         let mut g: HashMap<Term, Vec<(String, Term)>> = HashMap::new();
-        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+        beakgraph::rdf::read_file_with(path, &url_of(path), &reading_sequences(), |st| {
             g.entry(st.subject).or_default().push((st.predicate.as_iri().unwrap().to_owned(), st.object));
             Ok(())
         })
@@ -460,7 +461,7 @@ enum Layout {
 /// A store of `data`; the refusal when ingest refuses it.
 fn build(data: &[(Option<String>, PathBuf)], dest: &Path, layout: Layout) -> Result<(), String> {
     let mut normalizer = Normalizer::new();
-    let mut builder = StoreBuilder::new();
+    let mut builder = StoreBuilder::new().rdf_array(true);
     if let Layout::ArraysOnly { seqindex } = layout {
         // Every numeric sequence its own class's row, however few share its shape.
         let options = {
@@ -474,7 +475,7 @@ fn build(data: &[(Option<String>, PathBuf)], dest: &Path, layout: Layout) -> Res
     }
     for (graph, path) in data {
         normalizer.new_document();
-        beakgraph::rdf::read_file_with_base(path, &url_of(path), |st| {
+        beakgraph::rdf::read_file_with(path, &url_of(path), &reading_sequences(), |st| {
             let graph = st.graph.or_else(|| graph.as_ref().map(|g| Term::iri(g.as_str())));
             builder.add(&normalizer.quad(graph, st.subject, st.predicate, st.object)?);
             Ok(())
@@ -498,7 +499,7 @@ fn run(dir: &Path, n: usize, test: &Test, layout: Layout, held: &mut [usize; 2])
             if !empty.exists() {
                 StoreBuilder::new().write(&empty).unwrap();
             }
-            let mut bg = BeakGraph::open(&empty).unwrap();
+            let mut bg = BeakGraph::open(&empty).unwrap().with_rdf_array(true);
             bg.set_base(Some(&url_of(&test.query))).unwrap();
             return match (test.kind.starts_with("Positive"), bg.parse_query(&text)) {
                 (true, Ok(_)) | (false, Err(_)) => Ok(()),
@@ -511,7 +512,7 @@ fn run(dir: &Path, n: usize, test: &Test, layout: Layout, held: &mut [usize; 2])
     }
     let store = dir.join(format!("{n}.h5"));
     build(&test.data, &store, layout).map_err(|e| format!("data refused: {e}"))?;
-    let mut bg = BeakGraph::open(&store).unwrap();
+    let mut bg = BeakGraph::open(&store).unwrap().with_rdf_array(true);
     for &id in bg.dictionary().held_sequences().unwrap() {
         held[0] += 1;
         held[1] += usize::from(!bg.dictionary().held_shares_dictionary(id).unwrap());

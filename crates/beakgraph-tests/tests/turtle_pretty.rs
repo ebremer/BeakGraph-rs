@@ -30,7 +30,7 @@ fn turtle_is_written_as_jenas_pretty_writer_writes_it() {
             })
             .collect();
         let mut triples: Vec<(Term, Term, Term)> = Vec::new();
-        beakgraph::rdf::read_bytes(Syntax::NTriples, text.as_bytes(), "http://ex.org/", nt, |st| {
+        beakgraph::rdf::read_bytes(Syntax::NTriples, text.as_bytes(), "http://ex.org/", nt, &beakgraph_tests::reading_sequences(), |st| {
             triples.push((st.subject, st.predicate, st.object));
             Ok(())
         })

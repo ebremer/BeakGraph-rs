@@ -20,7 +20,7 @@ use crate::container::write::AttrValue;
 use crate::container::{Container, StoreWriter};
 use crate::order::{self, Value};
 use crate::par::{self, FastBuild};
-use crate::store::{DICTIONARY, FORMAT_VERSION};
+use crate::store::{DICTIONARY, FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION};
 use crate::term::{Quad, Term, TripleTerm};
 use crate::{Error, Result};
 
@@ -71,6 +71,10 @@ pub struct StoreBuilder {
     sequence_index: bool,
     /// Threads to build with; 0 for all the processors.
     threads: usize,
+    /// Whether the store may hold sequences (`-rdfarray`).
+    rdf_array: bool,
+    /// The first sequence met with rdf-array off: what the write refuses.
+    refused: Option<Error>,
     /// The native arrays (`-arrays`, SPEC §7.6c), when asked for.
     arrays: Option<ArrayOptions>,
     /// `-arrays-only`: what the ingest decided of each quad's object that is a sequence.
@@ -202,6 +206,31 @@ struct Ranked {
     rank: Vec<u32>,
 }
 
+/// Refuses what is made of sequences in a build that holds none: the
+/// element index (`-seqindex`) and the native arrays (`-arrays`).
+pub(crate) fn check_rdf_array(rdf_array: bool, sequence_index: bool, arrays: bool) -> Result<()> {
+    if !rdf_array && (sequence_index || arrays) {
+        return Err(Error::invalid(
+            "the native arrays and the element index (-arrays, -arrays-only, -seqindex) are made of RDF-array sequences, and rdf-array is off",
+        ));
+    }
+    Ok(())
+}
+
+/// Why `sequence` cannot be stored with rdf-array off: the store is stamped
+/// format v6, which has no sequences.
+pub(crate) fn sequence_refused(sequence: &Term) -> Error {
+    let spelled = sequence.to_string();
+    let shown: String = spelled.chars().take(200).collect();
+    let more = if shown.len() < spelled.len() { " ..." } else { "" };
+    Error::invalid(format!("an RDF-array sequence cannot be stored with rdf-array off: {shown}{more}"))
+}
+
+/// The format version a build stamps (SPEC §4.1) when no sequence is held only in the arrays.
+pub(crate) fn format_version(rdf_array: bool) -> u32 {
+    if rdf_array { FORMAT_VERSION } else { NO_RDF_ARRAY_FORMAT_VERSION }
+}
+
 /// Why two neighbours `a` and `b` of a section's sorted terms cannot be
 /// stored: they compare `Equal`, or the order put `a` after `b`.
 pub(crate) fn rank_error(name: &str, a: &Term, b: &Term, how: Ordering) -> Error {
@@ -242,10 +271,19 @@ impl StoreBuilder {
         StoreBuilder::default()
     }
 
+    /// Whether the store may hold RDF-array sequences (`-rdfarray`): on, it is
+    /// format v7. Off, the default, it is format v6, which builds before v7
+    /// read, and a sequence among the quads is the error of
+    /// [`StoreBuilder::write`].
+    pub fn rdf_array(mut self, on: bool) -> Self {
+        self.rdf_array = on;
+        self
+    }
+
     /// Writes the element index of the sequences too (`-seqindex`, SPEC
     /// §7.6d): which sequences hold each element. Off by default, as in the
     /// reference; a store without sequences, or whose sequences are all `()`,
-    /// has none either way.
+    /// has none either way. It needs [`StoreBuilder::rdf_array`].
     pub fn sequence_index(mut self, on: bool) -> Self {
         self.sequence_index = on;
         self
@@ -255,7 +293,8 @@ impl StoreBuilder {
     /// numeric sequences, and those that mix types by position, laid out a
     /// second time as typed arrays; with [`ArrayOptions::only`] the sequences
     /// of the tensor and ragged classes are held only there (format v8). Set
-    /// it before the first quad: `-arrays-only` decides as the quads come.
+    /// it before the first quad: `-arrays-only` decides as the quads come. It
+    /// needs [`StoreBuilder::rdf_array`].
     pub fn arrays(mut self, options: Option<ArrayOptions>) -> Self {
         self.arrays = options;
         self
@@ -347,6 +386,9 @@ impl StoreBuilder {
                 ObjectRef::Literal(self.literals.intern(term))
             }
             Term::Sequence(elements) => {
+                if !self.rdf_array && self.refused.is_none() {
+                    self.refused = Some(sequence_refused(term));
+                }
                 for e in elements.iter().flatten() {
                     self.object(e);
                 }
@@ -361,7 +403,11 @@ impl StoreBuilder {
     }
 
     /// Writes the store to `dest` in `container`.
-    pub fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+    pub fn write_in(mut self, dest: &Path, container: Container) -> Result<()> {
+        check_rdf_array(self.rdf_array, self.sequence_index, self.arrays.is_some())?;
+        if let Some(refused) = self.refused.take() {
+            return Err(refused);
+        }
         let mut w = StoreWriter::create_in(dest, container)?;
         self.write_to(&mut w)?;
         w.commit()
@@ -372,7 +418,7 @@ impl StoreBuilder {
         let bg = ".BG";
         w.group(bg)?;
         w.attr(bg, "numQuads", self.source_quads as i64)?;
-        w.attr(bg, "formatVersion", FORMAT_VERSION as i32)?;
+        w.attr(bg, "formatVersion", format_version(self.rdf_array) as i32)?;
         let dictionary = format!("{bg}/{DICTIONARY}");
         w.group(&dictionary)?;
 

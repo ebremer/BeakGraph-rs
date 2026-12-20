@@ -1,4 +1,5 @@
-//! SPARQL-array's syntax, made into SPARQL that `spargebra` reads.
+//! SPARQL-array's syntax, made into SPARQL that `spargebra` reads, for a
+//! store with rdf-array on ([`crate::BeakGraph::set_rdf_array`]).
 //!
 //! [`translate`] reads a query with the grammar SPARQL-array adds (the
 //! reference's `RDFARRY.md` §1 item 7, rdf-undef §3) and writes it in SPARQL

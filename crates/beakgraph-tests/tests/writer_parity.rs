@@ -16,6 +16,7 @@ use beakgraph::BeakGraph;
 use beakgraph::container::{Array, Group, Store};
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::write_lines;
+use beakgraph_tests::with_sequences;
 
 fn testdata(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(name)
@@ -121,7 +122,7 @@ fn reference(args: &[&str], dir: &Path) -> Option<String> {
 /// Builds `src` here and compares the result with `reference_store`.
 /// `identical` says the Zarr trees must be the same files, byte for byte.
 fn build(name: &str, src: &str, reference_store: &str, identical: bool) {
-    build_with(name, src, reference_store, identical, &BuildOptions::default());
+    build_with(name, src, reference_store, identical, &with_sequences());
 }
 
 /// [`build`] with `options`, which the reference's store was built with too.
@@ -189,7 +190,7 @@ fn rich_fixture() {
 fn rich_fixture_with_the_element_index() {
     // `-seqindex` (SPEC §7.6d): the transpose of the sequences, after `sequenceElements`.
     let options = {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.sequence_index = true;
         o
     };
@@ -221,7 +222,7 @@ fn an_empty_source_is_an_empty_store() {
     let src = dir.join("empty.nt");
     std::fs::write(&src, "# nothing\n").unwrap();
     let zarr = dir.join("empty.zarr");
-    convert_with(&[&src], None, &zarr, None, &BuildOptions::default()).unwrap();
+    convert_with(&[&src], None, &zarr, None, &with_sequences()).unwrap();
     let (ours, theirs) = (files(&zarr), files(&testdata("write/empty.zarr")));
     assert_eq!(ours.keys().collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
     for (key, bytes) in &theirs {

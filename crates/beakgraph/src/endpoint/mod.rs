@@ -69,13 +69,18 @@ pub struct Config {
     pub cache_bytes: u64,
     /// The largest answer kept.
     pub cache_entry_bytes: u64,
+    /// Read queries to a store as SPARQL-array (`-rdfarray true`,
+    /// [`crate::BeakGraph::set_rdf_array`]); off, as SPARQL. A store's
+    /// sequences are in its answers either way.
+    pub rdf_array: bool,
 }
 
 impl Config {
     /// The reference's defaults for `path`: port 8888, 30 s a query, the
     /// metadata checked every 30 s, 256 MiB of answers kept (32 MiB at most
     /// one) - `BEAKGRAPH_RESULT_CACHE_MB` and `BEAKGRAPH_RESULT_CACHE_ENTRY_MB`
-    /// change these two, `BEAKGRAPH_LWS_REFRESH_SECONDS` the check.
+    /// change these two, `BEAKGRAPH_LWS_REFRESH_SECONDS` the check - and
+    /// rdf-array off.
     pub fn new(path: impl Into<PathBuf>) -> Config {
         let env_u64 = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok());
         let total = env_u64("BEAKGRAPH_RESULT_CACHE_MB").unwrap_or(256) << 20;
@@ -89,6 +94,7 @@ impl Config {
             refresh: Duration::from_secs(env_u64("BEAKGRAPH_LWS_REFRESH_SECONDS").unwrap_or(30)),
             cache_bytes: total,
             cache_entry_bytes: entry,
+            rdf_array: false,
         }
     }
 }
@@ -290,7 +296,7 @@ impl Endpoint {
             mode,
             base,
             timeout: config.timeout,
-            stores: service::Stores::default(),
+            stores: service::Stores::new(config.rdf_array),
             cache: service::ResultCache::new(config.cache_bytes, config.cache_entry_bytes),
             views: Mutex::new(HashMap::new()),
             metadata: Mutex::new(None),

@@ -46,15 +46,12 @@ use crate::rdf::jsonld::json::{self, Json, Object};
 use crate::rdf::jsonld::nodemap::blank_well_formed;
 use crate::rdf::jsonld::uri::{JavaUri, is_absolute};
 use crate::store::BeakGraph;
-use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, Term, UNION_GRAPH, XSD_STRING};
+use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, RDF_FIRST, RDF_NIL, RDF_REST, Term, UNION_GRAPH, XSD_STRING};
 use crate::{Error, Result};
 
 const I18N_BASE: &str = "https://www.w3.org/ns/i18n#";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
-const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
-const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
 
 /// Writes the store as JSON-LD, its relative IRIs resolved against `base`

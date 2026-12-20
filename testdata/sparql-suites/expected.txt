@@ -7,7 +7,7 @@
 # Against the suite: PASS; VALUE, right once numbers are compared as values (the store keeps some by
 # value, and Jena writes computed ones its way: 6.0, 3.0e0); FAIL; ENGINE, which spareval alone gives
 # the same answer to, over its own dataset (none now: see src/sparql/scope.rs and syntax.rs); ARRAY, a
-# collection read as an RDF-array sequence.
+# collection read as an RDF-array sequence - with rdf-array on: with it off, such a test must pass.
 # Against the reference endpoint (reference.json): SAME; DIFF; REF-FAILS, it answers with an error, or
 # has no store; OURS-FAILS; - when it was not asked (a syntax test).
 

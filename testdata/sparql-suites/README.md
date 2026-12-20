@@ -35,8 +35,8 @@ reason. As of this writing there are 19:
 
 - 7 the store's keeping of numbers by value, which the reference shares;
 - 1 a cast to the datatype a literal has, which gives the literal itself, as in the reference;
-- 1 a collection as a template's subject: a sequence in rdf-array, which may not be a subject, so no
-  triple, in the reference too;
+- 1, with rdf-array on, a collection as a template's subject: a sequence, which may not be a subject, so
+  no triple, in the reference too;
 - 10 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
   `TODO.md`; the others are values it writes another way.
 
@@ -54,16 +54,23 @@ main line, `6d58aa2`, Jena 6.2.0, format v6, which could not read the four datas
 refused a `VALUES` variable in a grouped `SELECT` and took a literal as `TRIPLE()`'s subject: Jena
 6.3.0 does neither.)
 
-To record `reference.json` again (with that jar as `$JAR`, `$OUT` an empty directory):
+**RDF-array on and off.** The test runs the suites twice: with rdf-array off, the default, and on, when
+a collection in the data or in a query is a sequence. `reference.json` was recorded with it on.
+`reference-off.json` has the answers that are others with it off: one, the collection in a template
+above, which is then a list, as the suite has it. (Recorded on 2026-12-20 with BeakGraph 0.20.0 of
+2026-12-18, on Jena 6.4.0, whose answers with rdf-array on are those of `reference.json`.)
+
+To record `reference.json` again (with that jar as `$JAR`, `$OUT` an empty directory; for the other
+file, `off` and `false`, and the answers that differ kept):
 
 ```
-BEAKGRAPH_SUITE_DUMP=$OUT cargo test -p beakgraph --features sparql --test sparql_suites
-java -jar $JAR -src $OUT/data -dest $OUT/ref
-java -jar $JAR -endpoint $OUT/ref -port 18433 &
-python make_reference.py $OUT/corpus.json http://localhost:18433/ reference.json
+BEAKGRAPH_SUITE_DUMP=$OUT cargo test -p beakgraph-tests --test sparql_suites
+java -jar $JAR -rdfarray true -src $OUT/on/data -dest $OUT/on/ref
+java -jar $JAR -rdfarray true -endpoint $OUT/on/ref -port 18433 &
+python make_reference.py $OUT/on/corpus.json http://localhost:18433/ reference.json
 ```
 
-The dump writes `data/<n>.nq` (an empty dataset as a comment line, which the reference builds an
+The dump writes, in `on/` and in `off/`, `data/<n>.nq` (an empty dataset as a comment line, which the reference builds an
 empty store from, where it passes an empty file over) and `corpus.json`: each test's key, store and
 query, with a `BASE` naming the query's published IRI. Served as a directory, every store answers
 SPARQL at its own URL. The endpoint writes a `logs/` directory where it is started: start it

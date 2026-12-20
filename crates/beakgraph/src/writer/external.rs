@@ -37,7 +37,7 @@ use super::{Plan, rank_error};
 use crate::arrays::{ArrayOptions, ArraysBuilder, packs_as_numbers};
 use crate::container::{Container, StoreWriter};
 use crate::order::{self, Value};
-use crate::store::{DICTIONARY, FORMAT_VERSION};
+use crate::store::DICTIONARY;
 use crate::term::{Quad, Term, TripleTerm};
 use crate::{Error, Result};
 
@@ -206,6 +206,8 @@ pub struct DiskStoreBuilder {
     smalls: Smalls,
     rows: u64,
     source_quads: u64,
+    /// Whether the store may hold sequences (`-rdfarray`).
+    rdf_array: bool,
     /// The native arrays (`-arrays` and its settings, SPEC §7.6c, §7.6e).
     arrays: Option<ArrayOptions>,
 }
@@ -230,12 +232,23 @@ impl DiskStoreBuilder {
             smalls: Smalls::default(),
             rows: 0,
             source_quads: 0,
+            rdf_array: false,
             arrays: None,
         })
     }
 
+    /// Whether the store may hold RDF-array sequences (`-rdfarray`), as
+    /// [`crate::writer::StoreBuilder::rdf_array`] has it; off, the default, a
+    /// sequence is the error of the call that adds it. Set it before the
+    /// first quad.
+    pub fn rdf_array(mut self, on: bool) -> Self {
+        self.rdf_array = on;
+        self
+    }
+
     /// Writes the native arrays too (`-arrays`), and with `only` in the
-    /// options holds the numeric sequences only there (`-arrays-only`).
+    /// options holds the numeric sequences only there (`-arrays-only`). It
+    /// needs [`DiskStoreBuilder::rdf_array`].
     pub fn arrays(mut self, options: Option<ArrayOptions>) -> Self {
         self.arrays = options;
         self
@@ -311,6 +324,7 @@ impl DiskStoreBuilder {
                 self.object(&t.object, INSIDE)?;
                 self.literals.push(TermRecord::new(term.clone(), tag))
             }
+            Term::Sequence(_) if !self.rdf_array => Err(super::sequence_refused(term)),
             Term::Sequence(elements) => {
                 for e in elements.iter().flatten() {
                     self.object(e, INSIDE)?;
@@ -322,14 +336,27 @@ impl DiskStoreBuilder {
 
     /// Writes the store to `dest` in `container`.
     pub fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+        super::check_rdf_array(self.rdf_array, self.sequence_index, self.arrays.is_some())?;
         let mut w = StoreWriter::create_in(dest, container)?;
         self.write_to(&mut w)?;
         w.commit()
     }
 
     fn write_to(self, w: &mut StoreWriter) -> Result<()> {
-        let DiskStoreBuilder { ws, options, threads, sequence_index, entities, predicates, literals, smalls, rows, source_quads, arrays } =
-            self;
+        let DiskStoreBuilder {
+            ws,
+            options,
+            threads,
+            sequence_index,
+            entities,
+            predicates,
+            literals,
+            smalls,
+            rows,
+            source_quads,
+            rdf_array,
+            arrays,
+        } = self;
         if let Some(a) = &arrays {
             a.check()?;
         }
@@ -338,7 +365,7 @@ impl DiskStoreBuilder {
         let bg = ".BG";
         w.group(bg)?;
         w.attr(bg, "numQuads", source_quads as i64)?;
-        w.attr(bg, "formatVersion", FORMAT_VERSION as i32)?;
+        w.attr(bg, "formatVersion", super::format_version(rdf_array) as i32)?;
         let dictionary = format!("{bg}/{DICTIONARY}");
         w.group(&dictionary)?;
         let wsr = Some(&*ws);

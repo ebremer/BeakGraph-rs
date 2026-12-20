@@ -20,6 +20,7 @@ use beakgraph::container::{Array, Group, Store};
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::export::write_lines;
 use beakgraph::writer::DiskOptions;
+use beakgraph_tests::with_sequences;
 
 const BASE: &str = "http://example.org/base/";
 
@@ -64,7 +65,7 @@ impl Case {
             o
         };
         {
-            let mut o = BuildOptions::default();
+            let mut o = with_sequences();
             o.arrays = Some(arrays);
             o.sequence_index = true;
             o

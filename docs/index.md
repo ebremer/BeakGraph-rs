@@ -24,9 +24,12 @@ Rust.
   RDF/XML and JSON-LD: in memory on every processor, or sorting on disk with bounded memory; with the
   VoID statistics and the spatial index on request.
 - **Exports** N-Triples, N-Quads, Turtle, TriG and JSON-LD, each the bytes of the reference's export.
-- **Answers SPARQL** 1.1 and 1.2, SPARQL-array among it, on the store's ids, as the reference answers:
+- **Answers SPARQL** 1.1 and 1.2, and SPARQL-array when it is turned on, on the store's ids, as the reference answers:
   from the command line, from your code, or from an endpoint that serves one store, or a whole
   directory as W3C Linked Web Storage, with the reference's query page.
+
+RDF-array sequences - a collection `( 1 2 )` as one term - are off unless `-rdfarray true` turns them on,
+as in the reference: off, a collection is an `rdf:first`/`rdf:rest` list and stores are format v6.
 
 **Status: early.** Nothing is released yet: the crates are at 0.1.0 and not on crates.io, and the
 library's API may still change. Reading is complete for the canonical format.
@@ -91,7 +94,7 @@ docs.rs.
 Compatibility is tested, not assumed. Stores built by the Java reference are the test data, and the
 tests compare against them: the bytes of its exports, its stores dataset for dataset, what libhdf5 and
 zarr-python read of ours, 3,628 documents of the W3C RDF and JSON-LD suites, the W3C SPARQL query
-suites (1,081 of 1,090 tests pass), the rdf-array suite, and the reference endpoint's answers, request
+suites (1,082 of 1,090 tests pass), the rdf-array suite, and the reference endpoint's answers, request
 for request. [Compatibility](COMPATIBILITY.md) is the matrix, test by test.
 
 That testing also found defects in the reference and in Jena; [the patches and issue

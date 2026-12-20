@@ -106,6 +106,8 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- `SELECT *` lists what an object's `[ ... ]` or `( ... )` holds after the triple's own variables, as Jena
+  does: `SELECT * { ?s :p [ :q ?x ] }` gave `?x ?s`.
 - `OPTIONAL`s in one another took twice as long to plan for each: how the inner pattern uses its
   variables was found again at each level. 24 of them took 12 s, and 60 would
   not have ended; now they plan at once.
@@ -123,6 +125,20 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- **RDF-array is an option, off unless it is turned on**, as in the reference since 2026-12-18:
+  `-rdfarray true|false` on the command line, whatever it is used for. It was always on before. Off, a
+  Turtle, TriG or SPARQL collection is an `rdf:first`/`rdf:rest` list and `()` is `rdf:nil`, N-Triples and
+  N-Quads refuse a sequence, SPARQL refuses the rest of SPARQL-array and says that the option would read
+  it, and a build writes format v6, which builds before v7 read; `-seqindex`, `-arrays` and `-arrays-only`
+  are an error. On, everything is as it was: 2,983 stores of the suites' documents are the same bytes as
+  before. The sequences a store holds are read, exported and found either way.
+  In the library each has its own: `BuildOptions::rdf_array`, `StoreBuilder::rdf_array`,
+  `DiskStoreBuilder::rdf_array`, `BeakGraph::set_rdf_array` (for queries), `endpoint::Config::rdf_array`,
+  `rdf::ReadOptions::rdf_array`. `rdf::read_file_with` (a base and `ReadOptions`) takes the place of
+  `read_file_with_base` and `read_file_parallel`, and `read_bytes` takes `ReadOptions`.
+  With it off, the suites' 1,281 documents whose syntax has collections are refused or stored as the
+  reference does (`testdata/suites/expected-off.txt`), the 2,969 stores it builds from the suites are
+  built here the same, and the W3C SPARQL suites pass one test more, 1,082 of 1,090.
 - For publishing: the library's integration tests are a crate of their own, `crates/beakgraph-tests`,
   never published, so that the library's package has no `tests/` to leave out (they read the fixtures
   of `testdata/`, which no package holds); the crates' `homepage` is the project's site; the README's

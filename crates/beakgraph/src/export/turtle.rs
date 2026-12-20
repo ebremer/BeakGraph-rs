@@ -32,7 +32,7 @@ use super::{Exported, Resolver, is_metadata_graph};
 use crate::Result;
 use crate::dict::IdSpace;
 use crate::store::BeakGraph;
-use crate::term::{Term, XSD, XSD_STRING, write_iri, write_quoted};
+use crate::term::{RDF_FIRST, RDF_NIL, RDF_REST, Term, XSD, XSD_STRING, write_iri, write_quoted};
 
 /// `rdf:type`, written `a`.
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -806,9 +806,6 @@ impl<W: Write> Indented<W> {
 /// The columns of Jena's pretty writer (`WriterConst`) where they are not the stream writer's.
 const PRETTY_MIN_PREDICATE: usize = 4;
 const INDENT_OBJECT: usize = 8;
-const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
-const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
-const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 
 /// Writes a graph as Jena's pretty Turtle writer writes it (`RDFFormat.TURTLE`:
 /// `TurtleWriter` on `TurtleShell`, its wide style), the graph held as Jena's

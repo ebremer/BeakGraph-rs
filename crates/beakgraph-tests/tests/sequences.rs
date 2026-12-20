@@ -5,10 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use beakgraph::convert::{BuildOptions, convert_with};
+use beakgraph::convert::convert_with;
 use beakgraph::dict::IdSpace;
 use beakgraph::verify::verify;
 use beakgraph::{BeakGraph, Term};
+use beakgraph_tests::with_sequences;
 
 fn testdata(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(path)
@@ -41,7 +42,7 @@ fn sources() -> Vec<PathBuf> {
 fn build(source: &Path, index: bool, n: usize) -> Option<BeakGraph> {
     let dest = scratch(&format!("{n}-{index}.h5"));
     convert_with(&[source], None, &dest, None, &{
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.sequence_index = index;
         o
     })

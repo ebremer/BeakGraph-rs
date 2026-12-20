@@ -11,9 +11,15 @@ use crate::index::{Bound, Index, Position, Scan};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Quad, Term, UNION_GRAPH, has_scheme};
 use crate::{Error, Result, iri};
 
-/// The format version the writers stamp a store with (SPEC §4.1): 7, or 8
-/// for a store some of whose sequences are held only in `/.BG/arrays`.
+/// The format version the writers stamp a store with when rdf-array is on
+/// (SPEC §4.1): 7, or 8 for a store some of whose sequences are held only in
+/// `/.BG/arrays`. With it off, the default, [`NO_RDF_ARRAY_FORMAT_VERSION`].
 pub const FORMAT_VERSION: u32 = 7;
+
+/// The format version the writers stamp a store with when rdf-array is off:
+/// it then holds no sequence, so it has v6's shape, and builds before v7 read
+/// it (SPEC §4.1).
+pub const NO_RDF_ARRAY_FORMAT_VERSION: u32 = 6;
 
 /// The newest format version this build reads (SPEC §4.1, §7.6e).
 pub const MAX_FORMAT_VERSION: u32 = 8;
@@ -50,6 +56,8 @@ pub struct BeakGraph {
     /// The URL the store is served from, against which its document-relative
     /// IRIs are resolved on the way out (and named on the way in).
     base: Option<Box<str>>,
+    /// Whether a query may spell sequences (SPARQL-array).
+    rdf_array: bool,
     /// The graphs each predicate is in, and each predicate with an object: where a read of
     /// several graphs looks.
     holders: Holders,
@@ -184,6 +192,7 @@ impl BeakGraph {
             gspo,
             gpos,
             base: None,
+            rdf_array: false,
             holders: Holders::default(),
             #[cfg(feature = "sparql")]
             planning: Default::default(),
@@ -221,6 +230,29 @@ impl BeakGraph {
     /// The URL the store is served from, if it was given one.
     pub fn base(&self) -> Option<&str> {
         self.base.as_deref()
+    }
+
+    /// Whether the queries parsed for this store ([`BeakGraph::parse_query`])
+    /// are read as SPARQL-array: a collection `( 1 ?x )` a sequence pattern,
+    /// `UNNEST`, `SEQ`, `s[i]` and the rest. Off, the default, they are
+    /// SPARQL: a collection is an `rdf:first` / `rdf:rest` list, and the rest
+    /// of SPARQL-array an error. What is read of the store is the same: the
+    /// sequences it holds are given out either way.
+    ///
+    /// [`BeakGraph::parse_query`]: #method.parse_query
+    pub fn set_rdf_array(&mut self, on: bool) {
+        self.rdf_array = on;
+    }
+
+    /// The store with rdf-array on or off: see [`BeakGraph::set_rdf_array`].
+    pub fn with_rdf_array(mut self, on: bool) -> Self {
+        self.set_rdf_array(on);
+        self
+    }
+
+    /// Whether queries are read as SPARQL-array ([`BeakGraph::set_rdf_array`]).
+    pub fn rdf_array(&self) -> bool {
+        self.rdf_array
     }
 
     /// The container the store was opened from.

@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use beakgraph::BeakGraph;
 use beakgraph::arrays::{ArrayOptions, SequenceArrays, TimeUnit};
 use beakgraph::container::{Group, Store};
-use beakgraph::convert::{BuildOptions, convert_with};
+use beakgraph::convert::convert_with;
 use beakgraph::export::write_lines;
 use beakgraph::term::{Term, XSD};
+use beakgraph_tests::with_sequences;
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/arrays")
@@ -113,7 +114,7 @@ fn temp(name: &str) -> PathBuf {
 
 fn build(source: &Path, dest: &Path, arrays: Option<ArrayOptions>) {
     let options = {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.arrays = arrays;
         o
     };

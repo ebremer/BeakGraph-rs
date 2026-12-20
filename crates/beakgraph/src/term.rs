@@ -12,6 +12,12 @@ use std::fmt::{self, Write};
 pub const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 /// `http://www.w3.org/1999/02/22-rdf-syntax-ns#`
 pub const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+/// `rdf:first`: the element of a list's cell.
+pub(crate) const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+/// `rdf:rest`: the cell after a list's cell, or [`RDF_NIL`].
+pub(crate) const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+/// `rdf:nil`: the empty list.
+pub(crate) const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 /// The datatype of a simple literal.
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 /// The datatype of a language-tagged literal.

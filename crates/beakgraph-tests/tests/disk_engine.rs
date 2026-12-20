@@ -9,6 +9,7 @@ use beakgraph::container::Container;
 use beakgraph::convert::{BuildOptions, convert_with};
 use beakgraph::void::VoidMode;
 use beakgraph::writer::DiskOptions;
+use beakgraph_tests::with_sequences;
 
 fn testdata(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata").join(name)
@@ -94,18 +95,18 @@ fn same_as_in_memory(name: &str, sources: &[PathBuf], root: Option<&Path>, quads
 
 #[test]
 fn every_fixture_is_the_in_memory_store() {
-    same_as_in_memory("gen", &[testdata("gen/gen.src.nq.gz")], None, 40_000, BuildOptions::default());
+    same_as_in_memory("gen", &[testdata("gen/gen.src.nq.gz")], None, 40_000, with_sequences());
     // Triple terms, sequences, numbers stored by value, relative IRIs, base directions.
-    same_as_in_memory("rich", &[testdata("rich/rich.trig")], None, 400, BuildOptions::default());
+    same_as_in_memory("rich", &[testdata("rich/rich.trig")], None, 400, with_sequences());
     same_as_in_memory("rich-seqindex", &[testdata("rich/rich.trig")], None, 400, {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.sequence_index = true;
         o
     });
-    same_as_in_memory("stress", &[testdata("stress/stress.nt.gz")], None, 5_780, BuildOptions::default());
-    same_as_in_memory("appendix", &[testdata("appendix_a/appendixA.trig")], None, 40, BuildOptions::default());
+    same_as_in_memory("stress", &[testdata("stress/stress.nt.gz")], None, 5_780, with_sequences());
+    same_as_in_memory("appendix", &[testdata("appendix_a/appendixA.trig")], None, 40, with_sequences());
     same_as_in_memory("void", &[testdata("appendix_a/appendixA.trig")], None, 40, {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.void = Some(VoidMode::Exact);
         o
     });
@@ -121,16 +122,16 @@ fn sequences_and_an_empty_store_are_the_in_memory_ones() {
         .collect();
     sources.sort();
     let probe = scratch("probe");
-    sources.retain(|p| convert_with(&[p.as_path()], None, &probe.join("p.h5"), Some(Container::Hdf5), &BuildOptions::default()).is_ok());
+    sources.retain(|p| convert_with(&[p.as_path()], None, &probe.join("p.h5"), Some(Container::Hdf5), &with_sequences()).is_ok());
     assert!(sources.len() > 20, "the suite's documents are there: {}", sources.len());
     same_as_in_memory("arrays", &sources, Some(&testdata("")), 400, {
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.sequence_index = true;
         o
     });
     let empty = scratch("empty-source").join("empty.nt");
     std::fs::write(&empty, "").unwrap();
-    same_as_in_memory("empty", &[empty], None, 1, BuildOptions::default());
+    same_as_in_memory("empty", &[empty], None, 1, with_sequences());
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn native_arrays_are_the_in_memory_ones() {
             o
         };
         let options = {
-            let mut o = BuildOptions::default();
+            let mut o = with_sequences();
             o.arrays = Some(arrays);
             o.sequence_index = seqindex;
             o
@@ -187,9 +188,9 @@ fn what_cannot_be_stored_is_refused_alike() {
          <http://ex/s> <http://ex/p> \"13:00:00+14:00\"^^<http://www.w3.org/2001/XMLSchema#time> .\n",
     )
     .unwrap();
-    let memory = convert_with(&[source.as_path()], None, &dir.join("m.h5"), None, &BuildOptions::default());
+    let memory = convert_with(&[source.as_path()], None, &dir.join("m.h5"), None, &with_sequences());
     let disk = convert_with(&[source.as_path()], None, &dir.join("d.h5"), None, &{
-        let mut o = BuildOptions::default();
+        let mut o = with_sequences();
         o.disk = Some({
             let mut o = DiskOptions::default();
             o.workdir = Some(dir.clone());

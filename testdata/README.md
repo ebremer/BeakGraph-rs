@@ -27,7 +27,8 @@ round trip through our own reader proves little (TODO.md, ground rule 3).
 | `tls/` | a throwaway certificate authority and a server certificate for `localhost`, `127.0.0.1` and `::1` (its README) | - | HTTPS, refused then trusted (`tests/https.rs`) |
 
 To rebuild a store: `java -jar BeakGraph-0.20.0.jar -src <source> -dest <name>.h5` (or `.zarr`,
-`.zarr.zip`). The reference writes the same bytes for the same source on one platform, but for the
+`.zarr.zip`). The stores of format v7 and v8 were built with rdf-array on: a jar of 2026-12-18 or later
+needs `-rdfarray true` for them, and writes v6 without it. The reference writes the same bytes for the same source on one platform, but for the
 zstd frames inside string dictionaries, which differ between its native and its Java codec
 (SPECIFICATIONS.md §5.4); these stores were built on Windows, with the Java codec.
 

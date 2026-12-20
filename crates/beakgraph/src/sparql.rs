@@ -49,16 +49,20 @@
 //!   in each expression of a solution, and a zero-length path joins a term
 //!   to itself whether it is in a triple or not;
 //!
-//! RDF-array sequences are SPARQL-array's (the reference's `RDFARRY.md`):
-//! a collection in a pattern is a sequence pattern - constants, variables,
+//! A collection in a query is an `rdf:first` / `rdf:rest` list, as SPARQL
+//! has it, unless rdf-array is on ([`BeakGraph::set_rdf_array`]). On,
+//! RDF-array sequences are SPARQL-array's (the reference's `RDFARRY.md`): a
+//! collection in a pattern is a sequence pattern - constants, variables,
 //! nested patterns, `undef`, the gaps `...` and `...?rest` - matched on ids
 //! against the stored sequences; `UNNEST(s AS ?x AT ?i)`, `SEQ(...)`,
 //! `SEQLEN`, `isSEQ`, `s[i]`, `s[m...n]`, `x IN s`, `=` and `sameTerm` on
 //! sequences, `ORDER BY` in their order; a sequence in a `CONSTRUCT`
-//! template; results with sequences in every format ([`sequence_of`] reads
-//! one back from a solution). Where they differ from the reference: `SEQ` of
-//! a stored `xsd:int` holds an `xsd:integer`, as any value computed here
-//! does; `<` and `>` between sequences are an error.
+//! template. On or off, a store's sequences are terms a query finds,
+//! compares and orders, and results give them in every format
+//! ([`sequence_of`] reads one back from a solution). Where they differ from
+//! the reference: `SEQ` of a stored `xsd:int` holds an `xsd:integer`, as
+//! any value computed here does; `<` and `>` between sequences are an
+//! error.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -288,14 +292,25 @@ fn called_service(query: &Query) -> Option<ox::NamedNode> {
 
 impl BeakGraph {
     /// Parses a SPARQL 1.1 or 1.2 query, its relative IRIs resolved against
-    /// the store's base if it has one. `SELECT *` lists its variables in the
+    /// the store's base if it has one; SPARQL-array with rdf-array on
+    /// ([`BeakGraph::set_rdf_array`]). `SELECT *` lists its variables in the
     /// order Jena does, where they first bind, not sorted by name.
     pub fn parse_query(&self, query: &str) -> Result<Query> {
+        self.parse_query_as(query, self.rdf_array()).map_err(|e| match e {
+            // SPARQL-array's syntax, and not merely a query that is wrong.
+            Error::Query(why) if !self.rdf_array() && self.parse_query_as(query, true).is_ok() => {
+                Error::Query(format!("{why} (this is SPARQL-array, and rdf-array is off)"))
+            }
+            e => e,
+        })
+    }
+
+    fn parse_query_as(&self, query: &str, rdf_array: bool) -> Result<Query> {
         let mut parser = SparqlParser::new();
         if let Some(base) = self.base() {
             parser = parser.with_base_iri(base).map_err(|e| Error::invalid(format!("base <{base}>: {e}")))?;
         }
-        let translated = array::translate(query)?;
+        let translated = if rdf_array { array::translate(query)? } else { None };
         let text = translated.as_deref().unwrap_or(query);
         let escaped = syntax::dotted_names(text);
         let text = escaped.as_deref().unwrap_or(text);
@@ -307,7 +322,8 @@ impl BeakGraph {
         syntax::template_order(&parser, text, &mut parsed);
         if selects_star(query) {
             if let Query::Select { pattern, .. } = &mut parsed {
-                order_star(pattern);
+                let toks = array::lex(text).unwrap_or_default();
+                order_star(pattern, &syntax::labels(&toks));
             }
         }
         Ok(parsed)
@@ -1004,14 +1020,18 @@ fn selects_star(text: &str) -> bool {
 
 /// Lists the variables of a `SELECT *` in Jena's order (`Query.findAndAddNamedVars`):
 /// a walk of the pattern that takes each element's variables after those of
-/// what it contains - a triple pattern's subject, predicate, object, `GRAPH ?g`
-/// after its group, a `BIND` after what precedes it.
-fn order_star(pattern: &mut GraphPattern) {
+/// what it contains - a triple pattern's subject, predicate, object, then
+/// those of the `[ ... ]` or `( ... )` its object is, `GRAPH ?g` after its
+/// group, a `BIND` after what precedes it. `written` is the blank node labels
+/// the query writes ([`syntax::labels`]).
+fn order_star(pattern: &mut GraphPattern, written: &HashSet<&str>) {
     match pattern {
-        GraphPattern::Slice { inner, .. } | GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => order_star(inner),
+        GraphPattern::Slice { inner, .. } | GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => {
+            order_star(inner, written)
+        }
         GraphPattern::Project { inner, variables } => {
             let mut order: Vec<Variable> = Vec::with_capacity(variables.len());
-            jena_order(inner, &mut |v| {
+            jena_order(inner, written, &mut |v| {
                 if variables.contains(v) && !order.contains(v) {
                     order.push(v.clone());
                 }
@@ -1027,7 +1047,17 @@ fn order_star(pattern: &mut GraphPattern) {
     }
 }
 
-fn jena_order(pattern: &GraphPattern, f: &mut dyn FnMut(&Variable)) {
+fn jena_order(pattern: &GraphPattern, written: &HashSet<&str>, f: &mut dyn FnMut(&Variable)) {
+    /// The patterns a join is of, in their order.
+    fn joined<'p>(pattern: &'p GraphPattern, out: &mut Vec<&'p GraphPattern>) {
+        match pattern {
+            GraphPattern::Join { left, right } => {
+                joined(left, out);
+                joined(right, out);
+            }
+            other => out.push(other),
+        }
+    }
     fn term(t: &TermPattern, f: &mut dyn FnMut(&Variable)) {
         match t {
             TermPattern::Variable(v) => f(v),
@@ -1043,36 +1073,54 @@ fn jena_order(pattern: &GraphPattern, f: &mut dyn FnMut(&Variable)) {
         term(&t.object, f);
     }
     match pattern {
-        GraphPattern::Bgp { patterns } => patterns.iter().for_each(|t| triple(t, f)),
-        GraphPattern::Path { subject, object, .. } => {
-            term(subject, f);
-            term(object, f);
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Join { .. } => {
+            // The triples written one after the other, a path's among them, which spargebra
+            // joins to them: a nested triple comes before the one that holds it, as Jena has not.
+            let mut triples: Vec<TriplePattern> = Vec::new();
+            let written_so_far = |triples: &mut Vec<TriplePattern>, f: &mut dyn FnMut(&Variable)| {
+                syntax::jena_order(triples, written).into_iter().for_each(|i| triple(&triples[i], f));
+                triples.clear();
+            };
+            let mut parts = Vec::new();
+            joined(pattern, &mut parts);
+            for part in parts {
+                match part {
+                    GraphPattern::Bgp { patterns } => triples.extend(patterns.iter().cloned()),
+                    GraphPattern::Path { subject, object, .. } => triples.push(TriplePattern {
+                        subject: subject.clone(),
+                        predicate: ox::NamedNode::new_unchecked("urn:x-beakgraph:path").into(),
+                        object: object.clone(),
+                    }),
+                    other => {
+                        written_so_far(&mut triples, f);
+                        jena_order(other, written, f);
+                    }
+                }
+            }
+            written_so_far(&mut triples, f);
         }
-        GraphPattern::Join { left, right }
-        | GraphPattern::LeftJoin { left, right, .. }
-        | GraphPattern::Union { left, right }
-        | GraphPattern::Lateral { left, right } => {
-            jena_order(left, f);
-            jena_order(right, f);
+        GraphPattern::LeftJoin { left, right, .. } | GraphPattern::Union { left, right } | GraphPattern::Lateral { left, right } => {
+            jena_order(left, written, f);
+            jena_order(right, written, f);
         }
         GraphPattern::Graph { name, inner } => {
-            jena_order(inner, f);
+            jena_order(inner, written, f);
             if let NamedNodePattern::Variable(v) = name {
                 f(v);
             }
         }
         GraphPattern::Extend { inner, variable, .. } => {
-            jena_order(inner, f);
+            jena_order(inner, written, f);
             f(variable);
         }
-        GraphPattern::Minus { left, .. } => jena_order(left, f),
+        GraphPattern::Minus { left, .. } => jena_order(left, written, f),
         GraphPattern::Values { variables, .. } | GraphPattern::Project { variables, .. } => variables.iter().for_each(&mut *f),
         GraphPattern::Filter { inner, .. }
         | GraphPattern::OrderBy { inner, .. }
         | GraphPattern::Distinct { inner }
         | GraphPattern::Reduced { inner }
         | GraphPattern::Slice { inner, .. }
-        | GraphPattern::Service { inner, .. } => jena_order(inner, f),
+        | GraphPattern::Service { inner, .. } => jena_order(inner, written, f),
         other => other.on_in_scope_variable(f),
     }
 }

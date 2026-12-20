@@ -140,7 +140,7 @@ fn rich_fixture_reads_back() {
     let source = dir.join("rich.trig");
     std::fs::write(&source, &trig).unwrap();
     let store = dir.join("rich.h5");
-    beakgraph::convert::convert(&[source.as_path()], None, &store, None).unwrap();
+    beakgraph::convert::convert_with(&[source.as_path()], None, &store, None, &beakgraph_tests::with_sequences()).unwrap();
     let back = BeakGraph::open(&store).unwrap();
     let lines = |bg: &BeakGraph| {
         let mut out = Vec::new();

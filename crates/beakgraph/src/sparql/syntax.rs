@@ -390,12 +390,16 @@ pub(super) fn template_order(parser: &SparqlParser, text: &str, query: &mut Quer
         }
     }
     let order = if edits.is_empty() {
-        jena_order(template, &toks, &fresh)
+        jena_order(template, &labels(&toks))
     } else {
         let chars: Vec<char> = text.chars().collect();
         let relabelled = edit(&chars, &edits);
         match (parser.clone().parse_query(&relabelled), lex(&relabelled)) {
-            (Ok(Query::Construct { template: probe, .. }), Ok(toks)) if probe.len() == template.len() => jena_order(&probe, &toks, &fresh),
+            (Ok(Query::Construct { template: probe, .. }), Ok(toks)) if probe.len() == template.len() => {
+                // The labels given here count as made, not written.
+                let written = labels(&toks).into_iter().filter(|b| !b.starts_with(&fresh)).collect();
+                jena_order(&probe, &written)
+            }
             _ => return,
         }
     };
@@ -403,17 +407,22 @@ pub(super) fn template_order(parser: &SparqlParser, text: &str, query: &mut Quer
     *template = order.into_iter().filter_map(|i| slots[i].take()).collect();
 }
 
-/// The order of [`template_order`] for `template`, read from `toks`, as the
-/// indexes of its triples. Blank nodes labelled from `fresh` count as made.
-fn jena_order(template: &[TriplePattern], toks: &[Tok], fresh: &str) -> Vec<usize> {
+/// The blank node labels written in `toks`: every other blank node the parser made.
+pub(super) fn labels(toks: &[Tok]) -> HashSet<&str> {
+    toks.iter().filter(|t| t.kind == Kind::BNode).map(|t| &t.text[2..]).collect()
+}
+
+/// The order of [`template_order`] for the triples `template`, as their
+/// indexes. `written` is the blank node [`labels`] of the query; the other
+/// blank nodes are ones the parser made.
+pub(super) fn jena_order(template: &[TriplePattern], written: &HashSet<&str>) -> Vec<usize> {
     fn blank(t: &TermPattern) -> Option<&str> {
         match t {
             TermPattern::BlankNode(b) => Some(b.as_str()),
             _ => None,
         }
     }
-    let labels: HashSet<&str> = toks.iter().filter(|t| t.kind == Kind::BNode).map(|t| &t.text[2..]).collect();
-    let made = |t: &TermPattern| blank(t).is_some_and(|b| !labels.contains(b) || b.starts_with(fresh));
+    let made = |t: &TermPattern| blank(t).is_some_and(|b| !written.contains(b));
     let reifies = |t: &TriplePattern| matches!(&t.predicate, NamedNodePattern::NamedNode(p) if p.as_str() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies");
     let n = template.len();
     let mut parent: Vec<Option<usize>> = vec![None; n];

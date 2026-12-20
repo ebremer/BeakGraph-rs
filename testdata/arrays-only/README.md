@@ -18,8 +18,8 @@ of the first three; its export of `sequences-compressed.zarr` is `sequences.nq` 
 To rebuild (with the jar as `$JAR`, the sources copied here first, since a store is written beside them):
 
 ```
-java -jar $JAR -src sequences.ttl -dest sequences.zarr -arrays -arrays-only -arrays-min-rows 3 -seqindex
-java -jar $JAR -src sequences.ttl -dest sequences-compressed.zarr -arrays -arrays-only -arrays-min-rows 3 -seqindex -arrays-min 3 -arrays-compress
+java -jar $JAR -rdfarray true -src sequences.ttl -dest sequences.zarr -arrays -arrays-only -arrays-min-rows 3 -seqindex
+java -jar $JAR -rdfarray true -src sequences.ttl -dest sequences-compressed.zarr -arrays -arrays-only -arrays-min-rows 3 -seqindex -arrays-min 3 -arrays-compress
 java -jar $JAR -src sequences.zarr -export NQ -base http://example.org/base/
 ```
 

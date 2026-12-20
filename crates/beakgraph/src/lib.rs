@@ -42,6 +42,15 @@
 //! # Ok::<_, Box<dyn std::error::Error>>(())
 //! ```
 //!
+//! # RDF-array
+//!
+//! A Turtle or TriG collection, `( 1 2 )`, is an `rdf:first` / `rdf:rest` list, as in RDF 1.2, and
+//! stores are format v6. RDF-array makes it one term, a sequence, adds SPARQL-array to SPARQL, and
+//! makes stores format v7. It is off until it is turned on, each place on its own:
+//! [`convert::BuildOptions::rdf_array`] for a build, [`BeakGraph::set_rdf_array`] for the queries
+//! of an open store, `endpoint::Config::rdf_array` for an endpoint, [`rdf::ReadOptions::rdf_array`]
+//! for a document read on its own. The sequences of a store that holds some are read either way.
+//!
 //! # API
 //!
 //! The API is what this documentation shows: the crate root's types, and the
@@ -118,5 +127,5 @@ pub use container::Container;
 pub use error::{Error, Result};
 pub use find::QuadsMatching;
 pub use remote::Blocks;
-pub use store::{BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, QuadIdIter, QuadIds, UnionQuadIds};
+pub use store::{BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION, QuadIdIter, QuadIds, UnionQuadIds};
 pub use term::{Direction, Literal, Quad, Term, TripleTerm};

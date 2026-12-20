@@ -25,6 +25,16 @@ use beakgraph::writer::DiskOptions;
 const USAGE: &str = "\
 Usage: beakgraph [options]
 
+  RDF-array sequences, whatever else is done:
+    -rdfarray true|false
+                       On or off (the default). On, a Turtle, TriG or SPARQL collection ( ... )
+                       is one sequence term, N-Triples and N-Quads read sequences, SPARQL has
+                       SPARQL-array, and stores are format v7 (v8 with -arrays-only). Off, a
+                       collection is an rdf:first/rdf:rest list and () is rdf:nil, N-Triples and
+                       N-Quads refuse sequences, SPARQL refuses the rest of SPARQL-array (UNNEST,
+                       SEQ, gaps, s[i] ...), and stores are format v6, which older builds read.
+                       The sequences a store holds are read and exported either way
+
   Convert RDF to stores:
     -src <path>        Source file, or a directory tree walked recursively
                        (.ttl, .trig, .nt, .nq, .rdf, .jsonld, each also .gz or .zip)
@@ -34,16 +44,16 @@ Usage: beakgraph [options]
     -force             Rebuild destination stores that already exist
     -zarr              Write Zarr v3 directory stores (<name>.zarr) instead of HDF5 files
     -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
-    -seqindex          Also write the element index of the RDF-array sequences: which
-                       sequences hold each element
-    -arrays            Also write the RDF-array sequences as native typed arrays under
-                       /.BG/arrays (format v7), which h5py, zarr-python, numpy, pandas and
-                       xarray read directly: numeric tensors and ragged arrays, and record
-                       tables for sequences that mix strings, numbers and dates by position;
-                       a second copy, the canonical store stays complete
-    -arrays-only       As -arrays, but the numeric sequences the arrays hold are stored only
-                       there (format v8): their numbers get no dictionary rows of their own.
-                       Record classes keep their canonical rows
+    -seqindex          With -rdfarray true: also write the element index of the RDF-array
+                       sequences: which sequences hold each element
+    -arrays            With -rdfarray true: also write the RDF-array sequences as native
+                       typed arrays under /.BG/arrays (format v7), which h5py, zarr-python,
+                       numpy, pandas and xarray read directly: numeric tensors and ragged
+                       arrays, and record tables for sequences that mix strings, numbers and
+                       dates by position; a second copy, the canonical store stays complete
+    -arrays-only       As -arrays, and as that with -rdfarray true, but the numeric sequences
+                       the arrays hold are stored only there (format v8): their numbers get no
+                       dictionary rows of their own. Record classes keep their canonical rows
     -arrays-min-rows <n>  With -arrays: the sequences of one type, inner shape and length it
                        takes for a tensor class of their own (default 16; the rest of a type
                        and inner shape share a ragged class)
@@ -148,6 +158,8 @@ struct Options {
     force: bool,
     zarr: bool,
     zip: bool,
+    /// `-rdfarray`: RDF-array sequences on; off unless the option says so.
+    rdf_array: bool,
     seqindex: bool,
     arrays: bool,
     arrays_only: bool,
@@ -189,6 +201,17 @@ fn at_least_one(name: &str, value: &str) -> Result<usize, String> {
     }
 }
 
+/// `true` or `false`, in any case, as the reference takes a value that is one.
+fn true_or_false(name: &str, value: &str) -> Result<bool, String> {
+    if value.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(format!("Parameter {name} must be true or false; found \"{value}\""))
+    }
+}
+
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut o = Options::default();
     let mut i = 0;
@@ -215,6 +238,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-force" => o.force = true,
             "-zarr" => o.zarr = true,
             "-zip" => o.zip = true,
+            "-rdfarray" => o.rdf_array = true_or_false(arg, &value(&mut i, arg)?)?,
             "-seqindex" => o.seqindex = true,
             "-jsonLdRemote" => o.json_ld_remote = true,
             "-void" => o.void = true,
@@ -282,6 +306,12 @@ fn main() -> ExitCode {
         print!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    if !options.rdf_array && (options.arrays || options.arrays_only || options.seqindex) {
+        eprintln!(
+            "Error: -arrays, -arrays-only and -seqindex need RDF-array sequences, and rdf-array is off (the default): add -rdfarray true."
+        );
+        return ExitCode::from(1);
+    }
     beakgraph::rdf::allow_remote_contexts(options.json_ld_remote);
     let code = if let Some(path) = &options.endpoint {
         run_endpoint(&options, path)
@@ -303,6 +333,7 @@ fn run_endpoint(options: &Options, path: &Path) -> u8 {
         return 1;
     }
     let mut config = beakgraph::endpoint::Config::new(path);
+    config.rdf_array = options.rdf_array;
     if let Some(port) = &options.port {
         match port.trim().parse::<u16>() {
             Ok(p) => config.port = p,
@@ -425,6 +456,7 @@ fn run_query(options: &Options, query: &str) -> u8 {
         if options.base.is_some() {
             bg.set_base(options.base.as_deref())?;
         }
+        bg.set_rdf_array(options.rdf_array);
         let mut query_options = {
             let mut o = beakgraph::sparql::QueryOptions::default();
             o.plain = options.plain;
@@ -768,6 +800,7 @@ fn run_convert(options: &Options) -> u8 {
     };
     let build = {
         let mut o = BuildOptions::default();
+        o.rdf_array = options.rdf_array;
         o.sequence_index = options.seqindex;
         o.void = if options.void {
             Some(VoidMode::Exact)
@@ -928,4 +961,36 @@ fn run_convert(options: &Options) -> u8 {
         tally.print();
     }
     if failed > 0 { 2 } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &str) -> Result<Options, String> {
+        parse(&args.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn rdf_array_is_off_unless_it_is_turned_on() {
+        for (args, on) in [
+            ("-src a.ttl -dest a.h5", false),
+            ("-rdfarray false -src a.ttl -dest a.h5", false),
+            ("-src a.ttl -dest a.h5 -rdfarray true", true),
+            ("-rdfarray TRUE", true),
+            // The last one counts, as with any option given twice.
+            ("-rdfarray true -rdfarray false", false),
+        ] {
+            assert_eq!(parsed(args).map(|o| o.rdf_array), Ok(on), "{args}");
+        }
+    }
+
+    #[test]
+    fn rdf_array_takes_true_or_false_and_nothing_else() {
+        assert_eq!(parsed("-rdfarray").err().as_deref(), Some("-rdfarray needs a value"));
+        for args in ["-rdfarray yes", "-rdfarray 1", "-rdfarray -arrays"] {
+            let e = parsed(args).err().unwrap_or_else(|| panic!("{args} was taken"));
+            assert!(e.starts_with("Parameter -rdfarray must be true or false"), "{args}: {e}");
+        }
+    }
 }
