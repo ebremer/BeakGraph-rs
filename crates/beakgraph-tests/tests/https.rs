@@ -113,7 +113,7 @@ fn stores_and_contexts_over_https() {
     let store = std::fs::read(testdata("export/quads.h5")).unwrap();
     let context = br#"{ "@context": { "name": "http://ex/name", "knows": { "@id": "http://ex/knows", "@type": "@id" } } }"#.to_vec();
     let port = serve(vec![
-        File { path: "/quads.h5", body: store, media_type: "application/x-hdf5", headers: "" },
+        File { path: "/quads.h5", body: store, media_type: "application/vnd.hdfgroup.hdf5", headers: "" },
         File { path: "/ctx.jsonld", body: context, media_type: "application/ld+json", headers: "" },
         File {
             path: "/page",

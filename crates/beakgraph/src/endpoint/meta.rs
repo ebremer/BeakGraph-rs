@@ -21,6 +21,12 @@ pub const CANONICAL_BASE: &str = "http://localhost:8888/HalcyonStorage";
 pub const CACHE_FILE_NAME: &str = "beakgraph.ttl.gz";
 /// The media type a Zarr store is listed and served as: that of its `zarr.json`.
 pub const ZARR_STORE_MEDIA_TYPE: &str = "application/json";
+/// The media type of an HDF5 file, as The HDF Group registered it with IANA (2026-03-17).
+pub const HDF5_MEDIA_TYPE: &str = "application/vnd.hdfgroup.hdf5";
+/// The media type of an HDF4 file, registered with it.
+pub const HDF4_MEDIA_TYPE: &str = "application/vnd.hdfgroup.hdf4";
+/// What HDF files were typed as before: never registered. A cache that still says so is stale.
+const RETIRED_MEDIA_TYPES: [&str; 2] = ["application/x-hdf5", "application/x-hdf"];
 /// Top-level names the server's own routes take: not indexed, since a GET could not reach them.
 pub const RESERVED_ROOT_NAMES: [&str; 5] = ["description", "description.meta", "sparql", "rdf", "HalcyonStorage"];
 
@@ -139,6 +145,13 @@ impl Model {
         }) {
             signature.insert("!legacy-vocabulary".to_owned());
         }
+        if self
+            .triples
+            .iter()
+            .any(|(_, p, o)| p.as_iri() == Some(FORMAT) && o.as_literal().is_some_and(|l| RETIRED_MEDIA_TYPES.contains(&l.lexical())))
+        {
+            signature.insert("!retired-media-type".to_owned());
+        }
         let prefix = format!("{CANONICAL_BASE}/");
         for uri in self.by_subject.keys() {
             let Some(rel) = uri.strip_prefix(&prefix) else { continue };
@@ -197,8 +210,8 @@ pub fn iso_instant(t: SystemTime) -> String {
 pub fn probe_content_type(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
-        "h5" | "hdf5" => "application/x-hdf5",
-        "h4" | "hdf" => "application/x-hdf",
+        "h5" | "hdf5" => HDF5_MEDIA_TYPE,
+        "h4" | "hdf" => HDF4_MEDIA_TYPE,
         "json" => "application/json",
         "jsonld" => "application/ld+json",
         "avro" => "application/avro",
@@ -559,6 +572,34 @@ mod tests {
         let back = read_cache(&dir.join(CACHE_FILE_NAME)).unwrap();
         assert_eq!(back.signature(), model.signature());
         assert_eq!(back.triples().len(), model.triples().len());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cache_with_a_retired_media_type_is_stale() {
+        let dir = std::env::temp_dir().join(format!("beakgraph-meta-types-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.h5", "B.HDF5", "old.hdf", "old.h4"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let format = |m: &Model, name: &str| m.text(&format!("{CANONICAL_BASE}/{name}"), FORMAT).unwrap();
+        let model = generate(&dir);
+        assert_eq!((format(&model, "a.h5"), format(&model, "B.HDF5")), (HDF5_MEDIA_TYPE.into(), HDF5_MEDIA_TYPE.into()));
+        assert_eq!((format(&model, "old.hdf"), format(&model, "old.h4")), (HDF4_MEDIA_TYPE.into(), HDF4_MEDIA_TYPE.into()));
+        // The cache an earlier version wrote: the same tree, its HDF5 files typed as before.
+        let before = model.triples().iter().cloned().map(|(s, p, o)| {
+            let was = o.as_literal().is_some_and(|l| l.lexical() == HDF5_MEDIA_TYPE);
+            (s, p, if was { Term::Literal(Literal::simple("application/x-hdf5")) } else { o })
+        });
+        let cache = dir.join(CACHE_FILE_NAME);
+        write_cache(&Model::new(before.collect()), &cache).unwrap();
+        let refresher = Refresher::new(&dir, load_or_generate(&dir));
+        assert_eq!(format(&refresher.current(), "a.h5"), "application/x-hdf5");
+        assert!(refresher.refresh_if_changed(), "written again, though no file changed");
+        assert_eq!(format(&refresher.current(), "a.h5"), HDF5_MEDIA_TYPE);
+        assert_eq!(format(&read_cache(&cache).unwrap(), "a.h5"), HDF5_MEDIA_TYPE);
+        assert!(!refresher.refresh_if_changed(), "once");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

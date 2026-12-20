@@ -499,6 +499,10 @@ impl Ctx<'_> {
                 h.update(m.as_bytes());
                 best = best.max(parse_instant(&m).unwrap_or(-1));
             }
+            // A listing says each file's media type: one typed anew is another listing.
+            if let Some(f) = self.model.text(it, FORMAT) {
+                h.update(f.as_bytes());
+            }
         }
         let view = Arc::new(ContainerView {
             items,

@@ -386,6 +386,12 @@ fn a_directory_is_linked_web_storage() {
         assert_eq!(get(port, path, "*/*").status, 404, "{path}");
     }
 
+    // An HDF5 file is typed as IANA has it, served and listed.
+    let hdf5 = "application/vnd.hdfgroup.hdf5";
+    assert_eq!(request(port, "HEAD", "/quads.h5", &[("Accept", "*/*")], b"").header("Content-Type"), Some(hdf5));
+    let quads = listing["items"].as_array().unwrap().iter().find(|i| i["id"] == format!("{base}quads.h5")).unwrap();
+    assert_eq!(quads["format"], hdf5);
+
     // Every store answers SPARQL at its URL, in every container.
     let count = q("SELECT (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } }");
     for store in ["quads.h5", "appendixA.zarr", "appendixA.zarr.zip"] {
@@ -469,6 +475,8 @@ fn the_reference_answers_as_ours_does() {
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    // An HDF4 file, by its name.
+    std::fs::write(ours_dir.join("old.hdf"), b"\x0e\x03\x13\x01").unwrap();
     // The same tree, with the same times: the listings' tags are made of them.
     let ref_dir = scratch("parity-ref");
     if cfg!(windows) {
@@ -521,6 +529,9 @@ fn the_reference_answers_as_ours_does() {
         ("GET", "/readme.txt.meta".into(), ""),
         ("GET", "/quads.h5.meta".into(), ""),
         ("GET", "/readme.txt".into(), "*/*"),
+        ("GET", "/quads.h5".into(), "*/*"),
+        ("HEAD", "/quads.h5".into(), "*/*"),
+        ("GET", "/old.hdf".into(), "*/*"),
         ("GET", "/appendixA.zarr".into(), "*/*"),
         ("GET", "/sq6.zarr/zarr.json".into(), "*/*"),
         ("GET", "/nothing".into(), "*/*"),
@@ -566,7 +577,10 @@ fn the_reference_answers_as_ours_does() {
         if json && ours.status < 300 {
             assert_eq!(ours.json(), theirs.json(), "{what}");
         } else if ours.status == 200 && (path.starts_with("/sparql") || !ours.header("Content-Type").is_some_and(|c| c.contains("html"))) {
-            assert!(ours.body == theirs.body, "{what}: the bodies differ");
+            // The query page's files have the line ends of the checkout the jar was built from.
+            let page = path.starts_with("/sparql");
+            let bytes = |body: &[u8]| body.iter().copied().filter(|&b| !(page && b == b'\r')).collect::<Vec<u8>>();
+            assert!(bytes(&ours.body) == bytes(&theirs.body), "{what}: the bodies differ");
         }
     }
 

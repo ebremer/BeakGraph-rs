@@ -125,6 +125,12 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- The endpoint types HDF files as IANA has them, registered by The HDF Group on 2026-03-17:
+  `application/vnd.hdfgroup.hdf5` (`.h5`, `.hdf5`) and `application/vnd.hdfgroup.hdf4` (`.h4`, `.hdf`), in
+  place of `application/x-hdf5` and `application/x-hdf`, which never were registered; so does the
+  reference, changed with it. A `beakgraph.ttl.gz` with the old types is written again when the endpoint
+  starts, and a container's `ETag` now covers its files' media types, so that a listing a client kept is
+  fetched anew. A program that knows stores by their media type must know the new one.
 - **RDF-array is an option, off unless it is turned on**, as in the reference since 2026-12-18:
   `-rdfarray true|false` on the command line, whatever it is used for. It was always on before. Off, a
   Turtle, TriG or SPARQL collection is an `rdf:first`/`rdf:rest` list and `()` is `rdf:nil`, N-Triples and
