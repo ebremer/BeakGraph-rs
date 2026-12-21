@@ -7,6 +7,11 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- `-zstd-level <1-22>` and `BuildOptions::zstd_level` (also `StoreBuilder::zstd_level`,
+  `DiskStoreBuilder::zstd_level`, `StoreWriter::zstd_level`, `FcdWriter::with_level`, `encode_at`): how
+  hard zstd compresses the string dictionaries' long fragments and, in Zarr, the compressed typed
+  arrays, whose shards say the level. zstd's default, 3, unless given; any level reads the same, here
+  and in the reference.
 - `sparql::Cancellation::after`: a switch that throws itself once an evaluation has taken so many steps
   (`Cancellation::is_spent`): a bound on its work, and on what it may hold. And a cancelled
   `BeakGraph::evaluate_then` stops where it computes, not only where it reads: a product of `VALUES`
@@ -106,6 +111,9 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- A copy of a Zarr store (`copy_store`, and a store converted to another container) kept a raw array
+  of strings raw: it was sharded and compressed, as if the source's were, since an array of strings
+  counted as compressed whenever it had a codec at all.
 - `SELECT *` lists what an object's `[ ... ]` or `( ... )` holds after the triple's own variables, as Jena
   does: `SELECT * { ?s :p [ :q ?x ] }` gave `?x ?s`.
 - `OPTIONAL`s in one another took twice as long to plan for each: how the inner pattern uses its
@@ -125,6 +133,25 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- zstd is Multara's (`multara-codecs`: the encoder `mzstd`, the frames zstd 1.6 writes, and its decoder),
+  not an encoder of our own and `ruzstd`, which is no longer a dependency: on 900,000 statements with
+  long literals the string dictionaries come out 18% smaller (49.3 MB, were 60.4 MB), as fast to build
+  on any number of threads, and an export, which decodes them, takes half the time. Stores of before
+  read the same. `bits::zstd` is now Multara's behind `compress(src, level, out)`, `decompress_into`,
+  `decompress_capped`, `LEVELS` and `DEFAULT_LEVEL`; `fcd::compress_fragment` takes a level and
+  returns a `Result`.
+- Zarr is read and written by Multara's library too (`multara-zarr`), not by code of our own, nor are
+  ZIP archives: the metadata of any Zarr v3 store (its `.BG` group listed when it is not consolidated),
+  a typed array with any codec Multara decodes but Blosc and LZ4 (big-endian `bytes`, `gzip`,
+  `transpose`, checksums inside, shards of any depth), its strings by `vlen-utf8`. A byte array's chunks
+  are still the mapped files of their keys, the bytes of their entries where they lie in the mapped
+  archive, or ranges read over HTTP; a typed array's chunks are now read when its rows are, not when the
+  store opens: a store of typed arrays opens 3 to 4 times as fast, others 7 to 12% faster. Stores are written in Falcon's layout and archives
+  packed as the reference's Java packs them, the same files and the same archives as before, byte for
+  byte; a large array built in a file is still moved in as its one chunk. RDF sources in a ZIP archive
+  are found through Multara's archive reader; the public `container::zip` module, and
+  `container::zarr`'s `Keys`, `DirKeys` and `read_tree`, are gone. The command line is 6.9 MB larger
+  (28.7 MB stripped), most of it Multara's zstd encoder, which the dictionaries now use too.
 - HDF5 is read and written by Multara's library (`multara-hdf5`, in a checkout of Multara beside this
   one), not by code of our own: every file HDF5 1.0 to 2.0 writes is read - each superblock, object
   header and group, 2-, 4- and 8-byte addresses, the six indexes of chunks, HDF5's filters, a typed

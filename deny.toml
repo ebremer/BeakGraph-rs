@@ -39,6 +39,9 @@ deny = [
 # Only these crates may have build scripts, and each one's has been read: they probe rustc or the
 # target and set cfgs, none compiles native code. A new one is an error until it is read and added.
 allow-build-scripts = [
+    # Reads rustc's version and sets cfgs; on nightly it compiles Rust probes, never native code.
+    # Through mzstd, Multara's zstd encoder (Zarr's sharded typed arrays).
+    "branches",
     "cpufeatures",
     "crc32fast",
     "getrandom",

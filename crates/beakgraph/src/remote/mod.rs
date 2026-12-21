@@ -675,8 +675,9 @@ impl RemoteKeys {
     }
 }
 
-impl crate::container::zarr::Keys for RemoteKeys {
-    fn get(&self, key: &str) -> Result<Option<Data>> {
+impl RemoteKeys {
+    /// The value of `key`, read whole; `None` when the server has none.
+    fn fetch(&self, key: &str) -> Result<Option<Vec<u8>>> {
         let url = self.key_url(key);
         let parsed = Url::parse(&url).ok_or_else(|| Error::invalid(format!("not an http(s) URL: {url}")))?;
         let mut last = String::new();
@@ -686,7 +687,7 @@ impl crate::container::zarr::Keys for RemoteKeys {
             }
             match self.session.client.send("GET", &parsed, &[], true) {
                 Ok(r) if r.status == 200 => match r.body(256 << 20) {
-                    Ok(body) => return Ok(Some(Data::from_vec(body))),
+                    Ok(body) => return Ok(Some(body)),
                     Err(e) => last = e.to_string(),
                 },
                 Ok(r) if r.status == 404 => return Ok(None),
@@ -700,16 +701,34 @@ impl crate::container::zarr::Keys for RemoteKeys {
         Err(io_error(format!("{}/{key} could not be read: {last}", self.display)))
     }
 
-    fn get_chunk(&self, key: &str, len: u64, fill_is_zero: bool) -> Result<Option<Data>> {
+    /// The chunk `key` of an array whose chunks hold `len` bytes, read as it
+    /// is used, without asking first; zeros where the server has none, when
+    /// `fill_is_zero`.
+    pub(crate) fn get_chunk(&self, key: &str, len: u64, fill_is_zero: bool) -> Result<Data> {
         let file = RemoteFile::sized(&self.session, &self.key_url(key), len, fill_is_zero)?;
-        Ok(Some(Data::remote(file)))
+        Ok(Data::remote(file))
+    }
+}
+
+impl std::fmt::Debug for RemoteKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RemoteKeys({})", self.display)
+    }
+}
+
+/// The store's keys as Multara reads them: each value read whole when it is
+/// asked for (documents, and the chunks of typed arrays); nothing listed.
+impl multara_zarr::Store for RemoteKeys {
+    fn get(&self, key: &str) -> multara_core::Result<Option<Arc<dyn multara_io::ReadAt>>> {
+        match self.fetch(key) {
+            Ok(Some(body)) => Ok(Some(Arc::new(body))),
+            Ok(None) => Ok(None),
+            Err(e) => Err(multara_core::Error::from(io::Error::other(e.to_string()))),
+        }
     }
 
-    fn children(&self, _prefix: &str) -> Result<Vec<String>> {
-        Err(Error::unsupported(format!(
-            "{}: a Zarr store read over HTTP must carry consolidated metadata in its root zarr.json (its directories cannot be listed)",
-            self.display
-        )))
+    fn list(&self, _prefix: &str) -> multara_core::Result<Option<Vec<String>>> {
+        Ok(None)
     }
 
     fn describe(&self) -> String {

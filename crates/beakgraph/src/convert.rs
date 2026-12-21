@@ -110,6 +110,12 @@ pub struct BuildOptions {
     pub features: bool,
     /// The native arrays (`-arrays` and its settings, SPEC §7.6c, §7.6e).
     pub arrays: Option<crate::arrays::ArrayOptions>,
+    /// The zstd level of the string dictionaries' long fragments (SPEC §5.4)
+    /// and, in Zarr, of the compressed typed arrays (`-zstd-level`): 1, the
+    /// fastest, to 22, the smallest ([`crate::bits::zstd::LEVELS`]); `None`,
+    /// the default, is zstd's default, 3. The store reads the same at any
+    /// level; the reference reads it too.
+    pub zstd_level: Option<i32>,
 }
 
 /// One engine or the other, behind the calls a build makes.
@@ -163,6 +169,7 @@ pub fn convert_with(
     options: &BuildOptions,
 ) -> Result<Converted> {
     crate::writer::check_rdf_array(options.rdf_array, options.sequence_index, options.arrays.is_some())?;
+    options.zstd_level.map(crate::bits::zstd::check_level).transpose()?;
     // On disk, a document's table of blank nodes may go to disk too.
     let mut normalizer = match &options.disk {
         None => Normalizer::new(),
@@ -178,7 +185,8 @@ pub fn convert_with(
                 .rdf_array(options.rdf_array)
                 .sequence_index(options.sequence_index)
                 .threads(options.threads)
-                .arrays(options.arrays.clone()),
+                .arrays(options.arrays.clone())
+                .zstd_level(options.zstd_level),
         )),
         Some(disk) => {
             let near = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -186,7 +194,8 @@ pub fn convert_with(
             Builder::Disk(Box::new(
                 DiskStoreBuilder::new(near, disk.clone(), options.sequence_index, options.threads)?
                     .rdf_array(options.rdf_array)
-                    .arrays(options.arrays.clone()),
+                    .arrays(options.arrays.clone())
+                    .zstd_level(options.zstd_level),
             ))
         }
     };

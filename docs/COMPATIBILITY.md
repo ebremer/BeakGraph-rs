@@ -24,14 +24,15 @@ writes format v6; on, v7 or v8. `rdf_array.rs` holds what the option changes, an
 | Container | Read | Written | Tested |
 |---|---|---|---|
 | HDF5 | yes, every layout HDF5 writes (Multara's `multara-hdf5`) | yes, in Falcon's layout | `containers.rs`: the tree read from the reference's HDF5 file equals the one from its Zarr copy. `libhdf5.rs`: the reference's stores rewritten by libhdf5, in its oldest and newest layouts, read as the reference's. `writer_parity.rs`. `cargo ci readers`: libhdf5 (h5py) reads ours as it reads the reference's - every object, type, shape, chunk layout, filter, attribute and byte, but the zstd frames |
-| Zarr v3 directory | yes | yes | `container_writers.rs`: our Zarr tree is the reference's file for file where no zstd frame is involved. `cargo ci readers`: zarr-python reads ours as it reads the reference's |
-| Zarr in one ZIP archive | yes | yes | `containers.rs`, `container_writers.rs`; `cargo ci zip64`: a store read from past 4 GiB of an archive, by our reader and by Python's `zipfile` |
+| Zarr v3 directory | yes, consolidated or not, every codec but Blosc and LZ4 (Multara's `multara-zarr`) | yes, in Falcon's layout | `container_writers.rs`, `writer_parity.rs`: our Zarr tree is the reference's file for file where no zstd frame is involved. `cargo ci readers`: zarr-python reads ours as it reads the reference's |
+| Zarr in one ZIP archive | yes | yes, packed as the reference's Java packs it | `containers.rs`, `container_writers.rs`: our archive is the reference's byte for byte; `cargo ci zip64`: a store read from past 4 GiB of an archive, by our reader and by Python's `zipfile` |
 | Any of them over `http:` / `https:` | yes, in place by range requests | - | `remote.rs`, `https.rs`; `endpoint.rs` (*ref*): the reference's reader opens stores over HTTP from our endpoint |
 | HDF5 through blocks the caller gives (`open_blocks`) | yes, in place | - | `blocks.rs` |
 
-A zstd frame is ours, not the reference's: SPEC §5.4 leaves its bytes to the encoder. Ours decode with
-the reference's decoder (aircompressor), checked on 3,000 frames of real strings; the stores come out
-the reference's size.
+A zstd frame is ours, not the reference's: SPEC §5.4 leaves its bytes to the encoder. Ours are
+Multara's (`mzstd`, at the level `-zstd-level` asks, 3 by default), and decode with the reference's
+decoder (aircompressor): its `-verify -deep` passes on stores of levels 1 and 19, and the tests run it on
+every store they write. The stores come out smaller than the reference's where long strings are many.
 
 ## What a store holds
 

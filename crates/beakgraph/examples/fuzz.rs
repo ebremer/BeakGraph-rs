@@ -573,14 +573,15 @@ fn run(target: &str, input: &[u8], store: Option<&BeakGraph>) {
             let _ = beakgraph::endpoint::http::parse_request(input);
         }
         "zstd" => {
-            // A writer's frame: what any decoder reads back is the input.
-            let mut frame = Vec::new();
-            beakgraph::bits::zstd::compress(input, &mut frame);
+            // A dictionary's fragment at a level the input picks: it decodes to the input.
+            use beakgraph::bits::fcd::{compress_fragment, decompress_fragment};
+            let level = 1 + i32::from(input.first().copied().unwrap_or(0) % 22);
+            let packed = compress_fragment(input, level).expect("a level of zstd's");
             let mut back = Vec::new();
-            let decoded = ruzstd::decoding::StreamingDecoder::new(frame.as_slice())
-                .map_err(|e| e.to_string())
-                .and_then(|mut d| std::io::Read::read_to_end(&mut d, &mut back).map_err(|e| e.to_string()));
-            assert!(decoded.is_ok() && back == input, "a frame that does not decode to its input: {decoded:?}");
+            let decoded = decompress_fragment(&packed, &mut back);
+            assert!(decoded.is_ok() && back == input, "level {level}: a fragment that does not decode to its input: {decoded:?}");
+            // The input itself as a stored fragment: an error, perhaps, never a panic.
+            let _ = decompress_fragment(input, &mut Vec::new());
         }
         "wkt" => {
             // The index's cells, and sfIntersects against the input itself and a square.

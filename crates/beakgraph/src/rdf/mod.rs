@@ -504,15 +504,15 @@ fn open(path: &std::path::Path) -> crate::Result<Opened> {
         },
         Packing::Zip => {
             use std::io::{Read, Seek, SeekFrom};
-            let (entry_name, entry, start) = zip_document(path)?;
+            let (entry_name, entry) = zip_document(path)?;
             // The entry's own name says the syntax; the archive's, less `.zip`, when it does not.
             let syntax = match syntax_of(&entry_name, None)? {
                 Some(syntax) => syntax,
                 None => syntax_of(stem, Some(Syntax::Turtle))?.expect("a default was given"),
             };
             let mut file = file;
-            file.seek(SeekFrom::Start(start)).map_err(io)?;
-            let packed = BufReader::with_capacity(READ_BUFFER, file.take(entry.compressed_len));
+            file.seek(SeekFrom::Start(entry.offset)).map_err(io)?;
+            let packed = BufReader::with_capacity(READ_BUFFER, file.take(entry.stored));
             let reader: Box<dyn std::io::BufRead + Send> = match entry.method {
                 0 => Box::new(packed),
                 8 => Box::new(BufReader::with_capacity(READ_BUFFER, flate2::bufread::DeflateDecoder::new(packed))),
@@ -528,28 +528,32 @@ fn open(path: &std::path::Path) -> crate::Result<Opened> {
     })
 }
 
-/// The one RDF document of the archive at `path`: its name, its entry, and
-/// where its bytes start.
+/// The one RDF document of the archive at `path`: its name, and its entry,
+/// which says where its bytes are.
 ///
 /// A source archive is one document, zipped. Which entry is chosen by name
 /// over the whole archive: directories, `__MACOSX/` resource forks and
 /// dot-files are passed over; if exactly one of the rest has the name of an
 /// RDF source it is the document; otherwise, if exactly one file is left at
 /// all, that is. None, or several, is an error that names the entries.
-fn zip_document(path: &std::path::Path) -> crate::Result<(String, crate::container::zip::Entry, u64)> {
+fn zip_document(path: &std::path::Path) -> crate::Result<(String, multara_zarr::ZipEntry)> {
     use crate::Error;
+    use crate::container::source::{Bytes, Source};
     let mapped = crate::io::Mapped::open(path)?;
-    let damaged = || Error::invalid(format!("{}: not a ZIP archive, or its central directory is damaged", path.display()));
-    let entries = crate::container::zip::central_directory(mapped.bytes()).ok_or_else(damaged)?;
+    let source = std::sync::Arc::new(Source::new(Bytes::Local(mapped), &path.display().to_string()));
+    let strict = multara_core::OpenOptions::default().with_strict(true);
+    let zip = multara_zarr::ZipStore::open_with(source, &strict).map_err(|e| {
+        Error::invalid(format!("{}: not a ZIP archive, or its central directory is damaged: {}", path.display(), e.message()))
+    })?;
+    // The archive's files; directories are not among them.
+    let entries: Vec<&str> = zip.keys().collect();
     let base_name = |name: &str| name.rsplit_once('/').map_or(name, |(_, base)| base).to_owned();
-    let files: Vec<&(String, crate::container::zip::Entry)> = entries
-        .iter()
-        .filter(|(name, _)| !name.ends_with('/') && !name.starts_with("__MACOSX/") && !base_name(name).starts_with('.'))
-        .collect();
-    let rdf: Vec<&(String, crate::container::zip::Entry)> = files.iter().copied().filter(|(name, _)| is_source(&base_name(name))).collect();
+    let files: Vec<&str> =
+        entries.iter().copied().filter(|name| !name.starts_with("__MACOSX/") && !base_name(name).starts_with('.')).collect();
+    let rdf: Vec<&str> = files.iter().copied().filter(|name| is_source(&base_name(name))).collect();
     let candidates = if rdf.len() == 1 { rdf } else { files };
-    let [(name, entry)] = candidates.as_slice() else {
-        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    let [name] = candidates.as_slice() else {
+        let names = &entries;
         return Err(Error::invalid(format!(
             "{}: a ZIP archive must contain exactly one RDF document, found {}; entries: [{}]",
             path.display(),
@@ -557,11 +561,12 @@ fn zip_document(path: &std::path::Path) -> crate::Result<(String, crate::contain
             names.join(", ")
         )));
     };
-    if entry.flags & 1 != 0 {
+    let found = zip.entry(name).map_err(|e| Error::invalid(format!("{}: entry '{name}': {}", path.display(), e.message())))?;
+    let entry = found.ok_or_else(|| Error::invalid(format!("{}: entry '{name}' is not in the archive", path.display())))?;
+    if entry.encrypted {
         return Err(Error::unsupported(format!("{}: entry '{name}' is encrypted", path.display())));
     }
-    let start = entry.data_start(mapped.bytes()).ok_or_else(damaged)?;
-    Ok((name.clone(), entry.clone(), start))
+    Ok(((*name).to_owned(), entry))
 }
 
 /// How a document is read, besides its syntax and its base.

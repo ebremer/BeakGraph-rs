@@ -290,7 +290,7 @@ impl Ci {
     }
 
     fn zip64(&self) -> Outcome {
-        let test = self.cargo(&["test", "--locked", "--offline", "-p", "beakgraph", "--lib", "container::zip::tests", "--", "--ignored"]);
+        let test = self.cargo(&["test", "--locked", "--offline", "-p", "beakgraph", "--lib", "container::zarr::tests", "--", "--ignored"]);
         if self.run(test) { Outcome::Passed } else { Outcome::Failed }
     }
 

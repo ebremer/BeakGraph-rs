@@ -7,10 +7,10 @@
 //! module knows which container it has.
 
 pub mod hdf5;
+pub(crate) mod source;
 pub mod typed;
 pub mod write;
 pub mod zarr;
-pub mod zip;
 
 pub use typed::{ElementType, TypedArray, TypedSpec, TypedValues};
 pub use write::{AttrValue, StoreWriter, TypedArrayWriter, copy_store, integer_attr};
@@ -231,13 +231,12 @@ impl Store {
         let meta = std::fs::metadata(path)
             .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!("Cannot open {}: {e}", path.display()))))?;
         if meta.is_dir() {
-            let root = zarr::read_tree(&zarr::DirKeys::new(path))?;
+            let root = zarr::read_directory(path)?;
             return Ok(Store { container: Container::Zarr, root });
         }
         let mapped = Mapped::open(path)?;
         if mapped.bytes().starts_with(b"PK\x03\x04") {
-            let keys = zip::ZipKeys::open(mapped, &path.display().to_string())?;
-            let root = zarr::read_tree(&keys)?;
+            let root = zarr::read_archive(mapped, &path.display().to_string())?;
             return Ok(Store { container: Container::ZarrZip, root });
         }
         let root = hdf5::read_tree(mapped, &path.display().to_string())?;
@@ -249,8 +248,7 @@ impl Store {
     pub fn from_bytes(bytes: Vec<u8>, name: &str) -> Result<Store> {
         let mapped = Mapped::from_vec(bytes);
         if mapped.bytes().starts_with(b"PK\x03\x04") {
-            let keys = zip::ZipKeys::open(mapped, name)?;
-            let root = zarr::read_tree(&keys)?;
+            let root = zarr::read_archive(mapped, name)?;
             return Ok(Store { container: Container::ZarrZip, root });
         }
         let root = hdf5::read_tree(mapped, name)?;
@@ -273,8 +271,7 @@ impl Store {
             )));
         }
         if path.trim_end_matches('/').ends_with(".zarr") {
-            let keys = RemoteKeys::new(&session, url)?;
-            let root = zarr::read_tree(&keys)?;
+            let root = zarr::read_remote(RemoteKeys::new(&session, url)?)?;
             return Ok(Store { container: Container::Zarr, root });
         }
         let file = RemoteFile::open(&session, url)?;

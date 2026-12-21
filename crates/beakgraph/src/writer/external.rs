@@ -210,6 +210,8 @@ pub struct DiskStoreBuilder {
     rdf_array: bool,
     /// The native arrays (`-arrays` and its settings, SPEC §7.6c, §7.6e).
     arrays: Option<ArrayOptions>,
+    /// The zstd level asked for (`-zstd-level`); zstd's default when `None`.
+    zstd_level: Option<i32>,
 }
 
 impl DiskStoreBuilder {
@@ -234,6 +236,7 @@ impl DiskStoreBuilder {
             source_quads: 0,
             rdf_array: false,
             arrays: None,
+            zstd_level: None,
         })
     }
 
@@ -251,6 +254,15 @@ impl DiskStoreBuilder {
     /// needs [`DiskStoreBuilder::rdf_array`].
     pub fn arrays(mut self, options: Option<ArrayOptions>) -> Self {
         self.arrays = options;
+        self
+    }
+
+    /// Compresses the string dictionaries' long fragments (SPEC §5.4), and
+    /// in Zarr the compressed typed arrays, at zstd `level` (`-zstd-level`):
+    /// 1, the fastest, to 22, the smallest; `None`, the default, is zstd's
+    /// default, 3. The store reads the same at any level.
+    pub fn zstd_level(mut self, level: Option<i32>) -> Self {
+        self.zstd_level = level;
         self
     }
 
@@ -337,7 +349,11 @@ impl DiskStoreBuilder {
     /// Writes the store to `dest` in `container`.
     pub fn write_in(self, dest: &Path, container: Container) -> Result<()> {
         super::check_rdf_array(self.rdf_array, self.sequence_index, self.arrays.is_some())?;
+        self.zstd_level.map(crate::bits::zstd::check_level).transpose()?;
         let mut w = StoreWriter::create_in(dest, container)?;
+        if let Some(level) = self.zstd_level {
+            w.zstd_level(level)?;
+        }
         self.write_to(&mut w)?;
         w.commit()
     }
@@ -356,7 +372,9 @@ impl DiskStoreBuilder {
             source_quads,
             rdf_array,
             arrays,
+            zstd_level,
         } = self;
+        let level = zstd_level.unwrap_or(crate::bits::zstd::DEFAULT_LEVEL);
         if let Some(a) = &arrays {
             a.check()?;
         }
@@ -372,7 +390,8 @@ impl DiskStoreBuilder {
         let (entity_terms, predicate_terms, literal_terms) =
             (ws.file("entity-terms"), ws.file("predicate-terms"), ws.file("literal-terms"));
         let placed = || -> IdSorter<2> { Sorter::new(&ws, "placed", id_budget, threads, by_ids::<2>) };
-        let section = |literal: bool, smalls: Smalls| SectionBuilder::new(Some(Arc::clone(&ws)), literal, smalls, sequence_index, threads);
+        let section =
+            |literal: bool, smalls: Smalls| SectionBuilder::new(Some(Arc::clone(&ws)), literal, smalls, sequence_index, threads, level);
 
         // The three sections at once, each merged into its terms in id order:
         // its section built (into a plan of the workspace's files, written

@@ -62,6 +62,9 @@ Usage: beakgraph [options]
                        since 1970: s, ms, us (the default) or ns
     -arrays-compress   With -arrays: compress the arrays (HDF5: chunked, shuffle and
                        deflate; Zarr: sharded, zstd)
+    -zstd-level <n>    How hard zstd compresses the dictionaries' long strings and, with
+                       -arrays-compress, the Zarr arrays: 1 (fastest) to 22 (smallest),
+                       default 3. Any level reads the same, here and in the reference
     -void              Also write the VoID/SD statistics graph (urn:x-beakgraph:void),
                        counted exactly
     -voidsketch        The same, exact up to 65536 distinct nodes a counter and estimated
@@ -167,6 +170,8 @@ struct Options {
     arrays_min_rows: Option<String>,
     arrays_min: Option<String>,
     arrays_time_unit: Option<String>,
+    /// `-zstd-level`: zstd's default (3) unless given.
+    zstd_level: Option<i32>,
     json_ld_remote: bool,
     void: bool,
     voidsketch: bool,
@@ -198,6 +203,15 @@ fn at_least_one(name: &str, value: &str) -> Result<usize, String> {
         Err(_) => Err(format!("Parameter {name} must be a whole number of at least 1; found \"{value}\"")),
         Ok(n) if n < 1 => Err(format!("Parameter {name} must be at least 1; found {n}")),
         Ok(n) => Ok(n as usize),
+    }
+}
+
+/// A level of zstd's, 1 to 22 (`-zstd-level`).
+fn zstd_level(name: &str, value: &str) -> Result<i32, String> {
+    let levels = beakgraph::bits::zstd::LEVELS;
+    match value.trim().parse::<i32>() {
+        Ok(n) if levels.contains(&n) => Ok(n),
+        _ => Err(format!("Parameter {name} must be a whole number from {} to {}; found \"{value}\"", levels.start(), levels.end())),
     }
 }
 
@@ -277,6 +291,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-arrays-min-rows" => o.arrays_min_rows = Some(value(&mut i, arg)?),
             "-arrays-min" => o.arrays_min = Some(value(&mut i, arg)?),
             "-arrays-time-unit" => o.arrays_time_unit = Some(value(&mut i, arg)?),
+            "-zstd-level" => o.zstd_level = Some(zstd_level(arg, &value(&mut i, arg)?)?),
             other => return Err(format!("unknown option {other}")),
         }
         i += 1;
@@ -815,6 +830,7 @@ fn run_convert(options: &Options) -> u8 {
         o.spatial = options.spatial;
         o.features = options.features;
         o.arrays = arrays;
+        o.zstd_level = options.zstd_level;
         o
     };
     if options.features && !options.spatial {
@@ -982,6 +998,19 @@ mod tests {
             ("-rdfarray true -rdfarray false", false),
         ] {
             assert_eq!(parsed(args).map(|o| o.rdf_array), Ok(on), "{args}");
+        }
+    }
+
+    #[test]
+    fn the_zstd_level_is_one_of_zstds() {
+        assert_eq!(parsed("-src a.ttl -dest a.h5").map(|o| o.zstd_level), Ok(None));
+        for (args, level) in [("-zstd-level 1", 1), ("-zstd-level 19", 19), ("-zstd-level 22", 22)] {
+            assert_eq!(parsed(args).map(|o| o.zstd_level), Ok(Some(level)), "{args}");
+        }
+        assert_eq!(parsed("-zstd-level").err().as_deref(), Some("-zstd-level needs a value"));
+        for args in ["-zstd-level 0", "-zstd-level 23", "-zstd-level -1", "-zstd-level fast"] {
+            let e = parsed(args).err().unwrap_or_else(|| panic!("{args} was taken"));
+            assert!(e.starts_with("Parameter -zstd-level must be a whole number from 1 to 22"), "{args}: {e}");
         }
     }
 

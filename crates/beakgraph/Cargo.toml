@@ -17,9 +17,7 @@ memmap2 = "0.9"
 num-bigint = "0.4"
 # Floor division of big integers (dates and durations as Xerces adds them).
 num-integer = "0.1"
-ruzstd = "0.9"
 serde_json = { version = "1", features = ["preserve_order"] }
-crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 indexmap = "2"
 # Conversion of terms and quads to and from oxrdf's (feature "oxrdf").
@@ -45,9 +43,13 @@ rustls-graviola = { version = "0.4", optional = true }
 graviola = { version = "0.4", optional = true }
 webpki-roots = { version = "1", optional = true }
 quick-xml = { version = "0.42", optional = true }
-# The HDF5 container (SPEC §3): Multara's reader and writer, pure Rust, without its other codecs.
+# The HDF5 and Zarr containers (SPEC §3, §3a): Multara's readers and writers, pure Rust; of
+# Zarr's compressors only zstd, which typed arrays are sharded with.
 # A path into the Multara checkout beside this one until Multara is published; the version is for then.
 multara-hdf5 = { path = "../../../../projects/Multara/formats/hdf5", version = "0.0.0", default-features = false }
+multara-zarr = { path = "../../../../projects/Multara/formats/zarr", version = "0.0.0", default-features = false, features = ["zstd"] }
+# zstd for the string dictionaries' fragments too (SPEC §5.4): Multara's encoder (mzstd) and decoder.
+multara-codecs = { path = "../../../../projects/Multara/common/codecs", version = "0.0.0", default-features = false, features = ["zstd"] }
 multara-core = { path = "../../../../projects/Multara/common/core", version = "0.0.0" }
 multara-io = { path = "../../../../projects/Multara/common/io", version = "0.0.0" }
 

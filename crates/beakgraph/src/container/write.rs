@@ -64,8 +64,8 @@ pub(crate) enum TypedPlace {
     Open,
     /// HDF5: where Multara's writer put it, which it describes itself.
     Hdf5,
-    /// Zarr: the chunk shape (a shard's, when sharded) and the keys of the chunk files written.
-    Zarr { chunk: Vec<u64>, inner: Option<Vec<u64>>, keys: Vec<String> },
+    /// Zarr: where Multara's writer put it, which it describes itself.
+    Zarr,
 }
 
 /// One node of the tree being written.
@@ -98,6 +98,11 @@ pub(crate) trait Sink {
     fn typed_append(&mut self, values: &TypedValues) -> Result<()>;
     /// Ends the typed array begun last, every row written, and says where it is.
     fn typed_end(&mut self) -> Result<TypedPlace>;
+    /// The zstd level of the compressed typed arrays to come, where the
+    /// container compresses them with zstd (Zarr); others keep their own.
+    fn zstd_level(&mut self, level: i32) {
+        let _ = level;
+    }
     /// Writes the metadata of `nodes` (the root first) and moves the finished store to its destination.
     fn finish(&mut self, nodes: &[Node]) -> Result<()>;
     /// Removes what was built.
@@ -178,6 +183,15 @@ impl StoreWriter {
         self.nodes[parent].children.push(i);
         self.by_path.insert(path.to_owned(), i);
         Ok(i)
+    }
+
+    /// Compresses the typed arrays written from now on at zstd `level`,
+    /// where the container compresses them with zstd (Zarr; HDF5 deflates
+    /// them); an error unless it is one of [`crate::bits::zstd::LEVELS`].
+    pub fn zstd_level(&mut self, level: i32) -> Result<()> {
+        crate::bits::zstd::check_level(level)?;
+        self.sink.zstd_level(level);
+        Ok(())
     }
 
     /// Creates the group at `path` (`.BG/dictionary`), and the groups above it that are not there yet.

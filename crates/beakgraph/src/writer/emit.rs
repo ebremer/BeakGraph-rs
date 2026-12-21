@@ -84,15 +84,19 @@ pub(crate) struct FcdStream {
     buffer: ByteSink,
     pending: Vec<String>,
     threads: usize,
+    /// The zstd level of the compressed fragments.
+    level: i32,
 }
 
 impl FcdStream {
-    pub(crate) fn new(ws: Option<&Workspace>, threads: usize) -> Result<Self> {
+    pub(crate) fn new(ws: Option<&Workspace>, threads: usize, level: i32) -> Result<Self> {
+        crate::bits::zstd::check_level(level)?;
         Ok(FcdStream {
             join: FcdJoin::new(ByteSink::new(ws, "fcd-offsets")?, ByteSink::new(ws, "fcd-flags")?),
             buffer: ByteSink::new(ws, "fcd-strings")?,
             pending: Vec::new(),
             threads,
+            level,
         })
     }
 
@@ -116,12 +120,13 @@ impl FcdStream {
         let block = BLOCK_SIZE as usize;
         let per = (count.div_ceil(self.threads.max(1) * 4)).div_ceil(block).max(64) * block;
         let batch: Vec<&str> = self.pending[..count].iter().map(String::as_str).collect();
+        let level = self.level;
         type Job<'j> = Box<dyn FnOnce() -> FcdWriter + Send + 'j>;
         let jobs: Vec<Job<'_>> = batch
             .chunks(per)
             .map(|chunk| {
                 Box::new(move || {
-                    let mut w = FcdWriter::new();
+                    let mut w = FcdWriter::with_level(level).expect("a level checked when the stream was made");
                     chunk.iter().for_each(|s| w.push(s));
                     w
                 }) as Job<'_>
@@ -271,6 +276,7 @@ impl SectionBuilder {
         smalls: Smalls,
         sequence_index: bool,
         threads: usize,
+        level: i32,
     ) -> Result<Self> {
         let w = ws.as_deref();
         let datatype_iris = Smalls::sorted(smalls.datatypes);
@@ -294,8 +300,8 @@ impl SectionBuilder {
             typed: Column::new(w, "typed")?,
             lang_tags: Column::new(w, "lang-tags")?,
             lang_dirs: Column::new(w, "lang-dirs")?,
-            iri: FcdStream::new(w, threads)?,
-            strings: FcdStream::new(w, threads)?,
+            iri: FcdStream::new(w, threads, level)?,
+            strings: FcdStream::new(w, threads, level)?,
             integers: Column::new(w, "integers")?,
             longs: Column::new(w, "longs")?,
             floats: ByteSink::new(w, "floats")?,
@@ -459,8 +465,9 @@ impl SectionBuilder {
         if self.any_direction {
             put_packed(w, ws, &format!("{path}/langDirs"), &mut self.lang_dirs, 1 + min_bits(2))?;
         }
+        let level = self.strings.level;
         let small = |strings: &[String]| -> Result<FcdStream> {
-            let mut f = FcdStream::new(None, 1)?;
+            let mut f = FcdStream::new(None, 1, level)?;
             strings.iter().try_for_each(|s| f.push(s))?;
             Ok(f)
         };

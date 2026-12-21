@@ -4,9 +4,9 @@
 //! Strings in blocks of `blockSize` (16): the first of a block whole, each
 //! other as the length of the prefix it shares with the one before it - in
 //! UTF-16 code units, a Java-ism the format keeps - and the rest. A fragment
-//! of 64 UTF-8 bytes or more is stored as a zstd frame behind its length.
+//! of 64 UTF-8 bytes or more is stored as a zstd frame behind its length, at
+//! the level the build asks for ([`super::zstd`]).
 
-use std::io::Read;
 use std::sync::Arc;
 
 use super::{BitPacked, BitPackedWriter, vbyte};
@@ -20,6 +20,10 @@ pub const COMPRESSION_THRESHOLD: u32 = 64;
 /// The largest decoded size taken for one compressed fragment (one RDF term);
 /// a header that claims more is corruption, refused before any allocation.
 pub const MAX_FRAGMENT_BYTES: u32 = 256 << 20;
+/// A fragment that declares up to this many bytes is decoded into room made
+/// for them at once; a larger one into a buffer that grows as its frame is
+/// decoded, so that a size the frame does not hold costs no memory.
+const DECODED_AT_ONCE: u32 = 1 << 20;
 
 /// Decoded blocks an [`Fcd`] keeps.
 /// Blocks a dictionary keeps decoded, in weight (a string weighs 1, and 1
@@ -184,10 +188,22 @@ pub fn decompress_fragment(payload: &[u8], out: &mut Vec<u8>) -> std::result::Re
         return Err(format!("a compressed fragment declares {declared} bytes, more than the {MAX_FRAGMENT_BYTES} a term may take"));
     }
     let before = out.len();
-    let decoder = ruzstd::decoding::StreamingDecoder::new(frame).map_err(|e| format!("not a zstd frame: {e}"))?;
     // One byte more than declared, so that a frame holding more is seen.
-    decoder.take(declared as u64 + 1).read_to_end(out).map_err(|e| format!("a zstd frame does not decode: {e}"))?;
-    let got = out.len() - before;
+    let room = declared as usize + 1;
+    let got = if declared <= DECODED_AT_ONCE {
+        out.resize(before + room, 0);
+        super::zstd::decompress_into(frame, &mut out[before..])
+    } else {
+        super::zstd::decompress_capped(frame, room).map(|bytes| {
+            out.extend_from_slice(&bytes);
+            bytes.len()
+        })
+    };
+    let got = got.map_err(|e| {
+        out.truncate(before);
+        format!("a zstd frame does not decode: {e}")
+    })?;
+    out.truncate(before + got);
     if got != declared as usize {
         out.truncate(before);
         return Err(format!(
@@ -199,12 +215,12 @@ pub fn decompress_fragment(payload: &[u8], out: &mut Vec<u8>) -> std::result::Re
 }
 
 /// A fragment as SPEC §5.4 stores it compressed: its length, then one
-/// Zstandard frame (`zstd`, made for frames of so few bytes).
-pub fn compress_fragment(raw: &[u8]) -> Vec<u8> {
+/// Zstandard frame of `level` (one of [`super::zstd::LEVELS`]).
+pub fn compress_fragment(raw: &[u8], level: i32) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(raw.len() / 2 + 16);
     out.extend_from_slice(&(raw.len() as u32).to_be_bytes());
-    super::zstd::compress(raw, &mut out);
-    out
+    super::zstd::compress(raw, level, &mut out)?;
+    Ok(out)
 }
 
 /// The datasets and attributes of a finished FCD group.
@@ -249,6 +265,8 @@ pub struct FcdWriter {
     compressed: BitPackedWriter,
     prev: String,
     len: u64,
+    /// The zstd level of the compressed fragments.
+    level: i32,
 }
 
 impl Default for FcdWriter {
@@ -258,9 +276,23 @@ impl Default for FcdWriter {
 }
 
 impl FcdWriter {
-    /// An empty dictionary.
+    /// An empty dictionary, its fragments compressed at zstd's default level.
     pub fn new() -> Self {
-        FcdWriter { buffer: Vec::new(), offsets: Vec::new(), compressed: BitPackedWriter::new(1), prev: String::new(), len: 0 }
+        FcdWriter {
+            buffer: Vec::new(),
+            offsets: Vec::new(),
+            compressed: BitPackedWriter::new(1),
+            prev: String::new(),
+            len: 0,
+            level: super::zstd::DEFAULT_LEVEL,
+        }
+    }
+
+    /// An empty dictionary whose fragments are compressed at zstd `level`; an
+    /// error unless it is one of [`super::zstd::LEVELS`].
+    pub fn with_level(level: i32) -> Result<Self> {
+        super::zstd::check_level(level)?;
+        Ok(FcdWriter { level, ..FcdWriter::new() })
     }
 
     /// Strings appended so far: the index the next one gets.
@@ -284,7 +316,7 @@ impl FcdWriter {
             &s.as_bytes()[bytes..]
         };
         if fragment.len() >= COMPRESSION_THRESHOLD as usize {
-            let packed = compress_fragment(fragment);
+            let packed = compress_fragment(fragment, self.level).expect("a level checked when the writer was made");
             vbyte::encode(packed.len() as u64, &mut self.buffer);
             self.buffer.extend_from_slice(&packed);
             self.compressed.push(1);
@@ -299,24 +331,30 @@ impl FcdWriter {
     }
 
     /// The group of `strings`, in their order, encoded on up to `threads`
-    /// threads: each block starts afresh (SPEC §5.5), so runs of blocks are
-    /// encoded apart and joined, their offsets moved by the bytes before them.
-    /// The same bytes as pushing each string in turn.
+    /// threads at zstd's default level: each block starts afresh (SPEC
+    /// §5.5), so runs of blocks are encoded apart and joined, their offsets
+    /// moved by the bytes before them. The same bytes as pushing each string in turn.
     pub fn encode(strings: &[&str], threads: usize) -> FcdBytes {
+        Self::encode_at(strings, threads, super::zstd::DEFAULT_LEVEL).expect("the default level")
+    }
+
+    /// [`FcdWriter::encode`] at zstd `level`; an error unless it is one of [`super::zstd::LEVELS`].
+    pub fn encode_at(strings: &[&str], threads: usize, level: i32) -> Result<FcdBytes> {
+        super::zstd::check_level(level)?;
         // A run of blocks a job: enough that the jobs outnumber the threads.
         let block = BLOCK_SIZE as usize;
         let per = (strings.len().div_ceil(threads.max(1) * 8)).div_ceil(block).max(64) * block;
         if threads <= 1 || strings.len() <= per {
-            let mut w = FcdWriter::new();
+            let mut w = FcdWriter::with_level(level)?;
             strings.iter().for_each(|s| w.push(s));
-            return w.finish();
+            return Ok(w.finish());
         }
         type Job<'j> = Box<dyn FnOnce() -> FcdWriter + Send + 'j>;
         let jobs: Vec<Job<'_>> = strings
             .chunks(per)
             .map(|chunk| {
                 Box::new(move || {
-                    let mut w = FcdWriter::new();
+                    let mut w = FcdWriter { level, ..FcdWriter::new() };
                     chunk.iter().for_each(|s| w.push(s));
                     w
                 }) as Job<'_>
@@ -328,7 +366,7 @@ impl FcdWriter {
             join.append(part, &mut stringbuffer).expect("a Vec takes any bytes");
         }
         let (offsets, compressed, num_entries) = join.finish().expect("a Vec takes any bytes");
-        FcdBytes { stringbuffer, offsets, compressed, num_entries, num_blocks: num_entries.div_ceil(BLOCK_SIZE as u64) }
+        Ok(FcdBytes { stringbuffer, offsets, compressed, num_entries, num_blocks: num_entries.div_ceil(BLOCK_SIZE as u64) })
     }
 
     /// The finished group.
@@ -432,6 +470,11 @@ mod tests {
         for threads in [2, 3, 8] {
             assert_eq!(FcdWriter::encode(&strings, threads), one, "{threads} threads");
         }
+        // At another level: other frames, the same strings, the same on any number of threads.
+        let high = FcdWriter::encode_at(&strings, 1, 19).unwrap();
+        assert_eq!(FcdWriter::encode_at(&strings, 4, 19).unwrap(), high);
+        assert_eq!(read_all(&high), owned);
+        assert!(FcdWriter::encode_at(&strings, 1, 23).is_err() && FcdWriter::with_level(0).is_err());
     }
 
     fn build(strings: &[&str]) -> FcdBytes {
@@ -589,12 +632,24 @@ mod tests {
 
     #[test]
     fn fragments_round_trip_through_zstd() {
-        for len in [0usize, 1, 64, 65, 1000, 100_000] {
+        // Past the size decoded at once, too.
+        for len in [0usize, 1, 64, 65, 1000, 100_000, (DECODED_AT_ONCE + 5) as usize] {
             let raw: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
-            let packed = compress_fragment(&raw);
-            let mut out = vec![9u8];
-            decompress_fragment(&packed, &mut out).unwrap();
-            assert_eq!(&out[1..], &raw[..], "{len} bytes");
+            for level in [1, super::super::zstd::DEFAULT_LEVEL, 19] {
+                let packed = compress_fragment(&raw, level).unwrap();
+                let mut out = vec![9u8];
+                decompress_fragment(&packed, &mut out).unwrap();
+                assert_eq!(&out[1..], &raw[..], "{len} bytes at level {level}");
+                // A length that is not the frame's, either way: an error, and nothing added.
+                for declared in [len as u32 + 1, (len as u32).saturating_sub(1)].into_iter().filter(|&d| d != len as u32) {
+                    let mut wrong = packed.clone();
+                    wrong[..4].copy_from_slice(&declared.to_be_bytes());
+                    let mut out = vec![9u8];
+                    assert!(decompress_fragment(&wrong, &mut out).is_err(), "{len} bytes declared as {declared}");
+                    assert_eq!(out, [9]);
+                }
+            }
         }
+        assert!(compress_fragment(b"x", 0).is_err());
     }
 }

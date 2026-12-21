@@ -310,3 +310,40 @@ fn regenerate_oracle_fixtures() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// `-zstd-level`: the compressed arrays of a Zarr store and its dictionaries'
+/// long strings are other frames at another level, their shards say so, and
+/// the store holds the same values and statements.
+#[test]
+fn the_zstd_level_changes_frames_not_values() {
+    let case = &CASES[2];
+    let dir = temp("zstd-level");
+    let source = case.source(&dir);
+    let mut stores = Vec::new();
+    for level in [None, Some(1), Some(19)] {
+        let store = dir.join(format!("{level:?}.zarr"));
+        let mut options = with_sequences();
+        options.arrays = Some(case.options(true));
+        options.zstd_level = level;
+        convert_with(&[&source], None, &store, None, &options).unwrap_or_else(|e| panic!("level {level:?}: {e}"));
+        let verdict = beakgraph::verify::verify(&store, true);
+        assert!(verdict.ok(), "level {level:?}: {:?}", verdict.problems);
+        // Falcon spells zstd's default level 0.
+        let said = format!(r#""name":"zstd","configuration":{{"level":{},"checksum":false}}"#, level.unwrap_or(0));
+        let root = std::fs::read_to_string(store.join("zarr.json")).unwrap();
+        assert!(root.contains(&said), "level {level:?}: the shards say {said}");
+        let mut statements = Vec::new();
+        write_lines(&BeakGraph::open(&store).unwrap(), &mut statements, true, Some("http://example.org/")).unwrap();
+        stores.push((store, statements));
+    }
+    let (default, statements) = &stores[0];
+    let default = Store::open(default).unwrap();
+    for (store, other) in &stores[1..] {
+        assert!(other == statements, "{}: the statements of the default level", store.display());
+        same_values(&store.display().to_string(), arrays_group(&default), arrays_group(&Store::open(store).unwrap()));
+    }
+    let mut bad = with_sequences();
+    bad.zstd_level = Some(23);
+    assert!(convert_with(&[&source], None, &dir.join("bad.zarr"), None, &bad).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

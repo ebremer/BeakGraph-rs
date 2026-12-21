@@ -77,6 +77,8 @@ pub struct StoreBuilder {
     refused: Option<Error>,
     /// The native arrays (`-arrays`, SPEC §7.6c), when asked for.
     arrays: Option<ArrayOptions>,
+    /// The zstd level asked for (`-zstd-level`); zstd's default when `None`.
+    zstd_level: Option<i32>,
     /// `-arrays-only`: what the ingest decided of each quad's object that is a sequence.
     held: Held,
 }
@@ -307,6 +309,15 @@ impl StoreBuilder {
         self
     }
 
+    /// Compresses the string dictionaries' long fragments (SPEC §5.4), and
+    /// in Zarr the compressed typed arrays, at zstd `level` (`-zstd-level`):
+    /// 1, the fastest, to 22, the smallest; `None`, the default, is zstd's
+    /// default, 3. The store reads the same at any level.
+    pub fn zstd_level(mut self, level: Option<i32>) -> Self {
+        self.zstd_level = level;
+        self
+    }
+
     /// How many quads were added, duplicates included.
     pub fn len(&self) -> u64 {
         self.quads.len() as u64
@@ -408,7 +419,11 @@ impl StoreBuilder {
         if let Some(refused) = self.refused.take() {
             return Err(refused);
         }
+        self.zstd_level.map(crate::bits::zstd::check_level).transpose()?;
         let mut w = StoreWriter::create_in(dest, container)?;
+        if let Some(level) = self.zstd_level {
+            w.zstd_level(level)?;
+        }
         self.write_to(&mut w)?;
         w.commit()
     }
@@ -477,6 +492,7 @@ impl StoreBuilder {
         let section_arrays = &section_arrays;
         let (ids, tuples, dictionary) = (&ids, &tuples, &dictionary);
         let sequence_index = self.sequence_index;
+        let level = self.zstd_level.unwrap_or(crate::bits::zstd::DEFAULT_LEVEL);
         type Job<'j> = Box<dyn FnOnce() -> Result<Plan> + Send + 'j>;
         let mut jobs: Vec<Job<'_>> = Vec::new();
         // The sections of the dictionary (SPEC §7.2).
@@ -490,7 +506,7 @@ impl StoreBuilder {
                     let nodes: Vec<&Term> = ranked.sorted.iter().map(|&i| &interner.terms[i as usize]).collect();
                     let mut smalls = Smalls::default();
                     nodes.iter().for_each(|t| smalls.note(t));
-                    let mut section = SectionBuilder::new(None, literal, smalls, sequence_index, threads)?;
+                    let mut section = SectionBuilder::new(None, literal, smalls, sequence_index, threads, level)?;
                     if let (true, Some((classes, only))) = (literal, section_arrays) {
                         section.sequence_arrays(classes.clone(), *only);
                     }

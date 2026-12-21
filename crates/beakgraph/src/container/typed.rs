@@ -233,61 +233,6 @@ impl TypedSpec {
     }
 }
 
-/// CRC-32C (Castagnoli), which Zarr's `crc32c` codec appends to a shard's index.
-pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
-    static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let table = TABLE.get_or_init(|| {
-        let mut t = [0u32; 256];
-        for (i, slot) in t.iter_mut().enumerate() {
-            let mut c = i as u32;
-            for _ in 0..8 {
-                c = if c & 1 != 0 { 0x82F6_3B78 ^ (c >> 1) } else { c >> 1 };
-            }
-            *slot = c;
-        }
-        t
-    });
-    !bytes.iter().fold(!0u32, |c, &b| table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
-}
-
-fn unzstd(b: &[u8], what: &str) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    ruzstd::decoding::StreamingDecoder::new(b)
-        .map_err(|e| Error::format(format!("{what}: a chunk is not a zstd frame: {e}")))?
-        .read_to_end(&mut out)
-        .map_err(|e| Error::format(format!("{what}: a chunk does not decompress: {e}")))?;
-    Ok(out)
-}
-
-/// Strings as Zarr's `vlen-utf8` codec stores them: their count, then each one's
-/// byte length and bytes, the numbers little-endian 32-bit.
-pub(crate) fn vlen_utf8(strings: &[String]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 + strings.iter().map(|s| 4 + s.len()).sum::<usize>());
-    out.extend_from_slice(&(strings.len() as u32).to_le_bytes());
-    for s in strings {
-        out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-        out.extend_from_slice(s.as_bytes());
-    }
-    out
-}
-
-fn un_vlen_utf8(b: &[u8], what: &str) -> Result<Vec<String>> {
-    let bad = || Error::format(format!("{what}: a vlen-utf8 chunk is damaged"));
-    let word =
-        |at: usize| -> Result<usize> { Ok(u32::from_le_bytes(b.get(at..at + 4).ok_or_else(bad)?.try_into().expect("4 bytes")) as usize) };
-    let n = word(0)?;
-    let mut out = Vec::with_capacity(n.min(b.len()));
-    let mut at = 4;
-    for _ in 0..n {
-        let len = word(at)?;
-        let s = b.get(at + 4..at + 4 + len).ok_or_else(bad)?;
-        out.push(String::from_utf8(s.to_vec()).map_err(|_| bad())?);
-        at += 4 + len;
-    }
-    Ok(out)
-}
-
 /// How the stored bytes of a chunk become its elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Codec {
@@ -295,10 +240,6 @@ pub(crate) enum Codec {
     Raw,
     /// HDF5's filters, whichever a dataset has, undone by Multara ([`Elements::decode`]).
     Hdf5,
-    /// Zarr's `bytes`, then `zstd`.
-    Zstd,
-    /// Zarr's `vlen-utf8`, perhaps followed by `zstd`.
-    VlenUtf8 { zstd: bool },
 }
 
 /// Where a typed array's elements are.
@@ -309,6 +250,9 @@ pub(crate) enum Storage {
     /// In chunks of `rows` rows each (the last may reach past the array), each
     /// stored or (`None`) all fill: 0, false or `""`.
     Chunks { rows: u64, chunks: Vec<Option<Data>>, codec: Codec },
+    /// A Zarr array, read by Multara in chunks (inner chunks, when sharded)
+    /// of `rows` rows: its codecs undone, missing chunks the fill value.
+    Zarr { rows: u64, array: Arc<multara_zarr::Array>, compressed: bool },
 }
 
 /// A chunk decoded: its elements as stored bytes (fixed-size elements, or HDF5's ids), or its strings.
@@ -372,7 +316,11 @@ impl TypedArray {
 
     /// Whether it is stored compressed: chunked and filtered in HDF5, sharded in Zarr.
     pub fn compressed(&self) -> bool {
-        matches!(&self.storage, Storage::Chunks { codec, .. } if *codec != Codec::Raw)
+        match &self.storage {
+            Storage::Chunks { codec, .. } => *codec != Codec::Raw,
+            Storage::Zarr { compressed, .. } => *compressed,
+            Storage::Contiguous(_) => false,
+        }
     }
 
     /// How many rows: its first dimension (1 for a scalar).
@@ -402,7 +350,7 @@ impl TypedArray {
                 let bytes = data.bytes(first * per * size..end * per * size)?;
                 self.convert(Decoded::Bytes(bytes.into_owned()))
             }
-            Storage::Chunks { rows, .. } => {
+            Storage::Chunks { rows, .. } | Storage::Zarr { rows, .. } => {
                 let mut out = TypedValues::zeros(self.ty, 0);
                 let mut row = first;
                 while row < end {
@@ -434,12 +382,18 @@ impl TypedArray {
         })
     }
 
-    /// Chunk `c`, decoded: the elements of its rows, as many as a whole chunk holds.
+    /// Chunk `c`, decoded: the elements of its rows, as many as a whole chunk
+    /// holds (of a Zarr array, those of the rows inside it).
     fn chunk(&self, c: usize) -> Result<Arc<Decoded>> {
         if let Some((at, d)) = &*self.last.lock().expect("the chunk cache")
             && *at == c
         {
             return Ok(Arc::clone(d));
+        }
+        if let Storage::Zarr { rows, array, .. } = &self.storage {
+            let decoded = Arc::new(self.zarr_chunk(array, c as u64 * rows, *rows)?);
+            *self.last.lock().expect("the chunk cache") = Some((c, Arc::clone(&decoded)));
+            return Ok(decoded);
         }
         let Storage::Chunks { rows, chunks, codec } = &self.storage else { unreachable!("a chunked array") };
         let elements = (rows * self.row_elements()) as usize;
@@ -457,11 +411,6 @@ impl TypedArray {
                             self.hdf5.as_ref().ok_or_else(|| Error::format(format!("'{what}': HDF5 chunks without their dataset")))?;
                         Decoded::Bytes(hdf5.decode(c, &stored, what)?)
                     }
-                    Codec::Zstd => Decoded::Bytes(unzstd(&stored, what)?),
-                    Codec::VlenUtf8 { zstd } => {
-                        let raw = if zstd { unzstd(&stored, what)? } else { stored.into_owned() };
-                        Decoded::Strings(un_vlen_utf8(&raw, what)?)
-                    }
                 }
             }
         };
@@ -478,20 +427,18 @@ impl TypedArray {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn crc32c_is_castagnoli() {
-        // RFC 3720, B.4: 32 bytes of zeros.
-        assert_eq!(crc32c(&[0u8; 32]), 0x8A91_36AA);
-        assert_eq!(crc32c(b"123456789"), 0xE306_9283);
-    }
-
-    #[test]
-    fn vlen_utf8_round_trips() {
-        let s = vec!["a".to_owned(), String::new(), "ü".to_owned()];
-        assert_eq!(un_vlen_utf8(&vlen_utf8(&s), "t").unwrap(), s);
+impl TypedArray {
+    /// The `rows` rows of the Zarr array `array` from `first` (fewer at its end), decoded by Multara.
+    fn zarr_chunk(&self, array: &multara_zarr::Array, first: u64, rows: u64) -> Result<Decoded> {
+        let rows = first..(first + rows).min(self.rows_len());
+        let ranges: Vec<_> = std::iter::once(rows).chain(self.shape.iter().skip(1).map(|&n| 0..n)).collect();
+        let what = |e: multara_core::Error| super::source::error_of(&self.path, &e);
+        if self.ty == ElementType::Str {
+            return Ok(Decoded::Strings(array.read_strings(&ranges).map_err(what)?));
+        }
+        let mut bytes = array.read(&ranges).map_err(what)?;
+        // Read in this machine's order, kept little-endian as the containers store them.
+        multara_io::ByteOrder::Little.to_native_in_place(&mut bytes, self.ty.bytes() as usize);
+        Ok(Decoded::Bytes(bytes))
     }
 }
