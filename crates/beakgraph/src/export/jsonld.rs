@@ -176,10 +176,12 @@ impl Context {
             if let Some(term) = term {
                 return Ok(term.clone());
             }
-            if let Some(v) = &self.vocab {
-                if iri.len() > v.len() && iri.starts_with(v.as_str()) && !self.has_term(&iri[v.len()..]) {
-                    return Ok(iri[v.len()..].to_owned());
-                }
+            if let Some(v) = &self.vocab
+                && iri.len() > v.len()
+                && iri.starts_with(v.as_str())
+                && !self.has_term(&iri[v.len()..])
+            {
+                return Ok(iri[v.len()..].to_owned());
             }
         }
         let mut compact: Option<String> = None;
@@ -312,12 +314,12 @@ impl<N: Clone + Eq + std::hash::Hash> JenaGraph<N> {
             return;
         };
         // A full array becomes a hash set, which takes the array's statements last first.
-        if let Bunch::Array(v) = bunch {
-            if v.len() == 16 {
-                let reversed: Vec<(N, N)> = v.iter().rev().cloned().collect();
-                let set = reversed.iter().cloned().collect();
-                *bunch = Bunch::Hashed(reversed, set);
-            }
+        if let Bunch::Array(v) = bunch
+            && v.len() == 16
+        {
+            let reversed: Vec<(N, N)> = v.iter().rev().cloned().collect();
+            let set = reversed.iter().cloned().collect();
+            *bunch = Bunch::Hashed(reversed, set);
         }
         match bunch {
             Bunch::Array(v) => {
@@ -973,10 +975,9 @@ fn compact(element: &Json, active_property: Option<&str>, context: &Context) -> 
                 && !o.contains_key("@language")
                 && !o.contains_key("@direction")
                 && !o.contains_key("@index")
+                && let Some(v) = o.get("@value")
             {
-                if let Some(v) = o.get("@value") {
-                    return Ok(v.clone());
-                }
+                return Ok(v.clone());
             }
             if o.contains_key("@value")
                 && !o.contains_key("@type")

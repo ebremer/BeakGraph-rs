@@ -299,10 +299,10 @@ pub(crate) fn probe(object_id: u64, seq: &[Option<Term>], unit: TimeUnit, min_le
     for p in &parts[1..] {
         item = item.and_then(|i| unify(&i, p));
     }
-    if let Some(item) = item.map(blockify) {
-        if is_typed(&item) {
-            return Some(RecRow { object_id, signature: format!("list({})", spell(&item)), list: true, item, items: seq.len(), leaves });
-        }
+    if let Some(item) = item.map(blockify)
+        && is_typed(&item)
+    {
+        return Some(RecRow { object_id, signature: format!("list({})", spell(&item)), list: true, item, items: seq.len(), leaves });
     }
     let tuple = Sig::Tuple(parts.into_iter().map(blockify).collect());
     is_typed(&tuple).then(|| RecRow { object_id, signature: spell(&tuple), list: false, item: tuple, items: 1, leaves })

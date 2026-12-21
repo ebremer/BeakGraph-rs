@@ -210,10 +210,10 @@ impl StoreWriter {
         if spec.shape.is_empty() || spec.shape[1..].contains(&0) {
             return Err(Error::invalid(format!("typed array '/{path}' of shape {:?}: rows of at least one element", spec.shape)));
         }
-        if let Some(dims) = &spec.dims {
-            if dims.len() != spec.shape.len() {
-                return Err(Error::invalid(format!("typed array '/{path}': {} dimension names for rank {}", dims.len(), spec.shape.len())));
-            }
+        if let Some(dims) = &spec.dims
+            && dims.len() != spec.shape.len()
+        {
+            return Err(Error::invalid(format!("typed array '/{path}': {} dimension names for rank {}", dims.len(), spec.shape.len())));
         }
         let i = self.node(path, NodeKind::Typed(Box::new((spec.clone(), TypedPlace::Open))))?;
         self.sink.typed_begin(&self.nodes[i].path, &spec)?;

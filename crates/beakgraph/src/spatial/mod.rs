@@ -47,10 +47,10 @@ pub fn curve() -> hilbert::Curve {
 /// The text without a leading `<crs-uri>` (`ImageTools.stripCrs`).
 pub fn strip_crs(wkt: &str) -> &str {
     let t = wkt.trim();
-    if t.starts_with('<') {
-        if let Some(end) = t.find('>') {
-            return t[end + 1..].trim();
-        }
+    if t.starts_with('<')
+        && let Some(end) = t.find('>')
+    {
+        return t[end + 1..].trim();
     }
     t
 }
@@ -175,10 +175,10 @@ fn prepared(lexical: &str) -> Option<(Option<&str>, wkt::Geometry)> {
 pub fn sf_intersects(a: &str, b: &str) -> Option<bool> {
     let (crs_a, ga) = prepared(a)?;
     let (crs_b, gb) = prepared(b)?;
-    if let (Some(x), Some(y)) = (crs_a, crs_b) {
-        if x != y {
-            return None;
-        }
+    if let (Some(x), Some(y)) = (crs_a, crs_b)
+        && x != y
+    {
+        return None;
     }
     Some(geometry::intersects(&gb, &ga))
 }

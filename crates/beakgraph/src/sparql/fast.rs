@@ -100,17 +100,17 @@ fn rewrite(
 ) -> crate::Result<()> {
     match pattern {
         GraphPattern::Group { inner, variables, aggregates } => {
-            if let [only] = aggregates.as_slice() {
-                if let Some(fast) = group(inner, variables, only, dataset)? {
-                    let (aggregate, _) = only;
-                    let subject = match variables.first() {
-                        Some(k) => TermPattern::Variable(k.clone()),
-                        None => TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT)),
-                    };
-                    *pattern = reserved(subject, found.len(), TermPattern::Variable(aggregate.clone()));
-                    found.push(fast);
-                    return Ok(());
-                }
+            if let [only] = aggregates.as_slice()
+                && let Some(fast) = group(inner, variables, only, dataset)?
+            {
+                let (aggregate, _) = only;
+                let subject = match variables.first() {
+                    Some(k) => TermPattern::Variable(k.clone()),
+                    None => TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT)),
+                };
+                *pattern = reserved(subject, found.len(), TermPattern::Variable(aggregate.clone()));
+                found.push(fast);
+                return Ok(());
             }
             // Counts over a join: on ids, in workers (see `group`).
             if let Some(rows) = match super::group::plan(inner, variables, aggregates, dataset)? {
@@ -123,15 +123,14 @@ fn rewrite(
             rewrite(inner, dataset, cancel, found)
         }
         GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } => {
-            if let GraphPattern::Project { inner: projected, variables } = inner.as_mut() {
-                if let [x] = variables.as_slice() {
-                    if let Some(of) = distinct(projected, x, dataset)? {
-                        let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
-                        **projected = reserved(TermPattern::Variable(x.clone()), found.len(), unit);
-                        found.push(Fast::Distinct { graphs: of.0, of: of.1 });
-                        return Ok(());
-                    }
-                }
+            if let GraphPattern::Project { inner: projected, variables } = inner.as_mut()
+                && let [x] = variables.as_slice()
+                && let Some(of) = distinct(projected, x, dataset)?
+            {
+                let unit = TermPattern::NamedNode(NamedNode::new_unchecked(FAST_UNIT));
+                **projected = reserved(TermPattern::Variable(x.clone()), found.len(), unit);
+                found.push(Fast::Distinct { graphs: of.0, of: of.1 });
+                return Ok(());
             }
             rewrite(inner, dataset, cancel, found)
         }

@@ -64,10 +64,10 @@ pub(super) fn copying(patterns: usize, times: usize) {
 /// Takes `steps` from what the switch on this thread allows.
 fn spend(steps: u64) {
     WATCHED.with(|w| {
-        if let Some(w) = w.borrow_mut().as_mut() {
-            if let Some(left) = &mut w.left {
-                *left = left.saturating_sub(steps);
-            }
+        if let Some(w) = w.borrow_mut().as_mut()
+            && let Some(left) = &mut w.left
+        {
+            *left = left.saturating_sub(steps);
         }
     });
 }

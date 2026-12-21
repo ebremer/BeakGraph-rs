@@ -718,11 +718,11 @@ impl<'g> Xml<'g> {
                 }
                 _ => unreachable!("the stages are those above"),
             };
-            if let Some(r) = candidate {
-                if self.has_properties(&r) {
-                    *self.object_table.entry(r.clone()).or_insert(0) += 1;
-                    self.w_obj(&r, true)?;
-                }
+            if let Some(r) = candidate
+                && self.has_properties(&r)
+            {
+                *self.object_table.entry(r.clone()).or_insert(0) += 1;
+                self.w_obj(&r, true)?;
             }
         }
     }

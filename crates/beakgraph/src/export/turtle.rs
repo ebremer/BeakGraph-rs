@@ -130,13 +130,13 @@ impl TurtleTerms<'_> {
     /// parts pass the writer's test, else the IRI in brackets.
     fn write_iri(&self, iri: &str, out: &mut String) {
         let iri = self.iris.map(iri);
-        if let Some((prefix, local)) = self.prefixes.and_then(|p| p.abbrev(&iri)) {
-            if safe_prefix_name(prefix, local) {
-                out.push_str(prefix);
-                out.push(':');
-                out.push_str(local);
-                return;
-            }
+        if let Some((prefix, local)) = self.prefixes.and_then(|p| p.abbrev(&iri))
+            && safe_prefix_name(prefix, local)
+        {
+            out.push_str(prefix);
+            out.push(':');
+            out.push_str(local);
+            return;
         }
         out.push('<');
         let _ = write_iri(out, &iri);
@@ -623,12 +623,12 @@ impl Prefixes {
     pub(crate) fn abbrev<'i>(&self, iri: &'i str) -> Option<(&str, &'i str)> {
         let safe = |local: &str| !local.contains(['/', '#']);
         let cut = iri.rfind('#').or_else(|| iri.rfind('/'));
-        if let Some(cut) = cut {
-            if let Some(prefix) = self.by_iri.get(&iri[..=cut]) {
-                let local = &iri[cut + 1..];
-                if safe(local) {
-                    return Some((prefix, local));
-                }
+        if let Some(cut) = cut
+            && let Some(prefix) = self.by_iri.get(&iri[..=cut])
+        {
+            let local = &iri[cut + 1..];
+            if safe(local) {
+                return Some((prefix, local));
             }
         }
         self.entries.iter().find_map(|(prefix, ns)| {
@@ -786,10 +786,10 @@ impl<W: Write> Indented<W> {
     }
 
     fn flush_buf(&mut self) {
-        if self.error.is_none() {
-            if let Err(e) = self.out.write_all(self.buf.as_bytes()) {
-                self.error = Some(e);
-            }
+        if self.error.is_none()
+            && let Err(e) = self.out.write_all(self.buf.as_bytes())
+        {
+            self.error = Some(e);
         }
         self.buf.clear();
     }

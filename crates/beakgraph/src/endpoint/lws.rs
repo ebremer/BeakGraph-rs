@@ -386,10 +386,10 @@ fn preconditions(req: &Request, headers: &mut Vec<(String, String)>, etag: &str,
         if !matches {
             return Some(with_headers(problem(req, 412, Some("If-Match names no current representation")), headers));
         }
-    } else if let Some(since) = req.header("If-Unmodified-Since").and_then(parse_http_date) {
-        if last_modified / 1000 > since / 1000 {
-            return Some(with_headers(problem(req, 412, Some("Modified since If-Unmodified-Since")), headers));
-        }
+    } else if let Some(since) = req.header("If-Unmodified-Since").and_then(parse_http_date)
+        && last_modified / 1000 > since / 1000
+    {
+        return Some(with_headers(problem(req, 412, Some("Modified since If-Unmodified-Since")), headers));
     }
     let if_none_match: Vec<&str> = req.header_values("If-None-Match").collect();
     let current = if !if_none_match.is_empty() {
@@ -438,16 +438,14 @@ impl Ctx<'_> {
         if self.model.contains(uri) {
             return true;
         }
-        if let (Some(refresher), Some(root)) = (self.state.refresher(), self.root) {
-            if let Some(rel) = uri.strip_prefix(CANONICAL_BASE) {
-                if let Some(file) = resolve_within(root, rel.trim_start_matches('/')) {
-                    if file.exists() {
-                        refresher.refresh_on_demand(&file);
-                        self.model = refresher.current();
-                        return self.model.contains(uri);
-                    }
-                }
-            }
+        if let (Some(refresher), Some(root)) = (self.state.refresher(), self.root)
+            && let Some(rel) = uri.strip_prefix(CANONICAL_BASE)
+            && let Some(file) = resolve_within(root, rel.trim_start_matches('/'))
+            && file.exists()
+        {
+            refresher.refresh_on_demand(&file);
+            self.model = refresher.current();
+            return self.model.contains(uri);
         }
         false
     }
@@ -455,23 +453,22 @@ impl Ctx<'_> {
     fn live_item(&self, uri: &str) -> LiveItem {
         let mut size = self.model.text(uri, SIZE).and_then(|s| s.parse().ok());
         let mut modified = self.model.text(uri, MODIFIED);
-        if let (Some(root), Some(rel)) = (self.root, uri.strip_prefix(CANONICAL_BASE)) {
-            if !self.model.is_container(uri) {
-                if let Some(mut file) = resolve_within(root, rel.trim_start_matches('/')) {
-                    if file.is_dir() && meta::is_store(&file) {
-                        file = file.join("zarr.json");
-                    }
-                    if let Some(m) = std::fs::metadata(&file).ok().filter(|m| m.is_file()) {
-                        let live = meta::iso_instant(m.modified().unwrap_or(std::time::UNIX_EPOCH));
-                        if size != Some(m.len()) || modified.as_deref() != Some(live.as_str()) {
-                            if let Some(r) = self.state.refresher() {
-                                r.refresh_on_demand(&file);
-                            }
-                        }
-                        size = Some(m.len());
-                        modified = Some(live);
-                    }
+        if let (Some(root), Some(rel)) = (self.root, uri.strip_prefix(CANONICAL_BASE))
+            && !self.model.is_container(uri)
+            && let Some(mut file) = resolve_within(root, rel.trim_start_matches('/'))
+        {
+            if file.is_dir() && meta::is_store(&file) {
+                file = file.join("zarr.json");
+            }
+            if let Some(m) = std::fs::metadata(&file).ok().filter(|m| m.is_file()) {
+                let live = meta::iso_instant(m.modified().unwrap_or(std::time::UNIX_EPOCH));
+                if (size != Some(m.len()) || modified.as_deref() != Some(live.as_str()))
+                    && let Some(r) = self.state.refresher()
+                {
+                    r.refresh_on_demand(&file);
                 }
+                size = Some(m.len());
+                modified = Some(live);
             }
         }
         LiveItem { size, modified }
@@ -674,10 +671,10 @@ fn get(ctx: &mut Ctx<'_>, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()
         return ex.send(with_headers(problem(req, 404, Some("No resource at this URI")), &headers));
     }
     let local = ctx.root.and_then(|root| resolve_within(root, &path));
-    if let Some(file) = local.as_ref().filter(|f| meta::is_store(f)) {
-        if service::is_sparql_request(req) {
-            return service::query_store(ctx.state, req, ex, file, &format!("{base}{}", encode_href(&path)), &headers);
-        }
+    if let Some(file) = local.as_ref().filter(|f| meta::is_store(f))
+        && service::is_sparql_request(req)
+    {
+        return service::query_store(ctx.state, req, ex, file, &format!("{base}{}", encode_href(&path)), &headers);
     }
     let container = ctx.model.is_container(&uri);
     common_links(&mut headers, &base, &uri, container);

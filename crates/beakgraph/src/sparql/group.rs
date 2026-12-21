@@ -1346,11 +1346,11 @@ impl Groups {
                     });
                 }
                 (Agg::Sample(s), Tally::Pick { best, .. }) => {
-                    if best.is_none() {
-                        if let Some(id) = row[s] {
-                            values.term(id)?;
-                            *best = Some(id);
-                        }
+                    if best.is_none()
+                        && let Some(id) = row[s]
+                    {
+                        values.term(id)?;
+                        *best = Some(id);
                     }
                 }
                 (Agg::Concat { slot, distinct, .. }, Tally::Concat { error, ids, seen }) => {

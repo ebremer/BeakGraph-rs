@@ -92,10 +92,11 @@ fn verified(path: &Path, deep: bool) -> Verdict {
             problems.push(format!("dictionary {name}: {e}"));
         }
     }
-    if deep && problems.is_empty() {
-        if let Err(e) = compound_bands(&bg, problems) {
-            problems.push(format!("dictionary literals: {e}"));
-        }
+    if deep
+        && problems.is_empty()
+        && let Err(e) = compound_bands(&bg, problems)
+    {
+        problems.push(format!("dictionary literals: {e}"));
     }
     if deep && problems.is_empty() {
         if let Err(e) = deep_scan(&bg, problems) {
@@ -260,10 +261,10 @@ fn sequences(bg: &BeakGraph, problems: &mut Vec<String>) -> Result<()> {
             }
         }
     }
-    if let Some(stored) = d.sequence_index_columns() {
-        if stored != crate::writer::sequence_index(&starts, &elements) {
-            problems.push("the element index is not the transpose of the sequences (SPECIFICATIONS.md §7.6d)".into());
-        }
+    if let Some(stored) = d.sequence_index_columns()
+        && stored != crate::writer::sequence_index(&starts, &elements)
+    {
+        problems.push("the element index is not the transpose of the sequences (SPECIFICATIONS.md §7.6d)".into());
     }
     Ok(())
 }

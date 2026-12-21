@@ -55,7 +55,7 @@ impl Blocked {
         let mut widths = Vec::with_capacity(blocks as usize);
         let mut offsets = Vec::with_capacity(blocks as usize);
         let mut offset = 0u64;
-        for (b, entry) in dir.chunks_exact(DIR_ENTRY as usize).enumerate() {
+        for (b, entry) in dir.as_chunks::<{ DIR_ENTRY as usize }>().0.iter().enumerate() {
             let base = u64::from_be_bytes(entry[..8].try_into().expect("8 bytes"));
             let width = entry[8];
             if width > 57 && width != 64 {
@@ -63,12 +63,12 @@ impl Blocked {
                     "block {b} of '{what}' declares width {width}; a block is 0 to 57 bits wide, or 64 (SPECIFICATIONS.md §5.1a)"
                 )));
             }
-            if let Some(max) = declared_width {
-                if width as u64 > max {
-                    return Err(Error::format(format!(
-                        "block {b} of '{what}' declares width {width}, more than the dataset's {max} (SPECIFICATIONS.md §5.1a)"
-                    )));
-                }
+            if let Some(max) = declared_width
+                && width as u64 > max
+            {
+                return Err(Error::format(format!(
+                    "block {b} of '{what}' declares width {width}, more than the dataset's {max} (SPECIFICATIONS.md §5.1a)"
+                )));
             }
             let count = if b as u64 == blocks - 1 { len - (blocks - 1) * block_entries } else { block_entries };
             bases.push(base);

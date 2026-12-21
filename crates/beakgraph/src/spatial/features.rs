@@ -248,8 +248,8 @@ impl Raster {
             }
             crossings.sort_unstable();
             let row = &mut pixels[j as usize * width..(j as usize + 1) * width];
-            for pair in crossings.chunks_exact(2) {
-                let (from, to) = (pair[0].clamp(0, width as i128) as usize, pair[1].clamp(0, width as i128) as usize);
+            for &[from, to] in crossings.as_chunks::<2>().0 {
+                let (from, to) = (from.clamp(0, width as i128) as usize, to.clamp(0, width as i128) as usize);
                 row[from..to].fill(true);
             }
         }

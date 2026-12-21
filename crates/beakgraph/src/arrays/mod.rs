@@ -451,10 +451,10 @@ impl Classifier {
                             match &r.leaves[j * b.width + col.offset + w] {
                                 None => b.column_slot[ci] = true,
                                 Some(RVal::Lang(_, tag)) => {
-                                    if let Some(tags) = &mut b.tags[ci] {
-                                        if tags.len() <= MAX_LANGS {
-                                            tags.insert(tag.clone());
-                                        }
+                                    if let Some(tags) = &mut b.tags[ci]
+                                        && tags.len() <= MAX_LANGS
+                                    {
+                                        tags.insert(tag.clone());
                                     }
                                 }
                                 Some(_) => {}
@@ -605,10 +605,8 @@ impl<'o> ArraysBuilder<'o> {
     pub(crate) fn push(&mut self, top: bool, held_back: bool, seq: &[Option<Term>]) {
         let k = self.count as u64;
         self.count += 1;
-        if top {
-            if let Some(row) = probe_any(k, seq, self.options) {
-                self.rows.push((row, held_back));
-            }
+        if top && let Some(row) = probe_any(k, seq, self.options) {
+            self.rows.push((row, held_back));
         }
     }
 

@@ -80,20 +80,20 @@ fn jena_language(tag: &str) -> std::result::Result<String, String> {
 /// may be anything: `xml:lang` is not held to a grammar. `--` in the tag
 /// starts a base direction there too.
 pub(super) fn language_literal(lexical: &str, tag: &str, direction: Option<Direction>) -> std::result::Result<Term, String> {
-    if direction.is_none() {
-        if let Some((language, written)) = tag.split_once("--") {
-            let direction = match written {
-                "" => return Err("Empty base direction after '--'".into()),
-                "ltr" => Direction::Ltr,
-                "rtl" => Direction::Rtl,
-                "LTR" | "RTL" => return Err(format!("Base direction must be lowercase: got: {written}")),
-                _ => return Err("Base direction must be 'ltr' or 'rtl'".into()),
-            };
-            if language.is_empty() {
-                return Err("The language must be given for a language direction literal".into());
-            }
-            return Ok(Term::Literal(Literal::lang(lexical, jena_language(language)?, Some(direction))));
+    if direction.is_none()
+        && let Some((language, written)) = tag.split_once("--")
+    {
+        let direction = match written {
+            "" => return Err("Empty base direction after '--'".into()),
+            "ltr" => Direction::Ltr,
+            "rtl" => Direction::Rtl,
+            "LTR" | "RTL" => return Err(format!("Base direction must be lowercase: got: {written}")),
+            _ => return Err("Base direction must be 'ltr' or 'rtl'".into()),
+        };
+        if language.is_empty() {
+            return Err("The language must be given for a language direction literal".into());
         }
+        return Ok(Term::Literal(Literal::lang(lexical, jena_language(language)?, Some(direction))));
     }
     Ok(Term::Literal(Literal::lang(lexical, jena_language(tag)?, direction)))
 }

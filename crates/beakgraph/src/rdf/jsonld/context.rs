@@ -520,10 +520,10 @@ fn create_term(
         }
     } else if colon_after_first(term).is_some() {
         let compact = compact_iri(term).filter(|(prefix, _)| *prefix != "_");
-        if let Some((prefix, _)) = compact {
-            if local.contains_key(prefix) {
-                create_term(rt, ctx, local, defined, prefix, &plain)?;
-            }
+        if let Some((prefix, _)) = compact
+            && local.contains_key(prefix)
+        {
+            create_term(rt, ctx, local, defined, prefix, &plain)?;
         }
         match compact.and_then(|(prefix, suffix)| ctx.terms.get(prefix).map(|p| (p, suffix))) {
             Some((prefix, suffix)) => definition.uri = prefix.uri.as_ref().map(|u| format!("{u}{suffix}")),
@@ -667,10 +667,10 @@ fn expand_iri_defining(
         return Ok(None);
     }
     // Titanium asks whether the *value* of the entry is defined, and then defines the entry.
-    if let Some(Json::String(entry)) = local.get(value) {
-        if defined.get(entry.as_str()) != Some(&true) {
-            create_term(rt, ctx, local, defined, value, with)?;
-        }
+    if let Some(Json::String(entry)) = local.get(value)
+        && defined.get(entry.as_str()) != Some(&true)
+    {
+        create_term(rt, ctx, local, defined, value, with)?;
     }
     if let Some(definition) = ctx.terms.get(value) {
         return Ok(definition.uri.clone());

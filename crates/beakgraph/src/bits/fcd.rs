@@ -57,10 +57,10 @@ impl Fcd {
                 offsets.len() / 8
             )));
         }
-        if let Some(c) = &compressed {
-            if c.len() < len {
-                return Err(Error::format(format!("'{name}/compressed' holds {} bits for {len} strings", c.len())));
-            }
+        if let Some(c) = &compressed
+            && c.len() < len
+        {
+            return Err(Error::format(format!("'{name}/compressed' holds {} bits for {len} strings", c.len())));
         }
         Ok(Fcd { name: name.to_owned(), buffer, offsets, compressed, block_size, len, cache: crate::cache::Cache::new(CACHED_WEIGHT) })
     }
@@ -374,8 +374,8 @@ impl<O: std::io::Write, C: std::io::Write> FcdJoin<O, C> {
     /// Appends `part`, its string buffer written to `buffer`.
     pub fn append(&mut self, part: FcdWriter, buffer: &mut impl std::io::Write) -> std::io::Result<()> {
         debug_assert!(self.len.is_multiple_of(BLOCK_SIZE as u64), "parts before the last are whole blocks");
-        for offset in part.offsets.chunks_exact(8) {
-            let o = u64::from_be_bytes(offset.try_into().expect("8 bytes"));
+        for offset in part.offsets.as_chunks::<8>().0 {
+            let o = u64::from_be_bytes(*offset);
             self.offsets.write_all(&(self.bytes + o).to_be_bytes())?;
         }
         buffer.write_all(&part.buffer)?;

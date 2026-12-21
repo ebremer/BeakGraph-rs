@@ -491,10 +491,10 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
         match written {
             Ok(None) => {
                 let kept = out.finish()?;
-                if let (Some(key), Some(body)) = (key, kept) {
-                    if watchdog.within_limit() {
-                        state.cache.put(key, content_type(format).to_owned(), body);
-                    }
+                if let (Some(key), Some(body)) = (key, kept)
+                    && watchdog.within_limit()
+                {
+                    state.cache.put(key, content_type(format).to_owned(), body);
                 }
                 Ok(())
             }
@@ -746,10 +746,10 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
                 if o.as_iri().is_some_and(|i| i.starts_with("file:")) {
                     continue;
                 }
-                if let (Ok(s), Ok(p), Ok(o)) = (s.to_oxrdf(), p.to_oxrdf(), o.to_oxrdf()) {
-                    if let (Ok(s), oxrdf::Term::NamedNode(p)) = (oxrdf::NamedOrBlankNode::try_from(s), p) {
-                        dataset.insert(&oxrdf::Quad::new(s, p, o, oxrdf::GraphName::DefaultGraph));
-                    }
+                if let (Ok(s), Ok(p), Ok(o)) = (s.to_oxrdf(), p.to_oxrdf(), o.to_oxrdf())
+                    && let (Ok(s), oxrdf::Term::NamedNode(p)) = (oxrdf::NamedOrBlankNode::try_from(s), p)
+                {
+                    dataset.insert(&oxrdf::Quad::new(s, p, o, oxrdf::GraphName::DefaultGraph));
                 }
             }
             *held = Some(Arc::new(MetadataDataset { generation: model.generation, dataset }));
@@ -852,20 +852,21 @@ impl Stores {
         let now = signature(path);
         {
             let mut open = self.open.lock().expect("not poisoned");
-            if let Some(o) = open.get_mut(&key) {
-                if o.signature == now {
-                    o.used = Instant::now();
-                    return Ok((o.bg.clone(), o.id));
-                }
+            if let Some(o) = open.get_mut(&key)
+                && o.signature == now
+            {
+                o.used = Instant::now();
+                return Ok((o.bg.clone(), o.id));
             }
         }
         let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?.with_rdf_array(self.rdf_array));
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut open = self.open.lock().expect("not poisoned");
-        if open.len() >= MAX_OPEN && !open.contains_key(&key) {
-            if let Some(oldest) = open.iter().min_by_key(|(_, o)| o.used).map(|(k, _)| k.clone()) {
-                open.remove(&oldest);
-            }
+        if open.len() >= MAX_OPEN
+            && !open.contains_key(&key)
+            && let Some(oldest) = open.iter().min_by_key(|(_, o)| o.used).map(|(k, _)| k.clone())
+        {
+            open.remove(&oldest);
         }
         open.insert(key, Opened { bg: bg.clone(), id, signature: now, used: Instant::now() });
         Ok((bg, id))

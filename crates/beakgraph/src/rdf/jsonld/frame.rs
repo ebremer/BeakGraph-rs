@@ -1012,11 +1012,11 @@ impl<'c> Compactor<'c> {
             }
             let mut value = value;
             let preserved;
-            if let Some(p) = value.and_then(|v| v.get("@preserve")).filter(|_| value.is_some_and(|v| v.as_object().is_some())) {
-                if !p.is_null() {
-                    preserved = p.items().first().cloned();
-                    value = preserved.as_ref();
-                }
+            if let Some(p) = value.and_then(|v| v.get("@preserve")).filter(|_| value.is_some_and(|v| v.as_object().is_some()))
+                && !p.is_null()
+            {
+                preserved = p.items().first().cloned();
+                value = preserved.as_ref();
             }
             let has = |key: &str| value.is_some_and(|v| v.as_object().is_some_and(|o| o.contains_key(key)));
             let mut containers: Vec<String> = Vec::new();
@@ -1187,12 +1187,13 @@ impl<'c> Compactor<'c> {
             }
         }
         // 5.
-        if let Some(v) = ctx.vocab.as_deref().filter(|_| vocab) {
-            if variable.starts_with(v) && variable.len() > v.len() {
-                let suffix = &variable[v.len()..];
-                if !ctx.terms.contains_key(suffix) {
-                    return Ok(suffix.to_owned());
-                }
+        if let Some(v) = ctx.vocab.as_deref().filter(|_| vocab)
+            && variable.starts_with(v)
+            && variable.len() > v.len()
+        {
+            let suffix = &variable[v.len()..];
+            if !ctx.terms.contains_key(suffix) {
+                return Ok(suffix.to_owned());
             }
         }
         // 6. - 8.
@@ -1216,10 +1217,12 @@ impl<'c> Compactor<'c> {
             return Ok(c);
         }
         // 9.
-        if let Some(u) = uri::create(variable) {
-            if u.is_absolute() && u.authority().is_none() && u.scheme().and_then(|s| ctx.term(s)).is_some_and(|d| d.prefix) {
-                return Err(context::error("IRI confused with prefix"));
-            }
+        if let Some(u) = uri::create(variable)
+            && u.is_absolute()
+            && u.authority().is_none()
+            && u.scheme().and_then(|s| ctx.term(s)).is_some_and(|d| d.prefix)
+        {
+            return Err(context::error("IRI confused with prefix"));
         }
         // 10. No base: nothing is made relative.
         Ok(variable.to_owned())
@@ -1332,10 +1335,10 @@ impl<'c> Compactor<'c> {
         // 7.
         if object.contains_key("@value") || object.contains_key("@id") {
             let result = self.value(object, active_property)?;
-            if let Some(r) = &result {
-                if r.is_scalar() || def.is_some_and(|d| d.type_mapping.as_deref() == Some("@json")) {
-                    return Ok(r.clone());
-                }
+            if let Some(r) = &result
+                && (r.is_scalar() || def.is_some_and(|d| d.type_mapping.as_deref() == Some("@json")))
+            {
+                return Ok(r.clone());
             }
         }
         // 8.

@@ -320,11 +320,11 @@ impl BeakGraph {
         };
         syntax::check(text, &parsed)?;
         syntax::template_order(&parser, text, &mut parsed);
-        if selects_star(query) {
-            if let Query::Select { pattern, .. } = &mut parsed {
-                let toks = array::lex(text).unwrap_or_default();
-                order_star(pattern, &syntax::labels(&toks));
-            }
+        if selects_star(query)
+            && let Query::Select { pattern, .. } = &mut parsed
+        {
+            let toks = array::lex(text).unwrap_or_default();
+            order_star(pattern, &syntax::labels(&toks));
         }
         Ok(parsed)
     }
@@ -413,10 +413,10 @@ impl BeakGraph {
         let (query, dataset, evaluator, recipe) = self.plan(&query, options, escaped, sorting)?;
         // Parts of it in workers, where it can be split; the rows in their order, as one thread gives
         // them: streamed where they are read within the call and not sorted after, else gathered.
-        if let (Some((scope, format)), None) = (streaming, &top) {
-            if let Some(streamed) = parallel::stream(scope, self, &query, &dataset, &recipe, options, format) {
-                return Ok(Answer::Written(Written(streamed)));
-            }
+        if let (Some((scope, format)), None) = (streaming, &top)
+            && let Some(streamed) = parallel::stream(scope, self, &query, &dataset, &recipe, options, format)
+        {
+            return Ok(Answer::Written(Written(streamed)));
         }
         if let Some(results) = parallel::run(self, &query, &dataset, &recipe, options, sorting.is_some()) {
             return match (results?, top) {
@@ -780,11 +780,11 @@ impl BeakGraph {
         graphs.extend(self.named_graph_ids()?);
         let mut triples = indexmap::IndexSet::new();
         for term in described {
-            if let Node::Object(id) = node_of(self, term)? {
-                if id <= dataset.state.num_entities {
-                    for &graph in &graphs {
-                        dataset.closure(graph, id, &mut triples)?;
-                    }
+            if let Node::Object(id) = node_of(self, term)?
+                && id <= dataset.state.num_entities
+            {
+                for &graph in &graphs {
+                    dataset.closure(graph, id, &mut triples)?;
                 }
             }
         }
@@ -1595,10 +1595,10 @@ impl<'a> Dataset<'a> {
         } else {
             let mut ids = Vec::new();
             for t in &from {
-                if let Some(id) = graph_id(t)? {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
+                if let Some(id) = graph_id(t)?
+                    && !ids.contains(&id)
+                {
+                    ids.push(id);
                 }
             }
             ids
@@ -1756,34 +1756,32 @@ impl<'a> Dataset<'a> {
         if let Some(n) = predicate.and_then(fast::index_of) {
             return self.fast(n, subject, predicate, object, graph);
         }
-        if let (Some(part), Some(Node::Other(p))) = (&self.state.part, predicate) {
-            if matches!(&**p, ox::Term::NamedNode(iri) if iri.as_str() == parallel::PART) {
-                // This worker's rows of the pattern the query was split at, as the pattern's.
-                let marker = Node::Other(Rc::clone(p));
-                // The rows before the run passed over in the index where the scan can, the rest one by one.
-                self.state.skip.set(part.start);
-                let rows = self.quads(subject, Some(&part.predicate), object, graph);
-                self.state.skip.set(0);
-                let rows = rows.skip(part.start - self.state.skipped.replace(0)).take(part.len);
-                return Box::new(rows.map(move |q| q.map(|q| InternalQuad { predicate: marker.clone(), ..q })));
-            }
+        if let (Some(part), Some(Node::Other(p))) = (&self.state.part, predicate)
+            && matches!(&**p, ox::Term::NamedNode(iri) if iri.as_str() == parallel::PART)
+        {
+            // This worker's rows of the pattern the query was split at, as the pattern's.
+            let marker = Node::Other(Rc::clone(p));
+            // The rows before the run passed over in the index where the scan can, the rest one by one.
+            self.state.skip.set(part.start);
+            let rows = self.quads(subject, Some(&part.predicate), object, graph);
+            self.state.skip.set(0);
+            let rows = rows.skip(part.start - self.state.skipped.replace(0)).take(part.len);
+            return Box::new(rows.map(move |q| q.map(|q| InternalQuad { predicate: marker.clone(), ..q })));
         }
-        if let Some(Node::Other(p)) = predicate {
-            if let ox::Term::NamedNode(iri) = &**p {
-                if let Some(n) = iri.as_str().strip_prefix(spatial::NS).and_then(|n| n.parse::<usize>().ok()) {
-                    return self.spatial_seed(n, subject, predicate, object, graph);
-                }
-            }
+        if let Some(Node::Other(p)) = predicate
+            && let ox::Term::NamedNode(iri) = &**p
+            && let Some(n) = iri.as_str().strip_prefix(spatial::NS).and_then(|n| n.parse::<usize>().ok())
+        {
+            return self.spatial_seed(n, subject, predicate, object, graph);
         }
-        if let Some(Node::Other(p)) = predicate {
-            if let ox::Term::NamedNode(iri) = &**p {
-                if iri.as_str().starts_with(seq::NS) {
-                    return match self.sequence_quads(iri.as_str(), subject, predicate, object, graph) {
-                        Ok(quads) => Box::new(quads.into_iter().map(Ok)),
-                        Err(e) => Box::new(std::iter::once(Err(e))),
-                    };
-                }
-            }
+        if let Some(Node::Other(p)) = predicate
+            && let ox::Term::NamedNode(iri) = &**p
+            && iri.as_str().starts_with(seq::NS)
+        {
+            return match self.sequence_quads(iri.as_str(), subject, predicate, object, graph) {
+                Ok(quads) => Box::new(quads.into_iter().map(Ok)),
+                Err(e) => Box::new(std::iter::once(Err(e))),
+            };
         }
         let pattern = match self.pattern(subject, predicate, object) {
             Ok(Some([s, p, o])) => {
@@ -2093,20 +2091,19 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_term(&self, term: ox::Term) -> Result<Node> {
-        if let (true, ox::Term::BlankNode(b)) = (self.state.take_ids.get(), &term) {
-            if let Some(n) = b.as_ref().unique_id() {
-                let (high, id) = ((n >> 64) as u64, n as u64);
-                if high & !1 == ids_mark() {
-                    return Ok(if high & 1 == 0 { Node::Object(id) } else { Node::Predicate(id) });
-                }
+        if let (true, ox::Term::BlankNode(b)) = (self.state.take_ids.get(), &term)
+            && let Some(n) = b.as_ref().unique_id()
+        {
+            let (high, id) = ((n >> 64) as u64, n as u64);
+            if high & !1 == ids_mark() {
+                return Ok(if high & 1 == 0 { Node::Object(id) } else { Node::Predicate(id) });
             }
         }
-        if let ox::Term::NamedNode(n) = &term {
-            if let Some(i) = n.as_str().strip_prefix(ESCAPED).and_then(|i| i.parse::<usize>().ok()) {
-                if let Some(escaped) = self.state.escaped.get(i) {
-                    return self.internal(escaped.clone());
-                }
-            }
+        if let ox::Term::NamedNode(n) = &term
+            && let Some(i) = n.as_str().strip_prefix(ESCAPED).and_then(|i| i.parse::<usize>().ok())
+            && let Some(escaped) = self.state.escaped.get(i)
+        {
+            return self.internal(escaped.clone());
         }
         self.internal(term)
     }
@@ -2195,20 +2192,20 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
         if let (true, Some(r)) = (recording, expressed.recorded.clone()) {
             temporal::record(&self.state.temporal, r);
         }
-        if let Some(slot) = &self.state.exact {
-            if let Ok(mut last) = slot.lock() {
-                *last = stored.map(|l| (expression.clone(), l));
-            }
+        if let Some(slot) = &self.state.exact
+            && let Ok(mut last) = slot.lock()
+        {
+            *last = stored.map(|l| (expression.clone(), l));
         }
         {
             let mut parts = self.state.parts.borrow_mut();
             parts.clear();
-            if let (ExpressionTerm::Triple(t), Node::Object(id)) = (&expression, &node) {
-                if let Some([s, p, o]) = self.bg.dictionary().triple_term_ids(*id)? {
-                    parts.push_back((t.subject.clone().into(), Node::Object(s)));
-                    parts.push_back((ExpressionTerm::NamedNode(t.predicate.clone()), self.predicate_node(p)?));
-                    parts.push_back((t.object.clone(), Node::Object(o)));
-                }
+            if let (ExpressionTerm::Triple(t), Node::Object(id)) = (&expression, &node)
+                && let Some([s, p, o]) = self.bg.dictionary().triple_term_ids(*id)?
+            {
+                parts.push_back((t.subject.clone().into(), Node::Object(s)));
+                parts.push_back((ExpressionTerm::NamedNode(t.predicate.clone()), self.predicate_node(p)?));
+                parts.push_back((t.object.clone(), Node::Object(o)));
             }
         }
         if let Some(recent) = &self.state.recent {
@@ -2222,18 +2219,17 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_expression_term(&self, term: ExpressionTerm) -> Result<Node> {
-        if let ExpressionTerm::OtherTypedLiteral { value, datatype } = &term {
-            if datatype.as_str() == stored::KEPT {
-                if let Some(kept) = self.state.kept.get(value) {
-                    return self.internal(kept);
-                }
-            }
+        if let ExpressionTerm::OtherTypedLiteral { value, datatype } = &term
+            && datatype.as_str() == stored::KEPT
+            && let Some(kept) = self.state.kept.get(value)
+        {
+            return self.internal(kept);
         }
         // A value of the tuple last given to an expression: a sequence pattern's match, or a group's.
-        if let ExpressionTerm::NamedNode(n) = &term {
-            if let Some(node) = self.part(n.as_str()) {
-                return node;
-            }
+        if let ExpressionTerm::NamedNode(n) = &term
+            && let Some(node) = self.part(n.as_str())
+        {
+            return node;
         }
         if let Some(shared) = &self.state.seq {
             match &term {
@@ -2244,10 +2240,10 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             }
             // The element s[i] gave, exactly as stored, if this is its value.
             let exact = shared.lock().ok().and_then(|mut v| v.exact.take());
-            if let Some(exact) = exact {
-                if ExpressionTerm::from(exact.clone()) == term {
-                    return self.internal(exact);
-                }
+            if let Some(exact) = exact
+                && ExpressionTerm::from(exact.clone()) == term
+            {
+                return self.internal(exact);
             }
         }
         {
@@ -2298,10 +2294,10 @@ const NODE: &str = "urn:x-beakgraph:node:";
 /// The node of `term` if the store holds it, as the store would hold it
 /// (see [`BeakGraph::set_base`]).
 fn stored(bg: &BeakGraph, term: &Term) -> Result<Option<Node>> {
-    if let Some(id) = term.as_iri().and_then(|iri| iri.strip_prefix(NODE)).and_then(|id| id.parse::<u64>().ok()) {
-        if (1..=bg.dictionary().num_entities()).contains(&id) {
-            return Ok(Some(Node::Object(id)));
-        }
+    if let Some(id) = term.as_iri().and_then(|iri| iri.strip_prefix(NODE)).and_then(|id| id.parse::<u64>().ok())
+        && (1..=bg.dictionary().num_entities()).contains(&id)
+    {
+        return Ok(Some(Node::Object(id)));
     }
     let term = bg.to_storage(term)?;
     let dictionary = bg.dictionary();

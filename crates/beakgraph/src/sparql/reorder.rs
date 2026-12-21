@@ -567,11 +567,11 @@ impl<'d, 'a> Planner<'d, 'a> {
             }
             // A sequence: the right side runs once a row of the left, that row's values set in it.
             GraphPattern::Lateral { left, right } => {
-                if marked(right) {
-                    if let GraphPattern::Join { right: inner, .. } = &mut **right {
-                        let inner = std::mem::take(&mut **inner);
-                        **right = inner;
-                    }
+                if marked(right)
+                    && let GraphPattern::Join { right: inner, .. } = &mut **right
+                {
+                    let inner = std::mem::take(&mut **inner);
+                    **right = inner;
                 }
                 self.pattern(left, graphs, outer)?;
                 let set = with_fixed(outer, left);
@@ -706,10 +706,10 @@ impl<'d, 'a> Planner<'d, 'a> {
                         })
                     })
                 })?;
-                if let (true, Some(grouped)) = (alone, self.grouped) {
-                    if let Some(rows) = grouped(pattern) {
-                        *pattern = rows;
-                    }
+                if let (true, Some(grouped)) = (alone, self.grouped)
+                    && let Some(rows) = grouped(pattern)
+                {
+                    *pattern = rows;
                 }
                 Ok(())
             }

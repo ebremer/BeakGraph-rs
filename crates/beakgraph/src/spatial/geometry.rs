@@ -226,10 +226,10 @@ fn leaf_envelope(l: &Leaf<'_>) -> Option<Envelope> {
 }
 
 fn leaves_meet(a: &Leaf<'_>, b: &Leaf<'_>) -> bool {
-    if let (Some(x), Some(y)) = (leaf_envelope(a), leaf_envelope(b)) {
-        if !x.intersects(&y) {
-            return false;
-        }
+    if let (Some(x), Some(y)) = (leaf_envelope(a), leaf_envelope(b))
+        && !x.intersects(&y)
+    {
+        return false;
     }
     let lines_meet = |p: &[Coord], q: &[Coord]| segments(p).any(|(a, b)| segments(q).any(|(c, d)| segments_meet(a, b, c, d)));
     match (a, b) {

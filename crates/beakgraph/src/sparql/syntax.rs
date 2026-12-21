@@ -47,17 +47,17 @@ pub(super) fn retry(parser: &SparqlParser, text: &str) -> Option<Query> {
     // say which is wanted (it names what it expected where it stopped).
     let lowered = booleans(text);
     let text = lowered.as_deref().unwrap_or(text);
-    if lowered.is_some() {
-        if let Ok(query) = parser.clone().parse_query(text) {
-            return Some(query);
-        }
+    if lowered.is_some()
+        && let Ok(query) = parser.clone().parse_query(text)
+    {
+        return Some(query);
     }
     let reused = reuse(text);
     let text = reused.as_deref().unwrap_or(text);
-    if reused.is_some() {
-        if let Ok(query) = parser.clone().parse_query(text) {
-            return Some(query);
-        }
+    if reused.is_some()
+        && let Ok(query) = parser.clone().parse_query(text)
+    {
+        return Some(query);
     }
     construct_grouped(parser, text)
 }
@@ -265,12 +265,12 @@ fn reuse(text: &str) -> Option<String> {
         let mut expression = String::new();
         let mut at = toks[i + 1].from;
         for tok in &toks[i + 1..as_at] {
-            if tok.kind == Kind::Var {
-                if let Some((_, e)) = earlier.iter().find(|(v, _)| *v == tok.text[1..]) {
-                    expression.extend(&chars[at..tok.from]);
-                    expression.push_str(&format!("({e})"));
-                    at = tok.to;
-                }
+            if tok.kind == Kind::Var
+                && let Some((_, e)) = earlier.iter().find(|(v, _)| *v == tok.text[1..])
+            {
+                expression.extend(&chars[at..tok.from]);
+                expression.push_str(&format!("({e})"));
+                at = tok.to;
             }
         }
         expression.extend(&chars[at..toks[as_at].from]);
@@ -383,10 +383,10 @@ pub(super) fn template_order(parser: &SparqlParser, text: &str, query: &mut Quer
     }
     let mut edits = Vec::new();
     for (i, t) in toks.iter().enumerate() {
-        if is_punct(t, "~") {
-            if let Some(r) = toks.get(i + 1).filter(|r| matches!(r.kind, Kind::Var | Kind::Iri | Kind::PName | Kind::BNode)) {
-                edits.push((r.from, r.to, format!("_:{fresh}{}", edits.len())));
-            }
+        if is_punct(t, "~")
+            && let Some(r) = toks.get(i + 1).filter(|r| matches!(r.kind, Kind::Var | Kind::Iri | Kind::PName | Kind::BNode))
+        {
+            edits.push((r.from, r.to, format!("_:{fresh}{}", edits.len())));
         }
     }
     let order = if edits.is_empty() {
@@ -434,10 +434,10 @@ pub(super) fn jena_order(template: &[TriplePattern], written: &HashSet<&str>) ->
         }
     }
     for (i, t) in template.iter().enumerate() {
-        if let Some(&h) = blank(&t.subject).and_then(|b| holder.get(b)) {
-            if h != i {
-                parent[i] = Some(h);
-            }
+        if let Some(&h) = blank(&t.subject).and_then(|b| holder.get(b))
+            && h != i
+        {
+            parent[i] = Some(h);
         }
     }
     // Annotations: a made reifier's reifies triple just before the triple it reifies.
@@ -458,10 +458,11 @@ pub(super) fn jena_order(template: &[TriplePattern], written: &HashSet<&str>) ->
     }
     // The reifier's `{| ... |}`, which no object holds.
     for (i, t) in template.iter().enumerate() {
-        if parent[i].is_none() && !reifies(t) {
-            if let Some(&r) = blank(&t.subject).and_then(|b| reifier.get(b)) {
-                parent[i] = Some(r);
-            }
+        if parent[i].is_none()
+            && !reifies(t)
+            && let Some(&r) = blank(&t.subject).and_then(|b| reifier.get(b))
+        {
+            parent[i] = Some(r);
         }
     }
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];

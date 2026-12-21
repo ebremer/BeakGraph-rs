@@ -453,10 +453,10 @@ fn verify_record(g: &Group, is_sequence: &dyn Fn(u64) -> bool, canonical: &dyn F
         }
         item_at += row.items as u64;
     }
-    if let Some(s) = &starts {
-        if s[seq.len()] as u64 != item_at {
-            return Ok(Some(format!("starts ends at {}; the rows hold {item_at} items", s[seq.len()])));
-        }
+    if let Some(s) = &starts
+        && s[seq.len()] as u64 != item_at
+    {
+        return Ok(Some(format!("starts ends at {}; the rows hold {item_at} items", s[seq.len()])));
     }
     for (ci, col) in columns.iter().enumerate() {
         let n = cols[ci].0.len() as u64;

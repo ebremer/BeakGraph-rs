@@ -305,10 +305,10 @@ impl std::fmt::Debug for QuadsMatching<'_> {
 
 impl QuadsMatching<'_> {
     fn term(&mut self, slot: usize, space: IdSpace, id: u64) -> Result<Term> {
-        if let Some((last, term)) = &self.last[slot] {
-            if *last == id {
-                return Ok(term.clone());
-            }
+        if let Some((last, term)) = &self.last[slot]
+            && *last == id
+        {
+            return Ok(term.clone());
         }
         let term = self.bg.to_absolute(self.bg.dictionary().term_raw(space, id)?);
         self.last[slot] = Some((id, term.clone()));

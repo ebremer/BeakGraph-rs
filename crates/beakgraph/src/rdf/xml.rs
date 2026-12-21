@@ -175,8 +175,10 @@ impl Decoder {
                 let big = self.encoding == Encoding::Utf16Be;
                 let mut units: Vec<u16> = self
                     .pending
-                    .chunks_exact(2)
-                    .map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) })
                     .collect();
                 // A high surrogate last waits for its pair.
                 if !end && units.last().is_some_and(|u| (0xD800..0xDC00).contains(u)) {

@@ -346,10 +346,10 @@ impl Walk<'_> {
         if colons > 1 {
             return Err("Multiple ':' in host:port section".into());
         }
-        if let Some(colon) = last_colon {
-            if !self.s[colon + 1..self.at].bytes().all(|b| b.is_ascii_digit()) {
-                return Err("Bad port".into());
-            }
+        if let Some(colon) = last_colon
+            && !self.s[colon + 1..self.at].bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err("Bad port".into());
         }
         Ok(())
     }

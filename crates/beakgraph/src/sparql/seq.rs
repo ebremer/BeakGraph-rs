@@ -599,10 +599,8 @@ impl Dataset<'_> {
     /// id is equal to it.
     fn held_node(&self, element: Option<&Term>, shared: bool) -> Result<Option<Node>> {
         let Some(term) = element else { return Ok(None) };
-        if shared {
-            if let Some(id) = self.bg.dictionary().locate(IdSpace::Object, term)? {
-                return Ok(Some(Node::Object(id)));
-            }
+        if shared && let Some(id) = self.bg.dictionary().locate(IdSpace::Object, term)? {
+            return Ok(Some(Node::Object(id)));
         }
         Ok(Some(match term {
             Term::Sequence(inner) => {
@@ -642,10 +640,10 @@ impl Dataset<'_> {
         let d = self.bg.dictionary();
         if d.arrays_only() {
             let seq = Node::Seq(elements.into());
-            if let Some(term) = self.stored_form(&seq)? {
-                if let Some(id) = d.locate(IdSpace::Object, &term)? {
-                    return Ok(Node::Object(id));
-                }
+            if let Some(term) = self.stored_form(&seq)?
+                && let Some(id) = d.locate(IdSpace::Object, &term)?
+            {
+                return Ok(Node::Object(id));
             }
             return Ok(seq);
         }
@@ -657,10 +655,10 @@ impl Dataset<'_> {
                 Some(_) => None,
             })
             .collect();
-        if let Some(ids) = ids {
-            if let Some(id) = self.bg.dictionary().locate_sequence_ids(&ids)? {
-                return Ok(Node::Object(id));
-            }
+        if let Some(ids) = ids
+            && let Some(id) = self.bg.dictionary().locate_sequence_ids(&ids)?
+        {
+            return Ok(Node::Object(id));
         }
         Ok(Node::Seq(elements.into()))
     }
@@ -761,10 +759,10 @@ impl Dataset<'_> {
                 }
             }
             Step::Sequence(inner) => {
-                if let Some(e) = element {
-                    if let Some(elements) = self.elements_of(e)? {
-                        self.match_elements(inner, &elements, row, out)?;
-                    }
+                if let Some(e) = element
+                    && let Some(elements) = self.elements_of(e)?
+                {
+                    self.match_elements(inner, &elements, row, out)?;
                 }
             }
             Step::Triple(parts) => {

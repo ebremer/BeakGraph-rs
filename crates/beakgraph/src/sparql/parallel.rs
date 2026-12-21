@@ -1178,12 +1178,12 @@ fn rows_of(dataset: &Dataset<'_>, t: &TriplePattern, predicate: &ox::NamedNode, 
     let (s, o) = (pattern_node(dataset, &t.subject, set)?, pattern_node(dataset, &t.object, set)?);
     // A group's rows found already, each its unit and its values: as many as there are groups,
     // not made to be counted.
-    if let Some(n) = predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE).and_then(|n| n.parse::<usize>().ok()) {
-        if let Some(super::fast::Fast::Rows(rows)) = dataset.state.fast.borrow().get(n) {
-            let unit = super::node_of(dataset.bg, ox::NamedNode::new_unchecked(super::fast::FAST_UNIT).into()).ok()?;
-            if o.is_none() && s.as_ref().is_none_or(|s| *s == unit) {
-                return Some(rows.len());
-            }
+    if let Some(n) = predicate.as_str().strip_prefix(super::fast::FAST_PREDICATE).and_then(|n| n.parse::<usize>().ok())
+        && let Some(super::fast::Fast::Rows(rows)) = dataset.state.fast.borrow().get(n)
+    {
+        let unit = super::node_of(dataset.bg, ox::NamedNode::new_unchecked(super::fast::FAST_UNIT).into()).ok()?;
+        if o.is_none() && s.as_ref().is_none_or(|s| *s == unit) {
+            return Some(rows.len());
         }
     }
     let p = dataset.internalize_term(predicate.clone().into()).ok()?;

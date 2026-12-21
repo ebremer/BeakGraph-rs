@@ -1070,10 +1070,10 @@ impl Dictionary {
                     if held_only || self.packed_reads.load(std::sync::atomic::Ordering::Relaxed) {
                         let (first, end) = section.sequence_range(id, offset)?;
                         // A row held only in the arrays has an empty range; one with elements may be read either way.
-                        if !held_only || first == end {
-                            if let Some(t) = packed.sequence(offset)? {
-                                return Ok(t);
-                            }
+                        if (!held_only || first == end)
+                            && let Some(t) = packed.sequence(offset)?
+                        {
+                            return Ok(t);
                         }
                     }
                 }

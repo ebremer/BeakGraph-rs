@@ -413,10 +413,10 @@ impl Expander<'_> {
                     if let (Some(previous), true) = (&ctx.previous, (has("@id") && !has("@set")) || has("@type")) {
                         map_ctx = std::borrow::Cow::Borrowed(previous);
                     }
-                    if has("@type") {
-                        if let Some(context) = map_ctx.term(index).and_then(|t| t.local_context.clone()) {
-                            map_ctx = std::borrow::Cow::Owned(self.scoped(&map_ctx, &context, index, Processing::default())?);
-                        }
+                    if has("@type")
+                        && let Some(context) = map_ctx.term(index).and_then(|t| t.local_context.clone())
+                    {
+                        map_ctx = std::borrow::Cow::Owned(self.scoped(&map_ctx, &context, index, Processing::default())?);
                     }
                     let mut expanded_index = expand_iri(ctx, index, true, false);
                     let items = self.expand(&map_ctx, &array_of(index_value.clone()), Some(key), true)?;

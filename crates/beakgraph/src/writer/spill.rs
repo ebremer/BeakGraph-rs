@@ -139,8 +139,8 @@ impl Column {
                 while left > 0 {
                     let n = ((left * 8) as usize).min(BUFFER);
                     r.read_exact(&mut buf[..n])?;
-                    for word in buf[..n].chunks_exact(8) {
-                        f(u64::from_le_bytes(word.try_into().expect("8 bytes")))?;
+                    for &word in buf[..n].as_chunks::<8>().0 {
+                        f(u64::from_le_bytes(word))?;
                     }
                     left -= n as u64 / 8;
                 }

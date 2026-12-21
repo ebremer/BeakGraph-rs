@@ -499,13 +499,13 @@ impl RemoteFile {
                     let Some((a, b, total)) = response.header("Content-Range").and_then(content_range) else {
                         return Err(io_error(format!("{}: a 206 without a Content-Range for bytes {start}-{}", self.display, end - 1)));
                     };
-                    if let Some(total) = total {
-                        if total != self.size {
-                            return Err(io_error(format!(
-                                "{} changed while it was read: {} bytes at open, now {total}",
-                                self.display, self.size
-                            )));
-                        }
+                    if let Some(total) = total
+                        && total != self.size
+                    {
+                        return Err(io_error(format!(
+                            "{} changed while it was read: {} bytes at open, now {total}",
+                            self.display, self.size
+                        )));
                     }
                     if (a, b) != (start, end - 1) {
                         return Err(io_error(format!(
@@ -514,10 +514,12 @@ impl RemoteFile {
                             end - 1
                         )));
                     }
-                    if let (Some(pinned), Some(now)) = (&state.validator, response.header("ETag")) {
-                        if pinned.starts_with('"') && !now.starts_with("W/") && now != pinned {
-                            return Err(io_error(format!("{} changed while it was read: ETag {pinned} at open, now {now}", self.display)));
-                        }
+                    if let (Some(pinned), Some(now)) = (&state.validator, response.header("ETag"))
+                        && pinned.starts_with('"')
+                        && !now.starts_with("W/")
+                        && now != pinned
+                    {
+                        return Err(io_error(format!("{} changed while it was read: ETag {pinned} at open, now {now}", self.display)));
                     }
                     let first = !state.seen;
                     let (validator, target) = (validator_of(&response), response.url.clone());

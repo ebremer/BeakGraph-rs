@@ -487,10 +487,10 @@ impl<F: FnMut(&str, &str, Value, Option<&str>) -> Result<()>> Emitter<'_, F> {
     /// States what one value of a property says.
     fn object(&mut self, item: &Json, subject: &str, predicate: &str, graph: Option<&str>) -> Result<()> {
         if is_node_object(item) {
-            if let Some(id) = item.get("@id").and_then(Json::as_str) {
-                if blank_well_formed(id) || is_absolute(id) {
-                    (self.sink)(subject, predicate, Value::Node(id), graph)?;
-                }
+            if let Some(id) = item.get("@id").and_then(Json::as_str)
+                && (blank_well_formed(id) || is_absolute(id))
+            {
+                (self.sink)(subject, predicate, Value::Node(id), graph)?;
             }
             return Ok(());
         }

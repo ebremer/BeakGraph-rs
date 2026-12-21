@@ -54,10 +54,10 @@ fn conjuncts<'e>(e: &'e Expression, out: &mut Vec<(&'e Variable, &'e Literal)>) 
             conjuncts(b, out);
         }
         Expression::FunctionCall(Function::Custom(f), args) if f.as_str() == SF_INTERSECTS => {
-            if let [Expression::Variable(w), Expression::Literal(l)] = args.as_slice() {
-                if l.datatype().as_str() == WKT_LITERAL {
-                    out.push((w, l));
-                }
+            if let [Expression::Variable(w), Expression::Literal(l)] = args.as_slice()
+                && l.datatype().as_str() == WKT_LITERAL
+            {
+                out.push((w, l));
             }
         }
         _ => {}

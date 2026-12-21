@@ -435,13 +435,14 @@ impl Client {
         for _ in 0..=MAX_REDIRECTS {
             let response = self.once(method, &url, headers)?;
             let redirect = matches!(response.status, 301 | 302 | 303 | 307 | 308);
-            if follow && redirect {
-                if let Some(next) = response.header("Location").and_then(|l| url.join(l.trim())) {
-                    // The redirect's body, if any, is not wanted.
-                    let _ = response.body(1 << 20);
-                    url = next;
-                    continue;
-                }
+            if follow
+                && redirect
+                && let Some(next) = response.header("Location").and_then(|l| url.join(l.trim()))
+            {
+                // The redirect's body, if any, is not wanted.
+                let _ = response.body(1 << 20);
+                url = next;
+                continue;
             }
             return Ok(response);
         }

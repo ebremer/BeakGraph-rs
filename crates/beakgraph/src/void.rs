@@ -182,10 +182,10 @@ impl Stats {
         }
         self.subjects.add(&quad.subject);
         self.objects.add(&quad.object);
-        if let Term::Iri(iri) = &quad.subject {
-            if has_scheme(iri) {
-                self.shorten_prefix(iri);
-            }
+        if let Term::Iri(iri) = &quad.subject
+            && has_scheme(iri)
+        {
+            self.shorten_prefix(iri);
         }
         let is_type = matches!(&quad.predicate, Term::Iri(p) if p.strip_prefix(RDF) == Some("type"));
         if is_type && matches!(quad.object, Term::Iri(_)) && matches!(quad.subject, Term::Iri(_)) {
@@ -242,11 +242,11 @@ impl Stats {
         for vocabulary in vocabularies {
             out.add(graph, &void("vocabulary"), Term::iri(vocabulary));
         }
-        if let Some(space) = self.prefix.as_deref().map(trim_to_namespace) {
-            if space.encode_utf16().count() > 10 {
-                out.add(graph, &void("uriSpace"), Term::Literal(Literal::simple(space)));
-                out.add(graph, &void("uriRegexPattern"), Term::Literal(Literal::simple(format!("^{}.*$", java_quote(space)))));
-            }
+        if let Some(space) = self.prefix.as_deref().map(trim_to_namespace)
+            && space.encode_utf16().count() > 10
+        {
+            out.add(graph, &void("uriSpace"), Term::Literal(Literal::simple(space)));
+            out.add(graph, &void("uriRegexPattern"), Term::Literal(Literal::simple(format!("^{}.*$", java_quote(space)))));
         }
     }
 }

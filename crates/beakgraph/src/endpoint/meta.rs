@@ -329,11 +329,11 @@ fn walk(root: &Path, dir: &Path, visit: &mut dyn FnMut(Entry)) {
             if excluded(root, &path, &meta, true) {
                 continue;
             }
-            if is_zarr_store_dir(&path) {
-                if let Ok(doc) = std::fs::metadata(path.join("zarr.json")) {
-                    visit(Entry::Data { path, meta: doc, zarr: true });
-                    continue;
-                }
+            if is_zarr_store_dir(&path)
+                && let Ok(doc) = std::fs::metadata(path.join("zarr.json"))
+            {
+                visit(Entry::Data { path, meta: doc, zarr: true });
+                continue;
             }
             visit(Entry::Container { path: path.clone(), meta });
             walk(root, &path, visit);

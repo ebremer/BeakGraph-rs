@@ -581,10 +581,10 @@ impl<'a> Lexer<'a> {
                 Ok((Tok::Directive(self.s[from..self.at].to_owned()), start))
             }
             '.' => {
-                if self.peek_byte(1).is_some_and(|b| b.is_ascii_digit()) {
-                    if let Some(number) = self.number(start)? {
-                        return Ok((number, start));
-                    }
+                if self.peek_byte(1).is_some_and(|b| b.is_ascii_digit())
+                    && let Some(number) = self.number(start)?
+                {
+                    return Ok((number, start));
                 }
                 simple(self, Tok::Dot, 1)
             }
@@ -1261,10 +1261,10 @@ impl<F: FnMut(Statement) -> Result<()>> Parser<'_, F> {
         if must_be_graph && name.is_none() {
             return Err(self.error("keyword 'GRAPH' must be followed by a graph name"));
         }
-        if let Some(n) = &name {
-            if !matches!(n, Term::Iri(_) | Term::Blank(_)) {
-                return Err(self.error(format!("not a legal graph name: {n}")));
-            }
+        if let Some(n) = &name
+            && !matches!(n, Term::Iri(_) | Term::Blank(_))
+        {
+            return Err(self.error(format!("not a legal graph name: {n}")));
         }
         self.graph = name;
         if self.tok == Tok::Equals {

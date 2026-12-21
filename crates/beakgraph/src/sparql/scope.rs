@@ -60,18 +60,18 @@ pub(super) fn query(query: &mut Query) -> bool {
                 base.on_in_scope_variable(|v| keys.push(v.clone()));
                 keys.sort_by(|a, b| a.as_str().cmp(b.as_str()));
                 walk::expressions(expression, &mut |e| {
-                    if let Expression::FunctionCall(Function::BNode, args) = e {
-                        if let [arg] = args.as_slice() {
-                            let mut call = vec![arg.clone()];
-                            call.extend(keys.iter().map(|v| {
-                                Expression::Coalesce(vec![
-                                    Expression::Variable(v.clone()),
-                                    Expression::Literal(ox::Literal::new_typed_literal("", ox::NamedNode::new_unchecked(UNBOUND))),
-                                ])
-                            }));
-                            *e = Expression::FunctionCall(Function::Custom(ox::NamedNode::new_unchecked(BNODE)), call);
-                            bnode = true;
-                        }
+                    if let Expression::FunctionCall(Function::BNode, args) = e
+                        && let [arg] = args.as_slice()
+                    {
+                        let mut call = vec![arg.clone()];
+                        call.extend(keys.iter().map(|v| {
+                            Expression::Coalesce(vec![
+                                Expression::Variable(v.clone()),
+                                Expression::Literal(ox::Literal::new_typed_literal("", ox::NamedNode::new_unchecked(UNBOUND))),
+                            ])
+                        }));
+                        *e = Expression::FunctionCall(Function::Custom(ox::NamedNode::new_unchecked(BNODE)), call);
+                        bnode = true;
                     }
                 });
             }

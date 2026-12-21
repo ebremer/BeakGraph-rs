@@ -236,10 +236,10 @@ fn seeds(target: &str, all: &[PathBuf]) -> Vec<Vec<u8>> {
             // The geometries of the spatial fixture, one an input.
             if let Ok(text) = std::fs::read_to_string(testdata().join("spatial/geo.trig")) {
                 for line in text.lines() {
-                    if let (Some(a), Some(b)) = (line.find('"'), line.rfind('"')) {
-                        if b > a {
-                            out.push(line.as_bytes()[a + 1..b].to_vec());
-                        }
+                    if let (Some(a), Some(b)) = (line.find('"'), line.rfind('"'))
+                        && b > a
+                    {
+                        out.push(line.as_bytes()[a + 1..b].to_vec());
                     }
                 }
             }

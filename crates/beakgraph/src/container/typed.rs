@@ -187,7 +187,7 @@ impl TypedValues {
     /// Values of `ty` from their little-endian bytes (a boolean any nonzero byte).
     pub(crate) fn from_le(ty: ElementType, b: &[u8]) -> TypedValues {
         fn words<const N: usize, T>(b: &[u8], f: impl Fn([u8; N]) -> T) -> Vec<T> {
-            b.chunks_exact(N).map(|c| f(c.try_into().expect("N bytes"))).collect()
+            b.as_chunks::<N>().0.iter().map(|&c| f(c)).collect()
         }
         match ty {
             ElementType::F64 => TypedValues::F64(words(b, f64::from_le_bytes)),
@@ -436,10 +436,10 @@ impl TypedArray {
 
     /// Chunk `c`, decoded: the elements of its rows, as many as a whole chunk holds.
     fn chunk(&self, c: usize) -> Result<Arc<Decoded>> {
-        if let Some((at, d)) = &*self.last.lock().expect("the chunk cache") {
-            if *at == c {
-                return Ok(Arc::clone(d));
-            }
+        if let Some((at, d)) = &*self.last.lock().expect("the chunk cache")
+            && *at == c
+        {
+            return Ok(Arc::clone(d));
         }
         let Storage::Chunks { rows, chunks, codec } = &self.storage else { unreachable!("a chunked array") };
         let elements = (rows * self.row_elements()) as usize;

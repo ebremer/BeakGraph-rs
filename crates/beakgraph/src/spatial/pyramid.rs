@@ -66,10 +66,10 @@ fn clean_ring(coords: &[Coord]) -> Option<Vec<Coord>> {
             i += 1;
         }
     }
-    if let (Some(&f), Some(&l)) = (cleaned.first(), cleaned.last()) {
-        if f.0 != l.0 || f.1 != l.1 {
-            cleaned.push(f);
-        }
+    if let (Some(&f), Some(&l)) = (cleaned.first(), cleaned.last())
+        && (f.0 != l.0 || f.1 != l.1)
+    {
+        cleaned.push(f);
     }
     (cleaned.len() >= 4).then_some(cleaned)
 }
