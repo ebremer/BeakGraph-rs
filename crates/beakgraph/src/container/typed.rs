@@ -11,9 +11,9 @@
 //! the `bytes` codec, or sharded by rows with zstd inside, its strings by the
 //! `vlen-utf8` codec.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use super::hdf5::Elements;
 use super::write::AttrValue;
 use crate::io::Data;
 use crate::{Error, Result};
@@ -250,57 +250,6 @@ pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(!0u32, |c, &b| table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
-/// HDF5's shuffle filter: the first byte of every element, then the second, and so
-/// on; bytes past the last whole element stay where they are.
-pub(crate) fn shuffle(b: &[u8], size: usize) -> Vec<u8> {
-    if size <= 1 || b.len() < size {
-        return b.to_vec();
-    }
-    let n = b.len() / size;
-    let mut out = vec![0u8; b.len()];
-    for (i, element) in b[..n * size].chunks_exact(size).enumerate() {
-        for (j, &byte) in element.iter().enumerate() {
-            out[j * n + i] = byte;
-        }
-    }
-    out[n * size..].copy_from_slice(&b[n * size..]);
-    out
-}
-
-/// The inverse of [`shuffle`].
-pub(crate) fn unshuffle(b: &[u8], size: usize) -> Vec<u8> {
-    if size <= 1 || b.len() < size {
-        return b.to_vec();
-    }
-    let n = b.len() / size;
-    let mut out = vec![0u8; b.len()];
-    for i in 0..n {
-        for j in 0..size {
-            out[i * size + j] = b[j * n + i];
-        }
-    }
-    out[n * size..].copy_from_slice(&b[n * size..]);
-    out
-}
-
-/// A zlib stream of `b`, at deflate level 6, as HDF5's deflate filter stores a chunk.
-pub(crate) fn deflate(b: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-    let mut e = flate2::write::ZlibEncoder::new(Vec::with_capacity(b.len() / 2 + 64), flate2::Compression::new(6));
-    e.write_all(b).expect("writing to memory");
-    e.finish().expect("writing to memory")
-}
-
-fn inflate(b: &[u8], expect: usize, what: &str) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut out = Vec::with_capacity(expect);
-    flate2::read::ZlibDecoder::new(b)
-        .take(expect as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|e| Error::format(format!("{what}: a chunk does not inflate: {e}")))?;
-    Ok(out)
-}
-
 fn unzstd(b: &[u8], what: &str) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut out = Vec::new();
@@ -344,8 +293,8 @@ fn un_vlen_utf8(b: &[u8], what: &str) -> Result<Vec<String>> {
 pub(crate) enum Codec {
     /// The elements as they are.
     Raw,
-    /// HDF5's filters: shuffle (of the element's bytes) and deflate, either or both.
-    Hdf5 { shuffle: bool, deflate: bool },
+    /// HDF5's filters, whichever a dataset has, undone by Multara ([`Elements::decode`]).
+    Hdf5,
     /// Zarr's `bytes`, then `zstd`.
     Zstd,
     /// Zarr's `vlen-utf8`, perhaps followed by `zstd`.
@@ -362,73 +311,6 @@ pub(crate) enum Storage {
     Chunks { rows: u64, chunks: Vec<Option<Data>>, codec: Codec },
 }
 
-/// A collection's objects: by index, where each one's bytes are and how many.
-type Objects = HashMap<u16, (u64, u64)>;
-
-/// HDF5's global heap, where its variable-length strings are: the file's
-/// bytes from its base address, and each collection's objects once found.
-pub(crate) struct Heap {
-    pub(crate) file: Data,
-    collections: Mutex<HashMap<u64, Arc<Objects>>>,
-}
-
-impl Heap {
-    pub(crate) fn new(file: Data) -> Heap {
-        Heap { file, collections: Mutex::new(HashMap::new()) }
-    }
-
-    /// Object `index` of the collection at `addr`.
-    fn object(&self, addr: u64, index: u32, what: &str) -> Result<String> {
-        if addr == 0 || addr == u64::MAX || index == 0 {
-            return Ok(String::new());
-        }
-        let bad = || Error::format(format!("{what}: no object {index} in the global heap collection at {addr}"));
-        let objects = {
-            let mut cache = self.collections.lock().expect("the heap's cache");
-            match cache.get(&addr) {
-                Some(o) => Arc::clone(o),
-                None => {
-                    let head = self.file.bytes(addr..(addr + 16).min(self.file.len()))?;
-                    if head.len() < 16 || &head[..4] != b"GCOL" {
-                        return Err(bad());
-                    }
-                    let size = u64::from_le_bytes(head[8..16].try_into().expect("8 bytes"));
-                    let end = addr.checked_add(size).filter(|&e| e <= self.file.len()).ok_or_else(bad)?;
-                    let all = self.file.bytes(addr..end)?;
-                    let mut map = HashMap::new();
-                    let mut at = 16usize;
-                    while at + 16 <= all.len() {
-                        let id = u16::from_le_bytes(all[at..at + 2].try_into().expect("2 bytes"));
-                        let len = u64::from_le_bytes(all[at + 8..at + 16].try_into().expect("8 bytes"));
-                        if id == 0 {
-                            break;
-                        }
-                        map.insert(id, (addr + at as u64 + 16, len));
-                        at += 16 + (len as usize).div_ceil(8) * 8;
-                    }
-                    let map = Arc::new(map);
-                    cache.insert(addr, Arc::clone(&map));
-                    map
-                }
-            }
-        };
-        let &(start, len) = objects.get(&(index as u16)).ok_or_else(bad)?;
-        let bytes = self.file.bytes(start..start + len)?;
-        String::from_utf8(bytes.into_owned()).map_err(|_| Error::format(format!("{what}: a string that is not UTF-8")))
-    }
-
-    /// The strings HDF5's variable-length ids `ids` name.
-    fn strings(&self, ids: &[u8], what: &str) -> Result<Vec<String>> {
-        ids.chunks_exact(16)
-            .map(|id| {
-                let addr = u64::from_le_bytes(id[4..12].try_into().expect("8 bytes"));
-                let index = u32::from_le_bytes(id[12..16].try_into().expect("4 bytes"));
-                self.object(addr, index, what)
-            })
-            .collect()
-    }
-}
-
 /// A chunk decoded: its elements as stored bytes (fixed-size elements, or HDF5's ids), or its strings.
 enum Decoded {
     Bytes(Vec<u8>),
@@ -442,8 +324,8 @@ pub struct TypedArray {
     pub(crate) shape: Vec<u64>,
     pub(crate) dims: Option<Vec<String>>,
     pub(crate) storage: Storage,
-    /// For HDF5's strings, the heap their ids point into.
-    pub(crate) heap: Option<Arc<Heap>>,
+    /// For an HDF5 dataset: what undoes its chunks' filters and finds its strings.
+    pub(crate) hdf5: Option<Arc<Elements>>,
     /// The chunk decoded last: rows are mostly read in order.
     last: Mutex<Option<(usize, Arc<Decoded>)>>,
 }
@@ -451,7 +333,7 @@ pub struct TypedArray {
 impl Clone for TypedArray {
     /// Another reader of the same array, with a cache of its own.
     fn clone(&self) -> Self {
-        TypedArray::new(self.path.clone(), self.ty, self.shape.clone(), self.dims.clone(), self.storage.clone(), self.heap.clone())
+        TypedArray::new(self.path.clone(), self.ty, self.shape.clone(), self.dims.clone(), self.storage.clone(), self.hdf5.clone())
     }
 }
 
@@ -468,9 +350,9 @@ impl TypedArray {
         shape: Vec<u64>,
         dims: Option<Vec<String>>,
         storage: Storage,
-        heap: Option<Arc<Heap>>,
+        hdf5: Option<Arc<Elements>>,
     ) -> TypedArray {
-        TypedArray { path, ty, shape, dims, storage, heap, last: Mutex::new(None) }
+        TypedArray { path, ty, shape, dims, storage, hdf5, last: Mutex::new(None) }
     }
 
     /// Its element type.
@@ -545,8 +427,8 @@ impl TypedArray {
         Ok(match d {
             Decoded::Strings(s) => TypedValues::Str(s),
             Decoded::Bytes(b) if self.ty == ElementType::Str => {
-                let heap = self.heap.as_ref().ok_or_else(|| Error::format(format!("'{}': strings without a heap", self.path)))?;
-                TypedValues::Str(heap.strings(&b, &self.path)?)
+                let hdf5 = self.hdf5.as_ref().ok_or_else(|| Error::format(format!("'{}': strings without a heap", self.path)))?;
+                TypedValues::Str(hdf5.strings(&b, &self.path)?)
             }
             Decoded::Bytes(b) => TypedValues::from_le(self.ty, &b),
         })
@@ -570,9 +452,10 @@ impl TypedArray {
                 let stored = stored.bytes(0..stored.len())?;
                 match *codec {
                     Codec::Raw => Decoded::Bytes(stored.into_owned()),
-                    Codec::Hdf5 { shuffle, deflate } => {
-                        let raw = if deflate { inflate(&stored, bytes, what)? } else { stored.into_owned() };
-                        Decoded::Bytes(if shuffle { unshuffle(&raw, self.ty.bytes() as usize) } else { raw })
+                    Codec::Hdf5 => {
+                        let hdf5 =
+                            self.hdf5.as_ref().ok_or_else(|| Error::format(format!("'{what}': HDF5 chunks without their dataset")))?;
+                        Decoded::Bytes(hdf5.decode(c, &stored, what)?)
                     }
                     Codec::Zstd => Decoded::Bytes(unzstd(&stored, what)?),
                     Codec::VlenUtf8 { zstd } => {
@@ -604,15 +487,6 @@ mod tests {
         // RFC 3720, B.4: 32 bytes of zeros.
         assert_eq!(crc32c(&[0u8; 32]), 0x8A91_36AA);
         assert_eq!(crc32c(b"123456789"), 0xE306_9283);
-    }
-
-    #[test]
-    fn shuffle_is_undone() {
-        let b: Vec<u8> = (0..23).collect();
-        for size in [1, 2, 4, 8] {
-            assert_eq!(unshuffle(&shuffle(&b, size), size), b);
-        }
-        assert_eq!(shuffle(&[1, 2, 3, 4], 2), [1, 3, 2, 4]);
     }
 
     #[test]

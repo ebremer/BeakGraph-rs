@@ -125,6 +125,15 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- HDF5 is read and written by Multara's library (`multara-hdf5`, in a checkout of Multara beside this
+  one), not by code of our own: every file HDF5 1.0 to 2.0 writes is read - each superblock, object
+  header and group, 2-, 4- and 8-byte addresses, the six indexes of chunks, HDF5's filters, a typed
+  array chunked by an old B-tree or with chunks that skip a filter - and its metadata checksums are
+  checked everywhere, its allocations bounded. A dataset's bytes are still where they lie in the mapped
+  file, or a range of a remote one; a typed array's chunks are still decoded one at a time. A dataset
+  that was never written can no longer make a store ask for more memory than its file has bytes. Stores
+  are written in Falcon's layout, so raw typed arrays are the reference's bytes as before. Rust 1.97 is
+  needed, which Multara asks for (was 1.87, and 1.89 for the command line).
 - The endpoint types HDF files as IANA has them, registered by The HDF Group on 2026-03-17:
   `application/vnd.hdfgroup.hdf5` (`.h5`, `.hdf5`) and `application/vnd.hdfgroup.hdf4` (`.h4`, `.hdf`), in
   place of `application/x-hdf5` and `application/x-hdf`, which never were registered; so does the

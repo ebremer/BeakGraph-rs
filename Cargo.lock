@@ -33,6 +33,9 @@ dependencies = [
  "indexmap",
  "json-event-parser",
  "memmap2",
+ "multara-core",
+ "multara-hdf5",
+ "multara-io",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -298,6 +301,58 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "multara-array"
+version = "0.0.0"
+dependencies = [
+ "multara-core",
+ "multara-io",
+ "multara-math",
+]
+
+[[package]]
+name = "multara-codecs"
+version = "0.0.0"
+dependencies = [
+ "multara-core",
+ "multara-io",
+ "zlib-rs",
+]
+
+[[package]]
+name = "multara-core"
+version = "0.0.0"
+dependencies = [
+ "multara-io",
+]
+
+[[package]]
+name = "multara-hdf5"
+version = "0.0.0"
+dependencies = [
+ "multara-array",
+ "multara-codecs",
+ "multara-core",
+ "multara-io",
+ "multara-math",
+ "serde_json",
+]
+
+[[package]]
+name = "multara-io"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "multara-math"
+version = "0.0.0"
+dependencies = [
+ "multara-core",
+ "multara-io",
 ]
 
 [[package]]
@@ -846,6 +901,12 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

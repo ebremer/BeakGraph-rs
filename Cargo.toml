@@ -7,7 +7,7 @@ default-members = ["crates/beakgraph", "crates/beakgraph-cli", "crates/beakgraph
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.97"
 license = "MIT"
 authors = ["Erich Bremer"]
 repository = "https://github.com/ebremer/BeakGraph-rs"

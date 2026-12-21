@@ -62,10 +62,8 @@ pub(crate) enum NodeKind {
 pub(crate) enum TypedPlace {
     /// Not yet written.
     Open,
-    /// HDF5, contiguous: the address of its elements (undefined when it has none) and their bytes.
-    Contiguous { address: u64, size: u64 },
-    /// HDF5, chunked by rows: the chunk's shape, and each chunk's address and stored bytes, in order.
-    Chunked { chunk: Vec<u64>, chunks: Vec<(u64, u64)> },
+    /// HDF5: where Multara's writer put it, which it describes itself.
+    Hdf5,
     /// Zarr: the chunk shape (a shard's, when sharded) and the keys of the chunk files written.
     Zarr { chunk: Vec<u64>, inner: Option<Vec<u64>>, keys: Vec<String> },
 }
@@ -75,8 +73,6 @@ pub(crate) enum TypedPlace {
 pub(crate) struct Node {
     /// The path below the root, `.BG/dictionary/graphs`; empty for the root.
     pub path: String,
-    /// The last segment of the path.
-    pub name: String,
     pub kind: NodeKind,
     /// In the order they were set.
     pub attrs: Vec<(String, AttrValue)>,
@@ -86,6 +82,11 @@ pub(crate) struct Node {
 
 /// Where a container puts what a writer hands over.
 pub(crate) trait Sink {
+    /// The group at `path` was created: before what is in it, in the order the writer makes them.
+    fn group(&mut self, path: &str) -> Result<()> {
+        let _ = path;
+        Ok(())
+    }
     /// Stores the bytes of the array at `path`, and returns the note to keep with the node.
     fn put_array(&mut self, path: &str, bytes: &[u8]) -> Result<u64>;
     /// As [`Sink::put_array`], the bytes the `len` of the file `file`, which
@@ -132,7 +133,7 @@ impl StoreWriter {
             Container::Zarr => Box::new(zarr::ZarrSink::create(dest, false)?),
             Container::ZarrZip => Box::new(zarr::ZarrSink::create(dest, true)?),
         };
-        let root = Node { path: String::new(), name: String::new(), kind: NodeKind::Group, attrs: Vec::new(), children: Vec::new() };
+        let root = Node { path: String::new(), kind: NodeKind::Group, attrs: Vec::new(), children: Vec::new() };
         Ok(StoreWriter {
             container,
             nodes: vec![root],
@@ -170,7 +171,10 @@ impl StoreWriter {
             return Err(Error::invalid(format!("'/{parent_path}' is an array and cannot hold '{name}'")));
         }
         let i = self.nodes.len();
-        self.nodes.push(Node { path: path.to_owned(), name: name.to_owned(), kind, attrs: Vec::new(), children: Vec::new() });
+        if kind == NodeKind::Group {
+            self.sink.group(path)?;
+        }
+        self.nodes.push(Node { path: path.to_owned(), kind, attrs: Vec::new(), children: Vec::new() });
         self.nodes[parent].children.push(i);
         self.by_path.insert(path.to_owned(), i);
         Ok(i)

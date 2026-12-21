@@ -2,9 +2,8 @@
 name = "beakgraph-cli"
 version.workspace = true
 edition.workspace = true
-# 1.89, not the workspace's 1.87: on x86_64 and aarch64 it takes the library's "https", whose
-# graviola needs 1.89.
-rust-version = "1.89"
+# The workspace's: the library's HDF5 (Multara's) asks for 1.97, more than its "https" (graviola) needs.
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Command-line tool for BeakGraph stores: convert, export, query, serve, verify"

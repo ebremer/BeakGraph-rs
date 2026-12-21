@@ -9,7 +9,7 @@ The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v6, o
 sequences, which are off unless [turned on](#rdf-array)). Stores written by the
 Java reference are read here, and stores written here are read by the Java reference: its
 `-verify -deep` passes on them and its `-export` gives the source back. There is no C library
-underneath: HDF5, Zarr, ZIP and zstd are all Rust.
+underneath: HDF5 (Multara's `multara-hdf5`), Zarr, ZIP and zstd are all Rust.
 
 The project's site, with the compatibility matrix and the performance against the Java reference, is
 <https://ebremer.github.io/BeakGraph-rs/> (from [`docs/`](https://github.com/ebremer/BeakGraph-rs/tree/main/docs)).
@@ -27,7 +27,7 @@ state of it, step by step.
 
 | | |
 |---|---|
-| Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5 |
+| Containers | HDF5, Zarr v3 directory store, Zarr in one ZIP archive: read and written. A Zarr tree or archive written here is the reference's byte for byte; an HDF5 file written here is read by the reference and by libhdf5, its raw typed arrays the reference's bytes. HDF5 is read and written by Multara's library, which reads every layout and index HDF5 writes, and HDF5's own filters |
 | Reading | every dictionary row (IRIs, blank nodes, literals of every kind, RDF 1.2 triple terms, RDF-array sequences), both indexes, every pattern shape on ids or on terms, counts off the index, relative IRIs against the URL a store is served from; a store at an `http://` or `https://` URL read in place by range requests, as the reference reads one (an HDF5 file by its ranges, a Zarr store by its keys; TLS by [rustls](https://crates.io/crates/rustls) on a pure-Rust provider, the `https` feature, on x86-64 and AArch64), a failed read an error at every level, ids included |
 | Term order | the format's total order on terms (ids are ranks in it), checked against the reference pair by pair |
 | Parsing | Turtle and TriG (RDF 1.2: triple terms, reified triples, annotations, base directions; a collection is an `rdf:first`/`rdf:rest` list, or with `-rdfarray true` one sequence term, as in the reference), N-Triples and N-Quads, RDF/XML (RDF 1.2, on an XML reader of its own), JSON-LD 1.1 (contexts by reference from the tree of sources, and from the network with `-jsonLdRemote`, as the reference loads them); Turtle, TriG and RDF/XML read as streams; each also `.gz`, or the one document of a `.zip` |
@@ -60,8 +60,9 @@ saves, are `cargo run --release -p beakgraph --features endpoint --example fuzz 
 benchmarks, the operations of the reference's JMH benchmarks on its synthetic store, are
 `cargo run --release -p beakgraph --features sparql --example bench -- --help`.
 
-Rust 1.87 or later for the library; 1.89 for the command line and for the library's `https` feature,
-whose graviola needs it. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
+Rust 1.97 or later, which Multara's HDF5 library asks for; it is found in a checkout of
+[Multara](https://github.com/ebremer/Multara) beside this one (`../../projects/Multara` from the
+workspace), until it is published. With `BEAKGRAPH_REF_JAR` set to the reference's jar (and Java 25 on the path) the
 tests also run the reference over every store they write:
 
 ```

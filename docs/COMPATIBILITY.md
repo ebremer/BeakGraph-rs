@@ -23,7 +23,7 @@ writes format v6; on, v7 or v8. `rdf_array.rs` holds what the option changes, an
 
 | Container | Read | Written | Tested |
 |---|---|---|---|
-| HDF5 | yes | yes | `containers.rs`: the tree read from the reference's HDF5 file equals the one from its Zarr copy. `libhdf5.rs`: the reference's stores rewritten by libhdf5, in its oldest and newest layouts, read as the reference's. `writer_parity.rs`. `cargo ci readers`: libhdf5 (h5py) reads ours as it reads the reference's - every object, type, shape, chunk layout, filter, attribute and byte, but the zstd frames |
+| HDF5 | yes, every layout HDF5 writes (Multara's `multara-hdf5`) | yes, in Falcon's layout | `containers.rs`: the tree read from the reference's HDF5 file equals the one from its Zarr copy. `libhdf5.rs`: the reference's stores rewritten by libhdf5, in its oldest and newest layouts, read as the reference's. `writer_parity.rs`. `cargo ci readers`: libhdf5 (h5py) reads ours as it reads the reference's - every object, type, shape, chunk layout, filter, attribute and byte, but the zstd frames |
 | Zarr v3 directory | yes | yes | `container_writers.rs`: our Zarr tree is the reference's file for file where no zstd frame is involved. `cargo ci readers`: zarr-python reads ours as it reads the reference's |
 | Zarr in one ZIP archive | yes | yes | `containers.rs`, `container_writers.rs`; `cargo ci zip64`: a store read from past 4 GiB of an archive, by our reader and by Python's `zipfile` |
 | Any of them over `http:` / `https:` | yes, in place by range requests | - | `remote.rs`, `https.rs`; `endpoint.rs` (*ref*): the reference's reader opens stores over HTTP from our endpoint |

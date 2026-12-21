@@ -36,7 +36,7 @@ library's API may still change. Reading is complete for the canonical format.
 
 ## Getting it
 
-From source, with Rust 1.89 or later (1.87 for the library alone):
+From source, with Rust 1.97 or later, and a checkout of [Multara](https://github.com/ebremer/Multara) beside it:
 
 ```
 git clone https://github.com/ebremer/BeakGraph-rs

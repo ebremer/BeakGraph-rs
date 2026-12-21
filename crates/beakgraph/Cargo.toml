@@ -45,6 +45,11 @@ rustls-graviola = { version = "0.4", optional = true }
 graviola = { version = "0.4", optional = true }
 webpki-roots = { version = "1", optional = true }
 quick-xml = { version = "0.42", optional = true }
+# The HDF5 container (SPEC §3): Multara's reader and writer, pure Rust, without its other codecs.
+# A path into the Multara checkout beside this one until Multara is published; the version is for then.
+multara-hdf5 = { path = "../../../../projects/Multara/formats/hdf5", version = "0.0.0", default-features = false }
+multara-core = { path = "../../../../projects/Multara/common/core", version = "0.0.0" }
+multara-io = { path = "../../../../projects/Multara/common/io", version = "0.0.0" }
 
 [features]
 oxrdf = ["dep:oxrdf"]

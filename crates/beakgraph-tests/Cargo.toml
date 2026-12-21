@@ -2,8 +2,7 @@
 name = "beakgraph-tests"
 version = "0.0.0"
 edition.workspace = true
-# 1.89, as the command line's: it takes the library's "https" where graviola builds.
-rust-version = "1.89"
+rust-version.workspace = true
 license.workspace = true
 description = "The library's integration tests: against testdata/'s fixtures and the Java reference"
 # Never published: the tests read the fixtures of ../../testdata, which no package holds. They are a
