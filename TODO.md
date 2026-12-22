@@ -1053,8 +1053,8 @@ cannot be found.
       500, as the reference sends it). `tests/graph_answers.rs`: 41 answers in N-Triples, Turtle, JSON-LD
       but where Jena's random blank labels order it, and RDF/XML but where they do; and 15 more in RDF/XML
       over a store of what the pretty writer treats apart (`testdata/sparql/graphs/rdfxml`). Where it
-      differs: a triple term in CSV as sparesults spells it; results in every format are written as
-      sparesults writes them - compact, blank nodes by their stored labels - where Jena pretty-prints
+      differs: results in JSON, XML and TSV are written as sparesults writes them (CSV as Jena does,
+      since 2026-12-22) - compact, blank nodes by their stored labels - where Jena pretty-prints
       JSON and XML and labels blank nodes `b0`, `b1`, ... in each answer (`_:B` and the stored label in
       TSV, which the v7 reference answers as the v6 build did not), and compared by their terms. The
       query page is the reference's YASGUI (2026-12-14, `endpoint/page.rs`, `assets/sparql`): its files
@@ -1305,9 +1305,186 @@ cannot be found.
       both and builds each from its package - `beakgraph` 115 files, 3.4 MiB compressed (the query
       page's YASGUI most of it), without
       `tests/`, whose fixtures stay in the repository; `repository` set, so crates.io resolves the
-      README's relative links; the license in each crate; docs.rs with every feature. The library needs
-      Rust 1.87, its `https` and the command line 1.89 (every graviola 0.3 and 0.4 does). Not checked
-      offline: whether the names are free)
+      README's relative links; the license in each crate; docs.rs with every feature. They need Rust
+      1.97 (D10). Not checked offline: whether the names are free)
+
+## Phase 18 - What the review of 2026-12-22 found
+
+What looked wrong on reading was tried on a release build of `7012dec`; what was read and not tried says
+"by the code". In each group the items that matter most come first.
+
+**Wrong answers**
+
+- [x] A count or a group over a nested group counted rows that are not there (`sparql/group.rs`,
+      `Block::of`, which made one flat block of both sides of a join). With `:x :p 5 . :y :q :x . :y :r 7`,
+      `SELECT (COUNT(*) AS ?n) { ?x :p ?c { ?y :q ?x OPTIONAL { ?y :r ?c } } }` answered 1 and so did
+      `{ ?x :p ?c { ?y :q ?x FILTER(?c < 9) } }`; both are 0, as the reference has them. 2026-12-22: each
+      side of a join is a block of its own, and the plan is refused where a filter or an `OPTIONAL` of
+      one names a variable that only the other binds - of the left side as of the right, which had the same
+      fault (`tests/sparql_plans.rs`). A nested group that names only its own is counted on ids as before
+- [x] `SEQ` of more than 64 variables gave internal terms for the first ones (`sparql/stored.rs`,
+      `HOLD`): of 70, six elements were `"1"^^<urn:x-beakgraph:kept>` to `"6"^^...`, with no error.
+      2026-12-22: each argument has a place of its own to keep its term in, so neither how many there are
+      nor what is evaluated between two of them matters (`tests/sparql_array.rs`)
+- [x] CSV: an IRI with a comma or a quote was not quoted (`sparql/results.rs`, `csv_term`):
+      `http://e/Paris,_Texas` was two columns. 2026-12-22: every value is written as the reference's
+      endpoint writes it, checked against its answers: a triple term as TSV spells it, in one field
+      (its parts were quoted one by one), and an empty string as `""`, which an unbound value is not
+- [x] `-spatial` and `-features` reported the derived quads as read: 3 quads "Converted (54 quads)".
+      2026-12-22: `Converted::source_quads` is the store's `numQuads`, on both engines (`tests/spatial.rs`)
+- [ ] A literal written in the query is not kept as written in a `SEQ`: `SEQ("0"^^xsd:int,
+      "01"^^xsd:integer, "1.50"^^xsd:decimal)` gives `"0"^^xsd:integer`, `"1"^^xsd:integer` and
+      `"1.5"^^xsd:decimal`, where the reference keeps all three. Only variables are given to `KEEP`
+      (`sparql/stored.rs`, `seq_arguments`); found while fixing the 64 above
+
+**One request ends or stops the server**
+
+- [ ] A query cancelled, timed out or failing while its rows come from workers never returns
+      (`sparql/parallel.rs`, `InOrder::next_chunk`). `-timeout 1`: 14 of 14 `COUNT`s and `SUM`s over a
+      cross product of 60,000 by 60,000 rows had no answer, 17 threads left waiting for each; as each
+      keeps its connection's place too, 512 of them leave a server that only says 503 (by the code).
+      The library alone does it: cancelled after 1 s, one thread answers at 1.1 s, split it had not at
+      12 s. So does a remote store whose reads begin to fail: a split `SELECT` and a split `GROUP BY`
+      hung where the server said 404 late in the query. Why, for a group: a worker that fails sends its error
+      and takes the next run, its own never marked done; `spareval`'s `GROUP BY` keeps an error and asks
+      for the next row; `next_chunk` then waits in `recv` for that run, and the workers in `moved` for it
+      to pass. A worker that unwinds leaves its run open too. To do: after an error `next_chunk` gives
+      `None`, `stop` set and the workers woken; `stop` set under the lock `moved` waits with; a worker's
+      unwinding caught and sent as its run's error; tests that cancel, and that fail a read, midway
+- [ ] A query nested deep ends the process (`endpoint/http.rs`: a connection's thread has the 2 MiB a
+      thread has by default). 1,000 `(` around an expression, 2 KB of query, or 1,000 `{`, `OPTIONAL {` or
+      `[ ?p`, or 5,000 `!` or `(` in a path: "has overflowed its stack", abort (500 of each answered,
+      2,000 of the last two). Nothing catches it: every client is cut off. To do: refuse it with 400
+      in `parse_query`, before `spargebra` or `sparql/array.rs`'s own parser reads it, its
+      brackets and runs of `!` counted by `array::lex`; a larger stack for these threads
+- [ ] The same by other ways: a WKT constant of `sfIntersects` with 50,000 nested `GEOMETRYCOLLECTION(`
+      (`spatial/wkt.rs`, `collection`; `-spatial` aborts on such a literal too), and an RDF/XML answer
+      that is a chain of 1,000 blank nodes (`export/rdfxml.rs`; 600 answered; JSON-LD and Turtle write
+      30,000). By the code JSON-LD framing (`rdf/jsonld/frame.rs`, `framing`) recurses a node at a time
+- [ ] A handler that panics never gives its connection back (`endpoint/http.rs:488`: `fetch_sub` comes
+      after `serve_connection`, with no guard). `Accept` with many ranges, some `;q=NaN`, panics the sort
+      of `error_page` (`endpoint/service.rs:100`, `partial_cmp(..).unwrap_or(Equal)`, no total order):
+      after 518 such requests every client had 503 until a restart. `total_cmp`, and a `q` that is not
+      finite taken as none; the count taken down in a `Drop`; a `catch_unwind` that answers 500; no
+      `expect("not poisoned")` on locks requests share
+- [ ] Short queries that plan or write without limit, `-timeout` not looked at:
+      - comparisons in one another, `((?a = ?p) = ?p) ...`: each made three copies of
+        (`sparql/temporal.rs`, `rewrite`; `sparql/array.rs`, `Equal`, with RDF-array on). 14 deep, 138
+        bytes, took 5.6 GB and had not answered after 16 s of a 3 s limit. A comparison's operand that
+        is a comparison is never a date: leave it
+      - `SELECT (?a+?a AS ?b) (?b+?b AS ?c) ...` that does not parse: `sparql/syntax.rs`, `reuse`, writes
+        each expression into the next, twice as long each time. 20 of them, 406 bytes: 7.7 s, 723 MB; 23:
+        2.6 GB and no answer in 14 s. Give up past a length
+      - `CONSTRUCT { <urn:a> rdf:_40000000 1 }` as RDF/XML: 6.4 GB for one triple (`export/rdfxml.rs:767`,
+        a table as long as the number). Keep the ordinals sorted instead
+      - `0.000...1 / 1` with 160,000 zeros: 13.3 s (`sparql/numeric.rs`, factors taken out one at a time)
+      - a sequence pattern with gaps against 120 elements: 4 gaps 0.3 s, 5 gaps 6.7 s, 6 more than 30 s
+        (`sparql/seq.rs`, `solve`; no `limits::step`)
+- [ ] `DESCRIBE` is quadratic in what it describes, and outruns `-timeout` (`sparql.rs`, `describe`):
+      `described.contains(term)` for each solution. 15,000, 30,000 and 60,000 resources: 0.8, 2.7 and
+      11.5 s; with `-timeout 3` its 503 came after 12.1 s. `held.insert` already says whether a term is new.
+      The loop over the described never looks at the switch: a `limits::step` in it
+- [ ] A graph answer with many values on one subject and predicate is quadratic, after the time limit
+      has ended: 10,000 and 20,000 values 2.3 and 6.2 s as RDF/XML (`export/rdfxml.rs`, `next_property`,
+      `infinite`), 8.4 s and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples
+- [ ] By the code, no limit looked at or none there: a grouped count off the index (`sparql/fast.rs`,
+      `Tally`); a `SELECT` asked for with the user profile, held whole (`endpoint/mod.rs`, `framed`)
+
+**Data lost**
+
+- [ ] `-query ... -dest` naming the store it reads destroys it (`beakgraph-cli/src/main.rs:500`,
+      `File::create(dest)`): the mapped file is cut to 0 bytes and the process dies of SIGBUS (exit 135).
+      Written in place, it also leaves half an answer over the old file when a query fails midway (by the
+      code). To do: write beside and rename, as `-export` does
+- [ ] One source converted onto a `-dest` that exists replaces it without `-force`
+      (`beakgraph-cli/src/main.rs:934`, the check is made for a directory only): `-src a.nt -dest a.nt`
+      leaves a store where the source was. The reference passes over it, "exists (use -force to
+      rebuild)", for one file too (seen with 0.20.0)
+- [ ] A finished store is deleted when only its last move fails (`container/write.rs`, `commit`: `abort`
+      after any error of `finish`), just after saying "it is kept as mv.h5.tmp". Hours of building, on
+      Windows for a destination another program has open. No `abort` once the store is whole
+- [ ] `-export` of a directory holding `a.h5` and `a.zarr` writes both to `a.nt`, the second over the
+      first, both told as exported, exit 0. Converting refuses the second (`taken`): do so here. An export
+      also replaces a source of that name beside the store (`data.h5` as TTL, `data.ttl`): say so, or refuse
+- [ ] A Zarr store is replaced by removing it, then renaming the new one (`container/zarr/writer.rs:243`):
+      stopped between the two, there is none at its place, only the `.tmp` (by the code). Rename the old one
+      aside, the new one in, then remove the old
+- [ ] Two builds with the disk engine can share a workspace (`writer/spill.rs`, `Workspace::create`: named
+      by process id and a count, `create_dir_all` content with one that is there): two containers, the
+      tool process 1 in each, on one mounted directory (by the code). `create_dir`, and the next name if
+      one is taken
+
+**The endpoint, otherwise**
+
+- [ ] A client's `Host` opens a store again for each value it takes, up to 64 (`endpoint/service.rs`,
+      `Stores`, by path and base), each with caches of its own: 20 requests under one name left 58 MiB,
+      under 20 names 679 MiB, for a store of 2.8 MB. The base belongs to the answer, not to the store:
+      share the open store and its caches among bases
+- [ ] The 30 s a client may "take to send a request" (`READ_TIMEOUT`) is allowed for each read: a byte every
+      9 s held a connection past 45 s, and 512 of those hold the server. A limit for the whole head and body;
+      a limit too on the empty lines before a request and on a chunked body's trailers
+- [ ] A request whose length can be read two ways is answered: two `Content-Length`s that differ,
+      `Content-Length` with `Transfer-Encoding`, `Content-Length: +18` (each 200). RFC 9112 §6.3 asks for
+      400: behind a proxy that reads the other one, a request can be hidden in a body
+- [ ] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400
+- [ ] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
+      loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
+      in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
+      scanning; the time limit starts after the store is opened and the query parsed
+
+**Damaged or hostile files**
+
+- [ ] A Zarr array whose `zarr.json` says 2^62 bytes in chunks of 1 panics on reading, "capacity overflow"
+      (`container/zarr/reader.rs`, `chunks`); by the code a chunk not stored is made as zeros of
+      whatever length is declared. Bound both, as the HDF5 reader does the count
+- [ ] RDF/XML: a parameter entity that names itself (`<!ENTITY % a "&#37;a;"> %a;`) overflows the stack
+      and aborts, a directory's conversion with it (`rdf/xml.rs`, `subset`). Refuse it, as
+      `attribute_value` does "recursive entity reference"
+- [ ] A literal longer than 256 MiB is written and not read: 283 MB converted, reported done, and then
+      "declares 283115520 bytes, more than the 268435456 a term may take", with every query that meets its
+      block. The writer is to refuse what the reader does (`bits/fcd.rs`, `MAX_FRAGMENT_BYTES`; the
+      reference's reader has the same limit, `beakgraph.fcd.maxFragmentBytes`)
+- [ ] `Data::bytes` of an empty range at the end of an array in chunks panics when the last chunk is full
+      (`io.rs:301`, index out of bounds; seen with two chunks of 8 bytes and `16..16`). A sound store
+      does not ask for it; a damaged one can (`bits/fcd.rs`, a block said to start at the buffer's end)
+- [ ] By the code, in a store that is damaged or made to harm:
+      - an unstored chunk of a typed array in HDF5 is made whole, however many rows it declares
+        (`container/typed.rs`, `chunk`)
+      - sequences that each hold the one before twice are written out in full, 2^40 elements from 40
+        (`dict.rs`, `extract`: the depth is limited, not the size)
+      - the element index's three columns are not held to agree in length (`dict.rs:905`)
+      - a class's `mask` is not held to the shape of its `values`, nor its `starts` to int64
+        (`arrays/read.rs`, `PackedClass::open`), and `-verify` reads `shape[1]` of a tensor before looking
+        at its dimensions, so it panics where it is to say FAIL
+      - a count near 2^63 overflows `blocks * DIR_ENTRY` (`bits/blocked.rs`)
+
+**The library and remote stores**
+
+- [ ] The cache of terms counts every sequence and triple term as 512 bytes (`dict.rs`, `term_weight`), so it
+      keeps some 350,000 of them whatever they hold: vectors of 1,536 doubles would fill memory (by the
+      code). Weigh a sequence by its elements
+- [ ] A server that redirects `GET` and answers `HEAD` itself is not read (`remote/mod.rs:480`, `follow`
+      false once `HEAD` was answered): "HTTP 302 reading bytes"
+- [ ] A server that sends an interim response first is not read (`remote/http.rs`): `103 Early Hints` fails
+      with "HTTP 103 asking its size". Pass over every 1xx
+- [ ] A failed remote read panics where an error is promised: from `BeakGraph::graphs`,
+      `Dictionary::entity`, `predicate` and `object`, which are not within `remote::caught`, and from a job
+      of `par::run_all`, whose scope loses what the thread unwound with (by the code; eight failures in
+      split counts all came back as errors)
+- [ ] Remote reads, by the code: the second try may take another kept connection the server has closed
+      (`Client::once`; a new one was meant); a redirect from `https` to `http` is followed without a word; a
+      user and password in a URL are dropped without a word; a response's lines are not limited in
+      number, and one past 64 KiB is cut, its rest read as the next
+
+**The command line and the checks**
+
+- [ ] An argument that is not UTF-8 panics (`main.rs:308`, `std::env::args`; exit 101): a file name on Linux
+      need not be. `args_os`, the paths kept as they are
+- [ ] `cargo ci readers` runs `target/debug/beakgraph` wherever the build went (`xtask/src/main.rs:306`):
+      with `CARGO_TARGET_DIR` set, as `cargo ci --linux` sets it, that is another binary or none (by the
+      code)
+- [ ] The doc comments of `store_stem` and `find_sources` (`beakgraph-cli/src/main.rs`) stand above
+      `run_query` and `Tally`
 
 ---
 

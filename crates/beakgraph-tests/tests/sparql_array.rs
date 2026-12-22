@@ -603,3 +603,41 @@ fn rdf_array_contrib_sparql_suite_over_arrays_only_stores() {
         assert!(failures.is_empty(), "{tag}: {} of {count} tests failed:\n{}", failures.len(), failures.join("\n"));
     }
 }
+
+/// `SEQ` holds the terms it is given however many they are, and whatever is
+/// evaluated between two of them: its first ones, past 64, came back as the
+/// evaluator's stand-ins for them.
+#[test]
+fn a_long_sequence_holds_what_it_is_given() {
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("long-seq-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (source, store) = (dir.join("many.nt"), dir.join("many.h5"));
+    let int = |i: usize| format!("\"{i}\"^^<http://www.w3.org/2001/XMLSchema#int>");
+    let triples: String = (0..100).map(|i| format!("<http://e/s{i}> <http://e/p> {} .\n", int(i))).collect();
+    std::fs::write(&source, triples).unwrap();
+    beakgraph::convert::convert(&[source.as_path()], None, &store, None).unwrap();
+    let bg = BeakGraph::open(&store).unwrap().with_rdf_array(true);
+    let sequences = |q: &str| -> Vec<String> {
+        let QueryResults::Solutions(solutions) = bg.query(q).unwrap() else { panic!("not a SELECT: {q}") };
+        solutions.map(|s| sequence_of(s.unwrap().get("q").unwrap()).unwrap().to_string()).collect()
+    };
+    let list = |of: &dyn Fn(usize) -> String, n: usize| (0..n).map(of).collect::<Vec<_>>();
+    for n in [64, 65, 200] {
+        let variables = list(&|i| format!("?v{i}"), n).join(", ");
+        let binds = list(&|i| format!("BIND({i} AS ?v{i})"), n).join(" ");
+        let got = sequences(&format!("SELECT (SEQ({variables}) AS ?q) {{ {binds} }}"));
+        let elements = list(&|i| i.to_string(), n).join(", ");
+        assert_eq!(got, sequences(&format!("SELECT (SEQ({elements}) AS ?q) {{}}")), "{n}");
+        assert!(!got[0].contains("urn:x-beakgraph:"), "{}", got[0]);
+    }
+    // Stored terms as they are stored, in every row; a sequence in a sequence; and an EXISTS that
+    // makes sequences of its own after the first argument was read.
+    let got = sequences(
+        "SELECT (SEQ(?v, SEQ(?s, ?v), EXISTS { ?t <http://e/p> ?w FILTER(SEQLEN(SEQ(?t, ?w)) = 3) }, ?v) AS ?q) \
+         { ?s <http://e/p> ?v } ORDER BY ?v",
+    );
+    let no = "\"false\"^^<http://www.w3.org/2001/XMLSchema#boolean>";
+    let expected = list(&|i| format!("( {0} ( <http://e/s{i}> {0} ) {no} {0} )", int(i)), 100);
+    assert_eq!(got, expected);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -318,9 +318,14 @@ impl StoreBuilder {
         self
     }
 
-    /// How many quads were added, duplicates included.
+    /// How many quads were added, duplicates and derived ones included.
     pub fn len(&self) -> u64 {
         self.quads.len() as u64
+    }
+
+    /// How many source quads were added, duplicates included: the store's `numQuads`.
+    pub(crate) fn source_quads(&self) -> u64 {
+        self.source_quads
     }
 
     /// Whether no quad was added.

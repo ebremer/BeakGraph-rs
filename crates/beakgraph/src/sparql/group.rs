@@ -58,8 +58,9 @@
 //! `GROUP_CONCAT`, a `GROUP_CONCAT` with an `OPTIONAL` (whose rows may come
 //! in another order than its left join gives them), a `GRAPH`,
 //! a `UNION`, a merged default graph, a pattern after an `OPTIONAL`, a filter
-//! over what an `OPTIONAL` binds, and a variable both predicate and subject
-//! or object.
+//! over what an `OPTIONAL` binds, a group within the block whose filter or
+//! `OPTIONAL` names a variable only what is around it binds (it does not see
+//! that one's values), and a variable both predicate and subject or object.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -77,7 +78,7 @@ use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 use super::XSD_DECIMAL;
 use super::numeric::Number;
 use super::order::Key;
-use super::{Dataset, Node, node_of};
+use super::{Dataset, Node, node_of, walk};
 use crate::BeakGraph;
 use crate::par::FastHasher;
 
@@ -201,38 +202,59 @@ struct Block {
 }
 
 impl Block {
-    fn of(&mut self, pattern: &GraphPattern) -> bool {
+    /// The block `pattern` is; `None` where it is not one.
+    fn of(pattern: &GraphPattern) -> Option<Block> {
         match pattern {
-            GraphPattern::Bgp { patterns } => {
-                // A pattern after an OPTIONAL is joined with its rows, not before them.
-                if !self.optional.is_empty() {
-                    return false;
-                }
-                self.required.extend(patterns.iter().cloned());
-                true
-            }
-            GraphPattern::Join { left, right } => self.of(left) && self.of(right),
+            GraphPattern::Bgp { patterns } => Some(Block { required: patterns.clone(), ..Block::default() }),
+            GraphPattern::Join { left, right } => Block::of(left)?.joined(Block::of(right)?),
             GraphPattern::LeftJoin { left, right, expression: None } => {
-                if !self.of(left) {
-                    return false;
-                }
+                let mut block = Block::of(left)?;
                 match right.as_ref() {
-                    GraphPattern::Bgp { patterns } if !patterns.is_empty() => {
-                        self.optional.push(patterns.clone());
-                        true
-                    }
-                    _ => false,
+                    GraphPattern::Bgp { patterns } if !patterns.is_empty() => block.optional.push(patterns.clone()),
+                    _ => return None,
                 }
+                Some(block)
             }
             GraphPattern::Filter { expr, inner } => {
-                if !self.of(inner) {
-                    return false;
-                }
-                self.filters.push(expr.clone());
-                true
+                let mut block = Block::of(inner)?;
+                block.filters.push(expr.clone());
+                Some(block)
             }
-            _ => false,
+            _ => None,
         }
+    }
+
+    /// The block of this one's rows joined with `right`'s; `None` where it is not one.
+    fn joined(mut self, right: Block) -> Option<Block> {
+        // A pattern after an OPTIONAL is joined with its rows, not before them.
+        if !self.optional.is_empty() || self.is_changed_by(&right) || right.is_changed_by(&self) {
+            return None;
+        }
+        self.required.extend(right.required);
+        self.optional = right.optional;
+        self.filters.extend(right.filters);
+        Some(self)
+    }
+
+    /// Whether a filter or an `OPTIONAL` of this block would see, made one
+    /// block with `other`, a variable that `other` binds and this block's own
+    /// patterns do not. Each side of a join is a group of its own, evaluated
+    /// before the join: in `{ ?x :p ?c { ?y :q ?x FILTER(?c < 9) } }` the
+    /// filter's `?c` is unbound and there is no row, and in
+    /// `{ ?x :p ?c { ?y :q ?x OPTIONAL { ?y :r ?c } } }` a row whose two `?c`
+    /// differ is none.
+    fn is_changed_by(&self, other: &Block) -> bool {
+        let mut own: HashSet<Variable> = HashSet::new();
+        let mut theirs: HashSet<Variable> = HashSet::new();
+        self.required.iter().for_each(|t| walk::triple_variables(t, &mut |v| _ = own.insert(v.clone())));
+        other.required.iter().chain(other.optional.iter().flatten()).for_each(|t| {
+            walk::triple_variables(t, &mut |v| _ = theirs.insert(v.clone()));
+        });
+        let mut changed = false;
+        let mut read = |v: &Variable| changed |= !own.contains(v) && theirs.contains(v);
+        self.optional.iter().flatten().for_each(|t| walk::triple_variables(t, &mut read));
+        self.filters.iter().for_each(|e| walk::expression_variables(e, &mut read));
+        changed
     }
 }
 
@@ -341,10 +363,7 @@ fn plan_from(
     dataset: &Dataset<'_>,
     seed: Option<&Variable>,
 ) -> crate::Result<Option<Plan>> {
-    let mut block = Block::default();
-    if !block.of(inner) || block.required.is_empty() {
-        return Ok(None);
-    }
+    let Some(mut block) = Block::of(inner).filter(|b| !b.required.is_empty()) else { return Ok(None) };
     let graph = match dataset.state.default.as_slice() {
         [] => None,
         [g] => Some(*g),

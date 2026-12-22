@@ -373,6 +373,59 @@ fn grouped_counts_over_joins_on_ids() {
     );
 }
 
+/// A group within the block a count is over is a group of its own: its filter
+/// and its `OPTIONAL` do not see a variable only what is around it binds, on
+/// either side of the join. The counts were of rows that are not there; these
+/// are the reference's, and the rows of `SELECT *`. A group that names only its
+/// own variables is still counted on ids.
+#[test]
+fn a_group_within_a_counted_block_does_not_see_what_is_around_it() {
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("counted-scopes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (source, store) = (dir.join("scopes.ttl"), dir.join("scopes.h5"));
+    std::fs::write(
+        &source,
+        "@prefix : <http://e/> .\n:x :p 5 . :y :q :x ; :r 7 .\n:x2 :p 6 . :y2 :q :x2 ; :r 6 .\n:x3 :p 8 . :y3 :q :x3 .\n",
+    )
+    .unwrap();
+    beakgraph::convert::convert(&[source.as_path()], None, &store, None).unwrap();
+    let bg = BeakGraph::open(&store).unwrap();
+    let cases = [
+        // The OPTIONAL's ?c is joined with the outer one: 5 is not 7, 6 is 6, and :y3 has none.
+        ("{ ?x :p ?c { ?y :q ?x OPTIONAL { ?y :r ?c } } }", 2, false),
+        ("{ { ?y :q ?x OPTIONAL { ?y :r ?c } } ?x :p ?c }", 2, false),
+        // The filter's ?c is unbound: no row.
+        ("{ ?x :p ?c { ?y :q ?x FILTER(?c < 9) } }", 0, false),
+        ("{ { ?y :q ?x FILTER(?c < 9) } ?x :p ?c }", 0, false),
+        ("{ ?x :p ?c { { ?y :q ?x FILTER(?c < 9) } ?y :r ?d } }", 0, false),
+        // Bound within it too, or read outside it: as in one block.
+        ("{ ?x :p ?c { ?x :p ?c FILTER(?c < 6) } }", 1, true),
+        ("{ ?x :p ?c { ?y :q ?x } FILTER(?c < 9) }", 3, true),
+        ("{ ?x :p ?c { ?y :q ?x OPTIONAL { ?y :r ?d } } }", 3, true),
+    ];
+    let mut failures = Vec::new();
+    for (pattern, count, on_ids) in cases {
+        let q = format!("PREFIX : <http://e/> SELECT (COUNT(*) AS ?n) {pattern}");
+        let expected = format!("n\n\"{count}\"^^<http://www.w3.org/2001/XMLSchema#integer>");
+        for plain in [true, false] {
+            let got = answer(&bg, &q, plain);
+            if got != expected {
+                failures.push(format!("plain {plain}: {q}\n{got}"));
+            }
+        }
+        let rows = answer(&bg, &format!("PREFIX : <http://e/> SELECT * {pattern}"), false);
+        if rows.lines().skip(1).filter(|l| !l.is_empty()).count() != count {
+            failures.push(format!("{pattern}\n{rows}"));
+        }
+        let plan = bg.explain(&bg.parse_query(&q).unwrap(), &QueryOptions::default()).unwrap();
+        if plan.contains("urn:x-beakgraph:fast#") != on_ids {
+            failures.push(format!("on ids is not {on_ids}: {q}\n{plan}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// `SUM`, `AVG`, `MIN` and `MAX` over joins, on ids in workers: the answers
 /// spareval's plan gives - exact totals, Jena's averages, the stored term
 /// `SUM` of one value and `MIN` and `MAX` give, an unbound value failing the

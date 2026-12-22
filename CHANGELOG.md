@@ -111,6 +111,14 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- A count or a group over a block with a nested group in it (`{ ?x :p ?c { ?y :q ?x FILTER(?c < 9) } }`,
+  or an `OPTIONAL { ?y :r ?c }` there) let the nested group see the variables around it, and counted rows
+  that are not there. Such a block is left to the evaluator, unless the nested group names only its own.
+- `SEQ` of more than 64 variables gave internal terms (`urn:x-beakgraph:kept`) in place of the first ones.
+- CSV results are quoted as Jena quotes them: an IRI with a comma or a quote in it is one field, a triple
+  term is one field, spelled as in TSV, and an empty string is `""`, apart from an unbound value.
+- `Converted::source_quads`, which the CLI prints, no longer counts the quads `-spatial` and `-features`
+  derive.
 - A copy of a Zarr store (`copy_store`, and a store converted to another container) kept a raw array
   of strings raw: it was sharded and compressed, as if the source's were, since an array of strings
   counted as compressed whenever it had a codec at all.

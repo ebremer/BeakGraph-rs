@@ -34,6 +34,30 @@ fn built(name: &str, options: &BuildOptions) -> BeakGraph {
     BeakGraph::open(&dest).unwrap()
 }
 
+/// What a build says it read is what it read, on either engine: not the
+/// spatial index's quads, nor the features', which it derives.
+#[test]
+fn derived_quads_are_not_counted_as_read() {
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("spatial-counted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = testdata("geo.trig");
+    let convert = |name: &str, derived: bool, disk: bool| {
+        let mut o = BuildOptions::default();
+        (o.spatial, o.features) = (derived, derived);
+        o.disk = disk.then(beakgraph::writer::DiskOptions::default);
+        let dest = dir.join(name);
+        let read = convert_with(&[source.as_path()], None, &dest, None, &o).unwrap().source_quads;
+        assert_eq!(BeakGraph::open(&dest).unwrap().num_quads(), read as i64, "{name}");
+        read
+    };
+    let read = convert("plain.h5", false, false);
+    assert!(read > 0);
+    for (name, derived, disk) in [("memory.h5", true, false), ("disk.h5", true, true), ("disk-plain.h5", false, true)] {
+        assert_eq!(convert(name, derived, disk), read, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const HAL: &str = "https://halcyon.is/ns/";
 
 /// The reference's features of a fixture: subject (`_:` for a blank node), name, lexical form.

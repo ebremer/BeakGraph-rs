@@ -271,6 +271,11 @@ impl DiskStoreBuilder {
         self.rows
     }
 
+    /// How many source quads were added, duplicates included: the store's `numQuads`.
+    pub(crate) fn source_quads(&self) -> u64 {
+        self.source_quads
+    }
+
     /// Whether no quad was added.
     pub fn is_empty(&self) -> bool {
         self.rows == 0

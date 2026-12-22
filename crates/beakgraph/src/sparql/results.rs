@@ -2,8 +2,10 @@
 //!
 //! The writers write what `sparesults` writes - the same events through the
 //! same XML writer, the bytes its JSON serializer writes (a row at a time
-//! here, held to it by the tests), the same CSV and TSV - and add what it has no
-//! term for: a sequence (SPARQL-array's results formats, the reference's
+//! here, held to it by the tests), the same TSV - but for CSV, where every value
+//! is quoted as Jena quotes it: an IRI with a comma, which `sparesults` leaves
+//! two fields, an empty string, and a triple term, in one field. They add what
+//! it has no term for: a sequence (SPARQL-array's results formats, the reference's
 //! `RDFARRY.md` §1 item 9), `{"type": "seq", "value": [...]}` in JSON with
 //! `{"type": "undef"}` for an empty slot, `<seq>` in XML with `<unbound/>`,
 //! one cell in CSV, the Turtle spelling in TSV.
@@ -367,18 +369,17 @@ fn csv_term(out: &mut String, term: &ox::Term) {
         return csv_escaped(out, &cell);
     }
     match term {
-        ox::Term::NamedNode(n) => out.push_str(n.as_str()),
+        ox::Term::NamedNode(n) => csv_escaped(out, n.as_str()),
         ox::Term::BlankNode(b) => {
             out.push_str("_:");
             out.push_str(b.as_str());
         }
         ox::Term::Literal(l) => csv_escaped(out, l.value()),
-        ox::Term::Triple(t) => {
-            csv_term(out, &t.subject.clone().into());
-            out.push(' ');
-            csv_term(out, &t.predicate.clone().into());
-            out.push(' ');
-            csv_term(out, &t.object);
+        // Its spelling in TSV, in one field.
+        ox::Term::Triple(_) => {
+            let mut cell = String::new();
+            tsv_term(&mut cell, term);
+            csv_escaped(out, &cell);
         }
     }
 }
@@ -411,8 +412,10 @@ fn csv_stored(out: &mut String, term: Option<&Term>) {
     }
 }
 
+/// `s` as a field, as Jena's `csvSafe` makes it: quoted where it would be
+/// read as more than one, and where it is empty, as an unbound variable's is.
 fn csv_escaped(out: &mut String, s: &str) {
-    if s.bytes().any(|c| matches!(c, b'"' | b',' | b'\n' | b'\r')) {
+    if s.is_empty() || s.bytes().any(|c| matches!(c, b'"' | b',' | b'\n' | b'\r')) {
         out.push('"');
         out.push_str(&s.replace('"', "\"\""));
         out.push('"');

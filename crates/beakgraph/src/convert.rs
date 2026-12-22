@@ -145,10 +145,11 @@ impl Builder {
         }
     }
 
-    fn len(&self) -> u64 {
+    /// The quads added, but for the derived ones.
+    fn source_quads(&self) -> u64 {
         match self {
-            Builder::Memory(b) => b.len(),
-            Builder::Disk(b) => b.len(),
+            Builder::Memory(b) => b.source_quads(),
+            Builder::Disk(b) => b.source_quads(),
         }
     }
 
@@ -225,7 +226,7 @@ pub fn convert_with(
         }
         Ok(())
     })?;
-    let converted = Converted { source_quads: builder.len() };
+    let converted = Converted { source_quads: builder.source_quads() };
     if let Some(stats) = stats {
         for quad in stats.quads() {
             builder.add_derived(&quad)?;

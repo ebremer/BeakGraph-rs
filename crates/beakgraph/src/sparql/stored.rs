@@ -33,10 +33,11 @@
 //! A term kept goes back to the evaluator as a literal of the datatype
 //! [`KEPT`], which nothing in it reads, and the dataset makes it the term
 //! again when it is bound ([`Kept`]): `spareval` would make the term it is
-//! given a value again.
+//! given a value again. One given to `SEQ` is read when `SEQ` has all its
+//! arguments, so each argument has a place of its own to keep it in.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
@@ -61,10 +62,10 @@ pub(super) const KEEPS: &str = "urn:x-beakgraph:keeps";
 pub(super) const CAST: &str = "urn:x-beakgraph:cast";
 /// `LEXICAL(e, T)`: the lexical form of [`CAST`]'s literal, a string.
 pub(super) const LEXICAL: &str = "urn:x-beakgraph:lexical";
-/// `KEEP(e)`: the term `e` was given as, kept (`SEQ`'s arguments).
+/// `KEEP(e, n)`: the term `e` was given as, kept in the place `n` (`SEQ`'s arguments).
 pub(super) const KEEP: &str = "urn:x-beakgraph:keep";
-/// The datatype of a kept term's stand-in: its lexical form is the number
-/// [`Kept`] holds it by.
+/// The datatype of a kept term's stand-in: its lexical form is the number or
+/// the place [`Kept`] holds it by.
 pub(super) const KEPT: &str = "urn:x-beakgraph:kept";
 /// The datatype of what stands for no value in [`SAMPLE`]'s argument.
 const NONE: &str = "urn:x-beakgraph:none";
@@ -115,12 +116,12 @@ pub(super) const STRING: &str = "urn:x-beakgraph:string";
 /// Rewrites `query` (see the module's documentation); says whether it now
 /// reads stored literals, with [`MIN`], [`MAX`], [`SAMPLE`] or [`CAST`].
 pub(super) fn query(query: &mut Query) -> bool {
-    let mut exact = false;
+    let (mut exact, mut places) = (false, 0);
     walk::patterns(walk::pattern_of(query), &mut |p| {
         walk::own_expressions(p, &mut |e| {
             walk::expressions(e, &mut |e| {
                 unary_plus(e);
-                exact |= lexical_reads(e) | seq_arguments(e);
+                exact |= lexical_reads(e) | seq_arguments(e, &mut places);
             })
         });
         match p {
@@ -222,8 +223,9 @@ fn lexical_reads(e: &mut Expression) -> bool {
     true
 }
 
-/// `SEQ(..., ?v, ...)` made into `SEQ(..., KEEP(?v), ...)`; says whether it was one.
-fn seq_arguments(e: &mut Expression) -> bool {
+/// `SEQ(..., ?v, ...)` made into `SEQ(..., KEEP(?v, n), ...)`, `n` a place of
+/// its own among the query's (`places`, those taken); says whether it was one.
+fn seq_arguments(e: &mut Expression, places: &mut u64) -> bool {
     let Expression::FunctionCall(Function::Custom(f), args) = e else { return false };
     if f.as_str() != super::seq::MAKE {
         return false;
@@ -236,7 +238,8 @@ fn seq_arguments(e: &mut Expression) -> bool {
             a => a,
         };
         if matches!(a, Expression::Variable(_)) {
-            *a = call(KEEP, vec![a.clone()]);
+            *a = call(KEEP, vec![a.clone(), Expression::Literal(ox::Literal::from(*places))]);
+            *places += 1;
             any = true;
         }
     }
@@ -261,29 +264,48 @@ fn none() -> ox::Literal {
     ox::Literal::new_typed_literal("", ox::NamedNode::new_unchecked(NONE))
 }
 
-/// Terms kept for the dataset to bind, by the number their stand-in holds: a
-/// few, since one is bound as soon as it is given (an aggregate's when its
-/// group is done, a cast's when its row is).
+/// Terms kept, by what their stand-in holds: for the dataset to bind, a few,
+/// by number, since one is bound as soon as it is given (an aggregate's when
+/// its group is done, a cast's when its row is); for `SEQ` to read, one in the
+/// place of each of its arguments, however many it has and whatever is
+/// evaluated between two of them.
 #[derive(Clone, Default)]
-pub(super) struct Kept(Arc<Mutex<Ring>>);
+pub(super) struct Kept(Arc<Mutex<Held>>);
 
-/// The number last given, and the terms kept under the last few.
-type Ring = (u64, VecDeque<(u64, ox::Term)>);
+#[derive(Default)]
+struct Held {
+    /// The number last given.
+    last: u64,
+    /// The terms kept under the last few numbers.
+    ring: VecDeque<(u64, ox::Term)>,
+    /// The term last kept in each place.
+    places: HashMap<String, ox::Term>,
+}
 
-/// How many terms [`Kept`] holds.
+/// How many terms [`Kept`] holds by number.
 const HOLD: usize = 64;
+
+/// What begins a stand-in that names a place, not a number.
+const PLACE: char = '#';
 
 impl Kept {
     /// The stand-in of `term`.
     pub(super) fn keep(&self, term: ox::Term) -> ox::Term {
-        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (last, ring) = &mut *kept;
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Held { last, ring, .. } = &mut *held;
         *last += 1;
         if ring.len() == HOLD {
             ring.pop_front();
         }
         ring.push_back((*last, term));
         ox::Literal::new_typed_literal(last.to_string(), ox::NamedNode::new_unchecked(KEPT)).into()
+    }
+
+    /// The stand-in of `term`, kept in the place `place` until another is.
+    fn keep_in(&self, place: &str, term: ox::Term) -> ox::Term {
+        let name = format!("{PLACE}{place}");
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).places.insert(name.clone(), term);
+        ox::Literal::new_typed_literal(name, ox::NamedNode::new_unchecked(KEPT)).into()
     }
 
     /// The term `t` stands in for, if it is a stand-in, else `t`.
@@ -294,11 +316,14 @@ impl Kept {
         }
     }
 
-    /// The term kept under the number `n`.
+    /// The term kept under the number `n`, or in the place it names.
     pub(super) fn get(&self, n: &str) -> Option<ox::Term> {
+        let held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if n.starts_with(PLACE) {
+            return held.places.get(n).cloned();
+        }
         let n: u64 = n.parse().ok()?;
-        let kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        kept.1.iter().find(|(k, _)| *k == n).map(|(_, t)| t.clone())
+        held.ring.iter().find(|(k, _)| *k == n).map(|(_, t)| t.clone())
     }
 }
 
@@ -343,8 +368,8 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
     });
     let (last, kept) = (Arc::clone(slot), kept.clone());
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(KEEP), move |args| {
-        let [arg] = args else { return None };
-        Some(kept.keep(exact_term(&last, arg).unwrap_or_else(|| arg.clone())))
+        let [arg, ox::Term::Literal(place)] = args else { return None };
+        Some(kept.keep_in(place.value(), exact_term(&last, arg).unwrap_or_else(|| arg.clone())))
     })
 }
 

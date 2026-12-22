@@ -256,7 +256,8 @@ pub(super) fn expression_variables(e: &Expression, f: &mut dyn FnMut(&Variable))
     }
 }
 
-fn triple_variables(t: &TriplePattern, f: &mut dyn FnMut(&Variable)) {
+/// Calls `f` on each variable of `t`, as often as it is there.
+pub(super) fn triple_variables(t: &TriplePattern, f: &mut dyn FnMut(&Variable)) {
     term_variables(&t.subject, f);
     if let NamedNodePattern::Variable(v) = &t.predicate {
         f(v);
