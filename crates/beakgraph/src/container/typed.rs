@@ -385,14 +385,14 @@ impl TypedArray {
     /// Chunk `c`, decoded: the elements of its rows, as many as a whole chunk
     /// holds (of a Zarr array, those of the rows inside it).
     fn chunk(&self, c: usize) -> Result<Arc<Decoded>> {
-        if let Some((at, d)) = &*self.last.lock().expect("the chunk cache")
+        if let Some((at, d)) = &*self.last.lock().unwrap_or_else(|e| e.into_inner())
             && *at == c
         {
             return Ok(Arc::clone(d));
         }
         if let Storage::Zarr { rows, array, .. } = &self.storage {
             let decoded = Arc::new(self.zarr_chunk(array, c as u64 * rows, *rows)?);
-            *self.last.lock().expect("the chunk cache") = Some((c, Arc::clone(&decoded)));
+            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((c, Arc::clone(&decoded)));
             return Ok(decoded);
         }
         let Storage::Chunks { rows, chunks, codec } = &self.storage else { unreachable!("a chunked array") };
@@ -422,7 +422,7 @@ impl TypedArray {
             return Err(Error::format(format!("'{what}': chunk {c} holds fewer elements than a chunk of {rows} rows")));
         }
         let decoded = Arc::new(decoded);
-        *self.last.lock().expect("the chunk cache") = Some((c, Arc::clone(&decoded)));
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((c, Arc::clone(&decoded)));
         Ok(decoded)
     }
 }

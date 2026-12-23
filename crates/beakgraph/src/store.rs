@@ -58,6 +58,9 @@ pub struct BeakGraph {
     base: Option<Box<str>>,
     /// Whether a query may spell sequences (SPARQL-array).
     rdf_array: bool,
+    /// The stack a query has, in bytes.
+    #[cfg(feature = "sparql")]
+    query_stack: usize,
     /// The graphs each predicate is in, and each predicate with an object: where a read of
     /// several graphs looks.
     holders: Holders,
@@ -193,6 +196,8 @@ impl BeakGraph {
             gpos,
             base: None,
             rdf_array: false,
+            #[cfg(feature = "sparql")]
+            query_stack: crate::sparql::QUERY_STACK,
             holders: Holders::default(),
             #[cfg(feature = "sparql")]
             planning: Default::default(),
@@ -253,6 +258,34 @@ impl BeakGraph {
     /// Whether queries are read as SPARQL-array ([`BeakGraph::set_rdf_array`]).
     pub fn rdf_array(&self) -> bool {
         self.rdf_array
+    }
+
+    /// How much stack, in bytes, the threads that parse and evaluate this
+    /// store's queries have: [`QUERY_STACK`](crate::sparql::QUERY_STACK)
+    /// unless it is said here. A thread that runs out of stack ends the
+    /// process, so a query so deep that it may - some 200 brackets within one
+    /// another in 2 MiB, 400 `UNION`s or `OPTIONAL`s one after the other, 650
+    /// triple patterns in a block; as many times more as the stack is larger,
+    /// and an eighth as many in a debug build, whose frames are larger - is an
+    /// error. For deeper ones, use threads of more
+    /// (`std::thread::Builder::stack_size`) and say so. Those a query is split
+    /// among are given as much.
+    #[cfg(feature = "sparql")]
+    pub fn set_query_stack(&mut self, bytes: usize) {
+        self.query_stack = bytes;
+    }
+
+    /// The store with a stack for its queries: see [`BeakGraph::set_query_stack`].
+    #[cfg(feature = "sparql")]
+    pub fn with_query_stack(mut self, bytes: usize) -> Self {
+        self.set_query_stack(bytes);
+        self
+    }
+
+    /// The stack its queries have, in bytes ([`BeakGraph::set_query_stack`]).
+    #[cfg(feature = "sparql")]
+    pub fn query_stack(&self) -> usize {
+        self.query_stack
     }
 
     /// The container the store was opened from.

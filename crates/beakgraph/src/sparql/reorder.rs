@@ -2731,17 +2731,22 @@ mod tests {
     /// them took longer than anyone would wait.
     #[test]
     fn optionals_in_optionals_are_planned_once_each() {
-        let bg = crate::BeakGraph::open("../../testdata/appendix_a/appendixA.h5").unwrap();
-        for filter in ["", "FILTER(?o > 1) "] {
-            let query = format!(
-                "SELECT * {{ ?s <http://ex/p> ?x {}{} }}",
-                format!("OPTIONAL {{ ?s <http://ex/q> ?o {filter}").repeat(60),
-                "}".repeat(60)
-            );
-            let began = std::time::Instant::now();
-            bg.query(&query).unwrap();
-            assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
-        }
+        // Deeper than a debug build lets through on a test's own stack.
+        const STACK: usize = 16 << 20;
+        let bg = crate::BeakGraph::open("../../testdata/appendix_a/appendixA.h5").unwrap().with_query_stack(STACK);
+        let planned = move || {
+            for filter in ["", "FILTER(?o > 1) "] {
+                let query = format!(
+                    "SELECT * {{ ?s <http://ex/p> ?x {}{} }}",
+                    format!("OPTIONAL {{ ?s <http://ex/q> ?o {filter}").repeat(60),
+                    "}".repeat(60)
+                );
+                let began = std::time::Instant::now();
+                bg.query(&query).unwrap();
+                assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
+            }
+        };
+        std::thread::Builder::new().stack_size(STACK).spawn(planned).unwrap().join().unwrap();
     }
 
     /// A check comes as soon as its variables are set, the others in their order; the triples before

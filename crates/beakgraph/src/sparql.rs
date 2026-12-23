@@ -94,6 +94,7 @@ use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
 use crate::{Error, Result};
 
 mod array;
+mod depth;
 mod fast;
 mod group;
 mod limits;
@@ -208,7 +209,6 @@ impl Cancellation {
     }
 
     /// The evaluator's token the switch throws.
-    #[cfg(feature = "endpoint")]
     pub(crate) fn token(&self) -> spareval::CancellationToken {
         self.0.clone()
     }
@@ -256,13 +256,22 @@ fn unknown_functions(query: &mut Query) -> Vec<ox::NamedNode> {
     found
 }
 
-/// `query` as `spargebra` reads what the SPARQL grammar means by it: the dots
-/// of a prefixed name escaped where `spargebra` would stop at them (see
-/// `syntax`). For a query parsed without a store.
+/// `query`, parsed without a store, as `spargebra` reads what the SPARQL
+/// grammar means by it: the dots of a prefixed name escaped where `spargebra`
+/// would stop at them (see `syntax`). One too deep for `stack` bytes of stack
+/// is an error, as [`BeakGraph::parse_query`] gives it.
 #[cfg(feature = "endpoint")]
-pub(crate) fn readable_query(query: &str) -> std::borrow::Cow<'_, str> {
-    syntax::dotted_names(query).map_or(std::borrow::Cow::Borrowed(query), std::borrow::Cow::Owned)
+pub(crate) fn parse_plain(query: &str, stack: usize) -> Result<Query> {
+    depth::check_text(query, stack)?;
+    let escaped = syntax::dotted_names(query);
+    let parsed = SparqlParser::new().parse_query(escaped.as_deref().unwrap_or(query)).map_err(|e| Error::Query(e.to_string()))?;
+    depth::check(&parsed, false, stack)?;
+    Ok(parsed)
 }
+
+/// The stack a store's queries have unless it is told otherwise
+/// ([`BeakGraph::set_query_stack`]): what Rust gives a thread.
+pub const QUERY_STACK: usize = 2 << 20;
 
 /// What the endpoint keeps an answer to `query` under: the query spelled one
 /// way whatever its comments and spacing, as the reference keeps it under
@@ -294,7 +303,8 @@ impl BeakGraph {
     /// Parses a SPARQL 1.1 or 1.2 query, its relative IRIs resolved against
     /// the store's base if it has one; SPARQL-array with rdf-array on
     /// ([`BeakGraph::set_rdf_array`]). `SELECT *` lists its variables in the
-    /// order Jena does, where they first bind, not sorted by name.
+    /// order Jena does, where they first bind, not sorted by name. A query too
+    /// deep for the stack it has is an error ([`BeakGraph::set_query_stack`]).
     pub fn parse_query(&self, query: &str) -> Result<Query> {
         self.parse_query_as(query, self.rdf_array()).map_err(|e| match e {
             // SPARQL-array's syntax, and not merely a query that is wrong.
@@ -310,14 +320,20 @@ impl BeakGraph {
         if let Some(base) = self.base() {
             parser = parser.with_base_iri(base).map_err(|e| Error::invalid(format!("base <{base}>: {e}")))?;
         }
+        let stack = self.query_stack();
+        depth::check_text(query, stack)?;
         let translated = if rdf_array { array::translate(query)? } else { None };
+        if let Some(translated) = &translated {
+            depth::check_text(translated, stack)?;
+        }
         let text = translated.as_deref().unwrap_or(query);
         let escaped = syntax::dotted_names(text);
         let text = escaped.as_deref().unwrap_or(text);
         let mut parsed = match parser.clone().parse_query(text) {
             Ok(parsed) => parsed,
-            Err(e) => syntax::retry(&parser, text).ok_or_else(|| Error::Query(e.to_string()))?,
+            Err(e) => syntax::retry(&parser, text, stack).ok_or_else(|| Error::Query(e.to_string()))?,
         };
+        depth::check(&parsed, true, stack)?;
         syntax::check(text, &parsed)?;
         syntax::template_order(&parser, text, &mut parsed);
         if selects_star(query)
@@ -394,6 +410,7 @@ impl BeakGraph {
         mut escaped: Vec<ox::Term>,
         streaming: Option<(&'s std::thread::Scope<'s, 'e>, QueryResultsFormat)>,
     ) -> Result<Answer<'e>> {
+        depth::check(query, true, self.query_stack())?;
         if let Some(name) = called_service(query) {
             return Err(Error::Query(format!("The service {name} is not supported")));
         }
@@ -447,6 +464,7 @@ impl BeakGraph {
     }
 
     fn explain_unguarded(&self, query: &Query, options: &QueryOptions) -> Result<String> {
+        depth::check(query, true, self.query_stack())?;
         let query = match query {
             Query::Describe { dataset, pattern, base_iri } => {
                 Query::Select { dataset: dataset.clone(), pattern: pattern.clone(), base_iri: base_iri.clone() }
@@ -2566,7 +2584,7 @@ mod tests {
             assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
         }
         // Planned into more patterns than there is room for, over a store of few graphs.
-        let nested = format!("SELECT * {{ {}{} }}", "?s ?p ?o GRAPH ?g { ".repeat(40), "}".repeat(40));
+        let nested = format!("SELECT * {{ {}{} }}", "?s ?p ?o GRAPH ?g { ".repeat(20), "}".repeat(20));
         let graphs: String = (0..20).map(|i| format!("<http://ex/g{i}> {{ <http://ex/s> <http://ex/p> {i} }}\n")).collect();
         let dir = std::env::temp_dir().join(format!("beakgraph-limits-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

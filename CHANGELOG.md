@@ -18,8 +18,8 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   ran on for hours past its time, an `ORDER BY` over one holding every solution. A term copied from
   one solution to another is a step, and so is a pattern the planner visits; one it copies, as `GRAPH
   ?g` is made into each named graph, is many, since four of those in one another took 64 GB. Every 64
-  steps the switch is looked at. The thread that asks is watched, not the workers of a split query,
-  which stop where they read, as before. No query timed was slower.
+  steps the switch is looked at. The workers of a split query stop too; only the steps of the thread that asks
+  are counted. No query timed was slower.
 - `BeakGraph::open_blocks`: an HDF5 store read in place through blocks the caller gives
   (`beakgraph::Blocks`: the length, the blocks' size, a block by its index), for bytes that are neither
   a path nor a URL - behind a server's own storage, with its access checks. It takes the path of a
@@ -111,6 +111,29 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- A query cancelled, timed out, or whose remote store stopped being served, while its rows came from
+  workers never returned: a group waited for rows no worker would send, and at an endpoint kept its
+  connection's place for good; a sorted answer over a product computed on. It ends with the error, its
+  workers with it.
+- A query nested deep, or flat and long - a thousand `UNION`s, `OPTIONAL`s, `BIND`s or triple patterns -
+  ran out of stack and ended the process, an endpoint with every client of it. A query is measured
+  against the stack it has before it is read and before it is evaluated, and one too deep is an error,
+  400 at an endpoint: `BeakGraph::set_query_stack`, `with_query_stack`, `query_stack`,
+  `sparql::QUERY_STACK` (2 MiB, a thread's own unless told). An endpoint's connections have 16 MiB, the
+  command line 64. A debug build, whose frames are larger, lets through less.
+- With RDF-array on, a query with a sequence was refused if it had a combining character in a name or a
+  `\u` escape in an IRI.
+- A request whose handling panicked kept its place among the 512 connections an endpoint serves at once;
+  such as an `Accept` with many weights, some `NaN`. It is answered 500, its place given back, and the
+  locks it held are taken by the next all the same. A weight that is no number is as none.
+- `-query ... -dest` naming the store it reads destroyed the store: refused. An answer takes the place of
+  the file that was there once it is whole: a query that fails leaves that file as it was.
+- One source converted onto a store that exists replaced it: it is passed over without `-force`, as a
+  directory's are and as the reference does, and a source is never replaced by its own store.
+- A finished store that could not be moved to its destination was deleted, while the error said where it
+  was kept. It is kept.
+- `-export` of two stores to one file - `a.h5` and `a.zarr` - wrote the second over the first: the second
+  is told as failed. A file that an export replaces is named in a warning.
 - A count or a group over a block with a nested group in it (`{ ?x :p ?c { ?y :q ?x FILTER(?c < 9) } }`,
   or an `OPTIONAL { ?y :r ?c }` there) let the nested group see the variables around it, and counted rows
   that are not there. Such a block is left to the evaluator, unless the nested group names only its own.

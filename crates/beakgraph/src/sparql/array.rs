@@ -63,12 +63,19 @@ pub(super) struct Tok {
     pub(super) to: usize,
 }
 
+/// The grammar's `PN_CHARS_BASE` past ASCII, which holds more than letters.
+fn is_name_base(c: char) -> bool {
+    matches!(c, '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}' | '\u{370}'..='\u{37d}' | '\u{37f}'..='\u{1fff}'
+        | '\u{200c}'..='\u{200d}' | '\u{2070}'..='\u{218f}' | '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}'
+        | '\u{f900}'..='\u{fdcf}' | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
+}
+
 fn is_name_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_' || (!c.is_ascii() && c.is_alphanumeric())
+    c.is_ascii_alphabetic() || c == '_' || (!c.is_ascii() && c.is_alphanumeric()) || is_name_base(c)
 }
 
 fn is_name_char(c: char) -> bool {
-    is_name_start(c) || c.is_ascii_digit() || c == '-' || c == '\u{b7}'
+    is_name_start(c) || c.is_ascii_digit() || matches!(c, '-' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
 }
 
 /// The tokens of `text`; `Err` for what is not SPARQL's (an unclosed string, a
@@ -94,9 +101,12 @@ pub(super) fn lex(text: &str) -> std::result::Result<Vec<Tok>, ()> {
         let rest = |k: usize| chars.get(i + k).copied();
         match c {
             '<' => {
-                // An IRI reference if it closes before anything it may not hold.
+                // An IRI reference if it closes before anything it may not hold: a `\` but in `\u` and `\U`.
                 let mut j = i + 1;
-                while j < n && !matches!(chars[j], '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\') && chars[j] > ' ' {
+                while j < n && !matches!(chars[j], '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`') && chars[j] > ' ' {
+                    if chars[j] == '\\' && !matches!(chars.get(j + 1), Some('u' | 'U')) {
+                        break;
+                    }
                     j += 1;
                 }
                 if j < n && chars[j] == '>' {
@@ -1328,7 +1338,7 @@ pub(super) fn uses_sequences(query: &Query) -> bool {
 
 /// Whether `t` is a marker of a sequence pattern: not one of the reserved
 /// predicates the dataset answers, which share the namespace.
-fn is_marker(t: &TriplePattern) -> bool {
+pub(super) fn is_marker(t: &TriplePattern) -> bool {
     matches!(&t.predicate, NamedNodePattern::NamedNode(n)
         if n.as_str().starts_with(seq::NS) && n.as_str() != seq::UNNEST && !n.as_str().starts_with(seq::MATCH))
 }
@@ -1646,6 +1656,23 @@ mod tests {
 
     fn kinds(text: &str) -> Vec<(Kind, String)> {
         lex(text).unwrap().into_iter().map(|t| (t.kind, t.text)).collect()
+    }
+
+    /// A name's combining characters, and the escapes of an IRI (both of them in the W3C's tests).
+    #[test]
+    fn what_the_grammar_allows_in_a_name_and_an_iri_lexes() {
+        assert_eq!(
+            kinds("HR:resume\u{301} ?x\u{203f}y <http://e/\\u0061\\U00000062> ?a<?b"),
+            [
+                (Kind::PName, "HR:resume\u{301}".to_owned()),
+                (Kind::Var, "?x\u{203f}y".to_owned()),
+                (Kind::Iri, "<http://e/\\u0061\\U00000062>".to_owned()),
+                (Kind::Var, "?a".to_owned()),
+                (Kind::Punct, "<".to_owned()),
+                (Kind::Var, "?b".to_owned()),
+            ]
+        );
+        assert!(lex("<http://e/\\x>").is_err());
     }
 
     #[test]

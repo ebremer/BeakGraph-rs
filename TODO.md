@@ -1339,7 +1339,7 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 
 **One request ends or stops the server**
 
-- [ ] A query cancelled, timed out or failing while its rows come from workers never returns
+- [x] A query cancelled, timed out or failing while its rows come from workers never returns
       (`sparql/parallel.rs`, `InOrder::next_chunk`). `-timeout 1`: 14 of 14 `COUNT`s and `SUM`s over a
       cross product of 60,000 by 60,000 rows had no answer, 17 threads left waiting for each; as each
       keeps its connection's place too, 512 of them leave a server that only says 503 (by the code).
@@ -1348,25 +1348,53 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       hung where the server said 404 late in the query. Why, for a group: a worker that fails sends its error
       and takes the next run, its own never marked done; `spareval`'s `GROUP BY` keeps an error and asks
       for the next row; `next_chunk` then waits in `recv` for that run, and the workers in `moved` for it
-      to pass. A worker that unwinds leaves its run open too. To do: after an error `next_chunk` gives
-      `None`, `stop` set and the workers woken; `stop` set under the lock `moved` waits with; a worker's
-      unwinding caught and sent as its run's error; tests that cancel, and that fail a read, midway
-- [ ] A query nested deep ends the process (`endpoint/http.rs`: a connection's thread has the 2 MiB a
+      to pass. A worker that unwinds leaves its run open too. 2026-12-22: after an error `next_chunk`
+      gives `None`, the workers stopped and woken, `stop` set under the lock they wait with; a run that
+      fails is its worker's last, and a worker's panic goes on in the thread that asked. The workers
+      watch the switch as they compute, not only as they read: an `ORDER BY` over a product, split, ran
+      on after it was cancelled, its join keeping each read's error and going on. Cancelled
+      midway (`tests/sparql.rs`) and with a store that stops being served after each number of requests
+      (`tests/remote.rs`), a group, a stream and a sorted answer all end, with the error
+- [x] A query nested deep ends the process (`endpoint/http.rs`: a connection's thread has the 2 MiB a
       thread has by default). 1,000 `(` around an expression, 2 KB of query, or 1,000 `{`, `OPTIONAL {` or
       `[ ?p`, or 5,000 `!` or `(` in a path: "has overflowed its stack", abort (500 of each answered,
-      2,000 of the last two). Nothing catches it: every client is cut off. To do: refuse it with 400
-      in `parse_query`, before `spargebra` or `sparql/array.rs`'s own parser reads it, its
-      brackets and runs of `!` counted by `array::lex`; a larger stack for these threads
+      2,000 of the last two). Nothing catches it: every client is cut off. 2026-12-22: flat queries did
+      it too: some 950 `UNION`s, `OPTIONAL`s, `BIND`s or keys of an `ORDER BY` one after the other, 1,300
+      triple patterns, 2,200 `||`. So a query is measured against the stack it has (`sparql/depth.rs`):
+      its text before a parser reads it, its algebra before anything goes down it, each level at what it
+      was measured to take and a third more; one that may need more is an error, 400.
+      `BeakGraph::set_query_stack` says how much there is: 2 MiB unless told; a connection's thread
+      has 16 MiB, the command line's 64, a split query's workers what the store was told.
+      `tests/sparql_depth.rs` takes 68 shapes to the deepest let through, on a quarter less than that.
+      A build without optimization keeps up to fifty times as much in a frame, so a debug build has costs
+      of its own and lets through an eighth of it: 77 triple patterns in 2 MiB, for 650
 - [ ] The same by other ways: a WKT constant of `sfIntersects` with 50,000 nested `GEOMETRYCOLLECTION(`
       (`spatial/wkt.rs`, `collection`; `-spatial` aborts on such a literal too), and an RDF/XML answer
       that is a chain of 1,000 blank nodes (`export/rdfxml.rs`; 600 answered; JSON-LD and Turtle write
       30,000). By the code JSON-LD framing (`rdf/jsonld/frame.rs`, `framing`) recurses a node at a time
-- [ ] A handler that panics never gives its connection back (`endpoint/http.rs:488`: `fetch_sub` comes
+- [x] A handler that panics never gives its connection back (`endpoint/http.rs:488`: `fetch_sub` comes
       after `serve_connection`, with no guard). `Accept` with many ranges, some `;q=NaN`, panics the sort
       of `error_page` (`endpoint/service.rs:100`, `partial_cmp(..).unwrap_or(Equal)`, no total order):
-      after 518 such requests every client had 503 until a restart. `total_cmp`, and a `q` that is not
-      finite taken as none; the count taken down in a `Drop`; a `catch_unwind` that answers 500; no
-      `expect("not poisoned")` on locks requests share
+      after 518 such requests every client had 503 until a restart. 2026-12-22: `total_cmp`, and a `q`
+      that is not finite taken as none; the count taken down in a `Drop`; a panic answered 500, or its
+      connection closed if the answer had begun, the request named on standard error; a lock that a
+      panic left is taken all the same, in the endpoint, the caches and the remote reads
+- [ ] Queries that hold or compute without limit between two looks at the switch (`sparql/limits.rs`:
+      every `LOOK`, 64, terms copied). Found 2026-12-22 while Halcyon bounded the memory of its queries, and
+      tried with `-endpoint -timeout 1` on a debug build of 2026-12-20, a store of one triple:
+      - `BIND(CONCAT(?a, ?a) AS ?b) BIND(CONCAT(?b, ?b) AS ?c) ...` doubles a string at every second copy,
+        so up to 32 times before a look. 25 of them, 919 bytes: 5.2 GB, and no answer in 25 s. An
+        allocation that fails ends the process. A look at each copy, or a copy counted by its length
+      - one `REPLACE` is no step at all, and grows text by replacement: 30,000 `x` each made 30,000 `y`,
+        60 KB, took 870 MB and was answered, 200. An evaluator's own `REPLACE` that stops past a bound,
+        as Halcyon's (`halcyon-query/src/steps.rs`, `replace`), or a way for who evaluates to give one
+      - solutions that bind nothing copy no term, so no switch stops them: `COUNT(*)` over four
+        `VALUES ?v { UNDEF ... }` of 300 rows was still running 25 s after a limit of 1 s. So by the code are
+        `{} UNION {}` joined many times and sub-selects of a variable never bound. Halcyon binds a hidden
+        variable in each (`steps.rs`, `with_steps`)
+      And no bound on what a query holds but `Cancellation::after`'s steps: a caller that counts memory
+      can only throw the switch from another thread. A check of its own, asked at each step, would do.
+      Halcyon's security review has the first two as its finding 47, open until they are fixed here
 - [ ] Short queries that plan or write without limit, `-timeout` not looked at:
       - comparisons in one another, `((?a = ?p) = ?p) ...`: each made three copies of
         (`sparql/temporal.rs`, `rewrite`; `sparql/array.rs`, `Equal`, with RDF-array on). 14 deep, 138
@@ -1377,6 +1405,13 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
         2.6 GB and no answer in 14 s. Give up past a length
       - `CONSTRUCT { <urn:a> rdf:_40000000 1 }` as RDF/XML: 6.4 GB for one triple (`export/rdfxml.rs:767`,
         a table as long as the number). Keep the ordinals sorted instead
+      - sub-selects with a `GROUP BY` in one another: each level takes twice as long to plan. 20 of them
+        1.5 s over a store of 23 quads, 22 past a limit of 3 s (found with `tests/sparql_depth.rs`)
+      - a query that is wrong within `!(` in one another, `FILTER(!(!(!(...`: `spargebra` reads what is in
+        each twice, its rule for `!` trying `!!` first. 18 deep, 65 bytes, 13.7 s with `-timeout 1`, which
+        starts after the parsing (found with `tests/sparql_depth.rs`)
+      - 25 `GRAPH ?g {` in one another over a store of 23 quads: more than 7 GB, and its end 48 s after it
+        was asked with `-timeout 20`
       - `0.000...1 / 1` with 160,000 zeros: 13.3 s (`sparql/numeric.rs`, factors taken out one at a time)
       - a sequence pattern with gaps against 120 elements: 4 gaps 0.3 s, 5 gaps 6.7 s, 6 more than 30 s
         (`sparql/seq.rs`, `solve`; no `limits::step`)
@@ -1392,20 +1427,27 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 
 **Data lost**
 
-- [ ] `-query ... -dest` naming the store it reads destroys it (`beakgraph-cli/src/main.rs:500`,
+- [x] `-query ... -dest` naming the store it reads destroys it (`beakgraph-cli/src/main.rs:500`,
       `File::create(dest)`): the mapped file is cut to 0 bytes and the process dies of SIGBUS (exit 135).
       Written in place, it also leaves half an answer over the old file when a query fails midway (by the
-      code). To do: write beside and rename, as `-export` does
-- [ ] One source converted onto a `-dest` that exists replaces it without `-force`
+      code). 2026-12-22: the store, or a file in it, is refused; an answer is written beside its file and
+      renamed once whole, as `-export` does, through a link, the file's permissions kept; a device or a
+      pipe is written as it is (`beakgraph-cli/tests/files.rs`, the tool's first tests of its own)
+- [x] One source converted onto a `-dest` that exists replaces it without `-force`
       (`beakgraph-cli/src/main.rs:934`, the check is made for a directory only): `-src a.nt -dest a.nt`
       leaves a store where the source was. The reference passes over it, "exists (use -force to
-      rebuild)", for one file too (seen with 0.20.0)
-- [ ] A finished store is deleted when only its last move fails (`container/write.rs`, `commit`: `abort`
+      rebuild)", for one file too (seen with 0.20.0). 2026-12-22: so do we, exit 0; the source itself as
+      the destination is refused, with `-force` too and among `-merge`'s sources
+- [x] A finished store is deleted when only its last move fails (`container/write.rs`, `commit`: `abort`
       after any error of `finish`), just after saying "it is kept as mv.h5.tmp". Hours of building, on
-      Windows for a destination another program has open. No `abort` once the store is whole
-- [ ] `-export` of a directory holding `a.h5` and `a.zarr` writes both to `a.nt`, the second over the
+      Windows for a destination another program has open. 2026-12-22: no `abort` once the store is
+      whole: it is there, under the name the error gives, in all three containers
+      (`tests/container_writers.rs`)
+- [x] `-export` of a directory holding `a.h5` and `a.zarr` writes both to `a.nt`, the second over the
       first, both told as exported, exit 0. Converting refuses the second (`taken`): do so here. An export
-      also replaces a source of that name beside the store (`data.h5` as TTL, `data.ttl`): say so, or refuse
+      also replaces a source of that name beside the store (`data.h5` as TTL, `data.ttl`): say so, or refuse.
+      2026-12-22: the second is told as failed, exit 2. A file that is there is replaced, as the
+      reference replaces it, so that its scripts run here, with a warning before
 - [ ] A Zarr store is replaced by removing it, then renaming the new one (`container/zarr/writer.rs:243`):
       stopped between the two, there is none at its place, only the `.tmp` (by the code). Rename the old one
       aside, the new one in, then remove the old

@@ -105,6 +105,8 @@ struct Flaky {
     redirects: AtomicUsize,
     /// Every request fails with 503.
     down: AtomicBool,
+    /// The requests answered before every one fails with 404.
+    gone_after: AtomicUsize,
 }
 
 impl Handler for Flaky {
@@ -116,6 +118,9 @@ impl Handler for Flaky {
         let n = self.requests.fetch_add(1, Ordering::SeqCst) + 1;
         if self.down.load(Ordering::SeqCst) || (self.fail_every > 0 && n.is_multiple_of(self.fail_every)) {
             return ex.send(Response::new(503).header("Retry-After", "0"));
+        }
+        if n > self.gone_after.load(Ordering::SeqCst) {
+            return ex.send(Response::new(404));
         }
         let bytes = self.bytes.lock().unwrap().clone();
         let etag = self.etag.lock().unwrap().clone();
@@ -153,6 +158,7 @@ fn flaky(fail_every: usize, no_ranges: bool) -> (Server, Arc<Flaky>) {
         no_ranges,
         redirects: AtomicUsize::new(0),
         down: AtomicBool::new(false),
+        gone_after: AtomicUsize::new(usize::MAX),
     });
     let server = Server::start("127.0.0.1:0".parse().unwrap(), handler.clone()).unwrap();
     (server, handler)
@@ -241,6 +247,56 @@ fn a_store_whose_server_stops_answering_is_an_error() {
     assert!(last_or_none(&ids), "an error before the end");
     let _ = (bg.count_ids(None, None, None, None), bg.distinct_subjects(1), bg.dictionary().entity(1));
     handler.down.store(false, Ordering::SeqCst);
+}
+
+/// A query split among workers whose store stops being served at any point
+/// of it ends, with the read's error: a group's rows, rows written as they
+/// come, rows gathered to be sorted. The workers that wait for the rows
+/// before theirs to be taken are not waited for in turn.
+#[test]
+fn a_split_query_whose_reads_fail_midway_ends() {
+    let (server, handler) = flaky(0, false);
+    let url = format!("http://127.0.0.1:{}/store.h5", server.addr().port());
+    let p = "PREFIX p: <http://example.org/prop/>";
+    let queries = [
+        format!("{p} SELECT ?g (MAX(STRLEN(STR(?z))) AS ?l) WHERE {{ ?s p:link0 ?o . ?o ?q ?z }} GROUP BY (STR(?o) AS ?g)"),
+        format!("{p} SELECT * WHERE {{ ?s p:link0 ?o . ?o ?q ?z }}"),
+        format!("{p} SELECT * WHERE {{ ?s p:link0 ?o . ?o ?q ?z }} ORDER BY ?z"),
+    ];
+    let (done, answers) = std::sync::mpsc::channel();
+    let asking = std::thread::spawn(move || {
+        for query in queries {
+            let (mut failed, mut asked) = (0, 0);
+            // Served for one request more each time, until that is enough.
+            loop {
+                handler.gone_after.store(usize::MAX, Ordering::SeqCst);
+                let bg = BeakGraph::open(&url).unwrap();
+                handler.gone_after.store(handler.requests.load(Ordering::SeqCst) + asked, Ordering::SeqCst);
+                let answer = bg.parse_query(&query).and_then(|parsed| {
+                    let json = beakgraph::sparql::QueryResultsFormat::Json;
+                    bg.evaluate_then(&parsed, &Default::default(), Some(json), |a| a.and_then(|a| a.write(json, io::sink())))
+                });
+                done.send(()).unwrap();
+                match answer {
+                    Ok(rows) => {
+                        assert!(rows > 0, "{query}");
+                        break;
+                    }
+                    Err(e) => assert!(e.to_string().contains("HTTP 404"), "{query}: {e}"),
+                }
+                (failed, asked) = (failed + 1, asked + 1);
+            }
+            assert!(failed > 1, "{query}: failed {failed} times");
+        }
+    });
+    // Each ends within the time of many: one that hangs is told from one that is done.
+    loop {
+        match answers.recv_timeout(Duration::from_secs(60)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break asking.join().unwrap(),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("a query whose reads failed has not ended"),
+        }
+    }
 }
 
 /// A free port: one the system gave and took back.

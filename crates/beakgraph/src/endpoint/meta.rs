@@ -478,12 +478,12 @@ impl Refresher {
 
     /// The snapshot in force.
     pub fn current(&self) -> Arc<Model> {
-        self.current.read().expect("not poisoned").clone()
+        self.current.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Regenerates the model if the tree changed; true when a new snapshot was published.
     pub fn refresh_if_changed(&self) -> bool {
-        let _scan = self.scanning.lock().expect("not poisoned");
+        let _scan = self.scanning.lock().unwrap_or_else(|e| e.into_inner());
         self.last_scan.store(millis(SystemTime::now()), Ordering::SeqCst);
         let on_disk = tree_signature(&self.root);
         if on_disk == self.current().signature() {
@@ -493,7 +493,7 @@ impl Refresher {
         if let Err(e) = write_cache(&fresh, &self.root.join(CACHE_FILE_NAME)) {
             eprintln!("LWS metadata for {} regenerated, but the cache could not be rewritten: {e}", self.root.display());
         }
-        *self.current.write().expect("not poisoned") = Arc::new(fresh);
+        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(fresh);
         eprintln!("LWS metadata for {} refreshed: {} entries", self.root.display(), on_disk.len());
         true
     }

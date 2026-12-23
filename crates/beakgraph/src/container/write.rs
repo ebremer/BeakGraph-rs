@@ -103,8 +103,11 @@ pub(crate) trait Sink {
     fn zstd_level(&mut self, level: i32) {
         let _ = level;
     }
-    /// Writes the metadata of `nodes` (the root first) and moves the finished store to its destination.
+    /// Writes the metadata of `nodes` (the root first): the store is whole, beside its destination.
     fn finish(&mut self, nodes: &[Node]) -> Result<()>;
+    /// Moves the finished store to its destination. One that cannot be moved
+    /// stays where it is, and the error says where.
+    fn publish(&mut self) -> Result<()>;
     /// Removes what was built.
     fn abort(&mut self);
 }
@@ -251,17 +254,19 @@ impl StoreWriter {
     }
 
     /// Completes the store: writes its metadata, forces it to disk, and moves
-    /// it to its destination.
+    /// it to its destination. A store that is whole and cannot be moved - its
+    /// destination open in another program, on Windows - is kept beside it,
+    /// under the name the error gives.
     pub fn commit(mut self) -> Result<()> {
         if let Some((i, _)) = self.open_typed {
             return Err(Error::invalid(format!("typed array '/{}' was never finished", self.nodes[i].path)));
         }
         self.finished = true;
-        let result = self.sink.finish(&self.nodes);
-        if result.is_err() {
+        if let Err(e) = self.sink.finish(&self.nodes) {
             self.sink.abort();
+            return Err(e);
         }
-        result
+        self.sink.publish()
     }
 }
 
@@ -335,14 +340,17 @@ pub(crate) fn sibling(dest: &Path, suffix: &str) -> PathBuf {
     dest.with_file_name(name)
 }
 
+/// The error of a finished store, `built`, that could not be moved to `dest`.
+pub(crate) fn not_moved(built: &Path, dest: &Path, e: &std::io::Error) -> Error {
+    Error::Io(std::io::Error::new(
+        e.kind(),
+        format!("the finished store could not be moved to {} ({e}); it is kept as {}", dest.display(), built.display()),
+    ))
+}
+
 /// Moves the finished file `built` over `dest`.
 pub(crate) fn publish_file(built: &Path, dest: &Path) -> Result<()> {
-    std::fs::rename(built, dest).map_err(|e| {
-        Error::Io(std::io::Error::new(
-            e.kind(),
-            format!("the finished store could not be moved to {} ({e}); it is kept as {}", dest.display(), built.display()),
-        ))
-    })
+    std::fs::rename(built, dest).map_err(|e| not_moved(built, dest, &e))
 }
 
 /// The value of the integer attribute `name` as HDF5 holds it: the widths the

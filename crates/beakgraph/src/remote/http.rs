@@ -375,7 +375,7 @@ impl Client {
 
     fn connect(&self, url: &Url) -> io::Result<Conn> {
         let key = (url.scheme.clone(), url.host.clone(), url.port);
-        if let Some(conn) = self.idle.lock().expect("not poisoned").get_mut(&key).and_then(Vec::pop) {
+        if let Some(conn) = self.idle.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key).and_then(Vec::pop) {
             return Ok(conn);
         }
         #[cfg(feature = "https")]
@@ -422,7 +422,7 @@ impl Client {
     }
 
     fn release(&self, conn: Conn) {
-        let mut idle = self.idle.lock().expect("not poisoned");
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         let slot = idle.entry(conn.key.clone()).or_default();
         if slot.len() < 8 {
             slot.push(conn);

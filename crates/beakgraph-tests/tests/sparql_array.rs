@@ -609,6 +609,12 @@ fn rdf_array_contrib_sparql_suite_over_arrays_only_stores() {
 /// evaluator's stand-ins for them.
 #[test]
 fn a_long_sequence_holds_what_it_is_given() {
+    // 200 `BIND`s are more than a debug build lets through on a test's own stack.
+    const STACK: usize = 16 << 20;
+    std::thread::Builder::new().stack_size(STACK).spawn(|| long_sequences(STACK)).unwrap().join().unwrap();
+}
+
+fn long_sequences(stack: usize) {
     let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("long-seq-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (source, store) = (dir.join("many.nt"), dir.join("many.h5"));
@@ -616,7 +622,7 @@ fn a_long_sequence_holds_what_it_is_given() {
     let triples: String = (0..100).map(|i| format!("<http://e/s{i}> <http://e/p> {} .\n", int(i))).collect();
     std::fs::write(&source, triples).unwrap();
     beakgraph::convert::convert(&[source.as_path()], None, &store, None).unwrap();
-    let bg = BeakGraph::open(&store).unwrap().with_rdf_array(true);
+    let bg = BeakGraph::open(&store).unwrap().with_rdf_array(true).with_query_stack(stack);
     let sequences = |q: &str| -> Vec<String> {
         let QueryResults::Solutions(solutions) = bg.query(q).unwrap() else { panic!("not a SELECT: {q}") };
         solutions.map(|s| sequence_of(s.unwrap().get("q").unwrap()).unwrap().to_string()).collect()

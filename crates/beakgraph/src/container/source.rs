@@ -84,7 +84,7 @@ impl Source {
     /// Multara's error as this crate's: a read that failed is the store's own error.
     pub(crate) fn error(&self, e: multara_core::Error) -> Error {
         if e.kind() == ErrorKind::Io
-            && let Some(failure) = self.failure.lock().expect("not poisoned").take()
+            && let Some(failure) = self.failure.lock().unwrap_or_else(|e| e.into_inner()).take()
         {
             return failure;
         }
@@ -113,7 +113,7 @@ impl ReadAt for Source {
             }
             Err(e) => {
                 let message = e.to_string();
-                *self.failure.lock().expect("not poisoned") = Some(e);
+                *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
                 Err(std::io::Error::other(message))
             }
         }

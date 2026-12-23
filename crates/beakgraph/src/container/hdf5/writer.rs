@@ -212,7 +212,10 @@ impl Sink for Hdf5Sink {
         self.writer = None;
         let file = self.file.take().expect("finished once");
         file.sync_all()?;
-        drop(file);
+        Ok(())
+    }
+
+    fn publish(&mut self) -> Result<()> {
         publish_file(&self.tmp, &self.dest)
     }
 

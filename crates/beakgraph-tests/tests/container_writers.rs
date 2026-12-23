@@ -165,3 +165,34 @@ fn a_zarr_build_replaces_only_a_zarr_store_or_an_empty_directory() {
     assert!(beakgraph::container::StoreWriter::create(&empty).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A store that is whole and cannot be moved to its destination is kept where
+/// it was built, as the error says: hours of work, for want of a rename.
+#[test]
+fn a_finished_store_that_cannot_be_moved_is_kept() {
+    let dir = scratch("kept");
+    let bytes: Vec<u8> = (0..=255).collect();
+    for name in ["s.h5", "s.zarr", "s.zarr.zip"] {
+        let dest = dir.join(name);
+        let mut w = beakgraph::container::StoreWriter::create(&dest).unwrap();
+        w.group(".BG").unwrap();
+        w.array(".BG/kept", &bytes).unwrap();
+        // What comes to be at the destination meanwhile: a file for a directory, a directory for a file.
+        if name.ends_with(".zarr") {
+            std::fs::write(&dest, b"in the way").unwrap();
+        } else {
+            std::fs::create_dir_all(dest.join("in the way")).unwrap();
+        }
+        let error = w.commit().err().unwrap_or_else(|| panic!("{name} was moved over what stood in its way")).to_string();
+        let tmp = dir.join(format!("{name}.tmp"));
+        assert!(error.contains(&format!("it is kept as {}", tmp.display())), "{error}");
+        // Whole: under a name that says what it is, it is read.
+        let kept = dir.join(format!("kept-{name}"));
+        std::fs::rename(&tmp, &kept).unwrap();
+        let store = Store::open(&kept).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let array = store.store_group().unwrap().arrays().find(|(n, _)| *n == "kept").unwrap().1.data().unwrap();
+        assert_eq!(&*array.bytes(0..array.len()).unwrap(), &bytes[..], "{name}");
+        assert!(dest.exists());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

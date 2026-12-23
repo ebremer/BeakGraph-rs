@@ -20,6 +20,10 @@ const MAX_HEADERS: usize = 200;
 pub const MAX_BODY: usize = 1 << 20;
 /// Connections served at once; one more is answered 503 and closed.
 const MAX_CONNECTIONS: usize = 512;
+/// The stack of a connection's thread, which parses and evaluates its
+/// queries: they are held to it ([`crate::BeakGraph::set_query_stack`]).
+/// What of it is not used is address space alone.
+pub(super) const STACK: usize = 16 << 20;
 /// How long a connection may stay idle, or a client take to send a request.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a client may take to read what it is sent.
@@ -420,8 +424,8 @@ impl Drop for Stream<'_, '_> {
 /// What serves requests.
 pub trait Handler: Send + Sync + 'static {
     /// Answers `request` through `exchange`. A handler that returns without
-    /// answering has the request answered 500; one that fails after its
-    /// response began has the connection closed.
+    /// answering has the request answered 500, and so has one that panics; one
+    /// that fails after its response began has the connection closed.
     fn handle(&self, request: &Request, exchange: &mut Exchange<'_>) -> io::Result<()>;
 }
 
@@ -481,17 +485,13 @@ impl Server {
                         );
                         continue;
                     }
-                    active.fetch_add(1, Ordering::SeqCst);
                     let handler = handler.clone();
-                    let counted = active.clone();
-                    let spawned = std::thread::Builder::new().name("http-conn".into()).spawn(move || {
+                    let counted = Counted::new(&active);
+                    // No thread for it: the connection is dropped, and its place with it.
+                    let _ = std::thread::Builder::new().name("http-conn".into()).stack_size(STACK).spawn(move || {
+                        let _counted = counted;
                         let _ = serve_connection(stream, &*handler);
-                        counted.fetch_sub(1, Ordering::SeqCst);
                     });
-                    if spawned.is_err() {
-                        // No thread for it: the connection is dropped, and so is its count.
-                        active.fetch_sub(1, Ordering::SeqCst);
-                    }
                 }
             })?);
         }
@@ -536,6 +536,23 @@ impl Drop for Server {
     }
 }
 
+/// A connection's place among those served at once, given back when it is
+/// dropped: however the connection's thread ends.
+struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    fn new(active: &Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::SeqCst);
+        Counted(active.clone())
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Why a request could not be read.
 enum Refused {
     /// The client closed the connection, or sent nothing in time.
@@ -569,7 +586,11 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler) -> io::Result<()> 
         let connection = request.header("Connection").map(str::to_ascii_lowercase).unwrap_or_default();
         let keep_alive = if request.http11 { !connection.contains("close") } else { connection.contains("keep-alive") };
         let mut ex = Exchange::new(&mut out, request.is_head(), request.http11, keep_alive, false);
-        let result = handler.handle(&request, &mut ex);
+        // A handler that panics has failed: 500, if it had not answered yet, and the connection closed.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.handle(&request, &mut ex))).unwrap_or_else(|_| {
+            eprintln!("{} {} was not answered: the panic above", request.method, request.path);
+            Err(io::Error::other("the handler panicked"))
+        });
         if !ex.sent {
             let failed = result.is_err();
             let _ = ex.send(Response::error(500, if failed { "Server error" } else { "No response" }));

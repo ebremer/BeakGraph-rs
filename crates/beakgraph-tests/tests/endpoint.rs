@@ -300,6 +300,95 @@ fn a_slow_query_is_stopped_and_a_large_answer_streams() {
     endpoint.stop();
 }
 
+/// A query too deep for the stack of the thread that answers it is refused,
+/// 400, at a store and at a directory's metadata, and the server goes on:
+/// each of these ended it, every client's requests with it.
+#[test]
+fn a_query_nested_deep_is_refused_and_the_server_lives() {
+    let dir = scratch("deep");
+    std::fs::copy(testdata("sparql/sq.h5"), dir.join("sq.h5")).unwrap();
+    let (endpoint, port) = start(config(&dir));
+    let nest = |open: &str, within: &str, close: &str| format!("{}{within}{}", open.repeat(20_000), close.repeat(20_000));
+    let deep = [
+        format!("SELECT * {{ ?s ?p ?o FILTER{} }}", nest("(", "1", ")")),
+        format!("SELECT * {{ {} }}", nest("{", "?s ?p ?o", "}")),
+        format!("SELECT * {{ {} }}", nest("OPTIONAL {", "?s ?p ?o", "}")),
+        format!("SELECT * {{ ?s ?p {} }}", nest("[ ?p ", "?o", "]")),
+        format!("SELECT * {{ ?s {} ?o }}", nest("(", "<urn:p>", ")")),
+        format!("SELECT * {{ ?s ?p ?o FILTER({} 1) }}", "!".repeat(100_000)),
+        format!("SELECT * {{ ?s ?p ?o {} }}", "OPTIONAL { ?s ?p ?o } ".repeat(20_000)),
+        format!("SELECT * {{ {} }}", vec!["{ ?s ?p ?o }"; 20_000].join("UNION")),
+        format!("SELECT * {{ {} }}", "?s ?p ?o . ".repeat(20_000)),
+        "(".repeat(1_000_000),
+    ];
+    for path in ["/sq.h5", "/rdf/query"] {
+        let count = q("SELECT (COUNT(*) AS ?n) { ?s ?p ?o }");
+        for query in &deep {
+            let a = request(port, "POST", path, &[("Content-Type", "application/sparql-query")], query.as_bytes());
+            assert_eq!(a.status, 400, "{path}: {}", query.chars().take(80).collect::<String>());
+            assert!(a.text().contains("too deep") || query.starts_with('('), "{path}: {}", a.text());
+        }
+        assert_eq!(get(port, &format!("{path}?query={count}"), "application/sparql-results+json").status, 200, "{path}");
+        // As deep as programs write them: let through.
+        let union = format!("SELECT * {{ {} }}", vec!["{ ?s ?p ?o }"; 300].join("UNION"));
+        let a = request(port, "POST", path, &[("Content-Type", "application/sparql-query"), ("Accept", "text/csv")], union.as_bytes());
+        assert_eq!(a.status, 200, "{path}: {}", a.text().chars().take(200).collect::<String>());
+    }
+    endpoint.stop();
+}
+
+/// Requests whose handling panics are answered 500 and give their
+/// connection's place back, more of them than are served at once.
+#[test]
+fn a_handler_that_panics_gives_its_connection_back() {
+    use beakgraph::endpoint::http::{Exchange, Handler, Request, Response, Server};
+    struct Panics;
+    impl Handler for Panics {
+        fn handle(&self, req: &Request, ex: &mut Exchange<'_>) -> std::io::Result<()> {
+            match req.path.as_str() {
+                "/before" => panic!("before anything is sent"),
+                "/during" => {
+                    let mut stream = ex.stream(200, &[]).unwrap();
+                    stream.write_all(b"begun").unwrap();
+                    stream.flush().unwrap();
+                    panic!("in the middle of the body");
+                }
+                _ => ex.send(Response::new(200)),
+            }
+        }
+    }
+    // Told once, not twelve hundred times.
+    let told = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !std::thread::current().name().is_some_and(|n| n == "http-conn") {
+            told(info);
+        }
+    }));
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), std::sync::Arc::new(Panics)).unwrap();
+    let port = server.addr().port();
+    for _ in 0..600 {
+        assert_eq!(get(port, "/before", "*/*").status, 500);
+        let a = get(port, "/during", "*/*");
+        assert!(a.status == 200 && !a.complete, "a body cut short is not a whole one");
+    }
+    assert_eq!(get(port, "/", "*/*").status, 200);
+}
+
+/// An `Accept` header whose weights are no numbers is answered as one without them.
+#[test]
+fn weights_that_are_not_numbers_are_as_none() {
+    let (endpoint, port) = start(config(&testdata("sparql/sq.h5")));
+    let ranges: Vec<String> = (0..300).map(|i| format!("a/b{i};q={}", ["NaN", "0.5", "1", "inf", "-nan", "0.1"][i % 6])).collect();
+    for (accept, page) in
+        [(format!("{}, text/plain;q=NaN", ranges.join(",")), "text/plain"), (format!("{}, text/html;q=NaN", ranges.join(",")), "text/html")]
+    {
+        let a = get(port, "/rdf?query=nonsense", &accept);
+        assert_eq!(a.status, 400);
+        assert!(a.header("Content-Type").is_some_and(|t| t.starts_with(page)), "{:?}", a.header("Content-Type"));
+    }
+    endpoint.stop();
+}
+
 /// A directory to serve: stores in every container, files, directories, and what is not published.
 fn storage(name: &str) -> PathBuf {
     let dir = scratch(name);

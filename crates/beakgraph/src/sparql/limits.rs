@@ -18,10 +18,13 @@
 //! than memory holds. So a pattern visited is a step, and one copied is
 //! [`COPIED`] of them.
 //!
-//! Only the thread that asks is watched: a query split among workers
-//! (`parallel`) stops where they read, as before.
+//! The workers of a split query (`parallel`) are watched as well, for a stop:
+//! one that builds a join keeps the errors its reads give and goes on. The
+//! steps a switch allows are counted on the thread that asks only.
 
 use std::cell::{Cell, RefCell};
+
+use spareval::CancellationToken;
 
 use super::Cancellation;
 use crate::Error;
@@ -34,9 +37,10 @@ const LOOK: u32 = 64;
 const COPIED: u64 = 400;
 
 struct Watched {
-    cancel: Cancellation,
-    /// The steps left, if they are limited.
-    left: Option<u64>,
+    /// Thrown to stop.
+    token: CancellationToken,
+    /// The steps left, if they are limited, and the switch they are of.
+    left: Option<(u64, Cancellation)>,
 }
 
 thread_local! {
@@ -65,7 +69,7 @@ pub(super) fn copying(patterns: usize, times: usize) {
 fn spend(steps: u64) {
     WATCHED.with(|w| {
         if let Some(w) = w.borrow_mut().as_mut()
-            && let Some(left) = &mut w.left
+            && let Some((left, _)) = &mut w.left
         {
             *left = left.saturating_sub(steps);
         }
@@ -81,13 +85,13 @@ fn look(until: &Cell<u32>) {
             return false;
         };
         until.set(LOOK - 1);
-        if let Some(left) = &mut w.left {
+        if let Some((left, cancel)) = &mut w.left {
             *left = left.saturating_sub(u64::from(LOOK));
             if *left == 0 {
-                w.cancel.spend();
+                cancel.spend();
             }
         }
-        w.cancel.is_cancelled()
+        w.token.is_cancelled()
     });
     if stop {
         crate::remote::stop(Error::Query("The SPARQL operation has been cancelled".into()));
@@ -96,7 +100,15 @@ fn look(until: &Cell<u32>) {
 
 /// Watches `cancel` on this thread until the guard is dropped.
 pub(super) fn within(cancel: &Cancellation) -> Watching {
-    let watched = Watched { cancel: cancel.clone(), left: cancel.steps() };
+    watch(Watched { token: cancel.token(), left: cancel.steps().map(|steps| (steps, cancel.clone())) })
+}
+
+/// Watches `token` on this thread, a worker's, until the guard is dropped.
+pub(super) fn within_worker(token: &CancellationToken) -> Watching {
+    watch(Watched { token: token.clone(), left: None })
+}
+
+fn watch(watched: Watched) -> Watching {
     let before = WATCHED.with(|w| w.borrow_mut().replace(watched));
     UNTIL.with(|until| until.set(LOOK - 1));
     Watching(before)

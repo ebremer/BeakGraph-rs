@@ -18,9 +18,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use spargebra::{Query, SparqlParser};
+use spargebra::Query;
 
-use super::http::{Exchange, Request, Response, Stream};
+use super::http::{Exchange, Request, Response, STACK, Stream};
 use super::rdfwrite::{self, Triple};
 use super::{State, problem};
 use crate::sparql::{Answer, Cancellation, QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
@@ -93,11 +93,13 @@ fn error_page(accept: Option<&str>) -> Option<bool> {
         .map(|(i, r)| {
             let mut parts = r.trim().split(';');
             let kind = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-            let q = parts.filter_map(|p| p.trim().strip_prefix("q=")).find_map(|q| q.trim().parse().ok()).unwrap_or(1.0);
+            // One that is no number - `NaN` is one to Rust - is as none.
+            let q = parts.filter_map(|p| p.trim().strip_prefix("q=")).find_map(|q| q.trim().parse().ok().filter(|q: &f64| q.is_finite()));
+            let q = q.unwrap_or(1.0);
             (q, i, kind)
         })
         .collect();
-    ranges.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)));
+    ranges.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     for (q, _, kind) in ranges {
         if q <= 0.0 {
             continue;
@@ -230,7 +232,7 @@ impl ResultCache {
     }
 
     fn get(&self, key: &CacheKey) -> Option<Kept> {
-        let mut inner = self.inner.lock().expect("not poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.tick += 1;
         let tick = inner.tick;
         inner.map.get_mut(key).map(|(entry, used)| {
@@ -244,7 +246,7 @@ impl ResultCache {
             return;
         }
         let weight = Self::weight(&key, &body);
-        let mut inner = self.inner.lock().expect("not poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.tick += 1;
         let tick = inner.tick;
         if let Some((old, _)) = inner.map.insert(key.clone(), (Arc::new((content_type, body)), tick)) {
@@ -738,7 +740,7 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
         return ex.send(problem(req, 404, Some("No resource at this URI")));
     };
     let dataset = {
-        let mut held = state.metadata.lock().expect("not poisoned");
+        let mut held = state.metadata.lock().unwrap_or_else(|e| e.into_inner());
         if held.as_ref().is_none_or(|d| d.generation != model.generation) {
             let mut dataset = oxrdf::Dataset::new();
             for (s, p, o) in model.triples() {
@@ -762,7 +764,7 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
         }
         return ex.send(send_error(req, 400, "No SPARQL query provided"));
     };
-    let query = match SparqlParser::new().parse_query(&crate::sparql::readable_query(&text)) {
+    let query = match crate::sparql::parse_plain(&text, STACK) {
         Ok(q) => q,
         Err(e) => return ex.send(send_error(req, 400, &format!("Parse error: {e}"))),
     };
@@ -851,7 +853,7 @@ impl Stores {
         let key = (path.to_owned(), base.to_owned());
         let now = signature(path);
         {
-            let mut open = self.open.lock().expect("not poisoned");
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(o) = open.get_mut(&key)
                 && o.signature == now
             {
@@ -859,9 +861,9 @@ impl Stores {
                 return Ok((o.bg.clone(), o.id));
             }
         }
-        let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?.with_rdf_array(self.rdf_array));
+        let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?.with_rdf_array(self.rdf_array).with_query_stack(STACK));
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut open = self.open.lock().expect("not poisoned");
+        let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         if open.len() >= MAX_OPEN
             && !open.contains_key(&key)
             && let Some(oldest) = open.iter().min_by_key(|(_, o)| o.used).map(|(k, _)| k.clone())

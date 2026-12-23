@@ -41,7 +41,9 @@ Usage: beakgraph [options]
     -dest <path>       Destination: the store for one file or with -merge, else the
                        directory that mirrors the -src tree
     -merge             Merge all sources under -src into ONE store at -dest
-    -force             Rebuild destination stores that already exist
+    -force             Rebuild destination stores that already exist: without it one is
+                       passed over, whether -src is a file or a directory (-merge always
+                       writes its store)
     -zarr              Write Zarr v3 directory stores (<name>.zarr) instead of HDF5 files
     -zip               Write Zarr stores in one ZIP archive each (<name>.zarr.zip)
     -seqindex          With -rdfarray true: also write the element index of the RDF-array
@@ -100,8 +102,10 @@ Usage: beakgraph [options]
 
   Export stores back to RDF:
     -src <store|dir|url> -export NT|NQ|TTL|TRIG|JSON-LD
-                       NT and TTL become NQ and TRIG for a store with named graphs;
-                       JSON-LD refuses a store with triple terms or sequences
+                       To a file beside the store, in its name: data.h5 to data.nt. A file
+                       of that name is replaced, with a warning. NT and TTL become NQ and
+                       TRIG for a store with named graphs; JSON-LD refuses a store with
+                       triple terms or sequences
     -base <url>        Resolve the store's document-relative IRIs against this URL
                        (NT and NQ need it for a store that holds any)
     -compress          gzip the output (adds .gz)
@@ -114,7 +118,8 @@ Usage: beakgraph [options]
     -results JSON|XML|CSV|TSV
                        The results format (default TSV); CONSTRUCT and DESCRIBE
                        give N-Triples
-    -dest <file>       Write the results there instead of to standard output
+    -dest <file>       Write the results there instead of to standard output: a file that
+                       is there is replaced once they are whole, and is not if the query fails
     -explain           Run the query and print its plan, each step with its rows and time,
                        instead of the results
     -timeout <s>       Stop the query after this many seconds (default: none); with
@@ -304,7 +309,22 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
+/// The stack everything runs on: a query from a program may be deep, and the
+/// first thread has what the system gives it - 1 MiB on Windows.
+const STACK: usize = 64 << 20;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new().name("main".into()).stack_size(STACK).spawn(run) {
+        // A panic, told already: the exit code it has.
+        Ok(running) => running.join().unwrap_or(ExitCode::from(101)),
+        Err(e) => {
+            eprintln!("Error: no thread to run on: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let options = match parse(&args) {
         Ok(o) => o,
@@ -457,6 +477,13 @@ fn run_query(options: &Options, query: &str) -> u8 {
             return 1;
         }
     };
+    if let Some(dest) = &options.dest
+        && remote_url(src).is_none()
+        && is_within(dest, src)
+    {
+        eprintln!("Error: -dest {} is the store the query reads", dest.display());
+        return 1;
+    }
     // A value that names a file is the file's text.
     let text = match std::fs::read_to_string(query) {
         Ok(text) => text,
@@ -472,6 +499,7 @@ fn run_query(options: &Options, query: &str) -> u8 {
             bg.set_base(options.base.as_deref())?;
         }
         bg.set_rdf_array(options.rdf_array);
+        bg.set_query_stack(STACK);
         let mut query_options = {
             let mut o = beakgraph::sparql::QueryOptions::default();
             o.plain = options.plain;
@@ -496,12 +524,7 @@ fn run_query(options: &Options, query: &str) -> u8 {
         bg.evaluate_then(&query, &query_options, Some(format), |answer| {
             let answer = answer?;
             match &options.dest {
-                Some(dest) => {
-                    let mut file = std::io::BufWriter::new(std::fs::File::create(dest)?);
-                    let n = answer.write(format, &mut file)?;
-                    file.flush()?;
-                    Ok(n)
-                }
+                Some(dest) => write_whole(dest, |file| answer.write(format, file)),
                 None => answer.write(format, std::io::BufWriter::new(std::io::stdout().lock())),
             }
         })
@@ -513,6 +536,55 @@ fn run_query(options: &Options, query: &str) -> u8 {
             2
         }
     }
+}
+
+/// Whether `path` is there and is `root`, or in the directory that is; links followed.
+fn is_within(path: &Path, root: &Path) -> bool {
+    matches!((std::fs::canonicalize(path), std::fs::canonicalize(root)), (Ok(path), Ok(root)) if path.starts_with(&root))
+}
+
+/// Writes the file `dest` with `write`: beside it, and moved into its place
+/// once it is whole, so that a write that fails leaves the file that was
+/// there. A link is written through to its file, and what is no file - a
+/// device, a pipe - is written where it is.
+fn write_whole<T>(dest: &Path, write: impl FnOnce(&mut dyn Write) -> beakgraph::Result<T>) -> beakgraph::Result<T> {
+    let to_file = |file: std::fs::File| -> beakgraph::Result<T> {
+        let mut file = std::io::BufWriter::with_capacity(1 << 20, file);
+        let written = write(&mut file)?;
+        file.flush()?;
+        Ok(written)
+    };
+    let there = std::fs::metadata(dest).ok();
+    if there.as_ref().is_some_and(|m| !m.is_file()) {
+        return to_file(std::fs::File::create(dest)?);
+    }
+    let dest = if there.is_some() { std::fs::canonicalize(dest)? } else { dest.to_owned() };
+    if there.is_some() {
+        // A file that may not be written is not to be replaced either.
+        std::fs::OpenOptions::new().write(true).open(&dest)?;
+    }
+    let mut tmp = dest.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let file = std::fs::File::create(&tmp).map_err(|e| std::io::Error::new(e.kind(), format!("cannot write {}: {e}", tmp.display())))?;
+    let written = to_file(file).and_then(|written| {
+        if let Some(there) = &there {
+            // As it could be read before.
+            let _ = std::fs::set_permissions(&tmp, there.permissions());
+        }
+        std::fs::rename(&tmp, &dest)?;
+        Ok(written)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// `path` as a run compares the names of the files it writes: Windows has
+/// one file for a name in either case.
+fn as_written(path: &Path) -> PathBuf {
+    if cfg!(windows) { path.to_string_lossy().to_lowercase().into() } else { path.to_owned() }
 }
 
 fn store_stem(store: &Path) -> PathBuf {
@@ -556,6 +628,7 @@ fn run_export(options: &Options, format: &str) -> u8 {
     };
     let mut failed = 0;
     let mut tally = Tally { rdf: stores.len() as u64, ..Tally::default() };
+    let mut taken: HashSet<PathBuf> = HashSet::new();
     for store in &stores {
         let result = (|| -> beakgraph::Result<PathBuf> {
             let bg = BeakGraph::open(store)?;
@@ -575,9 +648,14 @@ fn run_export(options: &Options, format: &str) -> u8 {
                 out.push(".gz");
             }
             let out = PathBuf::from(out);
-            let mut tmp = out.clone().into_os_string();
-            tmp.push(".tmp");
-            let tmp = PathBuf::from(tmp);
+            if !taken.insert(as_written(&out)) {
+                // a.h5 and a.zarr name one file: the first in path order is exported.
+                return Err(beakgraph::Error::invalid(format!("{} is already written from another store", out.display())));
+            }
+            if out.is_file() {
+                // A dump of before, or the source the store was made of: said while it is still there.
+                eprintln!("Warning: {} exists and is replaced by the export of {}", out.display(), store.display());
+            }
             // A store read over HTTP resolves against its URL unless -base says otherwise.
             let base = options.base.as_deref().or(bg.base());
             let write = |w: &mut dyn Write| {
@@ -589,27 +667,16 @@ fn run_export(options: &Options, format: &str) -> u8 {
                     write_lines(&bg, w, quads, base)
                 }
             };
-            let written = (|| -> beakgraph::Result<Exported> {
-                let mut file = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+            let exported = write_whole(&out, |file| -> beakgraph::Result<Exported> {
                 if options.compress {
                     let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
                     let exported = write(&mut gz)?;
-                    gz.finish()?.flush()?;
+                    gz.finish()?;
                     Ok(exported)
                 } else {
-                    let exported = write(&mut file)?;
-                    file.flush()?;
-                    Ok(exported)
+                    write(file)
                 }
-            })();
-            let exported = match written {
-                Ok(exported) => exported,
-                Err(e) => {
-                    let _ = std::fs::remove_file(&tmp);
-                    return Err(e);
-                }
-            };
-            std::fs::rename(&tmp, &out)?;
+            })?;
             if exported.relative_iris {
                 eprintln!(
                     "Warning: {} holds document-relative IRIs; without -base they are written as stored and will resolve against the exported file's own location",
@@ -867,6 +934,10 @@ fn run_convert(options: &Options) -> u8 {
             Some(c) => (dest.clone(), c),
             None => (dest.join(format!("merged{}", named.suffix())), named),
         };
+        if let Some(source) = sources.iter().find(|source| is_within(&target, source)) {
+            eprintln!("Error: -dest {} is one of the sources, {}", target.display(), source.display());
+            return 1;
+        }
         let refs: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let root = src.is_dir().then_some(src.as_path());
         let code = match convert_with(&refs, root, &target, Some(container), &build) {
@@ -919,7 +990,7 @@ fn run_convert(options: &Options) -> u8 {
     let mut taken: HashSet<PathBuf> = HashSet::new();
     let mut runnable: Vec<(PathBuf, PathBuf, Container)> = Vec::new();
     for (source, target, container) in jobs {
-        if !taken.insert(target.clone()) {
+        if !taken.insert(as_written(&target)) {
             // a.ttl and a.nt name one store: the first in path order is converted.
             eprintln!("Failed to convert {}: {} is already written from another source", source.display(), target.display());
             failed += 1;
@@ -931,8 +1002,14 @@ fn run_convert(options: &Options) -> u8 {
             empty += 1;
             continue;
         }
-        if !options.force && src.is_dir() && exists_as_store(&target) {
-            eprintln!("Skipped (existing): {}", target.display());
+        if is_within(&target, &source) {
+            // Not with -force either: the store would take the place of what it is made of.
+            eprintln!("Failed to convert {}: the destination is the source itself", source.display());
+            failed += 1;
+            continue;
+        }
+        if !options.force && exists_as_store(&target) {
+            eprintln!("Skipped (existing): {} (use -force to rebuild it)", target.display());
             skipped += 1;
             continue;
         }

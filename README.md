@@ -79,7 +79,7 @@ beakgraph -src data.ttl -dest data.zarr         # a Zarr v3 directory store
 beakgraph -src data.ttl -dest data.zarr.zip     # that Zarr store in one ZIP archive
 beakgraph -src tree/ -dest out/                 # one store a source, mirroring the tree (-zarr, -zip)
 beakgraph -src tree/ -dest all.h5 -merge        # one store from all of them
-beakgraph -src data.ttl -dest data.h5 -void     # with the VoID statistics graph (urn:x-beakgraph:void)
+beakgraph -src data.ttl -dest data.h5 -force -void   # again, with the VoID statistics graph (urn:x-beakgraph:void)
 
 beakgraph -src data.h5 -export NQ               # -> data.nq, in the index's order
 beakgraph -src data.h5 -export TTL              # -> data.ttl, or data.trig if it has named graphs
@@ -96,6 +96,9 @@ beakgraph -endpoint data.h5 -port 8888          # SPARQL at http://localhost:888
 beakgraph -endpoint stores/ -timeout 60         # the directory as storage: every store at its URL
 ```
 
+A store that is there already is passed over unless `-force` says to rebuild it, for one source as for a
+tree of them, as the reference does; `-merge` always writes its store, and `-export` its file.
+
 `-query` is this tool's own (the reference answers SPARQL only from its endpoint, `-endpoint`).
 
 ### RDF-array
@@ -105,7 +108,7 @@ unless `-rdfarray true` turns it on, as in the reference:
 
 ```
 beakgraph -rdfarray true -src data.ttl -dest data.h5                    # sequences, format v7
-beakgraph -rdfarray true -src data.ttl -dest data.h5 -arrays -seqindex  # with the native arrays, the element index
+beakgraph -rdfarray true -src data.ttl -dest data.h5 -force -arrays -seqindex  # again, with the native arrays, the element index
 beakgraph -rdfarray true -src data.h5 -query 'SELECT * { ?s ?p ( 1 ?x ... ) }'
 beakgraph -rdfarray true -endpoint data.h5
 ```

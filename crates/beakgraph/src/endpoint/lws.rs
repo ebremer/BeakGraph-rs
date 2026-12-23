@@ -476,7 +476,7 @@ impl Ctx<'_> {
 
     fn view(&self, uri: &str) -> Arc<ContainerView> {
         let key = (self.model.generation, uri.to_owned());
-        let mut views = self.state.views.lock().expect("not poisoned");
+        let mut views = self.state.views.lock().unwrap_or_else(|e| e.into_inner());
         views.retain(|(g, _), _| *g == self.model.generation);
         if let Some(v) = views.get(&key) {
             return v.clone();

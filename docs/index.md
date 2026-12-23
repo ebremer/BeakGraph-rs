@@ -50,7 +50,7 @@ The options are the reference tool's, so a script written for one runs with the 
 
 ```
 beakgraph -src data.ttl -dest data.h5           # one HDF5 file (.zarr, .zarr.zip: Zarr)
-beakgraph -src data.ttl -dest data.h5 -void     # with the VoID statistics, which the planner uses
+beakgraph -src data.ttl -dest data.h5 -force -void   # again, with the VoID statistics, which the planner uses
 beakgraph -src data.h5 -export NQ               # -> data.nq
 beakgraph -verify stores/ -deep                 # OK / FAIL each store
 

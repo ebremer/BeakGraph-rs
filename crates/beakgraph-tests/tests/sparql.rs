@@ -635,3 +635,38 @@ fn the_functions_listed_are_the_references() {
         std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../beakgraph/src/sparql/jena-functions.txt")).unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"), listed);
 }
+
+/// A query told to stop while its rows come from workers stops: a group's,
+/// which asks for the next row after the error, and one written as its rows
+/// come. Each here is a product no computer ends.
+#[test]
+fn a_query_split_among_workers_stops_when_it_is_told_to() {
+    let p = "PREFIX p: <http://example.org/prop/>";
+    let product = "?s p:value0 ?v . ?a ?b ?c . ?d ?e ?f . ?g ?h ?i . ?j ?k ?l";
+    for query in [
+        format!("{p} SELECT (COUNT(*) AS ?n) WHERE {{ {product} FILTER(STRLEN(STR(?v)) > 0) }}"),
+        format!("{p} SELECT (SUM(STRLEN(STR(?v)) + STRLEN(STR(?l))) AS ?n) WHERE {{ {product} }}"),
+        format!("{p} SELECT ?x (MAX(STRLEN(STR(?l))) AS ?n) WHERE {{ {product} }} GROUP BY (STR(?s) AS ?x)"),
+        format!("{p} SELECT * WHERE {{ {product} }}"),
+        format!("{p} SELECT * WHERE {{ {product} }} ORDER BY ?l"),
+    ] {
+        let (done, ended) = std::sync::mpsc::channel();
+        let text = query.clone();
+        std::thread::spawn(move || {
+            let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+            let switch = beakgraph::sparql::Cancellation::new();
+            let mut options = QueryOptions::default();
+            options.cancellation = Some(switch.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                switch.cancel();
+            });
+            let json = QueryResultsFormat::Json;
+            let answer =
+                bg.evaluate_then(&bg.parse_query(&text).unwrap(), &options, Some(json), |a| a.and_then(|a| a.write(json, std::io::sink())));
+            done.send(answer.map_err(|e| e.to_string())).unwrap();
+        });
+        let answer = ended.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("not ended: {query}"));
+        assert!(answer.as_ref().is_err_and(|e| e.contains("cancelled")), "{query}: {answer:?}");
+    }
+}

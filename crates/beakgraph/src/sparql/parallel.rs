@@ -53,13 +53,14 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use oxrdf as ox;
 use spareval::{
-    QueryDatasetSpecification, QueryEvaluationError, QueryResults, QuerySolution, QuerySolutionIter, QueryableDataset, ServiceHandler,
+    CancellationToken, QueryDatasetSpecification, QueryEvaluationError, QueryResults, QuerySolution, QuerySolutionIter, QueryableDataset,
+    ServiceHandler,
 };
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, GraphPattern, QueryDataset};
 use spargebra::term::{GroundTerm, NamedNodePattern, TermPattern, TriplePattern, Variable};
 
-use super::{Dataset, Node, QueryOptions, Recipe, functions, query_error, temporal, walk};
+use super::{Dataset, Node, QueryOptions, Recipe, functions, limits, query_error, temporal, walk};
 use crate::index::Bound;
 use crate::{BeakGraph, Result};
 
@@ -168,12 +169,13 @@ pub(super) fn run<'a>(
     let jobs: Vec<Job<'_>> = (0..workers)
         .map(|i| {
             let predicate = predicate.clone();
-            Box::new(move || worker(bg, split, options, recipe, ranges, &predicate, i * each, each, budget, over, shared)) as Job<'_>
+            let run = move || worker(bg, split, options, recipe, ranges, &predicate, i * each, each, budget, over, shared);
+            Box::new(|| crate::remote::caught(run)) as Job<'_>
         })
         .collect();
     let mut variables = None;
     let mut solutions = Vec::new();
-    for run in crate::par::run_all(workers, jobs) {
+    for run in crate::par::run_all_on(workers, || thread(bg), jobs) {
         match run {
             Err(e) => return Some(Err(e)),
             // Past the rows it may hold: one thread, as before.
@@ -232,6 +234,17 @@ const STREAM_RUNS_EACH: usize = 1024;
 /// The bytes of rows a worker of a stream writes before it hands them over.
 const JSON_CHUNK: usize = if cfg!(test) { 64 } else { 1 << 18 };
 
+/// A worker's thread: with the stack this store's queries were measured
+/// against ([`super::depth`]), and what Rust gives one at the least.
+fn thread(bg: &BeakGraph) -> std::thread::Builder {
+    std::thread::Builder::new().name("query-worker".into()).stack_size(bg.query_stack().max(super::QUERY_STACK))
+}
+
+/// A worker's token, which the query's switch throws, if it has one.
+fn child(options: &QueryOptions) -> CancellationToken {
+    options.cancellation.as_ref().map_or_else(CancellationToken::new, super::Cancellation::child)
+}
+
 /// What the workers of a group or a stream share with the thread that takes
 /// their rows: the next run to take, the run it is at and the chunks waiting
 /// for it, and whether it stopped.
@@ -241,6 +254,8 @@ struct Shared {
     at: Mutex<(usize, usize)>,
     moved: Condvar,
     stop: AtomicBool,
+    /// The workers' own, thrown to stop what they compute and read.
+    tokens: Mutex<Vec<CancellationToken>>,
     /// The chunks that may wait.
     waiting: usize,
 }
@@ -253,6 +268,7 @@ impl Shared {
             at: Mutex::new((0, 0)),
             moved: Condvar::new(),
             stop: AtomicBool::new(false),
+            tokens: Mutex::default(),
             waiting: waiting_each * threads,
         })
     }
@@ -270,10 +286,40 @@ impl Shared {
         at.1 += 1;
         !self.stop.load(Ordering::Relaxed)
     }
+
+    /// Stops the workers, those that wait woken. Set under the lock they wait
+    /// with: a worker that has looked at `stop` and not yet begun to wait
+    /// would otherwise sleep through the only call that wakes it.
+    fn end(&self) {
+        let at = self.lock();
+        self.stop.store(true, Ordering::Relaxed);
+        drop(at);
+        self.moved.notify_all();
+        self.tokens.lock().unwrap_or_else(|e| e.into_inner()).iter().for_each(CancellationToken::cancel);
+    }
+
+    /// A worker's token, which both the query's switch and the end of its answer throw.
+    fn token(&self, options: &QueryOptions) -> CancellationToken {
+        let token = child(options);
+        let mut tokens = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
+        tokens.push(token.clone());
+        if self.stop.load(Ordering::Relaxed) {
+            token.cancel(); // ended before it was listed
+        }
+        token
+    }
+}
+
+/// Why a worker's run ended before its last row.
+enum Failure {
+    /// The evaluation failed: cancelled, a read of a remote store, an expression.
+    Error(QueryEvaluationError),
+    /// It panicked: what it unwound with, for the thread that takes the rows.
+    Panic(Box<dyn std::any::Any + Send>),
 }
 
 /// A chunk of a run, or its failure; `true` once the run is done.
-type Chunk<P> = (usize, std::result::Result<P, QueryEvaluationError>, bool);
+type Chunk<P> = (usize, std::result::Result<P, Failure>, bool);
 
 /// What a worker gathers rows into before it hands them over.
 trait Payload: Default + Send + 'static {
@@ -329,7 +375,9 @@ impl<P> InOrder<P> {
         InOrder { from, shared, runs, at: 0, waiting: BTreeMap::new() }
     }
 
-    /// The next chunk, in order; `None` after the last run's last.
+    /// The next chunk, in order; `None` after the last run's last, and after
+    /// an error: `spareval`'s `GROUP BY` keeps an error and asks for the next
+    /// row, which no worker will send. A worker's panic goes on here.
     fn next_chunk(&mut self) -> Option<std::result::Result<P, QueryEvaluationError>> {
         loop {
             if self.at == self.runs {
@@ -354,17 +402,33 @@ impl<P> InOrder<P> {
                     chunks.push_back(chunk);
                     *finished |= done;
                 }
-                Ok((_, Err(e), _)) => return Some(Err(e)),
-                Err(_) => return Some(Err(QueryEvaluationError::Service("a worker stopped".into()))),
+                Ok((_, Err(Failure::Error(e)), _)) => {
+                    self.end();
+                    return Some(Err(e));
+                }
+                Ok((_, Err(Failure::Panic(payload)), _)) => {
+                    self.end();
+                    std::panic::resume_unwind(payload);
+                }
+                Err(_) => {
+                    self.end();
+                    return Some(Err(QueryEvaluationError::Service("a worker stopped".into())));
+                }
             }
         }
+    }
+
+    /// No chunk after this: the workers stopped, what they sent dropped.
+    fn end(&mut self) {
+        self.at = self.runs;
+        self.waiting.clear();
+        self.shared.end();
     }
 }
 
 impl<P> Drop for InOrder<P> {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        self.shared.moved.notify_all();
+        self.shared.end();
     }
 }
 
@@ -508,11 +572,14 @@ pub(super) fn group<'a>(
     std::thread::scope(|scope| {
         for _ in 0..threads.min(runs) {
             let (to, predicate) = (to.clone(), predicate.clone());
-            scope.spawn(move || {
+            let made = thread(bg).spawn_scoped(scope, move || {
                 runs_worker::<Vec<QuerySolution>>(
                     bg, split, options, recipe, ranges, &predicate, runs, each, threads, shared, &to, true, sent,
                 )
             });
+            if made.is_err() {
+                break; // those there are take every run; none, and the rows are an error
+            }
         }
         drop(to);
         let mut evaluator = functions(dataset, recipe);
@@ -529,8 +596,7 @@ pub(super) fn group<'a>(
         dataset.state.take_ids.set(false);
         dataset.state.recording_temporal.set(recording);
         // The workers stop, if the group did before their last run.
-        shared.stop.store(true, Ordering::Relaxed);
-        shared.moved.notify_all();
+        shared.end();
         answer
     })
 }
@@ -567,7 +633,9 @@ fn grouped_values(evaluator: &spareval::QueryEvaluator, dataset: &Dataset<'_>, g
 /// A worker of a group or a stream: run after run of `runs` (of `each` rows
 /// of the split pattern), each taken in turn and evaluated with a dataset of
 /// its own, its rows sent - by their ids, `ids` - no more than [`AHEAD`] runs
-/// a worker ahead of the run they are taken from.
+/// a worker ahead of the run they are taken from. A run that fails, or
+/// panics, is sent as its failure, whatever waits, and is the worker's last:
+/// it ends the answer.
 #[allow(clippy::too_many_arguments)]
 fn runs_worker<P: Payload>(
     bg: &BeakGraph,
@@ -585,6 +653,8 @@ fn runs_worker<P: Payload>(
     sent: Option<&SentRows>,
 ) {
     let made = Made::default();
+    let token = shared.token(options);
+    let _watching = limits::within_worker(&token);
     loop {
         let run = shared.next.fetch_add(1, Ordering::Relaxed);
         if run >= runs {
@@ -599,13 +669,19 @@ fn runs_worker<P: Payload>(
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        let sent = match one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, to, run, ids, sent, &made) {
-            Ok(sent) => sent,
-            Err(e) => shared.may_send(run) && to.send((run, Err(QueryEvaluationError::Service(Box::new(e))), true)).is_ok(),
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::remote::caught(|| {
+                one_run::<P>(bg, query, options, recipe, ranges, predicate, run * each, each, shared, &token, to, run, ids, sent, &made)
+            })
+        }));
+        let failure = match ran {
+            Ok(Ok(true)) => continue,
+            Ok(Ok(false)) => return,
+            Ok(Err(e)) => Failure::Error(QueryEvaluationError::Service(Box::new(e))),
+            Err(payload) => Failure::Panic(payload),
         };
-        if !sent {
-            return;
-        }
+        let _ = to.send((run, Err(failure), true));
+        return;
     }
 }
 
@@ -622,6 +698,7 @@ fn one_run<P: Payload>(
     start: usize,
     len: usize,
     shared: &Shared,
+    token: &CancellationToken,
     to: &Sender<Chunk<P>>,
     run: usize,
     ids: bool,
@@ -648,9 +725,7 @@ fn one_run<P: Payload>(
     if recipe.temporal {
         evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
     }
-    if let Some(c) = &options.cancellation {
-        evaluator = evaluator.with_cancellation_token(c.child());
-    }
+    evaluator = evaluator.with_cancellation_token(token.clone());
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
     let QueryResults::Solutions(solutions) = prepared.execute(dataset).map_err(query_error)? else {
@@ -767,7 +842,7 @@ pub(super) fn stream<'s, 'e>(
     for _ in 0..threads.min(runs) {
         let (split, recipe, options, ranges) = (Arc::clone(&split), Arc::clone(&recipe), Arc::clone(&options), Arc::clone(&ranges));
         let (shared, to, predicate, sent) = (Arc::clone(&shared), to.clone(), predicate.clone(), sent.clone());
-        scope.spawn(move || {
+        let made = thread(bg).spawn_scoped(scope, move || {
             runs_worker::<JsonRows>(
                 bg,
                 &split,
@@ -784,6 +859,9 @@ pub(super) fn stream<'s, 'e>(
                 sent.as_ref(),
             )
         });
+        if made.is_err() {
+            break; // as in a group
+        }
     }
     drop(to);
     Some(Streamed { variables, chunks: InOrder::new(rows_in, shared, runs) })
@@ -1239,9 +1317,9 @@ fn worker(
     if recipe.temporal {
         evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
     }
-    if let Some(c) = &options.cancellation {
-        evaluator = evaluator.with_cancellation_token(c.child());
-    }
+    let token = child(options);
+    let _watching = limits::within_worker(&token);
+    evaluator = evaluator.with_cancellation_token(token);
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
     let QueryResults::Solutions(solutions) = prepared.execute(dataset).map_err(query_error)? else {
@@ -1435,5 +1513,40 @@ mod tests {
         };
         assert_eq!(count("SELECT * WHERE { ?s p:link0 ?o }"), 344);
         assert_eq!(count("SELECT * WHERE { VALUES ?o { <http://example.org/item/04336> } ?s p:link0 ?o }"), 2);
+    }
+
+    /// A run that fails is the last chunk taken, and one that panics panics
+    /// where the rows are taken; the workers that wait - to send what is ahead
+    /// of the run being taken, to begin a run - are woken by either.
+    #[test]
+    fn a_failed_run_is_the_last_and_wakes_the_workers() {
+        for panics in [false, true] {
+            let shared = Shared::new(1, 1);
+            let (to, from) = channel::<Chunk<Vec<QuerySolution>>>();
+            let mut in_order = InOrder::new(from, Arc::clone(&shared), 9);
+            let stopped = std::thread::scope(|scope| {
+                let waiting: Vec<_> = (1..4)
+                    .map(|run| {
+                        let (shared, to) = (&shared, to.clone());
+                        // As many as may wait, then one more: it waits for the rows before.
+                        scope.spawn(move || {
+                            while shared.may_send(run) {
+                                to.send((run, Ok(Vec::new()), false)).unwrap();
+                            }
+                        })
+                    })
+                    .collect();
+                let failure = if panics { Failure::Panic(Box::new("a worker's")) } else { Failure::Error(QueryEvaluationError::Cancelled) };
+                to.send((0, Err(failure), true)).unwrap();
+                let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| in_order.next_chunk()));
+                match taken {
+                    Ok(chunk) => assert!(!panics && matches!(chunk, Some(Err(QueryEvaluationError::Cancelled)))),
+                    Err(payload) => assert!(panics && payload.downcast_ref::<&str>() == Some(&"a worker's")),
+                }
+                assert!(in_order.next_chunk().is_none(), "nothing after it");
+                waiting.into_iter().map(|w| w.join().unwrap()).count()
+            });
+            assert_eq!(stopped, 3);
+        }
     }
 }

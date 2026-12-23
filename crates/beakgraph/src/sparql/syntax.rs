@@ -37,12 +37,13 @@ use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern, Variable};
 use spargebra::{Query, SparqlParser};
 
 use super::array::{Kind, Tok, lex};
-use super::walk;
+use super::{depth, walk};
 use crate::{Error, Result};
 
 /// `text`, which `spargebra` refused, read again as described above; `None`
-/// when that does not make a query of it.
-pub(super) fn retry(parser: &SparqlParser, text: &str) -> Option<Query> {
+/// when that does not make a query of it, or one too deep for `stack` bytes
+/// of stack ([`depth`]).
+pub(super) fn retry(parser: &SparqlParser, text: &str, stack: usize) -> Option<Query> {
     // Each fix is tried on top of the one before; spargebra's message does not
     // say which is wanted (it names what it expected where it stopped).
     let lowered = booleans(text);
@@ -54,6 +55,8 @@ pub(super) fn retry(parser: &SparqlParser, text: &str) -> Option<Query> {
     }
     let reused = reuse(text);
     let text = reused.as_deref().unwrap_or(text);
+    // An expression written into the next is a bracket deeper there.
+    depth::check_text(text, stack).ok()?;
     if reused.is_some()
         && let Ok(query) = parser.clone().parse_query(text)
     {

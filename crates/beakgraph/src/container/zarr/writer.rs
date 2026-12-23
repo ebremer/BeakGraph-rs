@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::reader::ZARR_JSON;
 use crate::container::source::error_of;
 use crate::container::typed::{ElementType, TypedSpec, TypedValues};
-use crate::container::write::{AttrValue, Node, NodeKind, Sink, TypedPlace, publish_file, sibling};
+use crate::container::write::{AttrValue, Node, NodeKind, Sink, TypedPlace, not_moved, publish_file, sibling};
 use crate::io::Mapped;
 use crate::{Error, Result};
 
@@ -237,22 +237,16 @@ impl Sink for ZarrSink {
             options.layout = ZipLayout::Java;
             options.remove = true;
             pack_directory(&self.tree, &archive, &options).map_err(|e| self.error(&e))?;
-            publish_file(&archive, &self.dest)
-        } else {
-            if self.dest.exists() {
-                std::fs::remove_dir_all(&self.dest)?;
-            }
-            std::fs::rename(&self.tree, &self.dest).map_err(|e| {
-                Error::Io(std::io::Error::new(
-                    e.kind(),
-                    format!(
-                        "the finished store could not be moved to {} ({e}); it is kept as {}",
-                        self.dest.display(),
-                        self.tree.display()
-                    ),
-                ))
-            })
         }
+        Ok(())
+    }
+
+    fn publish(&mut self) -> Result<()> {
+        if self.zip {
+            return publish_file(&sibling(&self.dest, ".tmp"), &self.dest);
+        }
+        let removed = if self.dest.exists() { std::fs::remove_dir_all(&self.dest) } else { Ok(()) };
+        removed.and_then(|()| std::fs::rename(&self.tree, &self.dest)).map_err(|e| not_moved(&self.tree, &self.dest, &e))
     }
 
     fn abort(&mut self) {

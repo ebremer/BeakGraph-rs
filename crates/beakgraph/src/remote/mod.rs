@@ -158,7 +158,7 @@ impl BlockCache {
     }
 
     fn get(&self, key: (u64, u64)) -> Option<Arc<[u8]>> {
-        let mut inner = self.inner.lock().expect("not poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.tick += 1;
         let tick = inner.tick;
         inner.blocks.get_mut(&key).map(|(b, used)| {
@@ -168,7 +168,7 @@ impl BlockCache {
     }
 
     fn put(&self, key: (u64, u64), block: Arc<[u8]>) {
-        let mut inner = self.inner.lock().expect("not poisoned");
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.tick += 1;
         let tick = inner.tick;
         inner.blocks.insert(key, (block, tick));
@@ -435,7 +435,7 @@ impl RemoteFile {
         if let Some(b) = self.session.cache.get((self.id, index)) {
             return Ok(b);
         }
-        let mut state = self.state.lock().expect("not poisoned");
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         // Another thread may have fetched it while this one waited.
         if let Some(b) = self.session.cache.get((self.id, index)) {
             return Ok(b);

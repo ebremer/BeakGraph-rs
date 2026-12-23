@@ -35,22 +35,33 @@ where
 /// Runs each of `jobs` once, on up to `threads` threads, and gives back their
 /// results in the order of the jobs.
 pub(crate) fn run_all<R: Send>(threads: usize, jobs: Vec<Box<dyn FnOnce() -> R + Send + '_>>) -> Vec<R> {
+    run_all_on(threads, std::thread::Builder::new, jobs)
+}
+
+/// [`run_all`], each thread as `builder` makes it.
+pub(crate) fn run_all_on<R: Send>(
+    threads: usize,
+    builder: impl Fn() -> std::thread::Builder,
+    jobs: Vec<Box<dyn FnOnce() -> R + Send + '_>>,
+) -> Vec<R> {
     if threads <= 1 || jobs.len() <= 1 {
         return jobs.into_iter().map(|job| job()).collect();
     }
     let n = jobs.len();
     let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>().into_iter());
     let results: Vec<std::sync::Mutex<Option<R>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+    let work = || {
+        loop {
+            let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+            let Some((i, job)) = next else { break };
+            let r = job();
+            *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        }
+    };
     std::thread::scope(|s| {
-        for _ in 0..threads.min(n) {
-            s.spawn(|| {
-                loop {
-                    let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
-                    let Some((i, job)) = next else { break };
-                    let r = job();
-                    *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-                }
-            });
+        let made = (0..threads.min(n)).take_while(|_| builder().spawn_scoped(s, work).is_ok()).count();
+        if made == 0 {
+            work(); // no thread to be had but this one
         }
     });
     results.into_iter().map(|r| r.into_inner().unwrap_or_else(|e| e.into_inner()).expect("each job ran")).collect()
