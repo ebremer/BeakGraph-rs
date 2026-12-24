@@ -87,6 +87,11 @@ What a query computes that is not the reference's, on purpose:
 - **Conditions**: an `xsd:normalizedString`, and a literal of `rdf:langString` without a language, are no strings
   to a filter or `!`, and an error; strings to the reference. A string with a language is a condition in both, as
   SPARQL 1.1 has it; the draft of SPARQL 1.2 makes it an error.
+- **Filters**, in two places, are as SPARQL defines them and not as in the reference. One on a variable of a
+  `VALUES` with `UNDEF` reads what a later pattern gives it: `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))`
+  has a row for each `:w`, and none there. And `?t IN (:x, :y)`, or `?t = :x || ?t = :y`, leaves out a row without
+  a `?t`, of the other side of a `UNION`, and has a row once for a term said twice; there it is a row for each
+  term.
 - **`+` of two strings** joins them, `"a" + "b"` is `"ab"`, in both. SPARQL has no value for it, and lets an
   implementation add one.
 

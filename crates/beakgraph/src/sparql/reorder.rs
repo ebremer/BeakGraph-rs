@@ -43,7 +43,7 @@ use std::ops::Range;
 use oxrdf::{NamedNode, Variable};
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern, OrderExpression};
-use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
+use spargebra::term::{GroundTerm, NamedNodePattern, TermPattern, TriplePattern};
 
 use super::{Dataset, Node, node_of, walk};
 use crate::BeakGraph;
@@ -359,6 +359,9 @@ struct Planner<'d, 'a> {
     /// What is before the pattern being planned, already planned: the patterns whose rows
     /// it runs once a row of, joined in turn - each in the `GRAPH` it is in.
     before: Vec<GraphPattern>,
+    /// The variables those rows may have a value for, though not every row has: to set one
+    /// of these is to join with what the row has.
+    perhaps: HashSet<Variable>,
     /// The `GRAPH` the pattern being planned is in.
     graph: Option<NamedNodePattern>,
     /// What counts a pattern's rows, if anything does.
@@ -390,6 +393,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             statistics,
             probe,
             before: Vec::new(),
+            perhaps: HashSet::new(),
             graph: None,
             count: None,
             free: false,
@@ -420,6 +424,9 @@ impl<'d, 'a> Planner<'d, 'a> {
     /// `f`, planning what runs once a row of `before`.
     fn after(&mut self, before: &GraphPattern, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
         let once = std::mem::replace(&mut self.once, false);
+        let mut perhaps = visible(before);
+        perhaps.extend(self.perhaps.iter().cloned());
+        let perhaps = std::mem::replace(&mut self.perhaps, perhaps);
         let done = if self.probing() {
             let before = self.in_graph(before.clone());
             self.before.push(before);
@@ -430,6 +437,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             f(self)
         };
         self.once = once;
+        self.perhaps = perhaps;
         done
     }
 
@@ -479,8 +487,10 @@ impl<'d, 'a> Planner<'d, 'a> {
     /// `f`, planning what runs on its own, once.
     fn alone(&mut self, f: impl FnOnce(&mut Self) -> crate::Result<()>) -> crate::Result<()> {
         let before = std::mem::take(&mut self.before);
+        let perhaps = std::mem::take(&mut self.perhaps);
         let done = f(self);
         self.before = before;
+        self.perhaps = perhaps;
         done
     }
 
@@ -727,7 +737,11 @@ impl<'d, 'a> Planner<'d, 'a> {
                     self.top -= 1;
                     return self.pattern(inner, graphs, &set);
                 }
-                self.outside(|p| p.pattern(inner, graphs, &set))
+                let within = variables.iter().filter(|v| self.perhaps.contains(*v)).cloned().collect();
+                let perhaps = std::mem::replace(&mut self.perhaps, within);
+                let done = self.outside(|p| p.pattern(inner, graphs, &set));
+                self.perhaps = perhaps;
+                done
             }
             GraphPattern::Distinct { inner } | GraphPattern::Reduced { inner } | GraphPattern::Slice { inner, .. } => {
                 self.pattern(inner, graphs, outer)
@@ -825,6 +839,8 @@ impl<'d, 'a> Planner<'d, 'a> {
         let (order, equal) = self.order(&triples, graphs, outer, conjuncts)?;
         // A variable a filter equates with a term is the term in its triples, and bound
         // to it after them (`TransformFilterEquality`): the lookup the reference makes.
+        // One that may have a value by then, from the row or the graph, is joined with the
+        // term: a `BIND` would set it whatever it has.
         for e in &equal {
             for &i in &e.triples {
                 triples[i] = substitute(&triples[i], &[(e.variable.clone(), e.term.clone())]);
@@ -857,12 +873,20 @@ impl<'d, 'a> Planner<'d, 'a> {
                 }
             };
             for e in equal.iter().filter(|e| e.after == k + 1) {
-                let expression = match &e.term {
-                    TermPattern::NamedNode(n) => Expression::NamedNode(n.clone()),
-                    TermPattern::Literal(l) => Expression::Literal(l.clone()),
-                    _ => unreachable!("an equality is with an IRI or a literal"),
+                let named = matches!(&self.graph, Some(NamedNodePattern::Variable(g)) if *g == e.variable);
+                let (inner, variable) = (Box::new(done), e.variable.clone());
+                done = if named || self.perhaps.contains(&variable) || set.contains(&variable) {
+                    let bindings = vec![vec![Some(ground_term(&e.term).expect("an equality is with an IRI or a literal"))]];
+                    let term = GraphPattern::Values { variables: vec![variable], bindings };
+                    GraphPattern::Lateral { left: inner, right: Box::new(term) }
+                } else {
+                    let expression = match &e.term {
+                        TermPattern::NamedNode(n) => Expression::NamedNode(n.clone()),
+                        TermPattern::Literal(l) => Expression::Literal(l.clone()),
+                        _ => unreachable!("an equality is with an IRI or a literal"),
+                    };
+                    GraphPattern::Extend { inner, variable, expression }
                 };
-                done = GraphPattern::Extend { inner: Box::new(done), variable: e.variable.clone(), expression };
             }
             chain = Some(done);
         }
@@ -1431,12 +1455,12 @@ fn may_be_slot(e: &Expression) -> bool {
     matches!(e, Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == super::seq::GET)
 }
 
-/// The variables an empty slot in `p` may leave unbound for another part of
-/// `p` to bind. A filter that reads one is of the row all of `p` gives
-/// (rdf-undef §3): placed after the part with the slot, it would read the
-/// variable unbound.
+/// The variables an empty slot in `p`, or an `UNDEF` in a `VALUES`, may leave
+/// unbound for another part of `p` to bind. A filter that reads one is of the
+/// row all of `p` gives (rdf-undef §3): placed after the part that leaves it
+/// so, it would read the variable unbound.
 fn bound_late(p: &GraphPattern) -> HashSet<Variable> {
-    /// How many parts of `p` bind each variable seen outside it, and whether one is a slot.
+    /// How many parts of `p` bind each variable seen outside it, and whether one may leave it unbound.
     fn count(p: &GraphPattern, parts: &mut HashMap<Variable, (u32, bool)>) {
         super::limits::step();
         let mut one = |v: &Variable| parts.entry(v.clone()).or_default().0 += 1;
@@ -1447,7 +1471,12 @@ fn bound_late(p: &GraphPattern) -> HashSet<Variable> {
                 bound.iter().for_each(one);
             }
             GraphPattern::Path { .. } => with_fixed(&HashSet::new(), p).iter().for_each(one),
-            GraphPattern::Values { variables, .. } => variables.iter().for_each(one),
+            GraphPattern::Values { variables, bindings } => {
+                for (i, v) in variables.iter().enumerate() {
+                    let part = parts.entry(v.clone()).or_default();
+                    *part = (part.0 + 1, part.1 || bindings.iter().any(|row| row[i].is_none()));
+                }
+            }
             GraphPattern::Join { left, right }
             | GraphPattern::Lateral { left, right }
             | GraphPattern::Union { left, right }
@@ -2207,11 +2236,11 @@ fn disjunction(expr: &Expression, inner: &GraphPattern) -> Option<GraphPattern> 
             if v != variable {
                 return None;
             }
-            bindings.push(vec![Some(match term {
-                TermPattern::NamedNode(n) => spargebra::term::GroundTerm::NamedNode(n),
-                TermPattern::Literal(l) => spargebra::term::GroundTerm::Literal(l),
-                _ => return None,
-            })]);
+            // A term said twice is one: the filter keeps a row once.
+            let binding = vec![Some(ground_term(&term)?)];
+            if !bindings.contains(&binding) {
+                bindings.push(binding);
+            }
         }
         let rest = conjuncts.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| c.clone());
         let filtered = match rest.reduce(|a, b| Expression::And(Box::new(a), Box::new(b))) {
@@ -2222,6 +2251,15 @@ fn disjunction(expr: &Expression, inner: &GraphPattern) -> Option<GraphPattern> 
         return Some(GraphPattern::Lateral { left: Box::new(terms), right: Box::new(filtered) });
     }
     None
+}
+
+/// `t` as `VALUES` holds it, an IRI or a literal.
+fn ground_term(t: &TermPattern) -> Option<GroundTerm> {
+    match t {
+        TermPattern::NamedNode(n) => Some(GroundTerm::NamedNode(n.clone())),
+        TermPattern::Literal(l) => Some(GroundTerm::Literal(l.clone())),
+        _ => None,
+    }
 }
 
 /// `IN` of fewer than 250 terms as the disjunction of its equalities, as
@@ -2249,15 +2287,27 @@ fn disjuncts_of(e: &Expression, out: &mut Vec<Expression>) {
 }
 
 /// Whether `TransformFilterEquality` sets a term in place of `variable` in
-/// `p`: a variable in scope there (`testSpecialCaseUnused`), `p` not
-/// `OPTIONAL`s over the empty pattern (`testSpecialCase1`, here left alone),
-/// and made of what lets a term stand for it (`safeToTransform`).
+/// `p`: `p` not `OPTIONAL`s over the empty pattern (`testSpecialCase1`, here
+/// left alone), and made of what lets a term stand for it (`safeToTransform`).
+/// The variable is one every row of `p` binds, where Jena asks for one in
+/// scope: a row without it, of the other side of a `UNION` or an `OPTIONAL`
+/// that has no match, would have the term. So has what an `OPTIONAL` or a
+/// filter in `p` is of.
 fn settable(variable: &Variable, p: &GraphPattern) -> bool {
+    fn binds(v: &Variable, p: &GraphPattern) -> bool {
+        let mut bound = HashSet::new();
+        certain(p, &mut bound);
+        bound.contains(v)
+    }
     fn safe(v: &Variable, p: &GraphPattern) -> bool {
         match p {
             GraphPattern::Bgp { .. } | GraphPattern::Path { .. } => true,
-            GraphPattern::Filter { inner, .. }
-            | GraphPattern::Graph { inner, .. }
+            GraphPattern::Filter { expr, inner } => {
+                let mut read = HashSet::new();
+                expression_vars(expr, true, &mut read);
+                safe(v, inner) && (!read.contains(v) || binds(v, inner))
+            }
+            GraphPattern::Graph { inner, .. }
             | GraphPattern::Distinct { inner }
             | GraphPattern::Reduced { inner }
             | GraphPattern::Slice { inner, .. }
@@ -2265,7 +2315,7 @@ fn settable(variable: &Variable, p: &GraphPattern) -> bool {
             GraphPattern::Join { left, right } | GraphPattern::Union { left, right } => safe(v, left) && safe(v, right),
             // A sequence: a join to Jena, which splits disjunctions before it makes sequences.
             GraphPattern::Lateral { left, right } if !marked(right) => safe(v, left) && safe(v, right),
-            GraphPattern::LeftJoin { left, right, .. } => safe(v, left) && safe(v, right) && visible(left).contains(v),
+            GraphPattern::LeftJoin { left, right, .. } => safe(v, left) && safe(v, right) && binds(v, left),
             GraphPattern::Project { inner, variables } => !variables.contains(v) && safe(v, inner),
             GraphPattern::Group { inner, variables, .. } => !variables.contains(v) && safe(v, inner),
             GraphPattern::Values { .. }
@@ -2280,7 +2330,7 @@ fn settable(variable: &Variable, p: &GraphPattern) -> bool {
         base = left;
     }
     let optionals_over_nothing = matches!(base, GraphPattern::Bgp { patterns } if patterns.is_empty());
-    visible(p).contains(variable) && !optionals_over_nothing && safe(variable, p)
+    binds(variable, p) && !optionals_over_nothing && safe(variable, p)
 }
 
 /// `t` with the terms of `constants` in place of their variables.

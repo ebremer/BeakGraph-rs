@@ -1777,15 +1777,34 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       `?s :p ?l UNNEST(?l AS ?m) ?s :w 3 . VALUES ?m { 1 3 }` gave members that are neither. 18,000 random groups
       of sequence patterns, `UNNEST`, `OPTIONAL`, `UNION`, `MINUS`, `EXISTS`, `VALUES` and filters were asked here
       and of the reference; ten answers are others, one right here, and nine by the two items below
-- [ ] A filter that equates a variable with an IRI or a string gives rows that are none where an `OPTIONAL` or one
+- [x] A filter that equates a variable with an IRI or a string gives rows that are none where an `OPTIONAL` or one
       side of a `UNION` has bound the variable to something else. Of `:y :w 3 ; :q :z . :x :w 5`,
       `?b :w 3 OPTIONAL { ?b :q ?t } ?t :w ?a FILTER(?t = :x)` gives a row with `?t` `:x`, and there is none. The
       planner sets the term in the triples and binds the variable to it after them, whatever the row has for it
-      (`reorder.rs`, `chain` and `order`: `outer` holds only what every row binds). Found 2026-12-24
-- [ ] `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` gives no row, and by the definition one for each `:w`: the
+      (`reorder.rs`, `chain` and `order`: `outer` holds only what every row binds). Found 2026-12-24.
+      2026-12-24: a variable the row may have a value for is joined with the term. The same of a disjunction,
+      which is a `VALUES` of its terms: `{ ?b :w 3 } UNION { ?t :w 3 } FILTER(?t IN (:x, :y))` gave the rows of
+      the first side each term, and `IN (:x, :x)` each row twice. It is one now only of a variable that every row
+      binds (`settable`), with each term once. The reference has the rows of the disjunction too, and none for the
+      equality alone: the definition's answer is taken for both
+- [x] `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` gives no row, and by the definition one for each `:w`: the
       filter is applied after the `VALUES`, where `?b` may have no value yet. Written after the triple the `VALUES`
       loses none. The reference gives none for this one either, so decide: the definition's answer, or the
-      reference's. Found 2026-12-24
+      reference's. Found 2026-12-24. 2026-12-24: decided, the definition's: the filter waits for the whole group,
+      as after an empty slot of a sequence. 20,100 random groups, without sequences, were held to an evaluator
+      written from SPARQL 1.1 §18: five answers are others, by the two items below
+- [ ] A `MINUS` in an `OPTIONAL` whose sides share no variable takes every row away: `?b :r :x OPTIONAL { ?b :w ?n
+      MINUS { ?x :r ?y } }` gives no `?n`, where the reference and the definition give the `OPTIONAL`'s rows. The
+      `OPTIONAL` runs once a row of what is before it, and the values of that row are on both sides of the
+      `MINUS`, which then share one. Found 2026-12-24
+- [ ] An `OPTIONAL` that begins a group is given the values of what the group is joined with, before it or, of a
+      `VALUES` that is run first, after it: `VALUES ?s { :z } { OPTIONAL { ?s :q ?t } ?s :w ?n }`, of a store where
+      `:z` has no `:q` and others have, gives `:z`'s row, and by the definition none: the group on its own has no
+      row of it. The reference gives the row too, so decide. Found 2026-12-24
+- [ ] A filter on the variable of a `BIND` whose expression has no value is applied before a later pattern binds it:
+      `BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 5)` gives no row, and by the definition one. The reference gives none
+      either. To wait for the group, as after an `UNDEF`, would look up more for the many filters on a `BIND` that
+      has a value. Found 2026-12-24
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread

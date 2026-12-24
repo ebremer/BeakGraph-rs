@@ -1344,3 +1344,76 @@ fn a_group_from_workers_is_one_threads() {
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The rows of each group over a small store, as SPARQL 1.1 §18 defines them: the values of its
+/// variables in alphabetical order, `-` for none, the prefix left out.
+fn holds(name: &str, groups: &[(&str, &[&str])]) {
+    const DATA: &str = "@prefix : <http://ex/> .\n:x :w 5 ; :q :y ; :r 3 .\n:y :w 3 , 1 ; :q :x , :z .\n\
+                        :z :w 2 ; :r :x .\n:t :w 3 ; :q :t .\n";
+    let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("plans-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (source, dest) = (dir.join("small.ttl"), dir.join("small.h5"));
+    std::fs::write(&source, DATA).unwrap();
+    beakgraph::convert::convert_with(&[&source], None, &dest, None, &Default::default()).unwrap();
+    let bg = BeakGraph::open(&dest).unwrap();
+    for (group, expected) in groups {
+        let mut variables: Vec<&str> = group.split('?').skip(1).map(|v| &v[..1]).collect();
+        variables.sort_unstable();
+        variables.dedup();
+        let head: String = variables.iter().map(|v| format!("?{v} ")).collect();
+        let query = format!("PREFIX : <http://ex/> SELECT {head}{{ {group} }}");
+        let value = |v: &str| match v.split_once('"') {
+            _ if v.is_empty() => "-".to_owned(),
+            Some((_, number)) => number.split('"').next().unwrap_or_default().to_owned(),
+            None => v.replace("<http://ex/", "").replace('>', ""),
+        };
+        let mut rows: Vec<String> =
+            answer(&bg, &query, false).lines().skip(1).map(|row| row.split('\t').map(value).collect::<Vec<_>>().join(" ")).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, *expected, "{group}");
+    }
+    drop(bg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A filter that equates a variable with a term, which the planner sets in its triples, gives no row
+/// the term in place of a value it has, or of none.
+#[test]
+fn a_filter_gives_no_row_a_value() {
+    holds(
+        "equalities",
+        &[
+            // The variable has a value by then, from an OPTIONAL or one side of a UNION.
+            ("?b :w 3 OPTIONAL { ?b :q ?t } ?t :w ?a FILTER(?t = :x)", &["5 y x"]),
+            ("?b :w 3 OPTIONAL { ?b :q ?t } ?t :w ?a FILTER(sameTerm(:x, ?t))", &["5 y x"]),
+            ("?b :w 3 OPTIONAL { ?b :q ?t } OPTIONAL { ?t :w ?a FILTER(?t = :x) }", &["- t t", "- y z", "5 y x"]),
+            ("{ ?b :w 3 } UNION { ?t :w 3 } ?t :q ?u FILTER(?t = :x)", &["t x y", "y x y"]),
+            // It has none in some rows, and a disjunction is no value for them.
+            ("{ ?b :w 3 } UNION { ?t :w 3 } FILTER(?t = :x || ?t = :y)", &["- y"]),
+            ("{ ?b :w 3 } UNION { ?t :w 3 } FILTER(?t IN (:x, :y))", &["- y"]),
+            ("{ ?b :w 3 } UNION { ?t :w 3 } OPTIONAL { ?b :q ?t } FILTER(?t = :x || ?t = :z)", &["y x", "y z"]),
+            // A term said twice keeps a row once.
+            ("?t :w ?a FILTER(?t IN (:x, :x, :z))", &["2 z", "5 x"]),
+        ],
+    );
+}
+
+/// A filter on a variable an `UNDEF` leaves without a value is of what the whole group gives it.
+#[test]
+fn a_filter_reads_what_the_group_binds_after_an_undef() {
+    holds(
+        "undef",
+        &[
+            ("VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))", &["1 y", "2 z", "3 t", "3 y", "5 x"]),
+            ("VALUES ?b { UNDEF :y } ?b :w ?a FILTER(?b = :x)", &["5 x"]),
+            ("VALUES ?b { :y UNDEF } ?b :w ?a FILTER(?b = :x)", &["5 x"]),
+            ("VALUES ?b { UNDEF :y } ?b :w ?a FILTER(?b IN (:x, :y))", &["1 y", "1 y", "3 y", "3 y", "5 x"]),
+            ("VALUES ?b { UNDEF :y } ?b :w ?a FILTER(!BOUND(?b))", &[]),
+            ("VALUES (?a ?b) { (1 UNDEF) (2 :y) } FILTER(!BOUND(?b))", &["1 -"]),
+            ("VALUES (?t ?a) { (:z UNDEF) } ?b :q ?t . ?b :w ?a FILTER(?a = 1)", &["1 y z"]),
+            ("?b :w ?a VALUES ?b { UNDEF :y } FILTER(?b = :x)", &["5 x"]),
+            ("VALUES ?b { UNDEF :y } OPTIONAL { ?b :q ?t } FILTER(?b = :y)", &["y x", "y x", "y z", "y z"]),
+        ],
+    );
+}

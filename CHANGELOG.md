@@ -139,6 +139,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - SPARQL: a pattern of `REGEX` or `REPLACE` written in the query that is none, `"("`, or flags that are none,
   refuse the query, HTTP 400 at an endpoint, as in the reference. The expression had no value, and a filter with
   it left every row out without a word.
+- SPARQL: a filter `?t = :x`, `sameTerm(?t, :x)`, `?t = :x || ?t = :y` or `?t IN (:x, :y)` gives no row a value it
+  does not have. After an `OPTIONAL` or a `UNION` that binds `?t` in some rows only, or to something else, it could
+  give rows that are none, and a term said twice gave each row twice. The reference has these rows for `||` and
+  `IN`; this is SPARQL's definition.
+- SPARQL: a filter on a variable of a `VALUES` with `UNDEF` is applied to the whole group:
+  `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` had no row. The reference has none either; this is SPARQL's
+  definition.
 - SPARQL with rdf-array on: a filter on a variable that an empty slot of a sequence left without a value, and
   another part of the group gives one, is applied to the whole group: `?s :p (?a ?b ?c) . ?s :w ?b FILTER(?b = 5)`
   lost its rows.
