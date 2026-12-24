@@ -798,3 +798,79 @@ SELECT (SAMPLE(xsd:int(?x)) AS ?a) (MIN(xsd:int(?x)) AS ?b) (MAX(xsd:date(?x)) A
 ----
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT ?s { ?s :v ?x { SELECT ?x { ?t :w ?x FILTER(xsd:int(?x) = 2) } } } ORDER BY ?s
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?year) (MONTH("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?month) (DAY("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?day) (HOURS("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?hours) (MINUTES("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?minutes) (SECONDS("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?seconds) (TIMEZONE("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?timezone) (TZ("P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?year) (MONTH("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?month) (DAY("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?day) (HOURS("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?hours) (MINUTES("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?minutes) (SECONDS("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?seconds) (TIMEZONE("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?timezone) (TZ("-P1Y2M3DT4H5M6.7S"^^xsd:duration) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("PT90M"^^xsd:dayTimeDuration) AS ?year) (MONTH("PT90M"^^xsd:dayTimeDuration) AS ?month) (DAY("PT90M"^^xsd:dayTimeDuration) AS ?day) (HOURS("PT90M"^^xsd:dayTimeDuration) AS ?hours) (MINUTES("PT90M"^^xsd:dayTimeDuration) AS ?minutes) (SECONDS("PT90M"^^xsd:dayTimeDuration) AS ?seconds) (TIMEZONE("PT90M"^^xsd:dayTimeDuration) AS ?timezone) (TZ("PT90M"^^xsd:dayTimeDuration) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("P14M"^^xsd:yearMonthDuration) AS ?year) (MONTH("P14M"^^xsd:yearMonthDuration) AS ?month) (DAY("P14M"^^xsd:yearMonthDuration) AS ?day) (HOURS("P14M"^^xsd:yearMonthDuration) AS ?hours) (MINUTES("P14M"^^xsd:yearMonthDuration) AS ?minutes) (SECONDS("P14M"^^xsd:yearMonthDuration) AS ?seconds) (TIMEZONE("P14M"^^xsd:yearMonthDuration) AS ?timezone) (TZ("P14M"^^xsd:yearMonthDuration) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("2020"^^xsd:gYear) AS ?year) (MONTH("2020"^^xsd:gYear) AS ?month) (DAY("2020"^^xsd:gYear) AS ?day) (HOURS("2020"^^xsd:gYear) AS ?hours) (MINUTES("2020"^^xsd:gYear) AS ?minutes) (SECONDS("2020"^^xsd:gYear) AS ?seconds) (TIMEZONE("2020"^^xsd:gYear) AS ?timezone) (TZ("2020"^^xsd:gYear) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("2020+05:30"^^xsd:gYear) AS ?year) (MONTH("2020+05:30"^^xsd:gYear) AS ?month) (DAY("2020+05:30"^^xsd:gYear) AS ?day) (HOURS("2020+05:30"^^xsd:gYear) AS ?hours) (MINUTES("2020+05:30"^^xsd:gYear) AS ?minutes) (SECONDS("2020+05:30"^^xsd:gYear) AS ?seconds) (TIMEZONE("2020+05:30"^^xsd:gYear) AS ?timezone) (TZ("2020+05:30"^^xsd:gYear) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("2020-11Z"^^xsd:gYearMonth) AS ?year) (MONTH("2020-11Z"^^xsd:gYearMonth) AS ?month) (DAY("2020-11Z"^^xsd:gYearMonth) AS ?day) (HOURS("2020-11Z"^^xsd:gYearMonth) AS ?hours) (MINUTES("2020-11Z"^^xsd:gYearMonth) AS ?minutes) (SECONDS("2020-11Z"^^xsd:gYearMonth) AS ?seconds) (TIMEZONE("2020-11Z"^^xsd:gYearMonth) AS ?timezone) (TZ("2020-11Z"^^xsd:gYearMonth) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("--11-12-05:00"^^xsd:gMonthDay) AS ?year) (MONTH("--11-12-05:00"^^xsd:gMonthDay) AS ?month) (DAY("--11-12-05:00"^^xsd:gMonthDay) AS ?day) (HOURS("--11-12-05:00"^^xsd:gMonthDay) AS ?hours) (MINUTES("--11-12-05:00"^^xsd:gMonthDay) AS ?minutes) (SECONDS("--11-12-05:00"^^xsd:gMonthDay) AS ?seconds) (TIMEZONE("--11-12-05:00"^^xsd:gMonthDay) AS ?timezone) (TZ("--11-12-05:00"^^xsd:gMonthDay) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("---12"^^xsd:gDay) AS ?year) (MONTH("---12"^^xsd:gDay) AS ?month) (DAY("---12"^^xsd:gDay) AS ?day) (HOURS("---12"^^xsd:gDay) AS ?hours) (MINUTES("---12"^^xsd:gDay) AS ?minutes) (SECONDS("---12"^^xsd:gDay) AS ?seconds) (TIMEZONE("---12"^^xsd:gDay) AS ?timezone) (TZ("---12"^^xsd:gDay) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR("--11+00:00"^^xsd:gMonth) AS ?year) (MONTH("--11+00:00"^^xsd:gMonth) AS ?month) (DAY("--11+00:00"^^xsd:gMonth) AS ?day) (HOURS("--11+00:00"^^xsd:gMonth) AS ?hours) (MINUTES("--11+00:00"^^xsd:gMonth) AS ?minutes) (SECONDS("--11+00:00"^^xsd:gMonth) AS ?seconds) (TIMEZONE("--11+00:00"^^xsd:gMonth) AS ?timezone) (TZ("--11+00:00"^^xsd:gMonth) AS ?tz) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (YEAR(?x) AS ?a) (MONTH(?x) AS ?b) (DAY(?x) AS ?c) (TZ(?x) AS ?d) { VALUES ?x { "2020"^^xsd:gYear "2020-11"^^xsd:gYearMonth "--11-12Z"^^xsd:gMonthDay "2020-11-12"^^xsd:date "P5Y"^^xsd:duration "x" 5 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "2020"^^xsd:gYear "2021-05"^^xsd:gYearMonth "2020-05-05"^^xsd:date "P2020Y"^^xsd:duration "x" 5 } FILTER(YEAR(?x) = 2020) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "2020"^^xsd:gYear "2021-05"^^xsd:gYearMonth "2020-05-05"^^xsd:date "x" 5 } FILTER(!(YEAR(?x) = 2020)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (YEAR(IF(true, "2020"^^xsd:gYear, 1)) + 1 AS ?a) (YEAR(xsd:gYear("2020-01-01"^^xsd:date)) AS ?b) (HOURS("PT5H"^^xsd:dayTimeDuration + "PT1H"^^xsd:dayTimeDuration) AS ?c) (YEAR(xsd:date("2020-05-06")) AS ?d) (DAY(?u) AS ?e) (TIMEZONE("2020+05:30"^^xsd:gYear) = "PT330M"^^xsd:dayTimeDuration AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SUM(YEAR(?x)) AS ?a) (COUNT(YEAR(?x)) AS ?b) (MAX(YEAR(?x)) AS ?c) { VALUES ?x { "2020"^^xsd:gYear "2020-05"^^xsd:gYearMonth "x" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?y (COUNT(*) AS ?n) { VALUES ?x { "2020"^^xsd:gYear "2020-05"^^xsd:gYearMonth "2020-05-05"^^xsd:date "2021"^^xsd:gYear } } GROUP BY (YEAR(?x) AS ?y) ORDER BY ?y
+----
+#known: a field is written as its number is, 5 and 30.0; there as it stands in the literal, 05 and 30
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MONTH("2020-05"^^xsd:gYearMonth) AS ?a) (STR(MONTH("2020-05-06"^^xsd:date)) AS ?b) (SECONDS("10:20:30"^^xsd:time) AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("") AS ?v0) (xsd:anyURI("a") AS ?v1) (xsd:anyURI("http://e/x") AS ?v2) (xsd:anyURI("a b") AS ?v3) (xsd:anyURI(" http://e/x ") AS ?v4) (xsd:anyURI("é<>") AS ?v5) (xsd:anyURI("http://e/{x}") AS ?v6) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("x:y") AS ?v0) (xsd:anyURI("a/b:c") AS ?v1) (xsd:anyURI("//h/p") AS ?v2) (xsd:anyURI("//[::1]:80/a") AS ?v3) (xsd:anyURI("http://e?[") AS ?v4) (xsd:anyURI("http://e/%41") AS ?v5) (xsd:anyURI("a?b?c") AS ?v6) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("::") AS ?v0) (xsd:anyURI(":a") AS ?v1) (xsd:anyURI("%zz") AS ?v2) (xsd:anyURI("a%4") AS ?v3) (xsd:anyURI("1a:b") AS ?v4) (xsd:anyURI("é:b") AS ?v5) (xsd:anyURI("a b:c") AS ?v6) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("x:") AS ?v0) (xsd:anyURI("x:#a") AS ?v1) (xsd:anyURI("a#b#c") AS ?v2) (xsd:anyURI("[") AS ?v3) (xsd:anyURI("http://e/[") AS ?v4) (xsd:anyURI("//[::1/") AS ?v5) (xsd:anyURI("//[x]/") AS ?v6) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("a"@en) AS ?a) (xsd:anyURI("01"^^xsd:integer) AS ?b) (xsd:anyURI(<http://e/a>) AS ?c) (xsd:anyURI(BNODE()) AS ?d) (xsd:anyURI(?u) AS ?e) (xsd:anyURI("a"^^xsd:anyURI) AS ?f) (xsd:anyURI(1/2) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:anyURI("a") = "a"^^xsd:anyURI AS ?a) (xsd:anyURI("a") = "a" AS ?b) (xsd:anyURI("a") = xsd:anyURI("b") AS ?c) (STR(xsd:anyURI("a")) AS ?d) (DATATYPE(xsd:anyURI("a")) AS ?e) (xsd:int("1"^^xsd:anyURI) AS ?f) (xsd:date("2020-01-01"^^xsd:anyURI) AS ?g) (xsd:string(xsd:anyURI("a")) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:anyURI(?x) AS ?y) { ?s :l ?x } ORDER BY ?s
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(DISTINCT xsd:anyURI(?x)) AS ?n) { ?s :l ?x }

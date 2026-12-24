@@ -309,7 +309,10 @@ fn never_temporal(e: &Expression) -> bool {
         Expression::Coalesce(list) => list.iter().all(never_temporal),
         Expression::FunctionCall(Function::Custom(f), _) => {
             let name = f.as_str();
-            name.starts_with(TEMPORAL) || super::seq::gives_plain(name) || super::stored::gives_plain(name)
+            name.starts_with(TEMPORAL)
+                || super::seq::gives_plain(name)
+                || super::stored::gives_plain(name)
+                || super::stored::gives_field(name)
         }
         Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,

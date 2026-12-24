@@ -433,7 +433,7 @@ struct Ctx<'s> {
 
 impl Ctx<'_> {
     /// The resource `uri`, if the snapshot has it - after a scan, if its file
-    /// is on disk and newer than the last scan.
+    /// is on disk and the snapshot does not list it.
     fn lookup(&mut self, uri: &str) -> bool {
         if self.model.contains(uri) {
             return true;
@@ -443,7 +443,9 @@ impl Ctx<'_> {
             && let Some(file) = resolve_within(root, rel.trim_start_matches('/'))
             && file.exists()
         {
-            refresher.refresh_on_demand(&file);
+            // Known under its own name, it is not what `uri` says: a slash too many, say.
+            let own = meta::http_uri(root, &file);
+            refresher.refresh_on_demand(&file, |m| m.contains(uri) || m.contains(&own));
             self.model = refresher.current();
             return self.model.contains(uri);
         }
@@ -455,17 +457,21 @@ impl Ctx<'_> {
         let mut modified = self.model.text(uri, MODIFIED);
         if let (Some(root), Some(rel)) = (self.root, uri.strip_prefix(CANONICAL_BASE))
             && !self.model.is_container(uri)
-            && let Some(mut file) = resolve_within(root, rel.trim_start_matches('/'))
+            && let Some(resource) = resolve_within(root, rel.trim_start_matches('/'))
         {
-            if file.is_dir() && meta::is_store(&file) {
-                file = file.join("zarr.json");
-            }
+            let store = resource.is_dir() && meta::is_store(&resource);
+            let file = if store { resource.join("zarr.json") } else { resource.clone() };
             if let Some(m) = std::fs::metadata(&file).ok().filter(|m| m.is_file()) {
                 let live = meta::iso_instant(m.modified().unwrap_or(std::time::UNIX_EPOCH));
+                // A scan reads a link itself, not what it leads to: it would find no change.
                 if (size != Some(m.len()) || modified.as_deref() != Some(live.as_str()))
+                    && !resource.is_symlink()
                     && let Some(r) = self.state.refresher()
                 {
-                    r.refresh_on_demand(&file);
+                    r.refresh_on_demand(&resource, |now| {
+                        now.text(uri, SIZE).as_deref() == Some(m.len().to_string().as_str())
+                            && now.text(uri, MODIFIED).as_deref() == Some(live.as_str())
+                    });
                 }
                 size = Some(m.len());
                 modified = Some(live);

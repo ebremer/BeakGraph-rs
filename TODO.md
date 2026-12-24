@@ -1382,7 +1382,7 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [ ] Sequences come in another order: here the store's (SPEC §7.6b), by their elements' values, there by
       their lexical forms (`NodeCmp.compareRDFTerms`): `ORDER BY`, `MIN` and `MAX` have `SEQ(9)` before
       `SEQ(10)`, the reference after it. Which is meant is the specification's to say. Found 2026-12-23
-- [ ] `DISTINCT` in an aggregate: over `"01"^^xsd:integer`, `1`, `"1"^^xsd:int`, `1.0` and `1.00`,
+- [x] `DISTINCT` in an aggregate: over `"01"^^xsd:integer`, `1`, `"1"^^xsd:int`, `1.0` and `1.00`,
       `SUM(DISTINCT ?v)` is 2.0 here and 5.0 there, `GROUP_CONCAT(DISTINCT ?v)` `01 1 1.0 1.00` and
       `01 1 1 1.0 1.00`, `COUNT(DISTINCT STRDT(STR(?v), xsd:integer))` 3 and 4: values or strings are told
       apart here, terms there. `COUNT(DISTINCT ?v)` is the same. Found 2026-12-23, the same before.
@@ -1400,20 +1400,39 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       (below) and four kept on purpose (`testdata/sparql/values.rq`, `terms.rq`): NaN is false to `xsd:boolean`;
       true is no `xsd:negativeInteger`; an `xsd:dateTimeStamp` made an `xsd:dateTime` is one; a year before the
       first has four digits. `xsd:boolean(" 1")` was true in a `FILTER`, and is an error
-- [ ] Arithmetic on a decimal of more than 18 digits after the point, or more than `spareval` holds before
-      it, is on 18, or has no value: `?v + 0` and `CEIL(?v)` of 123456789012345678901234567890.5. Found
-      2026-12-23, the same before
+- [ ] Numbers past what `spareval` holds, an integer of 64 bits and a decimal of 18 digits after its point and
+      some 20 before: `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, `=` with another number, unary `-` and `ABS` of one have
+      no value, `isNumeric` is false, a `FILTER` on one is an error; so has a result past 64 bits,
+      `9223372036854775807 + 1` and `3000000000 * 4000000000`; and `CEIL`, `FLOOR` and `ROUND` of such a decimal.
+      The reference has them all; `/`, `STR`, the same term, and `CEIL` and the like of an integer are right here.
+      `0.1234567890123456789012 > 0` is such a comparison: a decimal need not be large. `ADD` and the like of
+      `sparql/numeric.rs` are Jena's and do it, where a division is in the expression; everywhere, they must cost
+      nothing where the native ones have a value and not hide `?v > 5` from the fast paths. Found 2026-12-23, the
+      same before; 2026-12-24: this much, tried
 - [x] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
       where it writes it `1` elsewhere and the reference `( 1 2 3 )`; CSV does so in a triple term's
       sequence. The same terms. Found 2026-12-23. 2026-12-23: both are the reference's, byte for byte, and
       so are the escapes within a sequence's strings in CSV (`sparql/results.rs`)
-- [ ] The fields of a date-time at `24:00:00` are the next day's: `DAY("2020-01-31T24:00:00"^^xsd:dateTime)`
-      is 1 here, 31 there. Found 2026-12-23, the same before
-- [ ] `xsd:anyURI(?x)` is refused, 400; the reference casts to it. Found 2026-12-23, the same before
-- [ ] An integer past 64 bits is no number to a comparison: `xsd:integer(1e30) > 5` is an error here, true
-      there. Beside the arithmetic on such decimals above. Found 2026-12-23, the same before
-- [ ] A sum of durations is written in its least form, `PT2H`, where the reference adds field by field:
-      `PT1H + PT60M` is `PT1H60M` there. The same value. Found 2026-12-24
+- [x] The fields of a date-time at `24:00:00` are the next day's: `DAY("2020-01-31T24:00:00"^^xsd:dateTime)`
+      is 1 here, 31 there. Found 2026-12-23, the same before. 2026-12-24: kept on purpose. SPARQL has these
+      functions from XPath, where 24:00:00 is 00:00:00 of the day after (F&O 3.1 §9.2). The cast
+      `xsd:date("2020-01-31T24:00:00"^^xsd:dateTime)` is of the 31st, as there
+- [x] `xsd:anyURI(?x)` is refused, 400; the reference casts to it. Found 2026-12-23, the same before.
+      2026-12-24: as there, by Xerces' rules of a URI (`sparql/stored.rs`, `valid_uri`)
+- [x] `YEAR` to `TZ` have no value of a `gYear`, `gYearMonth`, `gMonthDay`, `gDay`, `gMonth` or a duration,
+      where the reference has their fields. Found 2026-12-24, the same before, and as there since
+      (`sparql/stored.rs`, `field`). A date-time's cost what they did; `?s ?p ?v FILTER(YEAR(?v) = 2020)` over
+      1.2 M values, most without a year, 1.0 s for 0.75 s. `TZ`, `TIMEZONE` and `SECONDS` of an IRI are HTTP
+      500 there, no value here
+- [x] To decide: a field is written as its number is, `MONTH` `5` and `SECONDS` `30.0`, where the reference
+      gives the literal's own digits, `"05"^^xsd:integer` and `"30"^^xsd:decimal`. The same values, but
+      `CONCAT(STR(YEAR(?d)), "-", STR(MONTH(?d)))` is `2020-5` here, `2020-05` there. Found 2026-12-24.
+      2026-12-24: decided, it stays `5`, the number, as XPath has it
+- [ ] Durations and times computed otherwise than there, none of it SPARQL's to say: a sum is in its least
+      form, `PT2H` for `PT1H60M`, and one date-time less another a `dayTimeDuration`, there an
+      `xsd:duration`, `P1DT1H0M0.000S` - the same values; a duration times or over a number, and a time and a
+      `yearMonthDuration`, have no value here; many sums of two signs or of years and hours, and `-` of a
+      duration, have none there. Found 2026-12-24
 
 **One request ends or stops the server**
 
@@ -1614,11 +1633,21 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       a chunk's length with a sign. Of thirteen such requests twelve are answered as the reference answers
       them; two `Content-Length`s that agree, which RFC 9110 §8.6 allows, are one here and 400 there
 - [ ] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400
-- [ ] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
+- [x] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
       server's: a request for it scans only if the file is newer than the last scan (`endpoint/meta.rs`,
       `refresh_on_demand`). Found 2026-12-23 on a Windows disk under WSL, half a second behind, where
       `a_directory_is_linked_web_storage` failed once in some ten runs. 2026-12-24: up to 1.1 s behind, and it
-      failed in three of eight
+      failed in three of eight. So was one moved there or copied with its date, on any disk, as in the
+      reference. 2026-12-24: dates are not asked: a request for a file a scan would list and the last did not
+      has one made; after one in vain - for a name in another case, on a disk that takes any - only a file
+      newer than that has another in the next 5 s (`endpoint/meta.rs`, `refresh_on_demand`, `lists`)
+- [x] `the_reference_answers_as_ours_does`, with `BEAKGRAPH_REF_JAR` set, fails on such a disk at the first
+      `ETag`: `cp -p` keeps whole seconds there, and the tags are made of the times. Found 2026-12-24, and the
+      copy's times taken for ours since
+- [ ] It fails there too with the jar at hand, of 2026-12-18 11:31: that types HDF files `application/x-hdf5`,
+      as the reference did until its `f26edcf` two days later. With the three classes of that commit put in a
+      copy of the jar it passes. A new jar is of a reference on stock Jena 6.4.0: every recorded answer is to be
+      asked of it again. Found 2026-12-24
 - [ ] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread

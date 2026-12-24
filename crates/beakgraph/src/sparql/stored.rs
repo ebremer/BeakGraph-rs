@@ -93,6 +93,13 @@ const CAST: &str = "urn:x-beakgraph:cast";
 const VALUE: &str = "urn:x-beakgraph:value";
 /// `CAST_OF(?v, T)`: that value of the cast of a variable, in one call.
 const CAST_OF: &str = "urn:x-beakgraph:cast-of";
+/// With the name of a field after it, one of [`FIELDS`], `FIELD_OF_YEAR(?v)`: that of what a variable
+/// is bound to, where it is of a type `spareval` finds none in and Jena does ([`field`]).
+const FIELD_OF: &str = "urn:x-beakgraph:field-of:";
+/// `FIELD(e, f, n)`: that of what `e` gives; where it is of another type an error, and left for [`READ`].
+const FIELD: &str = "urn:x-beakgraph:field";
+/// [`FIELD`] where the field is a timezone, a duration.
+const ZONE: &str = "urn:x-beakgraph:zone";
 /// `WHOLE(e, n)`: the term `e` gives, if it is an integer; else an error, and
 /// what `e` gives is left for [`READ`].
 const WHOLE: &str = "urn:x-beakgraph:whole";
@@ -160,6 +167,29 @@ pub(super) fn gives_plain(name: &str) -> bool {
     [STR, DATATYPE, STRING, SAME].contains(&name)
 }
 
+/// Whether the function `name` gives a field of a date or a duration: a number, or a string.
+pub(super) fn gives_field(name: &str) -> bool {
+    name == FIELD || name.strip_prefix(FIELD_OF).is_some_and(|field| field != "TIMEZONE")
+}
+
+/// The fields of [`field_of`].
+const FIELDS: [&str; 8] = ["YEAR", "MONTH", "DAY", "HOURS", "MINUTES", "SECONDS", "TIMEZONE", "TZ"];
+
+/// The name of `f`, if it is one of the functions that give a field ([`field`]).
+fn field_of(f: &Function) -> Option<&'static str> {
+    Some(match f {
+        Function::Year => "YEAR",
+        Function::Month => "MONTH",
+        Function::Day => "DAY",
+        Function::Hours => "HOURS",
+        Function::Minutes => "MINUTES",
+        Function::Seconds => "SECONDS",
+        Function::Timezone => "TIMEZONE",
+        Function::Tz => "TZ",
+        _ => return None,
+    })
+}
+
 /// The variable whose values [`SAMPLE`]'s argument `e` passes on, as
 /// [`query`] makes it from `SAMPLE(?v)`; `None` for any other.
 pub(super) fn sampled(e: &Expression) -> Option<&Variable> {
@@ -177,7 +207,7 @@ const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 /// The casts rewritten, by their local names: those whose lexical forms
 /// Jena may keep - numbers, booleans, dates, times and durations - and those
 /// `spareval` does not have, to the integer types ([`DERIVED`]) and the `g*` types.
-const CASTS: [&str; 27] = [
+const CASTS: [&str; 28] = [
     "long",
     "int",
     "short",
@@ -194,6 +224,7 @@ const CASTS: [&str; 27] = [
     "float",
     "double",
     "boolean",
+    "anyURI",
     "dateTime",
     "date",
     "time",
@@ -224,7 +255,7 @@ fn cast_by_value(local: &str) -> bool {
 
 /// The temporal ones among [`CASTS`].
 fn temporal(local: &str) -> bool {
-    !integral(local) && !matches!(local, "decimal" | "float" | "double" | "boolean")
+    !integral(local) && !matches!(local, "decimal" | "float" | "double" | "boolean" | "anyURI")
 }
 
 /// What [`query`] made of a query.
@@ -274,7 +305,7 @@ fn cast_to(f: &Function) -> Option<&ox::NamedNode> {
 
 /// Whether a call of `f` may be made into two, one within the other ([`Rewriter::kept`]).
 pub(super) fn deepens(f: &Function) -> bool {
-    matches!(f, Function::Ceil | Function::Floor | Function::Round | Function::Triple) || cast_to(f).is_some()
+    matches!(f, Function::Ceil | Function::Floor | Function::Round | Function::Triple) || field_of(f).is_some() || cast_to(f).is_some()
 }
 
 /// Whether the dataset binds what `e` gives as the node it is, without a value
@@ -363,6 +394,24 @@ impl Rewriter {
                     self.kept(e);
                     *e = call(VALUE, vec![std::mem::replace(e, nothing())]);
                 }
+                return;
+            }
+            Expression::FunctionCall(f, args) if args.len() == 1 && field_of(f).is_some() => {
+                let name = field_of(f).expect("a field");
+                let mut arg = std::mem::replace(&mut args[0], nothing());
+                self.uses.reads = true;
+                let other = if matches!(arg, Expression::Variable(_)) {
+                    args[0] = arg.clone();
+                    let native = Expression::FunctionCall(f.clone(), std::mem::take(args));
+                    vec![native, call(&format!("{FIELD_OF}{name}"), vec![arg])]
+                } else {
+                    self.kept(&mut arg);
+                    let place = self.place();
+                    let native = Expression::FunctionCall(f.clone(), vec![call(READ, vec![place.clone()])]);
+                    let own = if name == "TIMEZONE" { ZONE } else { FIELD };
+                    vec![call(own, vec![arg, Expression::Literal(ox::Literal::new_simple_literal(name)), place]), native]
+                };
+                *e = Expression::Coalesce(other);
                 return;
             }
             Expression::FunctionCall(f @ (Function::Str | Function::Datatype), args) => match args.as_slice() {
@@ -844,6 +893,28 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
         let [a, b] = args else { return None };
         Some(ox::Literal::from(kept.term(a) == kept.term(b)).into())
     });
+    let evaluator = [FIELD, ZONE].into_iter().fold(evaluator, |evaluator, name| {
+        function(evaluator, name, |kept, args| {
+            let [arg, ox::Term::Literal(name), place] = args else { return None };
+            let term = kept.given(arg);
+            match &term {
+                ox::Term::Literal(l) if let Some(field) = field(l, name.value()) => Some(field.into()),
+                _ => kept.leave(place, term),
+            }
+        })
+    });
+    let evaluator = FIELDS.into_iter().fold(evaluator, |evaluator, name| {
+        let last = Arc::clone(slot);
+        evaluator.with_custom_function(ox::NamedNode::new_unchecked(format!("{FIELD_OF}{name}")), move |args| {
+            // A value has the datatype its term has, where that is one of these.
+            let [arg @ ox::Term::Literal(l)] = args else { return None };
+            xsd(l).filter(|local| has_fields(local))?;
+            match exact_term(&last, arg) {
+                Some(ox::Term::Literal(stored)) => Some(field(&stored, name)?.into()),
+                _ => Some(field(l, name)?.into()),
+            }
+        })
+    });
     let (last, own) = (Arc::clone(slot), kept.clone());
     let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(CAST_OF), move |args| {
         let [arg, ox::Term::NamedNode(target)] = args else { return None };
@@ -918,7 +989,7 @@ fn cast(literal: &ox::Literal, target: &str) -> Option<ox::Literal> {
     }
     // castByLex: a lexical form valid for the target, without spaces around it
     // (dateTimeCast, a string made a date or a time, does not ask).
-    let spaced = lexical.starts_with(' ') || lexical.ends_with(' ');
+    let spaced = local != "anyURI" && (lexical.starts_with(' ') || lexical.ends_with(' '));
     if !valid(local, lexical) || (spaced && !(temporal(local) && !local.ends_with("uration"))) {
         return None;
     }
@@ -1031,15 +1102,12 @@ fn date_as(date: &str, zone: &str, target: &str) -> Option<String> {
     })
 }
 
-/// The lexical form of Jena's cast of the duration `lexical` to
-/// `xsd:yearMonthDuration`, if `months`, or to `xsd:dayTimeDuration`
-/// (`castToDuration`): the fields of that type it has, as numbers, those of the other
-/// left out; zero where it has none.
-fn part_of_duration(lexical: &str, months: bool) -> String {
-    let text = lexical.trim();
-    let (negative, text) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
+/// The fields of the duration `lexical`, a valid one, as numbers with their
+/// designators: those of its date, and those of its time.
+fn duration_fields(lexical: &str) -> [Vec<(String, char)>; 2] {
+    let text = lexical.trim().trim_start_matches('-');
     let (date, time) = text.split_once('T').unwrap_or((text, ""));
-    let fields = |part: &str| -> Vec<(String, char)> {
+    [date, time].map(|part| {
         let mut fields = Vec::new();
         let mut digits = String::new();
         for c in part.trim_start_matches('P').chars() {
@@ -1054,8 +1122,127 @@ fn part_of_duration(lexical: &str, months: bool) -> String {
             digits.clear();
         }
         fields
+    })
+}
+
+/// Whether [`field`] finds fields in the type `local`: a duration, or one of the `g*` types.
+fn has_fields(local: &str) -> bool {
+    local.ends_with("uration") || local.starts_with('g')
+}
+
+/// The field `name` of `literal`, `YEAR` and so on, where it is a duration or of
+/// one of the `g*` types: SPARQL has these functions of date-times, Jena of those
+/// too (`XSDFuncOp.getYear`). A duration's are the numbers it is written with,
+/// without its sign, and 0 where it has none, but for a timezone. `None` for a
+/// field the type has not, and for any other type: that is `spareval`'s.
+fn field(literal: &ox::Literal, name: &str) -> Option<ox::Literal> {
+    let (source, lexical) = (xsd(literal)?, literal.value());
+    let typed = |lexical: &str, local: &str| ox::Literal::new_typed_literal(lexical, ox::NamedNode::new_unchecked(format!("{XSD}{local}")));
+    if source.ends_with("uration") && valid(source, lexical) {
+        let [date, time] = duration_fields(lexical);
+        let (fields, designator) = match name {
+            "YEAR" => (date, 'Y'),
+            "MONTH" => (date, 'M'),
+            "DAY" => (date, 'D'),
+            "HOURS" => (time, 'H'),
+            "MINUTES" => (time, 'M'),
+            "SECONDS" => (time, 'S'),
+            _ => return None,
+        };
+        let number = fields.into_iter().find(|(_, c)| *c == designator).map_or_else(|| "0".to_owned(), |(n, _)| n);
+        if name == "SECONDS" {
+            return Some(typed(&super::numeric::Decimal::parse(&number)?.canonical(), "decimal"));
+        }
+        return Some(typed(&number, "integer"));
+    }
+    if !source.starts_with('g') || !valid(source, lexical) {
+        return None;
+    }
+    let calendar = match crate::order::typed_value_of(literal.datatype().as_str(), lexical) {
+        crate::order::Value::Instant(_, calendar) => calendar,
+        _ => return None,
     };
-    let (dates, times) = (fields(date), if months { Vec::new() } else { fields(time) });
+    let (year, month, day) = calendar.date_fields();
+    let text = lexical.trim();
+    let zone = match text.len().checked_sub(6).and_then(|at| text.get(at..)) {
+        _ if !calendar.has_timezone() => "",
+        _ if text.ends_with('Z') => "Z",
+        Some(zone) => zone,
+        None => return None,
+    };
+    match name {
+        "YEAR" => Some(typed(&year?.to_string(), "integer")),
+        "MONTH" => Some(typed(&month?.to_string(), "integer")),
+        "DAY" => Some(typed(&day?.to_string(), "integer")),
+        "TZ" => Some(ox::Literal::new_simple_literal(zone)),
+        "TIMEZONE" if zone == "Z" => Some(typed("PT0S", "dayTimeDuration")),
+        "TIMEZONE" => {
+            let sign = if zone.starts_with('-') { "-" } else { "" };
+            let (hours, minutes) = zone.get(1..)?.split_once(':')?;
+            let part = |digits: &str, designator: &str| match digits.trim_start_matches('0') {
+                "" => String::new(),
+                number => format!("{number}{designator}"),
+            };
+            let (hours, minutes) = (part(hours, "H"), part(minutes, "M"));
+            let none = hours.is_empty() && minutes.is_empty();
+            Some(typed(&if none { "PT0S".to_owned() } else { format!("{sign}PT{hours}{minutes}") }, "dayTimeDuration"))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `lexical` is an `xsd:anyURI`'s, as Jena's validator has it (Xerces'
+/// `AnyURIDV` and `URI`, RFC 2396 with what that does not allow escaped first):
+/// anything, but for a scheme that is none, or has nothing after it, a `%`
+/// without two digits, a second `#`, and brackets in a path that are not an
+/// address's.
+fn valid_uri(lexical: &str) -> bool {
+    let text = lexical.trim_matches([' ', '\t', '\n', '\r']);
+    let b = text.as_bytes();
+    let escaped = |at: usize| b.get(at + 1..at + 3).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+    if !(0..b.len()).all(|at| b[at] != b'%' || escaped(at)) || b.iter().filter(|&&c| c == b'#').count() > 1 {
+        return false;
+    }
+    let before = &text[..text.find(['/', '?', '#']).unwrap_or(text.len())];
+    let (scheme, rest) = match before.split_once(':') {
+        Some((scheme, _)) => (Some(scheme), &text[scheme.len() + 1..]),
+        None => (None, text),
+    };
+    if let Some(scheme) = scheme {
+        let named = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if !named || rest.is_empty() || rest.starts_with('#') {
+            return false;
+        }
+        if !rest.starts_with('/') {
+            return true;
+        }
+    }
+    let path = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let path = match path.strip_prefix("//").map(|p| p.split_at(p.find('/').unwrap_or(p.len()))) {
+        Some((authority, path)) if address(authority) => path,
+        _ => path,
+    };
+    !path.contains(['[', ']'])
+}
+
+/// Whether `authority` is an IPv6 address in brackets, with a user before it or
+/// a port after it, or neither.
+fn address(authority: &str) -> bool {
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let Some((address, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else { return false };
+    let port = port.is_empty() || port.strip_prefix(':').is_some_and(|p| p.is_empty() || p.parse::<u16>().is_ok());
+    port && address.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
+/// The lexical form of Jena's cast of the duration `lexical` to
+/// `xsd:yearMonthDuration`, if `months`, or to `xsd:dayTimeDuration`
+/// (`castToDuration`): the fields of that type it has, as numbers, those of the other
+/// left out; zero where it has none.
+fn part_of_duration(lexical: &str, months: bool) -> String {
+    let negative = lexical.trim().starts_with('-');
+    let [dates, times] = duration_fields(lexical);
+    let times = if months { Vec::new() } else { times };
     let dates: Vec<_> = dates.into_iter().filter(|(_, c)| matches!(c, 'Y' | 'M') == months).collect();
     if dates.is_empty() && times.is_empty() {
         return if months { "P0M" } else { "PT0S" }.to_owned();
@@ -1113,6 +1300,7 @@ fn valid(local: &str, lexical: &str) -> bool {
         "float" => number::parse_float(lexical).is_some(),
         "double" => number::parse_double(lexical).is_some(),
         "boolean" => number::parse_boolean(lexical).is_some(),
+        "anyURI" => valid_uri(lexical),
         local if temporal(local) => {
             plainly_dated(local, lexical)
                 || !matches!(crate::order::typed_value_of(&format!("{XSD}{local}"), lexical), crate::order::Value::Unknown)
@@ -1274,7 +1462,79 @@ mod tests {
         assert_eq!(cast(&lit("300", "integer"), &format!("{XSD}integer")), Some(lit("300", "integer")));
     }
 
-    /// The reference's answers, but for NaN's, which it makes true.
+    /// The reference's answers.
+    #[test]
+    fn fields_of_what_is_no_date_time() {
+        let all = |literal: &ox::Literal| {
+            FIELDS.map(|name| field(literal, name).map_or_else(|| "-".to_owned(), |l| l.value().to_owned())).join(" ")
+        };
+        for (lexical, local, fields) in [
+            ("P1Y2M3DT4H5M6.70S", "duration", "1 2 3 4 5 6.7 - -"),
+            ("-P1Y2M3DT4H5M6.7S", "duration", "1 2 3 4 5 6.7 - -"),
+            ("PT90M", "dayTimeDuration", "0 0 0 0 90 0.0 - -"),
+            ("P14M", "yearMonthDuration", "0 14 0 0 0 0.0 - -"),
+            ("2020", "gYear", "2020 - - - - - - "),
+            ("-0044", "gYear", "-44 - - - - - - "),
+            ("2020-05Z", "gYearMonth", "2020 5 - - - - PT0S Z"),
+            ("--05-06+05:30", "gMonthDay", "- 5 6 - - - PT5H30M +05:30"),
+            ("---06-05:00", "gDay", "- - 6 - - - -PT5H -05:00"),
+            ("--05+00:00", "gMonth", "- 5 - - - - PT0S +00:00"),
+            // `spareval`'s, and none's.
+            ("2020-01-31T10:00:00Z", "dateTime", "- - - - - - - -"),
+            ("2020-01-31", "date", "- - - - - - - -"),
+            ("2020-13", "gYearMonth", "- - - - - - - -"),
+            ("P1", "duration", "- - - - - - - -"),
+            ("1", "integer", "- - - - - - - -"),
+        ] {
+            assert_eq!(all(&lit(lexical, local)), fields, "{lexical} as {local}");
+        }
+    }
+
+    /// As `XSDDatatype.XSDanyURI.isValid` has it.
+    #[test]
+    fn uris_as_the_reference_validates_them() {
+        for uri in [
+            "",
+            "a",
+            "http://e/x",
+            "a b",
+            " http://e/x ",
+            "é<>",
+            "http://e/{x}",
+            "x:y",
+            "x:[",
+            "a/b:c",
+            "?a:b",
+            "#a",
+            "//h/p",
+            "//[::1]:80/a",
+            "//u@[::1]",
+            "http://[::1]",
+            "http://e?[",
+            "http://e/%41",
+            "a?b?c",
+            "\u{1}",
+        ] {
+            assert!(valid_uri(uri), "{uri}");
+        }
+        for uri in
+            ["::", ":a", "%zz", "a%4", "1a:b", "é:b", "a b:c", "x:", "x:#a", "a#b#c", "[", "http://e/[", "//[::1/", "//[x]/", "//[::1]:x/"]
+        {
+            assert!(!valid_uri(uri), "{uri}");
+        }
+        for (literal, target, expected) in [
+            (lit("01", "integer"), "anyURI", Some("01")),
+            (lit(" a b ", "string"), "anyURI", Some(" a b ")),
+            (lit("%zz", "string"), "anyURI", None),
+            (lit("a", "anyURI"), "anyURI", Some("a")),
+            (lit("1", "anyURI"), "int", Some("1")),
+            (lit("2020-01-01", "anyURI"), "date", None),
+        ] {
+            let made = cast_or_computed(&literal, &format!("{XSD}{target}")).expect("one of ours");
+            assert_eq!(made, expected.map(|lexical| lit(lexical, target)), "{literal} to {target}");
+        }
+    }
+
     /// What is plainly a date is one, and the rest is left to be read.
     #[test]
     fn a_plain_date_is_a_valid_one() {
@@ -1306,6 +1566,7 @@ mod tests {
         }
     }
 
+    /// The reference's answers, but for NaN's, which it makes true.
     #[test]
     fn casts_compute_what_jena_computes() {
         for (literal, target, expected) in [

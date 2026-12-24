@@ -19,7 +19,7 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `terms.rq` | 209 queries over `terms.h5`, answered with rdf-array on: the terms expressions give, written as they were given - signs, `STRDT`, casts, `IF`, `COALESCE`, `OBJECT`, `s[i]`, and what `STR`, `DATATYPE`, `sameTerm`, `SEQ` and the aggregates make of them - and sequences in triple terms: bound, compared, grouped, ordered, taken apart, in a `CONSTRUCT` |
 | `terms.expected.json` | the endpoint's answer to each, in order |
 | `values.ttl`, `values.h5` | subjects with numbers of one value in several forms, literals of every kind a cast takes, sequences, and the reference's store from it, with rdf-array on |
-| `values.rq` | 260 queries over `values.h5`, answered with rdf-array on: sequences and triple terms that hold them compared by `=`, `!=`, `IN` and `NOT IN`, in filters, conditions, `HAVING`; `DISTINCT` in every aggregate; `COUNT` of what errors in some rows; casts to the types derived from `xsd:integer`, to durations, dates and times |
+| `values.rq` | 285 queries over `values.h5`, answered with rdf-array on: sequences and triple terms that hold them compared by `=`, `!=`, `IN` and `NOT IN`, in filters, conditions, `HAVING`; `DISTINCT` in every aggregate; `COUNT` of what errors in some rows; casts to the types derived from `xsd:integer`, to durations, dates and times, to `xsd:anyURI`; `YEAR` to `TZ` of durations and of the `g*` types |
 | `values.expected.json` | the endpoint's answer to each, in order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
@@ -29,7 +29,7 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 A block of a query set may open with lines that say how it is checked:
 
 - `#known: <why>` - our answer differs from the reference's for a reason given there (in `sq.rq` one: a
-  zero-length path, where Jena is not SPARQL; in `terms.rq` 5 and in `values.rq` 11, open items of `TODO.md`,
+  zero-length path, where Jena is not SPARQL; in `terms.rq` 5 and in `values.rq` 12, open items of `TODO.md`,
   Phase 18, or kept on purpose, as the line says). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#known-order: <why>` (in `order.rq`) - our rows are the reference's, in another order, for a reason

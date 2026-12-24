@@ -44,6 +44,9 @@
 //!
 //! - literals of mixed types order otherwise; a decimal is computed with to 18
 //!   digits after its point, but for a division;
+//! - the fields of a date-time are numbers, as XPath has them: `MONTH` gives
+//!   `5`, there `"05"^^xsd:integer`, as the literal has it; and at `24:00:00`
+//!   they are the next day's, at hour 0, there the same day's, at hour 24;
 //! - where Jena is not SPARQL, this module is: `BNODE(str)` is not a new node
 //!   in each expression of a solution, and a zero-length path joins a term
 //!   to itself whether it is in a triple or not;

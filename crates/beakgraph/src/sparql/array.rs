@@ -1375,7 +1375,8 @@ fn never_sequence(e: &Expression) -> bool {
         // A comparison rewritten, and what reads a term.
         Expression::Coalesce(list) => list.iter().all(never_sequence),
         Expression::FunctionCall(Function::Custom(f), _) => {
-            seq::gives_plain(f.as_str()) || super::stored::gives_plain(f.as_str()) || super::stored::casts(f.as_str())
+            let name = f.as_str();
+            seq::gives_plain(name) || super::stored::gives_plain(name) || super::stored::gives_field(name) || super::stored::casts(name)
         }
         Expression::FunctionCall(f, _) => matches!(f, Function::StrDt | Function::Now) || walk::gives_plain(f),
         Expression::Variable(_) => false,

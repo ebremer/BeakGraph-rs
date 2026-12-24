@@ -601,18 +601,36 @@ fn a_directory_is_linked_web_storage() {
     std::fs::write(dir.join("new.txt"), "new\n").unwrap();
     assert_eq!(get(port, "/new.txt", "*/*").text(), "new\n");
     assert_eq!(get(port, "/", "application/json").json()["totalItems"], 7);
+    // So is one moved in, which keeps its date.
+    let moved = std::fs::File::create(dir.join("moved.txt")).unwrap();
+    moved.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000)).unwrap();
+    assert_eq!(get(port, "/moved.txt", "*/*").status, 200);
+    assert_eq!(get(port, "/", "application/json").json()["totalItems"], 8);
     endpoint.stop();
 
     // Started again, the cache is read, and a tree changed meanwhile noticed.
     std::fs::remove_file(dir.join("new.txt")).unwrap();
     let (endpoint, port) = start(config(&dir));
-    assert_eq!(get(port, "/", "application/json").json()["totalItems"], 6);
+    assert_eq!(get(port, "/", "application/json").json()["totalItems"], 7);
     endpoint.stop();
 }
 
 /// A free port: one the system gave and took back.
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// Gives what is in `to` the times of its copy in `from`: a Windows disk under
+/// WSL keeps whole seconds of those `cp` sets.
+fn take_times(from: &Path, to: &Path) {
+    let modified = std::fs::metadata(from).unwrap().modified().unwrap();
+    std::fs::File::open(to).unwrap().set_modified(modified).unwrap();
+    if to.is_dir() {
+        for entry in std::fs::read_dir(to).unwrap() {
+            let name = entry.unwrap().file_name();
+            take_times(&from.join(&name), &to.join(&name));
+        }
+    }
 }
 
 struct Child(std::process::Child);
@@ -659,6 +677,7 @@ fn the_reference_answers_as_ours_does() {
     } else {
         std::fs::remove_dir_all(&ref_dir).unwrap();
         assert!(std::process::Command::new("cp").arg("-rp").arg(&ours_dir).arg(&ref_dir).status().unwrap().success());
+        take_times(&ref_dir, &ours_dir);
     }
     let ref_port = free_port();
     let base = "http://data.example.org/x/";

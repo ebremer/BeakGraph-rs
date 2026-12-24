@@ -148,6 +148,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - SPARQL: casts to the types derived from `xsd:integer` (`xsd:int`, `xsd:long`, `xsd:unsignedByte` ...), refused
   before; from one duration type to another by the fields they have, `xsd:dayTimeDuration("P1Y2M3DT4H"^^xsd:duration)`
   being `P3DT4H`; and to dates and times by the form they are cast from: `24:00:00` stays on its day.
+- SPARQL: `xsd:anyURI(?x)`, refused before, is the reference's cast: any literal whose text is a URI by its
+  rules, `"a b"` among them, `"%zz"` and `"x:"` not.
+- SPARQL: `YEAR`, `MONTH`, `DAY`, `HOURS`, `MINUTES`, `SECONDS`, `TZ` and `TIMEZONE` take what they take in the
+  reference beside date-times, and had no value of: the `g*` types (`YEAR("2020"^^xsd:gYear)`), and all but
+  the last two a duration (`HOURS("P1DT5H"^^xsd:duration)` is 5).
+- An endpoint over a directory serves a file as soon as it is there: one moved in with the date it had, or on
+  a disk whose clock is behind the server's, was 404 until the next scan, 30 s.
 - SPARQL-array: two sequences are `=` if they are the same terms, as in the reference, and were where their
   elements were equal in value; a sequence is unequal to anything else, where it was an error, so that
   `FILTER(?x != 1)`, `NOT IN` and `!(?x = 1)` dropped the rows with one. `IN` takes sequences.
