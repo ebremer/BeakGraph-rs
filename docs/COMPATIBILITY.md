@@ -92,6 +92,9 @@ What a query computes that is not the reference's, on purpose:
   has a row for each `:w`, and none there. And `?t IN (:x, :y)`, or `?t = :x || ?t = :y`, leaves out a row without
   a `?t`, of the other side of a `UNION`, and has a row once for a term said twice; there it is a row for each
   term.
+- **An `OPTIONAL` that begins a group** is matched as SPARQL defines it, on its own, and not with the values of what
+  the group is joined with, as in the reference: `VALUES ?s { :z } { OPTIONAL { ?s :q ?t } ?s :w ?n }` has no row
+  where `:z` has no `:q` and others have one, and one row there.
 - **`+` of two strings** joins them, `"a" + "b"` is `"ab"`, in both. SPARQL has no value for it, and lets an
   implementation add one.
 

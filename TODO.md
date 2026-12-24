@@ -1793,18 +1793,32 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       reference's. Found 2026-12-24. 2026-12-24: decided, the definition's: the filter waits for the whole group,
       as after an empty slot of a sequence. 20,100 random groups, without sequences, were held to an evaluator
       written from SPARQL 1.1 §18: five answers are others, by the two items below
-- [ ] A `MINUS` in an `OPTIONAL` whose sides share no variable takes every row away: `?b :r :x OPTIONAL { ?b :w ?n
+- [x] A `MINUS` in an `OPTIONAL` whose sides share no variable takes every row away: `?b :r :x OPTIONAL { ?b :w ?n
       MINUS { ?x :r ?y } }` gives no `?n`, where the reference and the definition give the `OPTIONAL`'s rows. The
       `OPTIONAL` runs once a row of what is before it, and the values of that row are on both sides of the
-      `MINUS`, which then share one. Found 2026-12-24
-- [ ] An `OPTIONAL` that begins a group is given the values of what the group is joined with, before it or, of a
+      `MINUS`, which then share one. Found 2026-12-24. 2026-12-24: such a `MINUS` is taken out before the query is
+      planned, and one that may share nothing in some rows is not run once a row
+- [x] An `OPTIONAL` that begins a group is given the values of what the group is joined with, before it or, of a
       `VALUES` that is run first, after it: `VALUES ?s { :z } { OPTIONAL { ?s :q ?t } ?s :w ?n }`, of a store where
       `:z` has no `:q` and others have, gives `:z`'s row, and by the definition none: the group on its own has no
-      row of it. The reference gives the row too, so decide. Found 2026-12-24
+      row of it. The reference gives the row too, so decide. Found 2026-12-24. 2026-12-24: decided, the
+      definition's: a group is run once a row only where that gives the rows it has on its own (`takes`). So as not
+      to read all the `OPTIONAL` matches for a few rows, one without a filter is asked for its first row, and is its
+      pattern when it has one, nothing when it has none (`Planner::open`); four of a query at most, and none in a
+      `GRAPH ?g`. One with a filter is read whole and hashed: 0.14 s for 25 ms on a store of 670,667 triples
+- [x] `GRAPH ?g { ?s :q ?t { ?t :w ?n } UNION { ?s :r ?n } }` gives no `?g`, and each row once for every graph the
+      other side has it in: a join that is hashed, each side run on its own, did not show the graph its rows are
+      of. A `UNION` of patterns that do not share a variable, a group in braces and an `OPTIONAL` in an `OPTIONAL`
+      are hashed. Found and fixed 2026-12-24
+- [x] `?s :w ?a { SELECT ?a { ?x :w ?a . ?s :q ?x FILTER(?s != :y) } }` gives no row: the `?s` of the subquery, which
+      it does not select, is another than the one outside, and `sparopt` takes it for bound where the subquery is
+      run once a row, so that the filter is applied before the pattern that binds it. Such a variable is given a
+      name of its own (`scope::subqueries`), as Jena gives it. Found and fixed 2026-12-24
 - [ ] A filter on the variable of a `BIND` whose expression has no value is applied before a later pattern binds it:
       `BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 5)` gives no row, and by the definition one. The reference gives none
       either. To wait for the group, as after an `UNDEF`, would look up more for the many filters on a `BIND` that
-      has a value. Found 2026-12-24
+      has a value. Found 2026-12-24. The same with a variable a subquery selects or groups by and leaves without a
+      value: `{ SELECT ?t (COUNT(*) AS ?c) { ?s :w ?n } GROUP BY ?t } ?s :q ?t FILTER(?t = :x)`
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread

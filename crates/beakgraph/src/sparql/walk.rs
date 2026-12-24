@@ -347,6 +347,57 @@ fn term_variables(t: &TermPattern, f: &mut dyn FnMut(&Variable)) {
     }
 }
 
+/// Calls each variable of `p` that `names` has another name for by that name,
+/// wherever `p` mentions it (see [`variables`]).
+pub(super) fn rename(p: &mut GraphPattern, names: &HashMap<Variable, Variable>) {
+    let variable = |v: &mut Variable| {
+        if let Some(name) = names.get(v) {
+            *v = name.clone();
+        }
+    };
+    let named = |n: &mut NamedNodePattern| {
+        if let NamedNodePattern::Variable(v) = n {
+            variable(v);
+        }
+    };
+    fn term(t: &mut TermPattern, variable: &dyn Fn(&mut Variable), named: &dyn Fn(&mut NamedNodePattern)) {
+        match t {
+            TermPattern::Variable(v) => variable(v),
+            TermPattern::Triple(t) => triple(t, variable, named),
+            _ => {}
+        }
+    }
+    fn triple(t: &mut TriplePattern, variable: &dyn Fn(&mut Variable), named: &dyn Fn(&mut NamedNodePattern)) {
+        term(&mut t.subject, variable, named);
+        named(&mut t.predicate);
+        term(&mut t.object, variable, named);
+    }
+    patterns(p, &mut |q| {
+        match q {
+            GraphPattern::Bgp { patterns } => patterns.iter_mut().for_each(|t| triple(t, &variable, &named)),
+            GraphPattern::Path { subject, object, .. } => {
+                term(subject, &variable, &named);
+                term(object, &variable, &named);
+            }
+            GraphPattern::Values { variables, .. } | GraphPattern::Project { variables, .. } => variables.iter_mut().for_each(variable),
+            GraphPattern::Extend { variable: v, .. } => variable(v),
+            GraphPattern::Group { variables, aggregates, .. } => {
+                variables.iter_mut().for_each(variable);
+                aggregates.iter_mut().for_each(|(v, _)| variable(v));
+            }
+            GraphPattern::Graph { name, .. } | GraphPattern::Service { name, .. } => named(name),
+            _ => {}
+        }
+        own_expressions(q, &mut |e| {
+            expressions(e, &mut |e| {
+                if let Expression::Variable(v) | Expression::Bound(v) = e {
+                    variable(v);
+                }
+            });
+        });
+    });
+}
+
 /// Whether `p` mentions `v` anywhere (see [`variables`]).
 pub(super) fn mentions(p: &GraphPattern, v: &Variable) -> bool {
     let mut found = false;

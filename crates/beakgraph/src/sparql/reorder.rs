@@ -94,6 +94,8 @@ const RIGHT_ROWS: usize = 2_000_000;
 const RIGHT_TIME: std::time::Duration = std::time::Duration::from_secs(2);
 /// How long a pattern is run to find it has no row at all ([`Planner::empty`]).
 const EMPTY_TIME: std::time::Duration = std::time::Duration::from_secs(1);
+/// How many `OPTIONAL`s of a query are asked for a row ([`Planner::has_row`]).
+const ASKED: usize = 4;
 
 /// Rewrites every basic graph pattern of `query` of more than one triple
 /// into a chain of `LATERAL` joins in the reference's order, a pattern run
@@ -118,6 +120,7 @@ pub(super) fn query(
     planner.top = top;
     let default = dataset.state.default.clone();
     let pattern = walk::pattern_of(query);
+    planner.begun(pattern);
     prepare(pattern);
     let planned = planner.pattern(pattern, &default, &HashSet::new());
     let mut kept = dataset.bg.planning().counts.lock().unwrap_or_else(|e| e.into_inner());
@@ -226,6 +229,15 @@ fn prepare(p: &mut GraphPattern) {
         }
     });
     walk::patterns(p, &mut merge_bgps);
+    // A `MINUS` that shares no variable takes no row away (SPARQL 1.1 §18.5). Run once a row
+    // of another pattern, or in a `GRAPH ?g`, its sides would share what that gives both.
+    walk::patterns(p, &mut |q| {
+        if let GraphPattern::Minus { left, right } = q
+            && visible(left).is_disjoint(&visible(right))
+        {
+            *q = std::mem::take(left);
+        }
+    });
     walk::patterns(p, &mut |q| {
         let GraphPattern::Join { left, right } = q else { return };
         if !linear_join(left, right) {
@@ -381,6 +393,8 @@ struct Planner<'d, 'a> {
     /// Whether the pattern being planned runs once in the query, nothing set before it: not
     /// once a row of what is before it, nor in an `EXISTS`.
     once: bool,
+    /// The patterns asked for a row so far ([`Planner::has_row`]).
+    asked: usize,
 }
 
 impl<'d, 'a> Planner<'d, 'a> {
@@ -402,6 +416,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             keep: None,
             grouped: None,
             once: true,
+            asked: 0,
         })
     }
 
@@ -553,8 +568,8 @@ impl<'d, 'a> Planner<'d, 'a> {
                         *pattern = if sequence {
                             GraphPattern::Lateral { left: a, right: std::mem::take(right) }
                         } else {
-                            hash_join(&mut a);
-                            hash_join(right);
+                            self.hash_join(&mut a);
+                            self.hash_join(right);
                             GraphPattern::Join { left: a, right: std::mem::take(right) }
                         };
                         return Ok(());
@@ -565,14 +580,14 @@ impl<'d, 'a> Planner<'d, 'a> {
                     } else {
                         self.alone(|p| p.pattern(right, graphs, &set))?;
                     }
-                    *pattern = minus_joined(*std::mem::take(left), std::mem::take(right), sequence);
+                    *pattern = self.minus_joined(*std::mem::take(left), std::mem::take(right), sequence);
                     return Ok(());
                 }
                 // Joined on its own: a hash join, each side run once.
                 self.pattern(left, graphs, outer)?;
                 self.alone(|p| p.pattern(right, graphs, &HashSet::new()))?;
-                hash_join(left);
-                hash_join(right);
+                self.hash_join(left);
+                self.hash_join(right);
                 Ok(())
             }
             // A sequence: the right side runs once a row of the left, that row's values set in it.
@@ -609,7 +624,7 @@ impl<'d, 'a> Planner<'d, 'a> {
             GraphPattern::LeftJoin { left, right, expression } => {
                 merge_bgps(left);
                 merge_bgps(right);
-                if linear_left_join(left, right) {
+                if linear_left_join(left, right) && takes(right, &visible(left)) {
                     // Once a row of the left side (`OpConditional`), the condition a filter on the pattern.
                     let set = with_fixed(outer, left);
                     self.pattern(left, graphs, outer)?;
@@ -638,7 +653,7 @@ impl<'d, 'a> Planner<'d, 'a> {
                 } else {
                     self.pattern(left, graphs, outer)?;
                     self.alone(|p| p.pattern(right, graphs, &HashSet::new()))?;
-                    hash_join(right);
+                    self.hash_join(right);
                     let mut set = with_fixed(outer, left);
                     fixed(right, &mut set);
                     expression.as_mut().map_or(Ok(()), |e| self.expression(e, graphs, &set))
@@ -776,8 +791,8 @@ impl<'d, 'a> Planner<'d, 'a> {
             let mut alone = right.clone();
             self.alone(|p| p.pattern(&mut alone, graphs, &HashSet::new()))?;
             if count(&self.in_graph(alone.clone()), RIGHT_ROWS, RIGHT_TIME).is_some() {
-                hash_join(&mut left);
-                hash_join(&mut alone);
+                self.hash_join(&mut left);
+                self.hash_join(&mut alone);
                 return Ok(Some(GraphPattern::Join { left: Box::new(left), right: Box::new(alone) }));
             }
         }
@@ -948,16 +963,160 @@ impl<'d, 'a> Planner<'d, 'a> {
         let joined = runs
             .into_iter()
             .map(|mut run| {
-                hash_join(&mut run);
+                self.hash_join(&mut run);
                 run
             })
             .reduce(|l, r| {
                 let mut l = l;
-                hash_join(&mut l);
+                self.hash_join(&mut l);
                 GraphPattern::Join { left: Box::new(l), right: Box::new(r) }
             })
             .expect("two runs");
         Ok(Some(joined))
+    }
+
+    /// `p`, a side of a join Jena hashes - each side run once, on its own - as
+    /// spareval's planner hashes it too: a projection of all its variables,
+    /// which it never runs once a row of the other side. It would otherwise
+    /// make the join a loop over the side it estimates smaller, the other run
+    /// once a row of it in the order planned for once. In a `GRAPH ?g` each side
+    /// shows `?g`: the graph its rows are of, which a row of the other is of too.
+    fn hash_join(&self, p: &mut GraphPattern) {
+        if matches!(p, GraphPattern::Project { .. }) {
+            return;
+        }
+        let mut variables: Vec<Variable> = Vec::new();
+        p.on_in_scope_variable(|v| {
+            if !variables.contains(v) {
+                variables.push(v.clone());
+            }
+        });
+        if let Some(NamedNodePattern::Variable(g)) = &self.graph
+            && !variables.contains(g)
+        {
+            variables.push(g.clone());
+        }
+        let inner = Box::new(std::mem::take(p));
+        *p = GraphPattern::Project { inner, variables };
+    }
+
+    /// `(minus (join (filter F A) C) B)` of `left`, `(filter F (minus A B))`,
+    /// and `right`, `C`; the join a sequence (`LATERAL`) when `sequence`.
+    fn minus_joined(&self, left: GraphPattern, right: Box<GraphPattern>, sequence: bool) -> GraphPattern {
+        let mut filters = Vec::new();
+        let mut l = left;
+        while let GraphPattern::Filter { expr, inner } = l {
+            filters.push(expr);
+            l = *inner;
+        }
+        let GraphPattern::Minus { left: a, right: b } = l else { unreachable!("minus_join found a MINUS") };
+        let mut a = *a;
+        for expr in filters.into_iter().rev() {
+            a = GraphPattern::Filter { expr, inner: Box::new(a) };
+        }
+        let joined = if sequence {
+            GraphPattern::Lateral { left: Box::new(a), right }
+        } else {
+            let (mut a, mut right) = (Box::new(a), right);
+            self.hash_join(&mut a);
+            self.hash_join(&mut right);
+            GraphPattern::Join { left: a, right }
+        };
+        GraphPattern::Minus { left: Box::new(joined), right: b }
+    }
+
+    /// Opens the `OPTIONAL`s ([`Planner::open`]) of a group or an `OPTIONAL` of
+    /// `p` that [`takes`] would keep from running once a row of what it is
+    /// joined with: on a pattern of a few rows it would read all of the store
+    /// that the first `OPTIONAL` of the group matches.
+    fn begun(&mut self, p: &mut GraphPattern) {
+        self.inside(p, Self::begun);
+        match p {
+            GraphPattern::Join { left, right } => {
+                let (l, r) = (visible(left), visible(right));
+                if !takes(left, &r) {
+                    self.open(left);
+                }
+                if !takes(right, &l) {
+                    self.open(right);
+                }
+            }
+            GraphPattern::LeftJoin { left, right, .. } if !takes(right, &visible(left)) => self.open(right),
+            _ => {}
+        }
+    }
+
+    /// Makes each `OPTIONAL` in `p` with nothing before it in its group what it
+    /// is in this store: its pattern when that has a row, and nothing when it
+    /// has none. One that neither is found of in time stays as it is, and one
+    /// with an expression in it, which is compared as the query does only in
+    /// the query.
+    fn open(&mut self, p: &mut GraphPattern) {
+        fn plain(p: &GraphPattern) -> bool {
+            match p {
+                GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => true,
+                GraphPattern::Join { left, right }
+                | GraphPattern::Union { left, right }
+                | GraphPattern::Minus { left, right }
+                | GraphPattern::LeftJoin { left, right, expression: None } => plain(left) && plain(right),
+                GraphPattern::Graph { inner, .. } => plain(inner),
+                _ => false,
+            }
+        }
+        self.inside(p, Self::open);
+        if let GraphPattern::LeftJoin { left, right, expression: None } = p
+            && matches!(&**left, GraphPattern::Bgp { patterns } if patterns.is_empty())
+            && plain(right)
+            && let Some(some) = self.has_row(right)
+        {
+            *p = std::mem::take(if some { &mut **right } else { &mut **left });
+        }
+    }
+
+    /// Calls `f` on each pattern `p` is made of that is matched on its own, in
+    /// the `GRAPH` it is in: not one in an `EXISTS` or after a `LATERAL`, which
+    /// has the values of a row.
+    fn inside(&mut self, p: &mut GraphPattern, f: fn(&mut Self, &mut GraphPattern)) {
+        super::limits::step();
+        match p {
+            GraphPattern::Join { left, right }
+            | GraphPattern::Union { left, right }
+            | GraphPattern::Minus { left, right }
+            | GraphPattern::LeftJoin { left, right, .. } => {
+                f(self, left);
+                f(self, right);
+            }
+            GraphPattern::Graph { name, inner } => {
+                let graph = self.graph.replace(name.clone());
+                f(self, inner);
+                self.graph = graph;
+            }
+            GraphPattern::Lateral { left: inner, .. }
+            | GraphPattern::Filter { inner, .. }
+            | GraphPattern::Extend { inner, .. }
+            | GraphPattern::OrderBy { inner, .. }
+            | GraphPattern::Group { inner, .. }
+            | GraphPattern::Project { inner, .. }
+            | GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. } => f(self, inner),
+            GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } | GraphPattern::Service { .. } => {}
+        }
+    }
+
+    /// Whether `p`, run on its own, has a row: `None` when neither is found in
+    /// time, in a `GRAPH ?g`, where each graph has its own answer, and after
+    /// [`ASKED`] of them.
+    fn has_row(&mut self, p: &GraphPattern) -> Option<bool> {
+        if self.asked == ASKED || matches!(self.graph, Some(NamedNodePattern::Variable(_))) {
+            return None;
+        }
+        self.asked += 1;
+        let p = self.in_graph(p.clone());
+        if self.probe?(&p).is_some() {
+            return Some(true);
+        }
+        (self.count?(&p, 1, EMPTY_TIME) == Some(0)).then_some(false)
     }
 
     /// The stored graphs `GRAPH name { }` reads.
@@ -1280,25 +1439,6 @@ fn take_minus_right(left: &mut GraphPattern) -> Option<GraphPattern> {
     }
 }
 
-/// `p`, a side of a join Jena hashes - each side run once, on its own - as
-/// spareval's planner hashes it too: a projection of all its variables,
-/// which it never runs once a row of the other side. It would otherwise
-/// make the join a loop over the side it estimates smaller, the other run
-/// once a row of it in the order planned for once.
-fn hash_join(p: &mut GraphPattern) {
-    if matches!(p, GraphPattern::Project { .. }) {
-        return;
-    }
-    let mut variables: Vec<Variable> = Vec::new();
-    p.on_in_scope_variable(|v| {
-        if !variables.contains(v) {
-            variables.push(v.clone());
-        }
-    });
-    let inner = Box::new(std::mem::take(p));
-    *p = GraphPattern::Project { inner, variables };
-}
-
 /// `(filter F A)` of `left`, `(filter F (minus A B))`: what a pattern the
 /// reference's `MinusJoin` puts after `A` runs once a row of.
 fn minus_left(left: &GraphPattern) -> GraphPattern {
@@ -1307,31 +1447,6 @@ fn minus_left(left: &GraphPattern) -> GraphPattern {
         GraphPattern::Minus { left, .. } => (**left).clone(),
         other => other.clone(),
     }
-}
-
-/// `(minus (join (filter F A) C) B)` of `left`, `(filter F (minus A B))`,
-/// and `right`, `C`; the join a sequence (`LATERAL`) when `sequence`.
-fn minus_joined(left: GraphPattern, right: Box<GraphPattern>, sequence: bool) -> GraphPattern {
-    let mut filters = Vec::new();
-    let mut l = left;
-    while let GraphPattern::Filter { expr, inner } = l {
-        filters.push(expr);
-        l = *inner;
-    }
-    let GraphPattern::Minus { left: a, right: b } = l else { unreachable!("minus_join found a MINUS") };
-    let mut a = *a;
-    for expr in filters.into_iter().rev() {
-        a = GraphPattern::Filter { expr, inner: Box::new(a) };
-    }
-    let joined = if sequence {
-        GraphPattern::Lateral { left: Box::new(a), right }
-    } else {
-        let (mut a, mut right) = (Box::new(a), right);
-        hash_join(&mut a);
-        hash_join(&mut right);
-        GraphPattern::Join { left: a, right }
-    };
-    GraphPattern::Minus { left: Box::new(joined), right: b }
 }
 
 /// Jena's `TransformFilterPlacement` of the filter `conjuncts` into `p`, as
@@ -1712,7 +1827,60 @@ fn linear_join(left: &GraphPattern, right: &GraphPattern) -> bool {
     if right_only(&r.filter).iter().any(|v| l.defines.contains(v)) {
         return false;
     }
-    !right_only(&r.assign).iter().any(|v| l.defines.contains(v))
+    !right_only(&r.assign).iter().any(|v| l.defines.contains(v)) && takes(right, &visible(left))
+}
+
+/// Whether `p`, run once a row that has values for variables of `given`, gives
+/// the rows it has on its own that agree with that row, as a join does. Jena's
+/// classifiers do not ask it. An `OPTIONAL` whose left side may leave such a
+/// variable to its right finds no match for the row's value, and gives a row
+/// where on its own it has a match, with another. The sides of a `MINUS` have
+/// the row's values both, and share a variable where on their own they may not.
+fn takes(p: &GraphPattern, given: &HashSet<Variable>) -> bool {
+    super::limits::step();
+    if given.is_empty() {
+        return true;
+    }
+    // Whether every variable of `given` that `right` and `e` mention is one each row of `left` binds.
+    let bound_by = |left: &GraphPattern, right: &GraphPattern, e: Option<&Expression>| {
+        let mut bound = HashSet::new();
+        certain(left, &mut bound);
+        let mut all = true;
+        let mut read = |v: &Variable| all &= !given.contains(v) || bound.contains(v);
+        walk::variables(right, &mut read);
+        if let Some(e) = e {
+            walk::expression_variables(e, &mut read);
+        }
+        all
+    };
+    match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => true,
+        GraphPattern::Join { left, right } | GraphPattern::Lateral { left, right } | GraphPattern::Union { left, right } => {
+            takes(left, given) && takes(right, given)
+        }
+        GraphPattern::LeftJoin { left, right, expression } => {
+            takes(left, given) && takes(right, given) && bound_by(left, right, expression.as_ref())
+        }
+        GraphPattern::Minus { left, right } => {
+            let (mut a, mut b) = (HashSet::new(), HashSet::new());
+            certain(left, &mut a);
+            certain(right, &mut b);
+            !a.is_disjoint(&b) && takes(left, given) && takes(right, given) && bound_by(left, right, None)
+        }
+        GraphPattern::Project { inner, variables } => {
+            let within = variables.iter().filter(|v| given.contains(*v)).cloned().collect();
+            takes(inner, &within)
+        }
+        GraphPattern::Filter { inner, .. }
+        | GraphPattern::Graph { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::Group { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::OrderBy { inner, .. }
+        | GraphPattern::Service { inner, .. } => takes(inner, given),
+    }
 }
 
 /// Whether Jena runs `OPTIONAL { right }` once a row of `left`

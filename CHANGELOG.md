@@ -146,6 +146,16 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - SPARQL: a filter on a variable of a `VALUES` with `UNDEF` is applied to the whole group:
   `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` had no row. The reference has none either; this is SPARQL's
   definition.
+- SPARQL: `GRAPH ?g { ... }` around a `UNION`, a group in braces or an `OPTIONAL` that is joined on its own gives
+  `?g`, and rows of one graph only: `GRAPH ?g { ?s :q ?t { ?t :w ?n } UNION { ?s :r ?n } }` had no `?g` and joined
+  what is in one graph with what is in another.
+- SPARQL: a variable a subquery uses and does not select is not the one of that name outside of it:
+  `?s :w ?a { SELECT ?a { ?x :w ?a . ?s :q ?x FILTER(?s != :y) } }` had no row.
+- SPARQL: a `MINUS` in an `OPTIONAL` or a group whose sides share no variable takes no row away:
+  `?b :r :x OPTIONAL { ?b :w ?n MINUS { ?x :r ?y } }` never had a `?n`.
+- SPARQL: an `OPTIONAL` that begins a group is matched without the values of what the group is joined with:
+  `VALUES ?s { :z } { OPTIONAL { ?s :q ?t } ?s :w ?n }` had a row for a `:z` without a `:q`, where others have one.
+  The reference has the row too; this is SPARQL's definition.
 - SPARQL with rdf-array on: a filter on a variable that an empty slot of a sequence left without a value, and
   another part of the group gives one, is applied to the whole group: `?s :p (?a ?b ?c) . ?s :w ?b FILTER(?b = 5)`
   lost its rows.

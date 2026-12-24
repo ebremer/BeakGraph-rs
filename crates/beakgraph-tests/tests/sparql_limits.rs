@@ -93,7 +93,7 @@ fn solutions_that_bind_nothing_are_stopped() {
         count(each(6, " ", |v| format!("OPTIONAL {{ {} }}", undefined(v)))),
         count(format!("{} {} {} {}", undefined(0), empty(0), each(6, " ", unbound), each(3, " ", undefined))),
         count(format!("?s ?p ?o FILTER NOT EXISTS {{ {} FILTER(?v0 = 1) }}", each(6, " ", undefined))),
-        count(format!("?s ?p ?o MINUS {{ {} FILTER(?v0 = 1) }}", each(6, " ", undefined))),
+        count(format!("?s ?p ?o MINUS {{ VALUES ?s {{ 1 }} {} FILTER(?v0 = 1) }}", each(6, " ", undefined))),
         count(format!("GRAPH ?g {{ {} }}", each(6, " ", undefined))),
         format!("SELECT * {{ {} }} ORDER BY ?v1", each(6, " ", undefined)),
         format!("SELECT DISTINCT * {{ {} }}", each(6, " ", undefined)),
@@ -129,6 +129,9 @@ fn solutions_that_bind_nothing_are_answered_as_ever() {
     assert_eq!(n("{ SELECT ?x { ?s ?p ?o } } { SELECT ?y { ?s ?p ?o } }"), 4);
     assert_eq!(n(&format!("{twos} ?s ?p ?o")), 16);
     assert_eq!(n(&format!("?s ?p ?o MINUS {{ {twos} }}")), 2);
+    // One that shares no variable takes nothing, and is not evaluated: this one has no end.
+    let undefined = |v: usize| format!("VALUES ?v{v} {{ {} }}", "UNDEF ".repeat(300));
+    assert_eq!(n(&format!("?s ?p ?o MINUS {{ {} FILTER(?v0 = 1) }}", each(6, " ", undefined))), 2);
     // Two hidden variables would make a MINUS take what it does not: it takes only what shares a variable.
     assert_eq!(n(&format!("{twos} MINUS {{ {twos} }}")), 8);
     assert_eq!(n(&format!("?s ?p ?o FILTER EXISTS {{ {twos} }}")), 2);

@@ -1172,7 +1172,9 @@ fn a_minus_that_is_a_not_exists_is_looked_up() {
     };
     convert_with(&[source.as_path()], None, &store, None, &options).unwrap();
     let bg = BeakGraph::open(&store).unwrap();
-    let looked_up = [
+    let not_built = [
+        // It shares no variable, and takes no row away.
+        "SELECT * WHERE { ?a ex:f1 ?x MINUS { ?b ex:f2 ?y } }",
         "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?st ex:did ?a . ?a ex:f1 ?f . ?st ex:did ?g . ?g ex:ground \"yes\" ; ex:f2 ?f FILTER NOT EXISTS { ?a ex:f2 ?f } } ?a ex:out ?o }",
         "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?st ex:did ?a . ?a ex:f1 ?f . ?st ex:did ?g . ?g ex:ground \"yes\" ; ex:f2 ?f FILTER NOT EXISTS { ?a ex:f2 ?f } } ?a ex:out ?o } ORDER BY ?o ?a",
         "SELECT * WHERE { ?st ex:did ?a MINUS { ?a ex:f2 ?f FILTER(?f != \"d1\") } }",
@@ -1181,11 +1183,10 @@ fn a_minus_that_is_a_not_exists_is_looked_up() {
     ];
     let built = [
         "SELECT * WHERE { ?st ex:did ?a . ?a ex:f1 ?x MINUS { ?a ex:f2 ?f FILTER(?f != ?x) } }",
-        "SELECT * WHERE { ?a ex:f1 ?x MINUS { ?b ex:f2 ?y } }",
         "SELECT * WHERE { ?st ex:did ?a MINUS { ?a ex:f2 ?f OPTIONAL { ?a ex:ground ?x } } }",
         "SELECT * WHERE { ?st ex:did ?a OPTIONAL { ?a ex:ground ?y } MINUS { ?a ex:f2 ?f FILTER(!BOUND(?y)) } }",
     ];
-    let all: Vec<String> = looked_up.iter().chain(&built).map(|q| format!("PREFIX ex: <{ex}> {q}")).collect();
+    let all: Vec<String> = not_built.iter().chain(&built).map(|q| format!("PREFIX ex: <{ex}> {q}")).collect();
     let mut failures = Vec::new();
     for q in &all {
         let (plain, planned) = (answer(&bg, q, true), answer(&bg, q, false));
@@ -1197,7 +1198,7 @@ fn a_minus_that_is_a_not_exists_is_looked_up() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     let plan = |q: &str| bg.explain(&bg.parse_query(q).unwrap(), &QueryOptions::default()).unwrap();
     for (i, q) in all.iter().enumerate() {
-        assert_eq!(plan(q).contains("AntiJoin"), i >= looked_up.len(), "{q}\n{}", plan(q));
+        assert_eq!(plan(q).contains("AntiJoin"), i >= not_built.len(), "{q}\n{}", plan(q));
     }
     drop(bg);
     let _ = std::fs::remove_dir_all(&dir);
@@ -1350,11 +1351,13 @@ fn a_group_from_workers_is_one_threads() {
 fn holds(name: &str, groups: &[(&str, &[&str])]) {
     const DATA: &str = "@prefix : <http://ex/> .\n:x :w 5 ; :q :y ; :r 3 .\n:y :w 3 , 1 ; :q :x , :z .\n\
                         :z :w 2 ; :r :x .\n:t :w 3 ; :q :t .\n";
+    const LESS: &str = ":y :w 1 ; :q :x , :z .\n:z :w 2 .\n:t :w 3 ; :q :t .\n";
     let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("plans-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (source, dest) = (dir.join("small.ttl"), dir.join("small.h5"));
-    std::fs::write(&source, DATA).unwrap();
+    let (source, dest) = (dir.join("small.trig"), dir.join("small.h5"));
+    let triples = DATA.split_once('\n').expect("a prefix first").1;
+    std::fs::write(&source, format!("{DATA}:g1 {{ {triples} }}\n:g2 {{ {LESS} }}\n")).unwrap();
     beakgraph::convert::convert_with(&[&source], None, &dest, None, &Default::default()).unwrap();
     let bg = BeakGraph::open(&dest).unwrap();
     for (group, expected) in groups {
@@ -1416,4 +1419,105 @@ fn a_filter_reads_what_the_group_binds_after_an_undef() {
             ("VALUES ?b { UNDEF :y } OPTIONAL { ?b :q ?t } FILTER(?b = :y)", &["y x", "y x", "y z", "y z"]),
         ],
     );
+}
+
+#[test]
+fn a_minus_that_shares_no_variable_takes_no_row() {
+    holds(
+        "minus",
+        &[
+            ("?b :r :x OPTIONAL { ?b :w ?n MINUS { ?x :r ?y } }", &["z 2 - -"]),
+            ("?s :r ?u OPTIONAL { { ?s :w ?n MINUS { ?x :r ?y } } ?s :r ?v }", &["2 z x x - -", "5 x 3 3 - -"]),
+            ("?s :r ?u OPTIONAL { ?s :q ?t OPTIONAL { ?t :w ?n MINUS { ?x :r ?y } } }", &["- z - x - -", "1 x y 3 - -", "3 x y 3 - -"]),
+            (
+                "GRAPH ?g { ?s :q ?t OPTIONAL { ?t :w ?n MINUS { ?x :r ?y } } }",
+                &[
+                    "g1 1 x y - -",
+                    "g1 2 y z - -",
+                    "g1 3 t t - -",
+                    "g1 3 x y - -",
+                    "g1 5 y x - -",
+                    "g2 - y x - -",
+                    "g2 2 y z - -",
+                    "g2 3 t t - -",
+                ],
+            ),
+            // One that shares a variable takes what it did.
+            ("?s :q ?t OPTIONAL { ?t :w ?n MINUS { ?t :q ?x } }", &["- t t -", "- x y -", "- y x -", "2 y z -"]),
+            ("?s :r ?u OPTIONAL { { ?s :w ?n } UNION { ?s :q ?t } MINUS { ?t :w ?n } }", &["- x - 3", "- z - x"]),
+        ],
+    );
+}
+
+#[test]
+fn an_optional_that_begins_a_group_is_matched_on_its_own() {
+    holds(
+        "optional",
+        &[
+            ("VALUES ?s { :z } { OPTIONAL { ?s :q ?t } ?s :w ?n }", &[]),
+            ("?s :r ?u { OPTIONAL { ?s :q ?t } ?s :w ?n }", &["5 x y 3"]),
+            ("{ OPTIONAL { ?s :q ?t } ?s :w ?n } VALUES ?s { :z }", &[]),
+            ("OPTIONAL { ?s :q ?t } ?s :w ?n VALUES ?s { :z }", &[]),
+            ("?s :r ?u { ?s :w ?n OPTIONAL { ?s :q ?t } }", &["2 z - x", "5 x y 3"]),
+            ("?s :r ?u OPTIONAL { OPTIONAL { ?s :q ?t } ?s :w ?n }", &["- z - x", "5 x y 3"]),
+            // One that matches nothing in the store, and one that a filter is in.
+            ("?s :r ?u { OPTIONAL { ?s :none ?t } ?s :w ?n }", &["2 z - x", "5 x - 3"]),
+            ("?s :r ?u { OPTIONAL { ?s :q ?t FILTER(?t != :x) } ?s :w ?n }", &["5 x y 3"]),
+            ("?s :r ?u { OPTIONAL { ?s :q ?t FILTER(?t = 7) } ?s :w ?n }", &["2 z - x", "5 x - 3"]),
+            ("?s :r ?u { OPTIONAL { ?s :q ?t } }", &["x y 3"]),
+            ("GRAPH :g2 { VALUES ?s { :z } { OPTIONAL { ?s :r ?t } ?s :w ?n } }", &["2 z -"]),
+            ("GRAPH ?g { VALUES ?s { :z } { OPTIONAL { ?s :r ?t } ?s :w ?n } }", &["g1 2 z x", "g2 2 z -"]),
+        ],
+    );
+}
+
+#[test]
+fn a_join_in_any_graph_keeps_the_graph() {
+    holds(
+        "graph",
+        &[
+            (
+                "GRAPH ?g { ?s :q ?t { ?t :w ?n } UNION { ?s :r ?n } }",
+                &["g1 1 x y", "g1 2 y z", "g1 3 t t", "g1 3 x y", "g1 3 x y", "g1 5 y x", "g2 2 y z", "g2 3 t t"],
+            ),
+            ("GRAPH ?g { ?s :w 3 { OPTIONAL { ?s :q ?b } } }", &["t g1 t", "t g2 t", "x g1 y", "z g1 y"]),
+            (
+                "GRAPH ?g { ?s :q ?b OPTIONAL { OPTIONAL { ?s :w 5 } } }",
+                &["t g1 t", "t g2 t", "x g1 y", "x g2 y", "y g1 x", "z g1 y", "z g2 y"],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_subquerys_own_variable_is_not_the_rows() {
+    holds(
+        "subquery",
+        &[
+            ("?s :w ?a { SELECT ?a { ?x :w ?a . ?s :q ?x FILTER(?s != :y) } }", &["1 y -", "3 t -", "3 t -", "3 y -", "3 y -"]),
+            ("?s :r ?a { SELECT ?t { ?t :q ?t . ?s :w ?n FILTER(COALESCE(?s, :x) = :x) } }", &["3 - x t", "x - z t"]),
+            (
+                "?s :r ?a { SELECT ?a { ?s :r ?a OPTIONAL { { SELECT ?b { ?b :q ?s FILTER(?s != :t) } } } } }",
+                &["3 - x", "3 - x", "3 - x", "x - z", "x - z", "x - z"],
+            ),
+            ("?s :r ?a FILTER EXISTS { ?a :w ?n { SELECT ?a { ?s :q ?a FILTER(?s != :x) } } }", &["x - z"]),
+        ],
+    );
+}
+
+#[test]
+fn an_optional_that_begins_a_group_is_looked_up_for_a_few_rows() {
+    let bg = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    let plan = |q: &str| bg.explain(&bg.parse_query(&format!("{P}{q}")).unwrap(), &QueryOptions::default()).unwrap();
+    // It has a row in the store and is its pattern, or none and is nothing: a join as any is.
+    let looked_up = [
+        "SELECT * WHERE { ?s p:tag0 ?t { OPTIONAL { ?s p:link0 ?o } ?s p:name1 ?n } } LIMIT 5",
+        "SELECT * WHERE { ?s p:tag0 ?t { OPTIONAL { ?s p:nothing ?o } ?s p:name1 ?n } } LIMIT 5",
+    ];
+    // With a filter in it, it is matched whole.
+    let hashed = "SELECT * WHERE { ?s p:tag0 ?t { OPTIONAL { ?s p:link0 ?o FILTER(?o != ?s) } ?s p:name1 ?n } } LIMIT 5";
+    for q in looked_up {
+        assert!(!plan(q).contains("HashBuild"), "{q}\n{}", plan(q));
+    }
+    assert!(plan(hashed).contains("HashBuild"), "{}", plan(hashed));
 }

@@ -609,6 +609,7 @@ impl BeakGraph {
         let is_graph = |name: &ox::NamedNode| {
             node_of(self, name.clone().into()).and_then(|node| dataset.contains_internal_graph_name(&node)).unwrap_or(false)
         };
+        scope::subqueries(&mut query);
         scope::graphs(&mut query, &names, &is_graph)?;
         let compiled = patterns.iter().map(|p| dataset.compile(p)).collect::<Result<Vec<_>>>()?;
         *dataset.state.patterns.borrow_mut() = compiled;

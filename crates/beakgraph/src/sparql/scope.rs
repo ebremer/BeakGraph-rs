@@ -17,11 +17,16 @@
 //!   new one in the next (Jena's `E_BNode`, keyed on the binding); `spareval`
 //!   keeps one node for a string across solutions. [`BNODE`] is keyed on the
 //!   string and on the values of the solution it is evaluated in.
+//! - **A subquery's own variable.** One it does not select is another than the
+//!   one of that name outside it. `sparopt` takes it for bound where the
+//!   subquery is run once a row that has a value for the other, and applies a
+//!   filter that reads it before the pattern that binds it. [`subqueries`] gives
+//!   it a name of its own (Jena's `TransformScopeRename`).
 //! - **`GROUP_CONCAT`** gives a simple literal of the strings `STR` makes of
 //!   its values (Jena's `AccGroupConcat`): `spareval` keeps a language tag its
 //!   values share, and fails on a value that is not a string.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
@@ -91,6 +96,38 @@ pub(super) fn query(query: &mut Query) -> bool {
         }
     });
     bnode
+}
+
+/// Gives each variable a subquery of `query` does not select, and that is
+/// named as one outside of it, a name of its own: with a space, so that no
+/// query has it.
+pub(super) fn subqueries(query: &mut Query) {
+    let count = |p: &GraphPattern| {
+        let mut uses: HashMap<Variable, usize> = HashMap::new();
+        walk::variables(p, &mut |v| *uses.entry(v.clone()).or_default() += 1);
+        uses
+    };
+    let p = walk::pattern_of(query);
+    let mut all = count(p);
+    let mut renamed = 0usize;
+    walk::patterns(p, &mut |p| {
+        let GraphPattern::Project { inner, variables } = p else { return };
+        let selected: HashSet<&Variable> = variables.iter().collect();
+        let mut own: Vec<(Variable, usize)> =
+            count(inner).into_iter().filter(|(v, uses)| !selected.contains(v) && all.get(v).is_some_and(|all| all > uses)).collect();
+        own.sort_unstable_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+        let mut names = HashMap::new();
+        for (v, uses) in own {
+            renamed += 1;
+            let name = Variable::new_unchecked(format!("{} subquery {renamed}", v.as_str()));
+            all.entry(v.clone()).and_modify(|all| *all -= uses);
+            all.insert(name.clone(), uses);
+            names.insert(v, name);
+        }
+        if !names.is_empty() {
+            walk::rename(inner, &names);
+        }
+    });
 }
 
 /// A constant, as a path's end may be one.
