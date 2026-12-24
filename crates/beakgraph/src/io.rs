@@ -290,11 +290,15 @@ impl Data {
     /// `range` of the dataset: borrowed when it lies in one piece in memory, else copied.
     pub fn bytes(&self, range: Range<u64>) -> Result<Cow<'_, [u8]>> {
         self.check(&range)?;
+        // At the end of the last of whole chunks no chunk holds it.
+        if range.is_empty() {
+            return Ok(Cow::Borrowed(&[]));
+        }
         match &self.0 {
             Repr::Contiguous(c) => Ok(Cow::Borrowed(&c.bytes()[range.start as usize..range.end as usize])),
             Repr::Chunked(c) => {
                 let first = (range.start / c.chunk_len) as usize;
-                let last = if range.end == range.start { first } else { ((range.end - 1) / c.chunk_len) as usize };
+                let last = ((range.end - 1) / c.chunk_len) as usize;
                 if first == last {
                     let off = range.start % c.chunk_len;
                     let n = range.end - range.start;
@@ -404,6 +408,18 @@ mod tests {
         assert_eq!(&*d.bytes(9..12).unwrap(), &all[9..12]);
         assert_eq!(d.slice(7..20).unwrap().to_vec(), &all[7..20]);
         assert!(d.bytes(20..24).is_err());
+    }
+
+    #[test]
+    fn nothing_is_read_at_the_end_of_whole_chunks() {
+        let whole = Data::from_chunks(vec![Data::from_vec(vec![1; 8]), Data::from_vec(vec![2; 8])], 8, 16).unwrap();
+        for at in [0, 5, 8, 16] {
+            assert!(whole.bytes(at..at).unwrap().is_empty(), "at {at}");
+            assert_eq!(whole.slice(at..at).unwrap().len(), 0, "at {at}");
+        }
+        assert_eq!(&*whole.bytes(8..16).unwrap(), &[2; 8]);
+        assert!(whole.bytes(17..17).is_err());
+        assert!(Data::from_vec(vec![1; 8]).bytes(8..8).unwrap().is_empty());
     }
 
     #[test]

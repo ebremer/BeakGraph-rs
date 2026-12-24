@@ -27,9 +27,10 @@ const MAX_CONNECTIONS: usize = 512;
 /// What of it is not used is address space alone.
 pub(super) const STACK: usize = 16 << 20;
 /// How long a client is waited for.
-const PATIENCE: Patience = Patience { idle: Duration::from_secs(30), request: Duration::from_secs(60) };
-/// How long a client may take to read what it is sent.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+const PATIENCE: Patience =
+    Patience { idle: Duration::from_secs(30), request: Duration::from_secs(60), answer: Duration::from_secs(120), pace: 1024 };
+/// The most given to a client at once: its time is counted anew after each.
+const PIECE: usize = 64 * 1024;
 
 /// An HTTP request, its body read.
 #[derive(Debug)]
@@ -555,7 +556,7 @@ impl Drop for Counted {
     }
 }
 
-/// How long a client is waited for, as a connection reads.
+/// How long a client is waited for, as a connection reads and writes.
 #[derive(Clone, Copy)]
 struct Patience {
     /// How long a connection may stay idle: before a request, or within one.
@@ -563,6 +564,11 @@ struct Patience {
     /// How long a request may take to arrive, from its first byte to its last:
     /// a [`MAX_BODY`] at some 18 KB a second.
     request: Duration,
+    /// How long a client may keep its answer waiting, in all...
+    answer: Duration,
+    /// ...but for a second it gains with every so many bytes it takes: one that
+    /// takes as many a second, whatever its answer's length, is served to the end.
+    pace: u32,
 }
 
 /// A connection read until a time that is set for a whole request, not for
@@ -581,6 +587,45 @@ impl Read for Timed {
         }
         self.stream.set_read_timeout(Some(left.min(self.idle)))?;
         self.stream.read(buf)
+    }
+}
+
+/// A connection written to as long as its client takes what it is sent: the
+/// time each write waits is taken from what is left to it, and what it takes
+/// gives some back, to no more than it had. A few bytes now and then do not
+/// hold the connection, and what an answer holds with it.
+struct Paced {
+    stream: TcpStream,
+    patience: Patience,
+    left: Duration,
+}
+
+impl Write for Paced {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_write_timeout(Some(self.left))?;
+        let asked = Instant::now();
+        let taken = self.stream.write(&data[..data.len().min(PIECE)]);
+        self.left = self.left.saturating_sub(asked.elapsed());
+        match taken {
+            Ok(n) => {
+                let gained = Duration::from_secs_f64(n as f64 / f64::from(self.patience.pace));
+                self.left = (self.left + gained).min(self.patience.answer);
+                Ok(n)
+            }
+            // What a socket's write past its time is called depends on the system.
+            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+                self.left = Duration::ZERO;
+                Err(io::ErrorKind::TimedOut.into())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
     }
 }
 
@@ -603,10 +648,9 @@ impl From<io::Error> for Refused {
 }
 
 fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience) -> io::Result<()> {
-    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     stream.set_nodelay(true)?;
     let mut reader = BufReader::new(Timed { stream: stream.try_clone()?, idle: patience.idle, until: Instant::now() });
-    let mut out = BufWriter::with_capacity(64 * 1024, stream);
+    let mut out = BufWriter::with_capacity(PIECE, Paced { stream, patience, left: patience.answer });
     loop {
         // A request's time is counted from its first byte.
         reader.get_mut().until = Instant::now() + patience.idle;
@@ -614,6 +658,7 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience
             return Ok(());
         }
         reader.get_mut().until = Instant::now() + patience.request;
+        out.get_mut().left = patience.answer;
         let request = match read_request(&mut reader, &mut out) {
             Ok(r) => r,
             Err(Refused::Gone) => return Ok(()),
@@ -637,7 +682,7 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience
         }
         if result.is_err() || ex.close || !ex.keep_alive {
             let _ = out.flush();
-            let _ = out.get_ref().shutdown(std::net::Shutdown::Both);
+            let _ = out.get_ref().stream.shutdown(std::net::Shutdown::Both);
             return Ok(());
         }
     }
@@ -649,6 +694,45 @@ const BLANK: [char; 2] = [' ', '\t'];
 /// Whether `s` is a token (RFC 9110 §5.6.2), as a method and a header field's name are.
 fn is_token(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// The port written `digits`, if it is one.
+pub(super) fn port(digits: &str) -> Option<u16> {
+    // Digits alone: `parse` would take a sign.
+    digits.bytes().all(|b| b.is_ascii_digit()).then(|| digits.parse().ok())?.filter(|&p| p != 0)
+}
+
+/// The host of `authority`, which a `Host` field gives, and its port if it
+/// names one (RFC 9110 §7.2, RFC 3986 §3.2): `None` for what is no host and
+/// port. No host is no host here, and neither is one with a comma in it, which
+/// is what a proxy makes of two `Host` fields: the reference refuses both.
+pub(super) fn host_and_port(authority: &str) -> Option<(&str, Option<u16>)> {
+    let (host, digits) = match authority.rfind(':') {
+        Some(i) if !authority[i..].contains(']') => (&authority[..i], &authority[i + 1..]),
+        _ => (authority, ""),
+    };
+    let is_name = |name: &str| {
+        let mut bytes = name.bytes();
+        while let Some(b) = bytes.next() {
+            let taken = match b {
+                b'%' => [bytes.next(), bytes.next()].iter().all(|b| b.is_some_and(|b| b.is_ascii_hexdigit())),
+                b => b.is_ascii_alphanumeric() || b"-._~!$&'()*+;=".contains(&b),
+            };
+            if !taken {
+                return false;
+            }
+        }
+        !name.is_empty()
+    };
+    let is_host = match host.strip_prefix('[') {
+        Some(ip) => ip.strip_suffix(']').is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok()),
+        None => is_name(host),
+    };
+    if !is_host {
+        return None;
+    }
+    // The port may be left out behind its colon.
+    if digits.is_empty() { Some((host, None)) } else { Some((host, Some(port(digits)?))) }
 }
 
 /// Which line ends are taken.
@@ -772,6 +856,14 @@ fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Reque
         }
         headers.push((name.to_owned(), value.trim_matches(BLANK).to_owned()));
     }
+    // One `Host`, and a host in it (RFC 9112 §3.2), whatever the target says.
+    let mut hosts = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case("host"));
+    match (hosts.next(), hosts.next()) {
+        (None, _) if http11 => return Err(Refused::Status(400, "No Host")),
+        (Some(_), Some(_)) => return Err(Refused::Status(400, "More than one Host")),
+        (Some((_, host)), None) if host_and_port(host).is_none() => return Err(Refused::Status(400, "Malformed Host")),
+        _ => {}
+    }
     // The target: origin form, or absolute form whose path is what is asked for.
     let mut target = target.to_owned();
     for scheme in ["http://", "https://"] {
@@ -782,13 +874,13 @@ fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Reque
                 if p.starts_with('?') { format!("/{p}") } else { p.to_owned() }
             });
             let host = rest[..rest.find(['/', '?']).unwrap_or(rest.len())].to_owned();
+            if host_and_port(&host).is_none() {
+                return Err(Refused::Status(400, "Malformed host in the request's target"));
+            }
             headers.retain(|(n, _)| !n.eq_ignore_ascii_case("host"));
             headers.push(("Host".into(), host));
             target = path;
         }
-    }
-    if http11 && !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("host")) {
-        return Err(Refused::Status(400, "No Host"));
     }
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_owned(), Some(q.to_owned())),
@@ -1037,6 +1129,72 @@ mod tests {
     }
 
     #[test]
+    fn a_host_is_one_and_a_host() {
+        for (host, name, port) in [
+            ("localhost", "localhost", None),
+            ("H:8080", "H", Some(8080)),
+            ("h:", "h", None),
+            ("h:0080", "h", Some(80)),
+            ("h:65535", "h", Some(65535)),
+            ("127.0.0.1:80", "127.0.0.1", Some(80)),
+            ("[::1]", "[::1]", None),
+            ("[::ffff:1.2.3.4]:81", "[::ffff:1.2.3.4]", Some(81)),
+            ("a_b.example.", "a_b.example.", None),
+            ("%C3%A9!$&'()*+;=~", "%C3%A9!$&'()*+;=~", None),
+        ] {
+            assert_eq!(host_and_port(host), Some((name, port)), "{host}");
+        }
+        let bad = [
+            "",
+            ":80",
+            "a b",
+            "a b<>",
+            "<h>",
+            "h:x",
+            "h:-1",
+            "h:+1",
+            "h:0",
+            "h:65536",
+            "h:80:90",
+            "::1",
+            "[::1",
+            "[]",
+            "[x]",
+            "[1.2.3.4]",
+            "[::1]x",
+            "[::1%eth0]",
+            "[::1]:x",
+            "h/p",
+            "h?q",
+            "h#f",
+            "u@h",
+            "a,b",
+            "é",
+            "h%",
+            "h%4",
+            "h%zz",
+            "h\\x",
+            "{h}",
+            "h\tx",
+        ];
+        for host in bad {
+            assert_eq!(host_and_port(host), None, "{host}");
+            let asked = |version: &str| parse_request(format!("GET / HTTP/{version}\r\nHost: {host}\r\n\r\n").as_bytes()).map(|_| ());
+            assert_eq!((asked("1.1").unwrap_err().0, asked("1.0").unwrap_err().0), (400, 400), "{host}");
+        }
+        let host = |head: &str| parse_request(head.as_bytes()).map(|r| r.header("Host").map(str::to_owned)).map_err(|(status, _)| status);
+        assert_eq!(host("GET / HTTP/1.1\r\n\r\n"), Err(400));
+        assert_eq!(host("GET / HTTP/1.0\r\n\r\n"), Ok(None));
+        assert_eq!(host("GET / HTTP/1.1\r\nHost: h\r\nhost: h\r\n\r\n"), Err(400));
+        // The target's own is taken, and a `Host` must be there all the same.
+        assert_eq!(host("GET http://g:81/x HTTP/1.1\r\nHost: h\r\n\r\n"), Ok(Some("g:81".to_owned())));
+        assert_eq!(host("GET http://g:81/x HTTP/1.1\r\n\r\n"), Err(400));
+        assert_eq!(host("GET http://g/x HTTP/1.1\r\nHost: a b\r\n\r\n"), Err(400));
+        assert_eq!(host("GET http://u@g/x HTTP/1.1\r\nHost: h\r\n\r\n"), Err(400));
+        assert_eq!(host("GET http:///x HTTP/1.1\r\nHost: h\r\n\r\n"), Err(400));
+    }
+
+    #[test]
     fn empty_lines_and_trailers_end() {
         let asked = |lines: usize| parse_request(format!("{}GET / HTTP/1.0\r\n\r\n", "\r\n".repeat(lines)).as_bytes());
         assert!(asked(MAX_EMPTY_LINES).is_ok());
@@ -1084,10 +1242,70 @@ mod tests {
         (String::from_utf8(answer).unwrap(), held)
     }
 
+    /// So many bytes, whole or streamed as `/stream` asks.
+    struct Long(usize);
+
+    impl Handler for Long {
+        fn handle(&self, request: &Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
+            if request.path == "/stream" {
+                let mut out = exchange.stream(200, &[])?;
+                for _ in 0..self.0 / 1024 {
+                    out.write_all(&[7; 1024])?;
+                }
+                return out.finish();
+            }
+            exchange.send(Response::new(200).bytes("text/plain", vec![7; self.0]))
+        }
+    }
+
+    /// How many bytes a client gets of `path` that reads 64 KB at most `every` so
+    /// often, for as long as `most`, and how long a server of `patience` that has
+    /// `long` bytes for it holds the connection.
+    fn read_slowly(patience: Patience, long: usize, path: &str, every: Duration, most: Duration) -> (usize, Duration) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (served, _) = listener.accept().unwrap();
+        let server = std::thread::spawn(move || {
+            let started = Instant::now();
+            let _ = serve_connection(served, &Long(long), patience);
+            started.elapsed()
+        });
+        client.write_all(format!("GET {path} HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let (started, mut read, mut buf) = (Instant::now(), 0, vec![0; 64 * 1024]);
+        while started.elapsed() < most {
+            match client.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => read += n,
+            }
+            std::thread::sleep(every);
+        }
+        drop(client);
+        (read, server.join().unwrap())
+    }
+
+    #[test]
+    fn a_client_that_reads_a_little_now_and_then_does_not_hold_a_connection() {
+        let ms = Duration::from_millis;
+        // More than the system keeps for a connection, which it takes at once.
+        const LONG: usize = 64 << 20;
+        let quick = Patience { idle: ms(400), request: ms(1000), answer: ms(700), pace: 1 << 30 };
+        for path in ["/", "/stream"] {
+            // Some 640 KB a second, each read in good time, where a gigabyte is asked for.
+            let (read, held) = read_slowly(quick, LONG, path, ms(100), ms(8000));
+            assert!(read < LONG && held >= ms(600) && held < ms(5000), "{path}: {read} bytes, {held:?}");
+            // The same where little is asked for: held until the client goes.
+            let (_, held) = read_slowly(Patience { pace: 1024, ..quick }, LONG, path, ms(100), ms(3000));
+            assert!(held > ms(2900), "{path}: {held:?}");
+            // And one that reads as it can has all of it.
+            let (read, _) = read_slowly(quick, LONG, path, ms(0), ms(60_000));
+            assert!(read > LONG, "{path}: {read} bytes");
+        }
+    }
+
     #[test]
     fn a_byte_now_and_then_does_not_hold_a_connection() {
         let ms = Duration::from_millis;
-        let patience = Patience { idle: ms(400), request: ms(1000) };
+        let patience = Patience { idle: ms(400), request: ms(1000), ..PATIENCE };
         // In the head, in the body, in a chunk's: each byte in good time, the request not.
         let slow = vec!["x"; 30];
         for start in [

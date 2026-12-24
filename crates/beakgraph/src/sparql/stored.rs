@@ -58,6 +58,7 @@ use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, Function, GraphPattern};
 use spargebra::term::Variable;
 
+use super::numeric::{Number, Whole};
 use super::{ExactSlot, exact_term, rendered, seq, walk};
 use crate::order::number;
 use crate::term::Term;
@@ -100,8 +101,9 @@ const FIELD_OF: &str = "urn:x-beakgraph:field-of:";
 const FIELD: &str = "urn:x-beakgraph:field";
 /// [`FIELD`] where the field is a timezone, a duration.
 const ZONE: &str = "urn:x-beakgraph:zone";
-/// `WHOLE(e, n)`: the term `e` gives, if it is an integer; else an error, and
-/// what `e` gives is left for [`READ`].
+/// `WHOLE(e, f, n)`, `f` the name of `CEIL`, `FLOOR` or `ROUND`: the term `e` gives,
+/// if it is an integer, and what the function gives of a decimal; else an
+/// error, and what `e` gives is left for [`READ`].
 const WHOLE: &str = "urn:x-beakgraph:whole";
 /// `READ(n)`: the value of what [`CAST`] or [`WHOLE`] left in the place `n`, once.
 const READ: &str = "urn:x-beakgraph:read";
@@ -248,8 +250,9 @@ fn integral(local: &str) -> bool {
 }
 
 /// Whether `spareval`'s own cast to `local` will do where only the value
-/// counts: to a number. A boolean, a date or a duration it reads otherwise.
-fn cast_by_value(local: &str) -> bool {
+/// counts: to a number, but for those past what it holds, which `wide` has cast
+/// here. A boolean, a date or a duration it reads otherwise.
+pub(super) fn cast_by_value(local: &str) -> bool {
     matches!(local, "integer" | "decimal" | "float" | "double")
 }
 
@@ -561,8 +564,13 @@ impl Rewriter {
                     return false;
                 }
                 let mut args = std::mem::take(args);
+                let name = match f {
+                    Function::Ceil => "CEIL",
+                    Function::Floor => "FLOOR",
+                    _ => "ROUND",
+                };
                 let place = self.place();
-                args.push(place.clone());
+                args.extend([Expression::Literal(ox::Literal::new_simple_literal(name)), place.clone()]);
                 let computed = Expression::FunctionCall(f.clone(), vec![call(READ, vec![place])]);
                 Expression::Coalesce(vec![call(WHOLE, args), computed])
             }
@@ -847,10 +855,16 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
         kept.put(place, t.object)
     });
     let evaluator = function(evaluator, WHOLE, |kept, args| {
-        let [arg, place] = args else { return None };
+        let [arg, ox::Term::Literal(name), place] = args else { return None };
+        let to = match name.value() {
+            "CEIL" => Whole::Ceil,
+            "FLOOR" => Whole::Floor,
+            _ => Whole::Round,
+        };
         let term = kept.given(arg);
-        match super::numeric::Number::of(&term) {
-            Some(super::numeric::Number::Integer(_)) => kept.put(place, term),
+        match Number::of(&term) {
+            Some(Number::Integer(_)) => kept.put(place, term),
+            Some(n @ Number::Decimal(_)) => kept.put(place, n.whole(to).literal().into()),
             _ => kept.leave(place, term),
         }
     });
@@ -997,7 +1011,7 @@ fn cast(literal: &ox::Literal, target: &str) -> Option<ox::Literal> {
 }
 
 /// Jena's cast of `literal` to `target`: [`cast`] or [`computed`], as [`keeps`] has it.
-fn cast_or_computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> {
+pub(super) fn cast_or_computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> {
     if keeps(literal, target.strip_prefix(XSD)?) { Some(cast(literal, target)) } else { computed(literal, target) }
 }
 
@@ -1005,6 +1019,11 @@ fn cast_or_computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Li
 /// its value counts: a literal, or an error.
 pub(super) fn casts(name: &str) -> bool {
     [VALUE, CAST_OF].contains(&name) || name.strip_prefix(XSD).is_some_and(|local| local == "string" || CASTS.contains(&local))
+}
+
+/// Whether `e` is what [`CAST`] or [`WHOLE`] left ([`READ`]): a value `spareval` is to compute with.
+pub(super) fn reads_left(e: &Expression) -> bool {
+    matches!(e, Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == READ)
 }
 
 /// Whether `e` is a cast to a date, a time or a duration, as [`query`] makes it
@@ -1038,6 +1057,9 @@ fn computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> 
             Some(one.filter(|lexical| valid(target, lexical)).map(|lexical| made(lexical.to_owned())))
         }
         ("decimal", Some("double" | "float")) => Some(number()?.decimal_lexical().map(made)),
+        ("decimal", Some("boolean")) => {
+            Some(number::parse_boolean(literal.value()).map(|b| made(if b { "1.0" } else { "0.0" }.to_owned())))
+        }
         // NaN is false, as in XPath and in the rule `castToBoolean` quotes; it gives true.
         ("boolean", source) => Some(match (number(), source, literal.value()) {
             (Some(n), ..) => Some(made((!n.is_nothing()).to_string())),
@@ -1617,12 +1639,12 @@ mod tests {
             (lit("2020-02-30T00:00:00", "dateTime"), "date", None),
             (lit("2020-01-01T12:34:56.7890-00:00", "dateTime"), "time", Some("12:34:56.7890-00:00")),
             (lit("2020-01-01T24:00:00", "dateTime"), "time", Some("24:00:00")),
+            (lit("1", "boolean"), "decimal", Some("1.0")),
+            (lit("false", "boolean"), "decimal", Some("0.0")),
         ] {
             assert!(!keeps(&literal, target), "{literal} to {target}");
             let made = computed(&literal, &format!("{XSD}{target}")).unwrap_or_else(|| panic!("{literal} to {target} is not computed"));
             assert_eq!(made, expected.map(|lexical| lit(lexical, target)), "{literal} to {target}");
         }
-        // `spareval`'s.
-        assert_eq!(computed(&lit("1", "boolean"), &format!("{XSD}decimal")), None);
     }
 }

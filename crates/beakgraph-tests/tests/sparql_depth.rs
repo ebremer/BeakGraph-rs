@@ -41,6 +41,10 @@ fn each(n: usize, f: impl Fn(usize) -> String) -> String {
     (0..n).map(f).collect::<Vec<_>>().join(" ")
 }
 
+/// The shapes a level of which is evaluated in five or six: half as deep where each takes much.
+const MADE_OF_MANY: &[&str] =
+    &["IN ( )", "IN ( ) of a variable", "IF( + ) of a condition", "IF(COALESCE( )) of a condition", "isNumeric(1 + IF( ))"];
+
 type Shape = (&'static str, fn(usize) -> String);
 
 /// The ways a query may be `n` deep: by what is written within what, and by what follows what.
@@ -50,6 +54,8 @@ const SHAPES: &[Shape] = &[
     ("-( )", |n| filter(nest("-(", "1", ")", n))),
     ("STR( )", |n| filter(nest("STR(", "?o", ")", n))),
     ("IF( )", |n| filter(nest("IF(true,1,", "?o", ")", n))),
+    // Whose condition nothing knows before it is evaluated.
+    ("IF(? )", |n| filter(nest("IF(?o, 1, ", "?o", ")", n))),
     ("COALESCE( )", |n| filter(nest("COALESCE(", "?o", ")", n))),
     ("IN ( )", |n| filter(nest("1 IN (", "?o", ")", n))),
     ("a function's ( )", |n| filter(nest("<http://www.w3.org/2001/XMLSchema#string>(", "?o", ")", n))),
@@ -86,6 +92,18 @@ const SHAPES: &[Shape] = &[
     ("||", |n| filter(chain("?o = 1", " || ", n))),
     ("&&", |n| filter(chain("?o = 1", " && ", n))),
     ("dates ||", |n| filter(chain("?o = ?s", " || ", n))),
+    // Each twice or more in what `temporal` and `wide` make of it.
+    ("( = )", |n| filter(nest("(?o = ", "?s", ")", n))),
+    ("( < )", |n| filter(nest("(1 < ", "?o", ")", n))),
+    ("IN ( ) of a variable", |n| filter(nest("?o IN (1, ", "?s", ")", n))),
+    ("IF( + )", |n| filter(nest("1 + IF(?o, 1, ", "?o", ")", n))),
+    ("COALESCE( / )", |n| filter(nest("1 / COALESCE(", "?o", ", 1)", n))),
+    ("COALESCE(ABS( ))", |n| filter(nest("COALESCE(ABS(", "?o", "), 1)", n))),
+    ("IF( + ) of a condition", |n| filter(nest("IF(1 + ", "?o", ", ?s, 1)", n))),
+    ("IF(COALESCE( )) of a condition", |n| filter(nest("IF(COALESCE(", "?o", ", ?s), ?s, 1)", n))),
+    ("|| of sums", |n| filter(chain("(?o + 1)", " || ", n))),
+    ("isNumeric(1 + IF( ))", |n| filter(nest("isNumeric(1 + IF(", "?o", ", 1, ?o))", n))),
+    ("SELECT (ROUND(COALESCE( )))", |n| select(nest("ROUND(COALESCE(", "?o", ", 1))", n))),
     ("+", |n| filter(chain("1", "+", n))),
     ("*", |n| filter(chain("1", "*", n))),
     ("a path's |", |n| group(format!("?s {} ?o", chain("<urn:p>", "|", n)))),
@@ -187,6 +205,7 @@ fn to_the_limit(bg: &BeakGraph, shapes: &[Shape], least: usize) {
                     // Said before and after: what overflows says nothing more.
                     eprintln!("{name}: {n} in {} KiB", bg.query_stack() / 1024);
                     let least = if name.contains("} GROUP BY") { least.min(14) } else { least };
+                    let least = if cfg!(debug_assertions) && MADE_OF_MANY.contains(name) { least / 2 } else { least };
                     assert!(n >= least, "{name}: refused past {n}");
                     assert!(taken(bg, &shape(n), true));
                     eprintln!("{name}: held");

@@ -60,7 +60,7 @@ use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, GraphPattern, QueryDataset};
 use spargebra::term::{GroundTerm, NamedNodePattern, TermPattern, TriplePattern, Variable};
 
-use super::{Dataset, Node, QueryOptions, Recipe, functions, limits, query_error, temporal, walk};
+use super::{Dataset, Node, QueryOptions, Recipe, comparing, functions, limits, query_error, walk};
 use crate::index::Bound;
 use crate::{BeakGraph, Result};
 
@@ -473,7 +473,7 @@ impl ServiceHandler for Rows {
 /// groups - from workers, its aggregates on this thread over them in the
 /// order one thread gives them (see the module's documentation). `from`: the
 /// query's dataset; `recipe`: what the group needs, its dates compared as
-/// [`temporal`] compares them if `recipe` says so (the group rewritten so).
+/// [`super::compare`] has them if `recipe` says so (the group rewritten so).
 /// `None` when it is not split: too few rows to share, a first pattern that
 /// is not one, a blank node or a triple term among the groups.
 pub(super) fn group<'a>(
@@ -584,15 +584,12 @@ pub(super) fn group<'a>(
             }
         }
         drop(to);
-        let mut evaluator = functions(dataset, recipe);
-        if recipe.temporal {
-            evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
-        }
+        let mut evaluator = comparing(functions(dataset, recipe), dataset, recipe.compared);
         if let Some(c) = &options.cancellation {
             evaluator = evaluator.with_cancellation_token(c.child());
         }
         let evaluator = evaluator.with_service_handler(ox::NamedNode::new_unchecked(ROWS_SERVICE), Rows(Mutex::new(Some(in_order))));
-        let recording = dataset.state.recording_temporal.replace(recipe.temporal);
+        let recording = dataset.state.recording_temporal.replace(recipe.compared.temporal);
         dataset.state.take_ids.set(true);
         let answer = grouped_values(&evaluator, dataset, grouped);
         dataset.state.take_ids.set(false);
@@ -723,11 +720,8 @@ fn one_run<P: Payload>(
         };
         dataset.state.ranges.borrow_mut().insert(node, bound);
     }
-    dataset.state.recording_temporal.set(recipe.temporal);
-    let mut evaluator = functions(&dataset, recipe);
-    if recipe.temporal {
-        evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
-    }
+    dataset.state.recording_temporal.set(recipe.compared.temporal);
+    let mut evaluator = comparing(functions(&dataset, recipe), &dataset, recipe.compared);
     evaluator = evaluator.with_cancellation_token(token.clone());
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();
@@ -1317,11 +1311,8 @@ fn worker(
         };
         dataset.state.ranges.borrow_mut().insert(node, bound);
     }
-    dataset.state.recording_temporal.set(recipe.temporal);
-    let mut evaluator = functions(&dataset, recipe);
-    if recipe.temporal {
-        evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
-    }
+    dataset.state.recording_temporal.set(recipe.compared.temporal);
+    let mut evaluator = comparing(functions(&dataset, recipe), &dataset, recipe.compared);
     let token = child(options);
     let _watching = limits::within_worker(&token, options.cancellation.as_ref());
     evaluator = evaluator.with_cancellation_token(token);

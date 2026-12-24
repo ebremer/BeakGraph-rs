@@ -42,8 +42,9 @@
 //! its triples as Jena's `TemplateLib` does, in the template's order;
 //! `DESCRIBE` gives them in the order Jena's does. Where they differ:
 //!
-//! - literals of mixed types order otherwise; a decimal is computed with to 18
-//!   digits after its point, but for a division;
+//! - literals of mixed types order otherwise; NaN is neither less than a number
+//!   nor greater, as XPath has it, there greater than any; a product or a
+//!   quotient of more than a million digits has no value;
 //! - the fields of a date-time are numbers, as XPath has them: `MONTH` gives
 //!   `5`, there `"05"^^xsd:integer`, as the literal has it; and at `24:00:00`
 //!   they are the next day's, at hour 0, there the same day's, at hour 24;
@@ -119,6 +120,7 @@ mod syntax;
 mod temporal;
 mod timsort;
 mod walk;
+mod wide;
 
 #[cfg(feature = "endpoint")]
 pub(crate) use seq::term_of;
@@ -633,7 +635,7 @@ impl BeakGraph {
             numeric: numeric.any,
             concats: keeps.concats,
             replaces,
-            temporal: false,
+            compared: Compared::default(),
             unknown: unknown_functions(&mut query),
         };
         let mut evaluator = functions(&dataset, &recipe);
@@ -656,22 +658,19 @@ impl BeakGraph {
             };
             let grouped = |pattern: &GraphPattern| {
                 let mut group = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
-                let dated = temporal::query(&mut group).ok()?;
+                let compared = compare(&mut group).ok()?;
                 let Query::Select { pattern: group, .. } = group else { unreachable!("made a SELECT") };
-                let recipe = Recipe { temporal: dated, ..recipe.clone() };
+                let recipe = Recipe { compared, ..recipe.clone() };
                 // Where its first pattern has few rows: run here for a while first, its groups kept where it gets through.
                 let trial = || values_of(&evaluator, &dataset, pattern, options.cancellation.as_ref(), TRIAL_ROWS, TRIAL_TIME);
                 parallel::group(self, &group, from.as_ref(), &dataset, &recipe, options, &trial)?.ok()
             };
             reorder::query(&mut query, &dataset, &probe, &count, &keep, &grouped, sorting)?;
         }
-        // Dates, times and durations compared as Jena compares them: last, so that
-        // the rewrites and plans above see the comparisons as written.
-        recipe.temporal = temporal::query(&mut query)?;
-        dataset.state.recording_temporal.set(recipe.temporal);
-        if recipe.temporal {
-            evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
-        }
+        // Last, so that the rewrites and plans above see the comparisons as written.
+        recipe.compared = compare(&mut query)?;
+        dataset.state.recording_temporal.set(recipe.compared.temporal);
+        evaluator = comparing(evaluator, &dataset, recipe.compared);
         if let Some(c) = &options.cancellation {
             evaluator = evaluator.with_cancellation_token(c.0.clone());
         }
@@ -690,13 +689,36 @@ struct Recipe {
     /// The aggregates `GROUP_CONCAT(DISTINCT ...)`s were made into ([`stored::Uses::concats`]).
     concats: Vec<String>,
     replaces: bool,
-    temporal: bool,
+    compared: Compared,
     /// The functions the reference's Jena does not have either.
     unknown: Vec<ox::NamedNode>,
 }
 
+/// What [`compare`] made of a query.
+#[derive(Clone, Copy, Default)]
+struct Compared {
+    /// It compares dates, times and durations by `temporal`'s functions.
+    temporal: bool,
+    /// It calls `wide`'s functions.
+    wide: bool,
+}
+
+/// Has the numbers `spareval` does not hold computed with and compared as Jena
+/// does ([`wide`]), and dates, times and durations compared so ([`temporal`]).
+fn compare(query: &mut Query) -> Result<Compared> {
+    // The first copies operands with the comparisons in them, and the second then rewrites each.
+    let wide = wide::query(query);
+    Ok(Compared { temporal: temporal::query(query)?, wide })
+}
+
+/// `evaluator` with the functions of what [`compare`] made of a query over `dataset`.
+fn comparing(evaluator: QueryEvaluator, dataset: &Dataset<'_>, compared: Compared) -> QueryEvaluator {
+    let evaluator = if compared.wide { wide::with_functions(evaluator, &dataset.state.met) } else { evaluator };
+    if compared.temporal { temporal::with_functions(evaluator, &dataset.state.temporal) } else { evaluator }
+}
+
 /// The evaluator with the functions `recipe` calls for over `dataset`, but
-/// those comparing dates as Jena does and the cancellation.
+/// those of [`comparing`] and the cancellation.
 fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
     // A function the reference's Jena does not have is an error where it is called, not a refusal:
     // registered first, so that the functions of ours registered after take their own IRIs.
@@ -1365,8 +1387,8 @@ const TRIAL_TIME: std::time::Duration = std::time::Duration::from_millis(20);
 const TRIAL_ROWS: usize = 20_000;
 
 /// The solutions of `pattern`, run on its own to the last as the query runs
-/// it - its dates compared as [`temporal`] compares them, the rewrite the
-/// query has once planned - as the `VALUES` of them, in their order. `None`
+/// it - its dates and numbers compared as [`compare`] has them, the rewrite
+/// the query has once planned - as the `VALUES` of them, in their order. `None`
 /// past [`KEPT_ROWS`] rows, with a blank node or a triple term among them
 /// (no `VALUES` holds one), or the query stopped meanwhile.
 fn kept_rows(
@@ -1395,10 +1417,10 @@ fn values_of(
 ) -> parallel::Trial {
     use spargebra::term::GroundTerm;
     let mut query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
-    let Ok(dated) = temporal::query(&mut query) else { return parallel::Trial::Slow };
+    let Ok(compared) = compare(&mut query) else { return parallel::Trial::Slow };
     let Query::Select { pattern, .. } = query else { unreachable!("made a SELECT") };
-    let evaluator = if dated { temporal::with_functions(evaluator.clone(), &dataset.state.temporal) } else { evaluator.clone() };
-    let recording = dataset.state.recording_temporal.replace(dated);
+    let evaluator = comparing(evaluator.clone(), dataset, compared);
+    let recording = dataset.state.recording_temporal.replace(compared.temporal);
     let rows = alone(&evaluator, dataset, &pattern, cancel, limit, |solutions| {
         let variables = solutions.variables().to_vec();
         let mut bindings = Vec::new();
@@ -1652,6 +1674,8 @@ struct State {
     /// The dates, times and durations expressions were given last, as
     /// stored, when the query compares them as Jena does (see `temporal`).
     temporal: temporal::Recent,
+    /// Whether an expression was given a number `spareval` does not hold (see `wide`).
+    met: wide::Met,
     /// The terms [`ESCAPED`] IRIs stand for in the `VALUES` a sorted
     /// subquery was made into: blank nodes and triple terms, which `VALUES`
     /// cannot hold.
@@ -1784,6 +1808,7 @@ impl<'a> Dataset<'a> {
             kept: stored::Kept::new(seq.as_ref()),
             seq,
             temporal: temporal::Recent::default(),
+            met: wide::Met::default(),
             recording_temporal: std::cell::Cell::new(false),
             expressions: RefCell::new(HashMap::default()),
             escaped: Vec::new(),
@@ -2309,6 +2334,8 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
                 let term = self.ox_term(&node)?;
                 // A sequence in a triple term as its handle.
                 let value = numeric::read(self.value_of(term.clone())?);
+                // Once for a term that is kept: what it is noted in is kept as long.
+                wide::notice(&self.state.met, &value);
                 let recorded = match &term {
                     ox::Term::Literal(l) if recording => temporal::recorded(&value, l),
                     _ => None,

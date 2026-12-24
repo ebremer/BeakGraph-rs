@@ -313,6 +313,7 @@ fn never_temporal(e: &Expression) -> bool {
                 || super::seq::gives_plain(name)
                 || super::stored::gives_plain(name)
                 || super::stored::gives_field(name)
+                || super::wide::gives_plain(name)
         }
         Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,

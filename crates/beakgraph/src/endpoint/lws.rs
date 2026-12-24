@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::http::{Body, Exchange, Request, Response, http_date_millis, millis, parse_http_date};
+use super::http::{self, Body, Exchange, Request, Response, http_date_millis, millis, parse_http_date};
 use super::meta::{self, CANONICAL_BASE, FORMAT, LWS, MODIFIED, Model, SIZE, ZARR_STORE_MEDIA_TYPE};
 use super::rdfwrite::{self, Triple};
 use super::sha256::Sha256;
@@ -49,65 +49,59 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const AS: &str = "https://www.w3.org/ns/activitystreams#";
 
 /// The base clients reach the server on, ending in `/`: the configured one,
-/// else the request's scheme, host and port, a proxy's `Forwarded` or
-/// `X-Forwarded-*` headers honoured, a default port left out.
+/// else the request's ([`requested_base`]).
 pub fn live_base(req: &Request, configured: Option<&str>) -> String {
-    if let Some(b) = configured {
-        return b.to_owned();
-    }
-    let mut scheme = "http".to_owned();
-    let mut host = req.header("Host").unwrap_or("localhost").to_owned();
-    let mut port: Option<String> = None;
-    if let Some(forwarded) = req.header("Forwarded") {
-        let first = forwarded.split(',').next().unwrap_or("");
-        for pair in first.split(';') {
-            if let Some((k, v)) = pair.trim().split_once('=') {
-                let v = v.trim().trim_matches('"').to_owned();
-                match k.trim().to_ascii_lowercase().as_str() {
-                    "proto" => scheme = v.to_ascii_lowercase(),
-                    // A host without a port keeps the request's own (Jetty's
-                    // ForwardedRequestCustomizer), as X-Forwarded-Host does not.
-                    "host" => {
-                        let own_port = port_of(&host).map(str::to_owned);
-                        host = match (port_of(&v), own_port) {
-                            (None, Some(p)) => format!("{v}:{p}"),
-                            _ => v,
-                        };
-                    }
-                    _ => {}
-                }
-            }
-        }
-    } else {
-        if let Some(p) = req.header("X-Forwarded-Proto") {
-            scheme = p.split(',').next().unwrap_or("http").trim().to_ascii_lowercase();
-        }
-        if let Some(h) = req.header("X-Forwarded-Host") {
-            host = h.split(',').next().unwrap_or("").trim().to_owned();
-        }
-        if let Some(p) = req.header("X-Forwarded-Port") {
-            port = Some(p.split(',').next().unwrap_or("").trim().to_owned());
-        }
-    }
-    // Host and port apart, the port dropped when it is the scheme's own.
-    let (name, host_port) = match host.rfind(':') {
-        Some(i) if !host[i..].contains(']') => (host[..i].to_owned(), Some(host[i + 1..].to_owned())),
-        _ => (host.clone(), None),
-    };
-    let port = port.or(host_port).filter(|p| !p.is_empty());
-    let default = if scheme == "https" { "443" } else { "80" };
-    match port {
-        Some(p) if p != default => format!("{scheme}://{name}:{p}/"),
-        _ => format!("{scheme}://{name}/"),
+    match configured {
+        Some(base) => base.to_owned(),
+        None => requested_base(req).unwrap_or_else(|| "http://localhost/".to_owned()),
     }
 }
 
-/// The port of a `host[:port]` authority, if it names one.
-fn port_of(authority: &str) -> Option<&str> {
-    match authority.rfind(':') {
-        Some(i) if !authority[i..].contains(']') && i + 1 < authority.len() => Some(&authority[i + 1..]),
-        _ => None,
+/// The request's scheme, host and port as a base ending in `/`, a proxy's
+/// `Forwarded` or `X-Forwarded-*` headers honoured, a default port left out.
+/// `None` where what one gives is no scheme, host or port; an empty value says nothing.
+pub fn requested_base(req: &Request) -> Option<String> {
+    let (own, own_port) = http::host_and_port(req.header("Host").unwrap_or("localhost"))?;
+    let (mut scheme, mut host, mut port) = ("http".to_owned(), own.to_owned(), own_port);
+    let first = |list: &str| list.split(',').next().unwrap_or("").trim().to_owned();
+    if let Some(forwarded) = req.header("Forwarded") {
+        for pair in first(forwarded).split(';') {
+            let Some((name, value)) = pair.split_once('=') else { continue };
+            let value = value.trim().trim_matches('"');
+            if value.is_empty() {
+                continue;
+            }
+            match name.trim().to_ascii_lowercase().as_str() {
+                "proto" => scheme = value.to_ascii_lowercase(),
+                // A host without a port keeps the request's own (Jetty's
+                // ForwardedRequestCustomizer), as X-Forwarded-Host does not.
+                "host" => {
+                    let (forwarded, its_port) = http::host_and_port(value)?;
+                    (host, port) = (forwarded.to_owned(), its_port.or(port));
+                }
+                _ => {}
+            }
+        }
+    } else {
+        let given = |name: &str| req.header(name).map(first).filter(|value| !value.is_empty());
+        if let Some(value) = given("X-Forwarded-Proto") {
+            scheme = value.to_ascii_lowercase();
+        }
+        if let Some(value) = given("X-Forwarded-Host") {
+            let (forwarded, its_port) = http::host_and_port(&value)?;
+            (host, port) = (forwarded.to_owned(), its_port);
+        }
+        if let Some(value) = given("X-Forwarded-Port") {
+            port = Some(http::port(&value)?);
+        }
     }
+    let is_scheme =
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b));
+    let default = if scheme == "https" { 443 } else { 80 };
+    is_scheme.then(|| match port {
+        Some(p) if p != default => format!("{scheme}://{host}:{p}/"),
+        _ => format!("{scheme}://{host}/"),
+    })
 }
 
 fn strip_alias(path: &str) -> &str {
@@ -1118,6 +1112,45 @@ mod tests {
         assert_eq!(negotiate(Some("text/*;q=0.5, application/lws+json"), offered), Some(LWS_JSON));
         assert_eq!(negotiate(Some("image/png"), offered), None);
         assert_eq!(negotiate(Some("text/html;q=0"), offered), None);
+    }
+
+    #[test]
+    fn a_base_is_the_requests_or_its_proxys() {
+        let base = |headers: &str| {
+            let request = http::parse_request(format!("GET / HTTP/1.1\r\n{headers}\r\n").as_bytes()).unwrap();
+            requested_base(&request)
+        };
+        for (headers, expected) in [
+            ("Host: h\r\n", "http://h/"),
+            ("Host: h:80\r\n", "http://h/"),
+            ("Host: h:0080\r\n", "http://h/"),
+            ("Host: [::1]:81\r\n", "http://[::1]:81/"),
+            ("Host: h:81\r\nX-Forwarded-Host: g\r\n", "http://g/"),
+            ("Host: h\r\nX-Forwarded-Host: g:82, i\r\nX-Forwarded-Proto: HTTPS, http\r\n", "https://g:82/"),
+            ("Host: h:81\r\nX-Forwarded-Proto: https\r\nX-Forwarded-Port: 443\r\n", "https://h/"),
+            ("Host: h:81\r\nForwarded: for=1.2.3.4\r\n", "http://h:81/"),
+            ("Host: h:81\r\nForwarded: proto=https; host=g, host=i\r\n", "https://g:81/"),
+            ("Host: h:81\r\nForwarded: host=\"g:82\"\r\nX-Forwarded-Host: i\r\n", "http://g:82/"),
+            // What is empty says nothing.
+            ("Host: h:81\r\nForwarded: host=;proto=\"\"\r\n", "http://h:81/"),
+            ("Host: h:81\r\nX-Forwarded-Host:\r\nX-Forwarded-Port:\r\nX-Forwarded-Proto:\r\n", "http://h:81/"),
+        ] {
+            assert_eq!(base(headers).as_deref(), Some(expected), "{headers:?}");
+        }
+        for headers in [
+            "X-Forwarded-Host: a b<>",
+            "X-Forwarded-Host: u@g",
+            "X-Forwarded-Host: g/x",
+            "X-Forwarded-Port: x",
+            "X-Forwarded-Port: 0",
+            "X-Forwarded-Port: 70000",
+            "X-Forwarded-Proto: a b",
+            "X-Forwarded-Proto: 1",
+            "Forwarded: host=\"g:x\"",
+            "Forwarded: proto=<",
+        ] {
+            assert_eq!(base(&format!("Host: h\r\n{headers}\r\n")), None, "{headers}");
+        }
     }
 
     #[test]

@@ -76,7 +76,6 @@ use spareval::{ExpressionTerm, QueryableDataset};
 use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, GraphPattern};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
-use super::XSD_DECIMAL;
 use super::numeric::Number;
 use super::order::Key;
 use super::{Dataset, Node, node_of, walk};
@@ -1046,17 +1045,15 @@ fn holds(bg: &BeakGraph, test: &Test, id: u64) -> crate::Result<Option<bool>> {
         Ok(t) => t,
         Err(_) => return Ok(Some(false)),
     };
-    let value = match ExpressionTerm::from(ox) {
-        // As the dataset gives it: a decimal past spareval's 18 digits after the point, rounded to them.
-        ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
-            match super::numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<Decimal>().ok()) {
-                Some(d) => ExpressionTerm::DecimalLiteral(d),
-                None => return Ok(Some(false)),
-            }
+    let order = match super::numeric::read(ox) {
+        // A number past those spareval holds, as `wide` has it compared.
+        past @ ExpressionTerm::OtherTypedLiteral { .. } => {
+            let (past, constant) = (Number::of(&past.into()), Number::of(&constant.clone().into()));
+            past.zip(constant).filter(|(_, c)| !c.is_nan()).map(|(p, c)| p.compare(&c))
         }
-        other => other,
+        value => compare_numbers(&value, constant),
     };
-    let Some(order) = compare_numbers(&value, constant) else { return Ok(Some(false)) };
+    let Some(order) = order else { return Ok(Some(false)) };
     Ok(Some(match op {
         Op::Lt => order == Ordering::Less,
         Op::Le => order != Ordering::Greater,
@@ -1300,8 +1297,7 @@ fn is_temporal(datatype: &str) -> bool {
     })
 }
 
-/// The expression term the dataset gives the evaluator for the stored term
-/// `id`: a decimal past 18 digits after the point rounded to them.
+/// The expression term the dataset gives the evaluator for the stored term `id`.
 fn expression_term(bg: &BeakGraph, id: u64) -> crate::Result<Option<ExpressionTerm>> {
     let term = bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?;
     let Ok(ox) = term.to_oxrdf() else { return Ok(None) };

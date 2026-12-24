@@ -134,7 +134,12 @@ impl Copies {
     /// The expressions a rewrite may copy: a query as long as it may well be
     /// has fewer, and they are some hundred megabytes.
     pub(super) fn of_a_query() -> Self {
-        Copies(1 << 20)
+        Self::of(1 << 20)
+    }
+
+    /// `expressions` of them.
+    pub(super) fn of(expressions: usize) -> Self {
+        Copies(expressions)
     }
 
     /// Takes the size of `e`, about to be copied; says whether it may be.

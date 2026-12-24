@@ -157,7 +157,6 @@ ASK { FILTER(xsd:boolean(" 1")) }
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 ASK { FILTER(xsd:boolean("1")) }
 ----
-#known: an integer past 64 bits is compared as no number
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 ASK { FILTER(xsd:integer(1e30) > 5) }
 ----

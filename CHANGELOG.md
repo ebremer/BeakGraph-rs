@@ -121,6 +121,21 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- SPARQL: integers past 64 bits and decimals past 18 digits after the point, or some 20 before it, are
+  computed with, compared, tested and rounded, as in the reference: `9223372036854775807 + 1`, `?v > 0` of a stored
+  `0.1234567890123456789012`, `isNumeric`, `ABS`, `CEIL` and the like had no value, and a filter dropped the
+  row. A stored decimal past 18 digits was compared as if rounded to them. `1/3 > 0.333333333333333333` is
+  true. Queries without such numbers take no longer, but for one that computes with many terms that are no
+  numbers, up to a quarter more.
+- SPARQL: `x IN ()` is false whatever `x` is, where it had no value for an IRI or a date; a number compared with
+  NaN is neither less nor greater, where that had no value; a stored literal out of the range of its datatype,
+  `"300"^^xsd:byte`, is no number.
+- An endpoint closes the connection of a client that hardly reads its answer: one that took a few bytes now
+  and then held it, and the query it was of, as long as it liked. A client has 120 s of waiting in all, and a
+  second more for each KiB it takes.
+- An endpoint answers 400, not 500, to a `Host` that is no host and to a `Forwarded` or `X-Forwarded-*` header
+  that names none; 400 also to two `Host` fields, an empty one, or one with more than a host and a port in it.
+- Reading nothing at the very end of an array in chunks panicked, which a damaged store could ask for.
 - An endpoint opened a store again, with caches of its own, for each `Host` a client named it by, up to 64
   times. It is opened once.
 - A graph answer that is a long chain of blank nodes ended the process as RDF/XML (1,000 of them) or

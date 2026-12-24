@@ -210,6 +210,13 @@ fn values_compare_and_are_cast_as_in_the_reference() {
     against_reference("values", "sparql/values.h5", true);
 }
 
+/// Integers past 64 bits and decimals past 18 digits after the point, which the
+/// evaluator does not hold: computed with, compared, cast, added up, tested.
+#[test]
+fn numbers_past_those_the_evaluator_holds_are_computed_with_as_in_the_reference() {
+    against_reference("wide", "sparql/wide.h5", true);
+}
+
 #[test]
 fn relative_iris_as_the_reference_serves_them() {
     against_reference("relative", "export/quads.h5", false);

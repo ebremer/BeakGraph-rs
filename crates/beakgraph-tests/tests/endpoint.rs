@@ -277,6 +277,42 @@ fn relative_iris_are_resolved_against_the_url_served() {
     endpoint.stop();
 }
 
+/// Every IRI of an answer begins with what the client, or its proxy, calls the
+/// server: where that is no host it is their mistake, and no failure of the server.
+#[test]
+fn what_names_the_server_wrongly_is_a_bad_request() {
+    let path = format!("/rdf?query={}", q("SELECT ?o WHERE { <> ?p ?o }"));
+    let asked = |port: u16, headers: &[(&str, &str)]| {
+        let accept = ("Accept", "application/sparql-results+json");
+        request(port, "GET", &path, &[&[accept], headers].concat(), b"")
+    };
+    let wrong: [&[(&str, &str)]; 6] = [
+        &[("X-Forwarded-Host", "a b<>")],
+        &[("X-Forwarded-Proto", "a b")],
+        &[("X-Forwarded-Port", "x")],
+        &[("Forwarded", "host=\"u@h\"")],
+        &[("Forwarded", "for=1.2.3.4;proto=\"<\"")],
+        // The second of two.
+        &[("Host", "h")],
+    ];
+    let (endpoint, port) = start(config(&testdata("export/quads.h5")));
+    for headers in wrong {
+        let a = asked(port, headers);
+        assert_eq!(a.status, 400, "{headers:?}: {}", a.text());
+    }
+    let a = asked(port, &[("X-Forwarded-Host", "data.example.org"), ("X-Forwarded-Proto", "https")]);
+    assert_eq!(first(&a, "o"), "https://data.example.org/sib.png");
+    endpoint.stop();
+    // With a base of its own what a proxy says is not asked.
+    let mut c = config(&testdata("export/quads.h5"));
+    c.base = Some("https://data.example.org/".into());
+    let (endpoint, port) = start(c);
+    for headers in &wrong[..5] {
+        assert_eq!(asked(port, headers).status, 200, "{headers:?}");
+    }
+    endpoint.stop();
+}
+
 #[test]
 fn a_slow_query_is_stopped_and_a_large_answer_streams() {
     let mut c = config(&testdata("sparql/sq.h5"));

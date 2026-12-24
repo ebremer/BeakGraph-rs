@@ -21,7 +21,7 @@
 //! known, on a quarter less than it is measured against).
 
 use spargebra::Query;
-use spargebra::algebra::{AggregateExpression, Expression, GraphPattern, OrderExpression, PropertyPathExpression};
+use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern, OrderExpression, PropertyPathExpression};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use super::array::{Kind, Tok, is_marker, lex};
@@ -56,9 +56,9 @@ const PATTERN: usize = level(5, 40);
 /// For a triple pattern of a block, joined to those before it, and a triple
 /// term it is within: 1.9 KiB; 20.
 const TRIPLE: usize = level(3, 26);
-/// For an `||`, an `&&`, a `!`, an `IF`, a `COALESCE`, a step of a path: 1.1 KiB; 7.
+/// For an `||`, an `&&`, a `!`, a step of a path: 1.1 KiB; 7.
 const CHOICE: usize = level(2, 10);
-/// For any other operator, and a function's call: 0.8 KiB; 45.
+/// For any other operator, a function's call, an `IF`, a `COALESCE`: 1.1 KiB; 45.
 const CALL: usize = level(2, 60);
 
 fn refused(needs: usize, stack: usize) -> Error {
@@ -194,9 +194,20 @@ fn ambiguous(toks: &[Tok], i: usize, in_expression: bool) -> Result<()> {
 /// A part of a query's algebra.
 enum Part<'q> {
     Pattern(&'q GraphPattern),
-    Expression(&'q Expression),
+    Expression(&'q Expression, Wanted),
     Path(&'q PropertyPathExpression),
     Term(&'q TermPattern),
+}
+
+/// What is wanted of an expression, by which `wide` has it computed again
+/// where it may give a number that `spareval` does not hold.
+#[derive(Clone, Copy)]
+enum Wanted {
+    /// A number to compute with or to compare, by what is computed again itself.
+    Number,
+    Value,
+    /// Its effective boolean value.
+    Truth,
 }
 
 /// Refuses `query` where evaluating it may take more than `stack` bytes of
@@ -279,7 +290,7 @@ fn needs(query: &Query, sequences: bool) -> usize {
         // What this part takes itself, and what is within it.
         let own = match &part {
             Part::Pattern(p) => pattern_needs(p, sequences),
-            Part::Expression(e) => expression_needs(e),
+            Part::Expression(e, wanted) => expression_needs(e, *wanted),
             Part::Path(_) => CHOICE,
             Part::Term(_) => TRIPLE,
         };
@@ -288,7 +299,7 @@ fn needs(query: &Query, sequences: bool) -> usize {
         let mut within = |part| left.push((part, at));
         match part {
             Part::Pattern(p) => pattern_parts(p, &mut within),
-            Part::Expression(e) => expression_parts(e, &mut within),
+            Part::Expression(e, wanted) => expression_parts(e, wanted, &mut within),
             Part::Path(p) => match p {
                 PropertyPathExpression::NamedNode(_) | PropertyPathExpression::NegatedPropertySet(_) => {}
                 PropertyPathExpression::Reverse(a)
@@ -325,13 +336,35 @@ fn pattern_needs(p: &GraphPattern, sequences: bool) -> usize {
     }
 }
 
-fn expression_needs(e: &Expression) -> usize {
-    match e {
-        Expression::Or(..) | Expression::And(..) | Expression::Not(_) | Expression::If(..) | Expression::Coalesce(_) => CHOICE,
+fn expression_needs(e: &Expression, wanted: Wanted) -> usize {
+    let own = match e {
+        // In an `IF` of `temporal`'s or `wide`'s, in a `COALESCE` of `wide`'s.
+        Expression::Equal(..)
+        | Expression::Less(..)
+        | Expression::LessOrEqual(..)
+        | Expression::Greater(..)
+        | Expression::GreaterOrEqual(..) => 3 * CALL,
+        // Its comparisons in as many `||` as its list may be halved, each in a `COALESCE`
+        // and an `IF`; all of them in another of each.
+        Expression::In(_, list) => 5 * CALL + (usize::BITS - list.len().leading_zeros()) as usize * CHOICE,
+        // As it is in an `IF`; again in a `COALESCE` and another in that.
+        Expression::FunctionCall(Function::IsNumeric, _) => 4 * CALL,
+        Expression::Or(..) | Expression::And(..) | Expression::Not(_) => CHOICE,
         // Read, not gone down.
         Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => 0,
-        Expression::FunctionCall(f, _) if super::stored::deepens(f) => CHOICE + CALL,
+        // In a `COALESCE` of `stored`'s, or of `wide`'s.
+        Expression::FunctionCall(f, _) if super::stored::deepens(f) => 2 * CALL,
         _ => CALL,
+    };
+    own + match (e, wanted) {
+        // What is wanted of it is wanted of what it gives.
+        (Expression::If(..), _) | (_, Wanted::Number) => 0,
+        // In a `COALESCE`, an `IF` and a function of `wide`'s.
+        (Expression::Variable(_) | Expression::Literal(_) | Expression::Coalesce(_), Wanted::Truth) => 3 * CALL,
+        (e, Wanted::Truth) if super::wide::computes(e) => 3 * CALL,
+        (Expression::FunctionCall(f, _), Wanted::Value) if super::stored::deepens(f) => 0,
+        (e, Wanted::Value) if super::wide::computes(e) => CALL,
+        _ => 0,
     }
 }
 
@@ -371,28 +404,28 @@ fn pattern_parts<'q>(p: &'q GraphPattern, within: &mut dyn FnMut(Part<'q>)) {
             within(Part::Pattern(left));
             within(Part::Pattern(right));
             if let Some(e) = expression {
-                within(Part::Expression(e));
+                within(Part::Expression(e, Wanted::Truth));
             }
         }
         GraphPattern::Filter { expr, inner } => {
-            within(Part::Expression(expr));
+            within(Part::Expression(expr, Wanted::Truth));
             within(Part::Pattern(inner));
         }
         GraphPattern::Extend { inner, expression, .. } => {
-            within(Part::Expression(expression));
+            within(Part::Expression(expression, Wanted::Value));
             within(Part::Pattern(inner));
         }
         GraphPattern::OrderBy { inner, expression } => {
             for o in expression {
                 let (OrderExpression::Asc(e) | OrderExpression::Desc(e)) = o;
-                within(Part::Expression(e));
+                within(Part::Expression(e, Wanted::Value));
             }
             within(Part::Pattern(inner));
         }
         GraphPattern::Group { inner, aggregates, .. } => {
             for (_, a) in aggregates {
                 if let AggregateExpression::FunctionCall { expr, .. } = a {
-                    within(Part::Expression(expr));
+                    within(Part::Expression(expr, Wanted::Value));
                 }
             }
             within(Part::Pattern(inner));
@@ -406,12 +439,14 @@ fn pattern_parts<'q>(p: &'q GraphPattern, within: &mut dyn FnMut(Part<'q>)) {
     }
 }
 
-fn expression_parts<'q>(e: &'q Expression, within: &mut dyn FnMut(Part<'q>)) {
+fn expression_parts<'q>(e: &'q Expression, wanted: Wanted, within: &mut dyn FnMut(Part<'q>)) {
     match e {
-        Expression::Or(a, b)
-        | Expression::And(a, b)
-        | Expression::Equal(a, b)
-        | Expression::SameTerm(a, b)
+        Expression::Or(a, b) | Expression::And(a, b) => {
+            within(Part::Expression(a, Wanted::Truth));
+            within(Part::Expression(b, Wanted::Truth));
+        }
+        Expression::Not(a) => within(Part::Expression(a, Wanted::Truth)),
+        Expression::Equal(a, b)
         | Expression::Greater(a, b)
         | Expression::GreaterOrEqual(a, b)
         | Expression::Less(a, b)
@@ -420,16 +455,29 @@ fn expression_parts<'q>(e: &'q Expression, within: &mut dyn FnMut(Part<'q>)) {
         | Expression::Subtract(a, b)
         | Expression::Multiply(a, b)
         | Expression::Divide(a, b) => {
-            within(Part::Expression(a));
-            within(Part::Expression(b));
+            within(Part::Expression(a, Wanted::Number));
+            within(Part::Expression(b, Wanted::Number));
+        }
+        Expression::SameTerm(a, b) => {
+            within(Part::Expression(a, Wanted::Value));
+            within(Part::Expression(b, Wanted::Value));
         }
         Expression::In(a, list) => {
-            within(Part::Expression(a));
-            list.iter().for_each(|e| within(Part::Expression(e)));
+            within(Part::Expression(a, if list.is_empty() { Wanted::Value } else { Wanted::Number }));
+            list.iter().for_each(|e| within(Part::Expression(e, Wanted::Number)));
         }
-        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => within(Part::Expression(a)),
-        Expression::If(a, b, c) => [a, b, c].into_iter().for_each(|e| within(Part::Expression(e))),
-        Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter().for_each(|e| within(Part::Expression(e))),
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) => within(Part::Expression(a, Wanted::Number)),
+        Expression::If(condition, a, b) => {
+            within(Part::Expression(condition, Wanted::Truth));
+            within(Part::Expression(a, wanted));
+            within(Part::Expression(b, wanted));
+        }
+        Expression::Coalesce(list) => list.iter().for_each(|e| within(Part::Expression(e, Wanted::Value))),
+        Expression::FunctionCall(f, args) => {
+            let number = matches!(f, Function::IsNumeric) || super::wide::computes(e);
+            let wanted = if number { Wanted::Number } else { Wanted::Value };
+            args.iter().for_each(|e| within(Part::Expression(e, wanted)));
+        }
         Expression::Exists(p) => within(Part::Pattern(p)),
         Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => {}
     }

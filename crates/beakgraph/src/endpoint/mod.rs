@@ -165,6 +165,10 @@ impl State {
 
 impl Handler for State {
     fn handle(&self, req: &Request, ex: &mut Exchange<'_>) -> io::Result<()> {
+        // Every link and IRI of an answer would begin with it.
+        if self.base.is_none() && lws::requested_base(req).is_none() {
+            return ex.send(service::send_error_at(req, 400, "Malformed Forwarded or X-Forwarded-* header", "/badMessage"));
+        }
         if asks_user_profile(req) {
             return self.framed(req, ex);
         }

@@ -871,10 +871,11 @@ cannot be found.
       hashes. An `IN` of fewer than 250 terms is that disjunction. `testdata/sparql/order.rq` 48-51:
       three come in the reference's order now, none of them before; the fourth, two variables'
       equalities, is a `UNION` in Jena and is left a filter here, `#known-order`)
-- [ ] `COUNT` of an expression that errors (found 2026-12-15): spareval makes the count an error, Jena
+- [x] `COUNT` of an expression that errors (found 2026-12-15): spareval makes the count an error, Jena
       counts the values that are not errors - 0 where every one errors, a cast that fails or a function
       it does not have (`testdata/sparql/sq.rq`, `#known`). A `BIND` of the expression inside the group,
-      counted as a variable, would be Jena's count
+      counted as a variable, would be Jena's count. 2026-12-23: Jena's count (`testdata/sparql/values.rq`);
+      ticked 2026-12-24
 - [ ] `SERVICE`: call the other endpoint, as the reference does (Jena's `QueryIterService`, a call for
       each row of what comes before it). Five of the OKN registry's examples call one (`COMPARISON.md`).
       Until then a query with a `SERVICE <iri>` that is not `SILENT` is refused before it is evaluated
@@ -1400,7 +1401,7 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       (below) and four kept on purpose (`testdata/sparql/values.rq`, `terms.rq`): NaN is false to `xsd:boolean`;
       true is no `xsd:negativeInteger`; an `xsd:dateTimeStamp` made an `xsd:dateTime` is one; a year before the
       first has four digits. `xsd:boolean(" 1")` was true in a `FILTER`, and is an error
-- [ ] Numbers past what `spareval` holds, an integer of 64 bits and a decimal of 18 digits after its point and
+- [x] Numbers past what `spareval` holds, an integer of 64 bits and a decimal of 18 digits after its point and
       some 20 before: `+`, `-`, `*`, `<`, `>`, `<=`, `>=`, `=` with another number, unary `-` and `ABS` of one have
       no value, `isNumeric` is false, a `FILTER` on one is an error; so has a result past 64 bits,
       `9223372036854775807 + 1` and `3000000000 * 4000000000`; and `CEIL`, `FLOOR` and `ROUND` of such a decimal.
@@ -1408,7 +1409,27 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       `0.1234567890123456789012 > 0` is such a comparison: a decimal need not be large. `ADD` and the like of
       `sparql/numeric.rs` are Jena's and do it, where a division is in the expression; everywhere, they must cost
       nothing where the native ones have a value and not hide `?v > 5` from the fast paths. Found 2026-12-23, the
-      same before; 2026-12-24: this much, tried
+      same before; 2026-12-24: this much, tried. 2026-12-24: as there (`sparql/wide.rs`,
+      `testdata/sparql/wide.rq`): an operation is `spareval`'s where that has a value, and computed again by
+      `numeric.rs` where it has none; a comparison of variables only once one such number was met. A stored
+      decimal past 18 digits was rounded to them, so that `0.1234567890123456789012 =
+      0.123456789012345679` was true of a stored one: no more, nor is a quotient, `1/3 >
+      0.333333333333333333`. With it: `:a IN ()` and `"2020-01-01"^^xsd:date IN ()` are false and had no
+      value; a stored `"300"^^xsd:byte` is no number; of a number and NaN `<`, `<=`, `>` and `>=` are false, as in
+      XPath, and had no value (there NaN is greater than any). 990 expressions made at random over 27 such
+      values, 302,000 answers, are the reference's, but for one it fails on, dividing by a zero it takes for
+      none. Not taken over: `ROUND` of a double past a Java long, there the greatest long; `SUBSTR` from a
+      position past 64 bits, there an overflow. A product or a quotient of more than a million digits has no
+      value: squared again and again, a number would fill the memory. An operator is evaluated in up to six for
+      one, by what is wanted of it, and `sparql/depth.rs` counts it so
+- [ ] A constant out of the range of its datatype, `"300"^^xsd:byte` written in a query, is a number:
+      `isNumeric` is true, `+ 1` is 301. A stored one is none, as in the reference (`numeric::read`); a constant
+      goes to `spareval` without passing there. Found 2026-12-24, the same before
+- [ ] `xsd:double` of a float is one number where it is compared or computed with and another where it is given:
+      `xsd:double("0.1"^^xsd:float)` is `"0.1"^^xsd:double`, as in the reference, which casts by the lexical form,
+      but `= 0.1e0` is false of it, `spareval`'s cast being by the value (`stored.rs`, `cast_by_value`). To cast
+      each `xsd:double(?v)` of a filter by the form would cost where no float is; only once one was met, as
+      `wide::notice` does, would not. Found 2026-12-24, the same before
 - [x] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
       where it writes it `1` elsewhere and the reference `( 1 2 3 )`; CSV does so in a triple term's
       sequence. The same terms. Found 2026-12-23. 2026-12-23: both are the reference's, byte for byte, and
@@ -1623,8 +1644,12 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       the whole of a request from its first byte, 30 s for a connection to begin one (`endpoint/http.rs`,
       `Patience`), then 408 and the connection closed; 16 empty lines, 400; trailers within a head's
       bounds, 431
-- [ ] By the code, a client that reads its answer a little at a time holds its connection: `WRITE_TIMEOUT`
-      (120 s) is for each write. Try it first. Found 2026-12-23 beside the one above
+- [x] By the code, a client that reads its answer a little at a time holds its connection: `WRITE_TIMEOUT`
+      (120 s) is for each write. Try it first. Found 2026-12-23 beside the one above. 2026-12-24: tried: one that
+      took 2 KB every 40 s of a file held its connection, and its thread, for the 418 s it was watched, and so
+      did one that took 2 KB every 5 s. A client has 120 s of waiting for an answer in all, and a second more for
+      each KiB it takes, never more than 120 at once: the two are let go after 132 s and 258 s, and what takes a
+      KiB a second is served to the end, however long (`endpoint/http.rs`, `Paced`)
 - [x] A request whose length can be read two ways is answered: two `Content-Length`s that differ,
       `Content-Length` with `Transfer-Encoding`, `Content-Length: +18` (each 200). RFC 9112 §6.3 asks for
       400: behind a proxy that reads the other one, a request can be hidden in a body. 2026-12-23: 400 for
@@ -1632,7 +1657,15 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       with a space before its colon, a lone CR, a transfer coding that is not `chunked` once and last, and
       a chunk's length with a sign. Of thirteen such requests twelve are answered as the reference answers
       them; two `Content-Length`s that agree, which RFC 9110 §8.6 allows, are one here and 400 there
-- [ ] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400
+- [x] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400. 2026-12-24: 400
+      (`endpoint/http.rs`, `host_and_port`), and so are, answered 200 before, an empty one, `u@h`, `h/p`, a
+      port of 0 or past 65535, two `Host`s, and none beside a whole URL in the request's line; and what a proxy's
+      `Forwarded` or `X-Forwarded-*` gives that is no host, port or scheme (`endpoint/lws.rs`,
+      `requested_base`). Of 83 such requests asked of the reference too, these are answered with another
+      status: `Host: h:`, which RFC 3986 has, and an empty `X-Forwarded-Port` are 400 there; `::1` without its
+      brackets is taken there; a whole URL is refused there where its host is not the `Host`, which RFC 9112
+      §3.2.2 says to ignore; and with a scheme that is none it answers, IRIs resolved against its own working
+      directory
 - [x] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
       server's: a request for it scans only if the file is newer than the last scan (`endpoint/meta.rs`,
       `refresh_on_demand`). Found 2026-12-23 on a Windows disk under WSL, half a second behind, where
@@ -1671,9 +1704,10 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       block. The writer is to refuse what the reader does (`bits/fcd.rs`, `MAX_FRAGMENT_BYTES`; the
       reference's reader has the same limit, `beakgraph.fcd.maxFragmentBytes`). 2026-12-23: a conversion
       with one fails, by either engine, and says which text it is; the reference still writes it
-- [ ] `Data::bytes` of an empty range at the end of an array in chunks panics when the last chunk is full
+- [x] `Data::bytes` of an empty range at the end of an array in chunks panics when the last chunk is full
       (`io.rs:301`, index out of bounds; seen with two chunks of 8 bytes and `16..16`). A sound store
-      does not ask for it; a damaged one can (`bits/fcd.rs`, a block said to start at the buffer's end)
+      does not ask for it; a damaged one can (`bits/fcd.rs`, a block said to start at the buffer's end).
+      2026-12-24: nothing is read for an empty range
 - [ ] By the code, in a store that is damaged or made to harm:
       - an unstored chunk of a typed array in HDF5 is made whole, however many rows it declares
         (`container/typed.rs`, `chunk`)
@@ -1704,6 +1738,11 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       (`Client::once`; a new one was meant); a redirect from `https` to `http` is followed without a word; a
       user and password in a URL are dropped without a word; a response's lines are not limited in
       number, and one past 64 KiB is cut, its rest read as the next
+- [ ] On a Windows disk under WSL a finished Zarr directory is now and then not moved to its place,
+      "Permission denied": no directory is renamed there while a file in it is open, and another program,
+      it seems, reads what was just written. The store is kept beside, as the error says. Try again for some
+      seconds (`container/zarr/writer.rs`, `replace_directory`). Found 2026-12-24, once each in `disk_engine`
+      and `parallel` with every other suite running
 
 **The command line and the checks**
 
