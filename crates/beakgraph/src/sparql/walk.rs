@@ -2,7 +2,7 @@
 //! pattern or every expression of it.
 
 use spargebra::Query;
-use spargebra::algebra::{AggregateExpression, Expression, GraphPattern, OrderExpression};
+use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern, OrderExpression};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern, Variable};
 
 /// The pattern of `query` (a `CONSTRUCT`'s template is not one).
@@ -75,6 +75,14 @@ pub(super) fn size(p: &mut GraphPattern) -> usize {
     n
 }
 
+/// Calls `f` on the pattern of each `EXISTS` of `e`, not on those inside it.
+pub(super) fn exists(e: &mut Expression, f: &mut dyn FnMut(&mut GraphPattern)) {
+    match e {
+        Expression::Exists(p) => f(p),
+        _ => children(e, &mut |c| exists(c, &mut *f)),
+    }
+}
+
 /// The patterns of the `EXISTS` in `e`, walked as [`patterns`] walks.
 fn expression_patterns(e: &mut Expression, f: &mut dyn FnMut(&mut GraphPattern)) {
     match e {
@@ -114,6 +122,49 @@ pub(super) fn children(e: &mut Expression, f: &mut dyn FnMut(&mut Expression)) {
         Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter_mut().for_each(f),
         Expression::Exists(_) | Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => {}
     }
+}
+
+/// How much of a query's expressions a rewrite may still copy. A comparison
+/// is made into a call for what `spareval` compares otherwise, and itself for
+/// the rest, its operands copied; and where an operand holds comparisons, as
+/// an `IF` may, they are copied with it, three times as many at each level.
+pub(super) struct Copies(usize);
+
+impl Copies {
+    /// The expressions a rewrite may copy: a query as long as it may well be
+    /// has fewer, and they are some hundred megabytes.
+    pub(super) fn of_a_query() -> Self {
+        Copies(1 << 20)
+    }
+
+    /// Takes the size of `e`, about to be copied; says whether it may be.
+    pub(super) fn take(&mut self, e: &mut Expression) -> bool {
+        let mut size = 0;
+        expressions(e, &mut |_| size += 1);
+        let left = self.0.checked_sub(size);
+        self.0 = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// The error where it may not.
+    pub(super) fn refused() -> crate::Error {
+        crate::Error::Query("the query is too long to evaluate, its comparisons within one another".into())
+    }
+}
+
+/// Whether a function of SPARQL's own gives none of its arguments, nor a
+/// date, a time or a duration: a string, a number, a boolean, an IRI.
+pub(super) fn gives_plain(f: &Function) -> bool {
+    !matches!(
+        f,
+        Function::Custom(_)
+            | Function::Timezone
+            | Function::Adjust
+            | Function::Triple
+            | Function::Subject
+            | Function::Predicate
+            | Function::Object
+    )
 }
 
 /// Calls `f` on every expression of `e` (not into `EXISTS`), inner ones first

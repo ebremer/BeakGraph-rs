@@ -40,6 +40,84 @@ use super::array::{Kind, Tok, lex};
 use super::{depth, walk};
 use crate::{Error, Result};
 
+/// The tokens `spargebra` may read again for the `!` before them, beyond a few
+/// times each: some tens of milliseconds.
+const READ_AGAIN: u64 = 1 << 16;
+
+/// `text` as `parser` reads it, in a time its length bounds. `spargebra`
+/// reads what a `!` is before twice where it is wrong - the rule for `!!` is
+/// tried first - and what is within `!(` in one another twice as often for
+/// each: 65 bytes, eighteen deep, took 14 s. So where that would be long the
+/// text is first read with signs for the `!`s, which are wrong where they are.
+pub(super) fn parse(parser: &SparqlParser, text: &str) -> std::result::Result<Query, String> {
+    if let Some(signed) = signed(text) {
+        parser.clone().parse_query(&signed).map_err(|e| e.to_string())?;
+    }
+    parser.clone().parse_query(text).map_err(|e| e.to_string())
+}
+
+/// `text` with `-` for each `!` of an expression, where reading it as it is
+/// may take long ([`parse`]). A path's `!` is left: a `-` is wrong there.
+fn signed(text: &str) -> Option<String> {
+    if text.bytes().filter(|b| *b == b'!').count() < 3 {
+        return None;
+    }
+    let toks = lex(text).ok()?;
+    // The brackets open: whether each is of what a `!` is before, and whether
+    // expressions are in it, not triples.
+    let mut open: Vec<(bool, bool)> = Vec::new();
+    let (mut depth, mut denied, mut cost) = (0u32, false, 0u64);
+    let mut edits = Vec::new();
+    for (i, t) in toks.iter().enumerate() {
+        let before = |n: usize| i.checked_sub(n).map(|at| &toks[at]);
+        let expressions = open.last().is_none_or(|(_, expressions)| *expressions);
+        match (t.kind, t.text.as_str()) {
+            (Kind::Punct, "!") => {
+                if expressions && !before(1).is_some_and(ends_operand) {
+                    // Of `!!` and `!-` the sign after it is enough.
+                    let signed = toks.get(i + 1).is_some_and(|t| ["!", "+", "-"].iter().any(|sign| is_punct(t, sign)));
+                    edits.push((t.from, t.to, if signed { " " } else { "-" }.to_owned()));
+                    denied = true;
+                }
+            }
+            (Kind::Punct, "(" | "{" | "[" | "<<" | "<<(" | "{|") => {
+                let expressions = match t.text.as_str() {
+                    // A subquery's clauses have expressions, a group's triples paths.
+                    "{" => toks.get(i + 1).is_some_and(|t| is_word(t, "SELECT")),
+                    // `FILTER(`, `STR(`, `FILTER <f>(`; a path's or a list's else.
+                    "(" if !expressions => match before(1) {
+                        Some(t) if t.kind == Kind::Word => !is_word(t, "a"),
+                        Some(t) if matches!(t.kind, Kind::Iri | Kind::PName) => before(2).is_some_and(|t| is_word(t, "FILTER")),
+                        _ => false,
+                    },
+                    _ => expressions,
+                };
+                open.push((denied, expressions));
+                depth += u32::from(std::mem::take(&mut denied));
+            }
+            (Kind::Punct, ")" | "}" | "]" | ">>" | ")>>" | "|}") => {
+                depth -= u32::from(open.pop().is_some_and(|(denied, _)| denied));
+                denied = false;
+            }
+            // A function's name, before its bracket.
+            (Kind::Word | Kind::Iri | Kind::PName, _) => {}
+            _ => denied = false,
+        }
+        cost = cost.saturating_add(1 << depth.min(40));
+    }
+    let long = cost > READ_AGAIN + 4 * toks.len() as u64;
+    long.then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
+}
+
+/// Whether an operand may end with `t`: a `!` after it is wrong.
+fn ends_operand(t: &Tok) -> bool {
+    match t.kind {
+        Kind::Punct => matches!(t.text.as_str(), ")" | "]" | "}" | ">>" | ")>>"),
+        Kind::Word => ["true", "false"].iter().any(|w| is_word(t, w)),
+        _ => true,
+    }
+}
+
 /// `text`, which `spargebra` refused, read again as described above; `None`
 /// when that does not make a query of it, or one too deep for `stack` bytes
 /// of stack ([`depth`]).
@@ -49,7 +127,7 @@ pub(super) fn retry(parser: &SparqlParser, text: &str, stack: usize) -> Option<Q
     let lowered = booleans(text);
     let text = lowered.as_deref().unwrap_or(text);
     if lowered.is_some()
-        && let Ok(query) = parser.clone().parse_query(text)
+        && let Ok(query) = parse(parser, text)
     {
         return Some(query);
     }
@@ -58,7 +136,7 @@ pub(super) fn retry(parser: &SparqlParser, text: &str, stack: usize) -> Option<Q
     // An expression written into the next is a bracket deeper there.
     depth::check_text(text, stack).ok()?;
     if reused.is_some()
-        && let Ok(query) = parser.clone().parse_query(text)
+        && let Ok(query) = parse(parser, text)
     {
         return Some(query);
     }
@@ -202,7 +280,7 @@ fn construct_grouped(parser: &SparqlParser, text: &str) -> Option<Query> {
     let prologue: String = chars[..toks[c].from].iter().collect();
     let template: String = chars[toks[c + 1].from..toks[end].to].iter().collect();
     let rest: String = chars[toks[end].to..].iter().collect();
-    let Ok(Query::Construct { template, .. }) = parser.clone().parse_query(&format!("{prologue} CONSTRUCT {template} WHERE {{}}")) else {
+    let Ok(Query::Construct { template, .. }) = parse(parser, &format!("{prologue} CONSTRUCT {template} WHERE {{}}")) else {
         return None;
     };
     let mut variables: Vec<Variable> = Vec::new();
@@ -213,8 +291,7 @@ fn construct_grouped(parser: &SparqlParser, text: &str) -> Option<Query> {
         return None;
     }
     let projection = variables.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
-    let Ok(Query::Select { dataset, pattern, base_iri }) = parser.clone().parse_query(&format!("{prologue} SELECT {projection} {rest}"))
-    else {
+    let Ok(Query::Select { dataset, pattern, base_iri }) = parse(parser, &format!("{prologue} SELECT {projection} {rest}")) else {
         return None;
     };
     Some(Query::Construct { template, dataset, pattern, base_iri })
@@ -242,8 +319,13 @@ fn template_variables(t: &TriplePattern, out: &mut Vec<Variable>) {
     }
 }
 
+/// The longest expression [`reuse`] writes, in bytes: `(?a + ?a AS ?b)`, and
+/// `?c` of `?b` so, is twice as long each time.
+const REUSED: usize = 1 << 18;
+
 /// The first `SELECT` of `text` with each expression's mentions of an
-/// earlier expression's variable replaced by that expression.
+/// earlier expression's variable replaced by that expression; `None` past
+/// [`REUSED`].
 fn reuse(text: &str) -> Option<String> {
     let toks = lex(text).ok()?;
     let chars: Vec<char> = text.chars().collect();
@@ -253,6 +335,7 @@ fn reuse(text: &str) -> Option<String> {
     }
     let mut earlier: Vec<(String, String)> = Vec::new();
     let mut edits = Vec::new();
+    let mut written = 0;
     while let Some(t) = toks.get(i) {
         if t.kind == Kind::Var {
             i += 1;
@@ -274,9 +357,13 @@ fn reuse(text: &str) -> Option<String> {
                 expression.extend(&chars[at..tok.from]);
                 expression.push_str(&format!("({e})"));
                 at = tok.to;
+                if written + expression.len() > REUSED {
+                    return None;
+                }
             }
         }
         expression.extend(&chars[at..toks[as_at].from]);
+        written += expression.len();
         let original: String = chars[toks[i + 1].from..toks[as_at].from].iter().collect();
         if expression != original {
             edits.push((toks[i + 1].from, toks[as_at].from, format!("{expression} ")));

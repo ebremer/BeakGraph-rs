@@ -108,15 +108,11 @@ impl ZarrSink {
             if dest.is_dir() {
                 return Err(Error::invalid(format!("{} is a directory; a Zarr archive is one file", dest.display())));
             }
-        } else if dest.exists() {
-            // A build only ever replaces a Zarr store or an empty directory.
-            let replaceable = dest.is_dir() && (dest.join(ZARR_JSON).is_file() || std::fs::read_dir(dest)?.next().is_none());
-            if !replaceable {
-                return Err(Error::invalid(format!(
-                    "{} exists and is not a Zarr store: a build replaces only a Zarr store or an empty directory",
-                    dest.display()
-                )));
-            }
+        } else if dest.exists() && !replaceable(dest)? {
+            return Err(Error::invalid(format!(
+                "{} exists and is not a Zarr store: a build replaces only a Zarr store or an empty directory",
+                dest.display()
+            )));
         }
         let tree = sibling(dest, if zip { ".dir.tmp" } else { ".tmp" });
         if tree.exists() {
@@ -245,8 +241,7 @@ impl Sink for ZarrSink {
         if self.zip {
             return publish_file(&sibling(&self.dest, ".tmp"), &self.dest);
         }
-        let removed = if self.dest.exists() { std::fs::remove_dir_all(&self.dest) } else { Ok(()) };
-        removed.and_then(|()| std::fs::rename(&self.tree, &self.dest)).map_err(|e| not_moved(&self.tree, &self.dest, &e))
+        replace_directory(&self.tree, &self.dest).map_err(|e| not_moved(&self.tree, &self.dest, &e))
     }
 
     fn abort(&mut self) {
@@ -257,9 +252,95 @@ impl Sink for ZarrSink {
     }
 }
 
+/// Whether a build may take the place of what is at `dest`: only ever of a
+/// Zarr store or an empty directory.
+fn replaceable(dest: &Path) -> std::io::Result<bool> {
+    Ok(dest.is_dir() && (dest.join(ZARR_JSON).is_file() || std::fs::read_dir(dest)?.next().is_none()))
+}
+
+/// Moves the directory `new` to `dest`, in the place of the store there. A
+/// directory cannot be renamed onto one that holds anything, so the old one is
+/// moved aside first and removed last: whenever this is stopped there is a
+/// whole store at `dest`, but between the two renames, when both are beside
+/// it. Where the new one cannot be moved the old one is put back.
+fn replace_directory(new: &Path, dest: &Path) -> std::io::Result<()> {
+    if !dest.exists() {
+        return std::fs::rename(new, dest);
+    }
+    // It may have come there since the build began.
+    if !replaceable(dest)? {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "what is there is not a Zarr store"));
+    }
+    let old = aside(dest)?;
+    std::fs::rename(dest, &old)?;
+    if let Err(e) = std::fs::rename(new, dest) {
+        let _ = std::fs::rename(&old, dest);
+        return Err(e);
+    }
+    // The new store is in its place: what is left of the old one is no failure of this.
+    let _ = if old.is_dir() && !old.is_symlink() { std::fs::remove_dir_all(&old) } else { std::fs::remove_file(&old) };
+    Ok(())
+}
+
+/// A name beside `dest` that nothing has: `.old`, or numbered where a run
+/// that was stopped left one.
+fn aside(dest: &Path) -> std::io::Result<PathBuf> {
+    (0..1000)
+        .map(|n| sibling(dest, &if n == 0 { ".old".to_owned() } else { format!(".old{n}") }))
+        .find(|old| std::fs::symlink_metadata(old).is_err())
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a thousand stores moved aside are beside it"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_is_replaced_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("beakgraph-zarr-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, dest) = (dir.join("s.zarr.tmp"), dir.join("s.zarr"));
+        let made = |at: &Path, what: &str| {
+            std::fs::create_dir_all(at.join("c")).unwrap();
+            std::fs::write(at.join("c/0"), what).unwrap();
+            std::fs::write(at.join(ZARR_JSON), "{}").unwrap();
+        };
+        let holds = |at: &Path| std::fs::read_to_string(at.join("c/0")).unwrap();
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        // Nothing there, then a store.
+        for what in ["one", "two"] {
+            made(&new, what);
+            replace_directory(&new, &dest).unwrap();
+            assert_eq!((holds(&dest).as_str(), names()), (what, vec!["s.zarr".to_owned()]));
+        }
+        // The new one cannot be moved: the old one is where it was.
+        assert!(replace_directory(&new, &dest).is_err());
+        assert_eq!((holds(&dest).as_str(), names()), ("two", vec!["s.zarr".to_owned()]));
+        // What a run that was stopped left aside is another's.
+        made(&dir.join("s.zarr.old"), "left");
+        made(&new, "three");
+        replace_directory(&new, &dest).unwrap();
+        assert_eq!((holds(&dest).as_str(), holds(&dir.join("s.zarr.old")).as_str()), ("three", "left"));
+        assert_eq!(names(), ["s.zarr", "s.zarr.old"]);
+        // What is no store is not replaced, nor moved: a directory of something else, a file.
+        for file in [false, true] {
+            std::fs::remove_dir_all(&dest).unwrap();
+            let kept = if file { dest.clone() } else { dest.join("holiday.jpg") };
+            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            std::fs::write(&kept, "a day").unwrap();
+            made(&new, "four");
+            let error = replace_directory(&new, &dest).unwrap_err().to_string();
+            assert!(error.contains("not a Zarr store"), "{error}");
+            assert_eq!((std::fs::read_to_string(&kept).unwrap().as_str(), holds(&new).as_str()), ("a day", "four"));
+            assert_eq!(names(), ["s.zarr", "s.zarr.old", "s.zarr.tmp"]);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn arrays_are_one_chunk_up_to_the_limit_and_the_fewest_equal_chunks_past_it() {

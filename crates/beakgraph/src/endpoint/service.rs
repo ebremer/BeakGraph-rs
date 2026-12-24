@@ -770,30 +770,30 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
     };
     let (format, content_type) = metadata_format(&query, req);
     let watchdog = Watchdog::start(state.timeout);
-    let results =
-        spareval::QueryEvaluator::new().with_cancellation_token(watchdog.cancel.token()).prepare(&query).execute(&dataset.dataset);
-    let results = match results {
-        Ok(r) => r,
-        Err(e) => {
-            return ex.send(if watchdog.fired() {
-                timed_out(req, state.timeout)
-            } else {
-                send_error(req, 400, &format!("Query error: {e}"))
-            });
+    crate::sparql::plain::evaluate(&dataset.dataset, query, &watchdog.cancel, |results| {
+        let results = match results {
+            Ok(r) => r,
+            Err(e) => {
+                return ex.send(if watchdog.fired() {
+                    timed_out(req, state.timeout)
+                } else {
+                    send_error(req, 400, &format!("Query error: {e}"))
+                });
+            }
+        };
+        let headers = vec![("Vary".to_owned(), FUSEKI_VARY.to_owned()), ("Content-Type".to_owned(), content_type.to_owned())];
+        let mut out = Committer::new(ex, headers, None);
+        match write_buffered(req, Answer::Results(results), format, &text, &mut out) {
+            Ok(None) => out.finish().map(|_| ()),
+            Ok(Some(refusal)) => out.fail(refusal),
+            Err(_) if out.client_failed => Ok(()),
+            Err(e) => {
+                let response =
+                    if watchdog.fired() { timed_out(req, state.timeout) } else { send_error(req, 400, &format!("Query error: {e}")) };
+                out.fail(response)
+            }
         }
-    };
-    let headers = vec![("Vary".to_owned(), FUSEKI_VARY.to_owned()), ("Content-Type".to_owned(), content_type.to_owned())];
-    let mut out = Committer::new(ex, headers, None);
-    match write_buffered(req, Answer::Results(results), format, &text, &mut out) {
-        Ok(None) => out.finish().map(|_| ()),
-        Ok(Some(refusal)) => out.fail(refusal),
-        Err(_) if out.client_failed => Ok(()),
-        Err(e) => {
-            let response =
-                if watchdog.fired() { timed_out(req, state.timeout) } else { send_error(req, 400, &format!("Query error: {e}")) };
-            out.fail(response)
-        }
-    }
+    })
 }
 
 /// A graph store read of the metadata: `?default`, or no parameter (the dataset, its one graph); a named graph is not there.

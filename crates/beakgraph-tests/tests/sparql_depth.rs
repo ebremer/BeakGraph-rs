@@ -115,12 +115,18 @@ fn on<T: Send>(stack: usize, f: impl FnOnce() -> T + Send) -> T {
 /// it evaluated too, on three quarters of the stack the store's queries have:
 /// what is let through is to have some to spare.
 fn taken(bg: &BeakGraph, text: &str, evaluated: bool) -> bool {
+    // Groups within one another take twice as long to plan for each: not many are let through.
+    let grouped = text.matches("GROUP BY").count() > 14;
     on(bg.query_stack() / 4 * 3, || {
         let query = match bg.parse_query(text) {
             Ok(query) => query,
             Err(e) => {
                 let e = e.to_string();
-                assert!(e.contains("the query is too deep"), "{e}\n{}", text.chars().take(300).collect::<String>());
+                assert!(
+                    e.contains("the query is too deep") || (grouped && e.contains("too long to plan")),
+                    "{e}\n{}",
+                    text.chars().take(300).collect::<String>()
+                );
                 return false;
             }
         };
@@ -168,10 +174,8 @@ fn to_the_limit(bg: &BeakGraph, shapes: &[Shape], least: usize) {
                     let n = deepest(bg, *shape);
                     // Said before and after: what overflows says nothing more.
                     eprintln!("{name}: {n} in {} KiB", bg.query_stack() / 1024);
+                    let least = if name.contains("} GROUP BY") { least.min(14) } else { least };
                     assert!(n >= least, "{name}: refused past {n}");
-                    // Each GROUP BY in another is planned twice as long as the one in it, its time
-                    // limit not looked at (TODO.md, Phase 18): not to the limit.
-                    let n = if name.contains("} GROUP BY") { n.min(14) } else { n };
                     assert!(taken(bg, &shape(n), true));
                     eprintln!("{name}: held");
                 }

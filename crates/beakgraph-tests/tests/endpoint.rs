@@ -300,6 +300,38 @@ fn a_slow_query_is_stopped_and_a_large_answer_streams() {
     endpoint.stop();
 }
 
+/// The queries that computed on past the time limit, and filled memory, are
+/// stopped at a store and at a directory's metadata.
+#[test]
+fn a_query_that_computes_is_stopped_at_a_store_and_at_the_metadata() {
+    let dir = scratch("computes");
+    std::fs::copy(testdata("sparql/sq.h5"), dir.join("sq.h5")).unwrap();
+    let mut c = config(&dir);
+    c.timeout = Duration::from_secs(1);
+    let (endpoint, port) = start(c);
+    let undefined: String = (0..6).map(|i| format!("VALUES ?v{i} {{ {} }} ", "UNDEF ".repeat(300))).collect();
+    let doubled: String = (0..40).map(|i| format!("BIND(CONCAT(?v{i}, ?v{i}) AS ?v{}) ", i + 1)).collect();
+    let replaced = format!("BIND(REPLACE('{}', 'x', '{}') AS ?r)", "x".repeat(30_000), "y".repeat(30_000));
+    let queries = [
+        format!("SELECT (COUNT(*) AS ?n) {{ {undefined} }}"),
+        format!("SELECT (STRLEN(?v40) AS ?n) {{ BIND('xx' AS ?v0) {doubled} }}"),
+        format!("SELECT (STRLEN(?r) AS ?n) {{ {replaced} }}"),
+    ];
+    for path in ["/sq.h5", "/rdf/query"] {
+        for query in &queries {
+            let began = std::time::Instant::now();
+            let a = request(port, "POST", path, &[("Content-Type", "application/sparql-query")], query.as_bytes());
+            let too_long = a.status == 400 && a.text().contains("more than the 268435456 a term may take");
+            assert!(a.status == 503 || (too_long && !query.contains("UNDEF")), "{path} {query:.60}: {} {}", a.status, a.text());
+            assert!(began.elapsed() < Duration::from_secs(15), "{path} {query:.60}: {:?}", began.elapsed());
+        }
+        let count = q("SELECT (REPLACE(CONCAT('a', STR(COUNT(*))), '[0-9]+', '-') AS ?n) { ?s ?p ?o }");
+        let a = get(port, &format!("{path}?query={count}"), "application/sparql-results+json");
+        assert_eq!((a.status, first(&a, "n").as_str()), (200, "a-"), "{path}");
+    }
+    endpoint.stop();
+}
+
 /// A query too deep for the stack of the thread that answers it is refused,
 /// 400, at a store and at a directory's metadata, and the server goes on:
 /// each of these ended it, every client's requests with it.

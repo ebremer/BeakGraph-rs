@@ -101,6 +101,8 @@ mod limits;
 mod numeric;
 mod order;
 mod parallel;
+#[cfg(feature = "endpoint")]
+pub(crate) mod plain;
 mod product;
 mod range;
 mod reorder;
@@ -109,6 +111,7 @@ mod results;
 mod scope;
 mod seq;
 mod spatial;
+mod steps;
 mod stored;
 mod syntax;
 mod temporal;
@@ -146,11 +149,13 @@ pub struct QueryOptions {
 #[derive(Clone, Default)]
 pub struct Cancellation(spareval::CancellationToken, Arc<Mutex<Vec<spareval::CancellationToken>>>, Arc<Steps>);
 
-/// How many steps a [`Cancellation`] allows, and whether they were used up.
+/// How many steps a [`Cancellation`] allows, and whether they were used up;
+/// and what else it asks as they are taken.
 #[derive(Default)]
 struct Steps {
     most: Option<u64>,
     spent: std::sync::atomic::AtomicBool,
+    check: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Cancellation {
@@ -162,9 +167,30 @@ impl Cancellation {
     /// A switch that throws itself once the thread that evaluates
     /// ([`BeakGraph::evaluate_then`]) has copied `most` terms from one
     /// solution to another, which an evaluation does whatever it computes:
-    /// a bound on its work, and on what it may hold.
+    /// a bound on its work, and on what it may hold. A long text an
+    /// expression reads or gives counts as one for each 64 bytes of it.
     pub fn after(most: u64) -> Self {
         Cancellation(spareval::CancellationToken::new(), Arc::default(), Arc::new(Steps { most: Some(most), ..Steps::default() }))
+    }
+
+    /// The switch, throwing itself once `check` says so, which the
+    /// evaluation ([`BeakGraph::evaluate_then`]) asks as it goes, on each
+    /// thread it runs on: at every 64 terms it copies, or 4 KiB of text. For a
+    /// bound only who evaluates can tell, such as the memory a thread has
+    /// taken. A clone made before does not ask.
+    pub fn with_check(self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        let steps = Steps { most: self.2.most, spent: self.is_spent().into(), check: Some(Arc::new(check)) };
+        Cancellation(self.0, self.1, Arc::new(steps))
+    }
+
+    /// Whether it has a check to ask ([`Cancellation::with_check`]).
+    fn checks(&self) -> bool {
+        self.2.check.is_some()
+    }
+
+    /// What its check says: `false` without one.
+    fn check(&self) -> bool {
+        self.2.check.as_ref().is_some_and(|check| check())
     }
 
     /// Whether it threw itself, its steps used up ([`Cancellation::after`]).
@@ -264,7 +290,7 @@ fn unknown_functions(query: &mut Query) -> Vec<ox::NamedNode> {
 pub(crate) fn parse_plain(query: &str, stack: usize) -> Result<Query> {
     depth::check_text(query, stack)?;
     let escaped = syntax::dotted_names(query);
-    let parsed = SparqlParser::new().parse_query(escaped.as_deref().unwrap_or(query)).map_err(|e| Error::Query(e.to_string()))?;
+    let parsed = syntax::parse(&SparqlParser::new(), escaped.as_deref().unwrap_or(query)).map_err(Error::Query)?;
     depth::check(&parsed, false, stack)?;
     Ok(parsed)
 }
@@ -329,9 +355,9 @@ impl BeakGraph {
         let text = translated.as_deref().unwrap_or(query);
         let escaped = syntax::dotted_names(text);
         let text = escaped.as_deref().unwrap_or(text);
-        let mut parsed = match parser.clone().parse_query(text) {
+        let mut parsed = match syntax::parse(&parser, text) {
             Ok(parsed) => parsed,
-            Err(e) => syntax::retry(&parser, text, stack).ok_or_else(|| Error::Query(e.to_string()))?,
+            Err(e) => syntax::retry(&parser, text, stack).ok_or(Error::Query(e))?,
         };
         depth::check(&parsed, true, stack)?;
         syntax::check(text, &parsed)?;
@@ -507,6 +533,7 @@ impl BeakGraph {
         // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
         let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
         let patterns = array::finish(&mut query, sequences)?;
+        let replaces = steps::query(&mut query);
         let mut dataset = Dataset::new(self, &query, options, reads, sequences)?;
         Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").escaped = escaped;
         let names: Vec<ox::NamedNode> =
@@ -514,7 +541,7 @@ impl BeakGraph {
         let is_graph = |name: &ox::NamedNode| {
             node_of(self, name.clone().into()).and_then(|node| dataset.contains_internal_graph_name(&node)).unwrap_or(false)
         };
-        scope::graphs(&mut query, &names, &is_graph);
+        scope::graphs(&mut query, &names, &is_graph)?;
         let compiled = patterns.iter().map(|p| dataset.compile(p)).collect::<Result<Vec<_>>>()?;
         *dataset.state.patterns.borrow_mut() = compiled;
         if !options.plain {
@@ -534,7 +561,8 @@ impl BeakGraph {
                 *dataset.state.spatial.borrow_mut() = spatial::query(&mut query).into_iter().map(|r| (r, None)).collect();
             }
         }
-        let mut recipe = Recipe { reads, sequences, bnode, numeric: numeric.any, temporal: false, unknown: unknown_functions(&mut query) };
+        let mut recipe =
+            Recipe { reads, sequences, bnode, numeric: numeric.any, replaces, temporal: false, unknown: unknown_functions(&mut query) };
         let mut evaluator = functions(&dataset, &recipe);
         if !options.plain {
             // A pattern run once a row of what is before it is ordered against that row's values,
@@ -555,7 +583,7 @@ impl BeakGraph {
             };
             let grouped = |pattern: &GraphPattern| {
                 let mut group = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
-                let dated = temporal::query(&mut group);
+                let dated = temporal::query(&mut group).ok()?;
                 let Query::Select { pattern: group, .. } = group else { unreachable!("made a SELECT") };
                 let recipe = Recipe { temporal: dated, ..recipe.clone() };
                 // Where its first pattern has few rows: run here for a while first, its groups kept where it gets through.
@@ -566,7 +594,7 @@ impl BeakGraph {
         }
         // Dates, times and durations compared as Jena compares them: last, so that
         // the rewrites and plans above see the comparisons as written.
-        recipe.temporal = temporal::query(&mut query);
+        recipe.temporal = temporal::query(&mut query)?;
         dataset.state.recording_temporal.set(recipe.temporal);
         if recipe.temporal {
             evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
@@ -586,6 +614,7 @@ struct Recipe {
     sequences: bool,
     bnode: bool,
     numeric: bool,
+    replaces: bool,
     temporal: bool,
     /// The functions the reference's Jena does not have either.
     unknown: Vec<ox::NamedNode>,
@@ -610,6 +639,9 @@ fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
     }
     if recipe.bnode {
         evaluator = scope::with_bnode(evaluator);
+    }
+    if recipe.replaces {
+        evaluator = steps::with_functions(evaluator);
     }
     if let Some(shared) = &dataset.state.seq {
         evaluator = seq::with_functions(evaluator, shared, &dataset.state.kept);
@@ -784,9 +816,11 @@ impl BeakGraph {
         let mut held: HashSet<ox::Term> = HashSet::new();
         for solution in solutions {
             for (_, term) in &solution.map_err(query_error)? {
-                held.insert(term.clone());
-                if matches!(term, ox::Term::NamedNode(_) | ox::Term::BlankNode(_)) && !described.contains(term) {
-                    described.push(term.clone());
+                if !held.contains(term) {
+                    held.insert(term.clone());
+                    if matches!(term, ox::Term::NamedNode(_) | ox::Term::BlankNode(_)) {
+                        described.push(term.clone());
+                    }
                 }
             }
         }
@@ -798,6 +832,7 @@ impl BeakGraph {
         graphs.extend(self.named_graph_ids()?);
         let mut triples = indexmap::IndexSet::new();
         for term in described {
+            limits::step();
             if let Node::Object(id) = node_of(self, term)?
                 && id <= dataset.state.num_entities
             {
@@ -809,7 +844,10 @@ impl BeakGraph {
         // Added to Jena's default graph, given back in its order.
         let triples = crate::export::graph_mem_fast_order(triples)
             .into_iter()
-            .map(|(s, p, o)| dataset.triple(s, p, o).map_err(|e| QueryEvaluationError::Dataset(Box::new(e))))
+            .map(|(s, p, o)| {
+                limits::step();
+                dataset.triple(s, p, o).map_err(|e| QueryEvaluationError::Dataset(Box::new(e)))
+            })
             .collect::<Vec<_>>();
         Ok(QueryResults::Graph(QueryTripleIter::new(triples.into_iter())))
     }
@@ -1275,7 +1313,7 @@ fn values_of(
 ) -> parallel::Trial {
     use spargebra::term::GroundTerm;
     let mut query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
-    let dated = temporal::query(&mut query);
+    let Ok(dated) = temporal::query(&mut query) else { return parallel::Trial::Slow };
     let Query::Select { pattern, .. } = query else { unreachable!("made a SELECT") };
     let evaluator = if dated { temporal::with_functions(evaluator.clone(), &dataset.state.temporal) } else { evaluator.clone() };
     let recording = dataset.state.recording_temporal.replace(dated);
@@ -1979,6 +2017,7 @@ impl<'a> Dataset<'a> {
                 continue;
             };
             *next += 1;
+            limits::step();
             triples.insert((q.subject, q.predicate, q.object));
             let blank = q.object <= self.state.num_entities
                 && entities.map(|e| e.data_type(q.object)).transpose()? == Some(crate::dict::DataType::Bnode);
@@ -2202,6 +2241,7 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
                 e
             }
         };
+        limits::text(text_of(&expressed.value));
         let expression = expressed.value.clone();
         let stored = match (&self.state.exact, &expressed.term) {
             (Some(_), term @ (ox::Term::Literal(_) | ox::Term::Triple(_))) => Some(term.clone()),
@@ -2237,6 +2277,9 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_expression_term(&self, term: ExpressionTerm) -> Result<Node> {
+        let text = text_of(&term);
+        limits::made(text);
+        limits::text(text);
         if let ExpressionTerm::OtherTypedLiteral { value, datatype } = &term
             && datatype.as_str() == stored::KEPT
             && let Some(kept) = self.state.kept.get(value)
@@ -2287,6 +2330,19 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             other => other.into(),
         };
         node_of(self.bg, term)
+    }
+}
+
+/// How long the text of a value is, its own or of the parts it has.
+fn text_of(value: &ExpressionTerm) -> usize {
+    match value {
+        ExpressionTerm::NamedNode(n) => n.as_str().len(),
+        ExpressionTerm::StringLiteral(value)
+        | ExpressionTerm::LangStringLiteral { value, .. }
+        | ExpressionTerm::DirLangStringLiteral { value, .. }
+        | ExpressionTerm::OtherTypedLiteral { value, .. } => value.len(),
+        ExpressionTerm::Triple(t) => text_of(&t.object),
+        _ => 0,
     }
 }
 
@@ -2584,17 +2640,20 @@ mod tests {
             assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
         }
         // Planned into more patterns than there is room for, over a store of few graphs.
-        let nested = format!("SELECT * {{ {}{} }}", "?s ?p ?o GRAPH ?g { ".repeat(20), "}".repeat(20));
+        let nested = format!("SELECT * {{ {}{} }}", "?s ?p ?o FILTER NOT EXISTS { ?s ?p 9 } GRAPH ?g { ".repeat(6), "}".repeat(6));
         let graphs: String = (0..20).map(|i| format!("<http://ex/g{i}> {{ <http://ex/s> <http://ex/p> {i} }}\n")).collect();
         let dir = std::env::temp_dir().join(format!("beakgraph-limits-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.trig"), graphs).unwrap();
         crate::convert::convert_with(&[&dir.join("a.trig")], None, &dir.join("a.h5"), None, &Default::default()).unwrap();
         let many = BeakGraph::open(dir.join("a.h5")).unwrap();
-        let few = Cancellation::after(10_000_000);
-        let options = QueryOptions { one_thread: true, cancellation: Some(few.clone()), ..Default::default() };
         let query = many.parse_query(&nested).unwrap();
-        assert!(many.evaluate_then(&query, &options, None, |answer| answer.map(drop)).is_err() && few.is_spent());
+        for (steps, spent) in [(50_000, true), (1_000_000_000, false)] {
+            let few = Cancellation::after(steps);
+            let options = QueryOptions { one_thread: true, cancellation: Some(few.clone()), ..Default::default() };
+            let why = many.evaluate_then(&query, &options, None, |answer| answer.map(drop)).unwrap_err().to_string();
+            assert!(few.is_spent() == spent && why.contains("its GRAPH ?g within one another") != spent, "{why}");
+        }
         drop(many);
         std::fs::remove_dir_all(&dir).unwrap();
         // Enough steps, and after a stop: evaluation goes on as ever.

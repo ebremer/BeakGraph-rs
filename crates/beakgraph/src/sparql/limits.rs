@@ -18,9 +18,16 @@
 //! than memory holds. So a pattern visited is a step, and one copied is
 //! [`COPIED`] of them.
 //!
+//! A term's text is copied too, where an expression reads it and where its
+//! result is bound: `BIND(CONCAT(?a, ?a) AS ?b)`, and `?c` of `?b` so, double
+//! it each time, 64 GB after thirty. So a long one is a step for each
+//! [`EACH`] bytes of it, and one a query makes is no longer than a store holds
+//! ([`LONGEST`]).
+//!
 //! The workers of a split query (`parallel`) are watched as well, for a stop:
 //! one that builds a join keeps the errors its reads give and goes on. The
-//! steps a switch allows are counted on the thread that asks only.
+//! steps a switch allows are counted on the thread that asks only; the check
+//! it may have ([`Cancellation::with_check`]) is asked on each.
 
 use std::cell::{Cell, RefCell};
 
@@ -36,11 +43,20 @@ const LOOK: u32 = 64;
 /// which no switch stops.
 const COPIED: u64 = 400;
 
+/// Bytes of text copied that count for a step.
+const EACH: usize = 64;
+
+/// The longest text a query may make: what a term of a store may take
+/// (`bits::fcd::MAX_FRAGMENT_BYTES`), so that no longer one could be stored.
+const LONGEST: usize = 256 << 20;
+
 struct Watched {
     /// Thrown to stop.
     token: CancellationToken,
-    /// The steps left, if they are limited, and the switch they are of.
-    left: Option<(u64, Cancellation)>,
+    /// The switch, if it has more to ask than whether it was thrown.
+    switch: Option<Cancellation>,
+    /// The steps left, if they are limited.
+    left: Option<u64>,
 }
 
 thread_local! {
@@ -59,6 +75,34 @@ pub(super) fn step() {
     });
 }
 
+/// `bytes` of a term's text copied.
+#[inline]
+pub(super) fn text(bytes: usize) {
+    if bytes >= EACH {
+        long(bytes / EACH);
+    }
+}
+
+fn long(steps: usize) {
+    UNTIL.with(|until| {
+        if let Some(left) = u32::try_from(steps).ok().and_then(|n| until.get().checked_sub(n)) {
+            until.set(left);
+        } else {
+            spend(steps as u64);
+            look(until);
+        }
+    });
+}
+
+/// A text of `bytes` bytes made, or as much of one: past [`LONGEST`] the
+/// evaluation stops.
+#[inline]
+pub(super) fn made(bytes: usize) {
+    if bytes > LONGEST {
+        crate::remote::stop(Error::Query(format!("a text of {bytes} bytes, more than the {LONGEST} a term may take")));
+    }
+}
+
 /// `patterns` patterns about to be copied, each `times` times.
 pub(super) fn copying(patterns: usize, times: usize) {
     spend((patterns as u64).saturating_mul(times as u64).saturating_mul(COPIED));
@@ -69,7 +113,7 @@ pub(super) fn copying(patterns: usize, times: usize) {
 fn spend(steps: u64) {
     WATCHED.with(|w| {
         if let Some(w) = w.borrow_mut().as_mut()
-            && let Some((left, _)) = &mut w.left
+            && let Some(left) = &mut w.left
         {
             *left = left.saturating_sub(steps);
         }
@@ -85,10 +129,16 @@ fn look(until: &Cell<u32>) {
             return false;
         };
         until.set(LOOK - 1);
-        if let Some((left, cancel)) = &mut w.left {
+        if let Some(left) = &mut w.left {
             *left = left.saturating_sub(u64::from(LOOK));
-            if *left == 0 {
-                cancel.spend();
+        }
+        if let Some(switch) = &w.switch
+            && !w.token.is_cancelled()
+        {
+            if w.left == Some(0) {
+                switch.spend();
+            } else if switch.check() {
+                switch.cancel();
             }
         }
         w.token.is_cancelled()
@@ -100,12 +150,14 @@ fn look(until: &Cell<u32>) {
 
 /// Watches `cancel` on this thread until the guard is dropped.
 pub(super) fn within(cancel: &Cancellation) -> Watching {
-    watch(Watched { token: cancel.token(), left: cancel.steps().map(|steps| (steps, cancel.clone())) })
+    let left = cancel.steps();
+    watch(Watched { token: cancel.token(), switch: (left.is_some() || cancel.checks()).then(|| cancel.clone()), left })
 }
 
-/// Watches `token` on this thread, a worker's, until the guard is dropped.
-pub(super) fn within_worker(token: &CancellationToken) -> Watching {
-    watch(Watched { token: token.clone(), left: None })
+/// Watches `token` on this thread, a worker's, until the guard is dropped;
+/// `cancel` is the query's switch, which throws it.
+pub(super) fn within_worker(token: &CancellationToken, cancel: Option<&Cancellation>) -> Watching {
+    watch(Watched { token: token.clone(), switch: cancel.filter(|c| c.checks()).cloned(), left: None })
 }
 
 fn watch(watched: Watched) -> Watching {

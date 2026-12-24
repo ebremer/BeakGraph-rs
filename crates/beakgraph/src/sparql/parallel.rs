@@ -654,7 +654,7 @@ fn runs_worker<P: Payload>(
 ) {
     let made = Made::default();
     let token = shared.token(options);
-    let _watching = limits::within_worker(&token);
+    let _watching = limits::within_worker(&token, options.cancellation.as_ref());
     loop {
         let run = shared.next.fetch_add(1, Ordering::Relaxed);
         if run >= runs {
@@ -1318,7 +1318,7 @@ fn worker(
         evaluator = temporal::with_functions(evaluator, &dataset.state.temporal);
     }
     let token = child(options);
-    let _watching = limits::within_worker(&token);
+    let _watching = limits::within_worker(&token, options.cancellation.as_ref());
     evaluator = evaluator.with_cancellation_token(token);
     let mut prepared = evaluator.prepare(query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();

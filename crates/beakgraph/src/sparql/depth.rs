@@ -204,7 +204,68 @@ enum Part<'q> {
 /// sequences out first (`array::finish`), or as it is.
 pub(super) fn check(query: &Query, sequences: bool, stack: usize) -> Result<()> {
     let needs = needs(query, sequences);
-    if needs > stack { Err(refused(needs, stack)) } else { Ok(()) }
+    if needs > stack {
+        return Err(refused(needs, stack));
+    }
+    let (Query::Select { pattern, .. } | Query::Construct { pattern, .. } | Query::Describe { pattern, .. } | Query::Ask { pattern, .. }) =
+        query;
+    if optimizing(pattern).again > OPTIMIZED {
+        return Err(Error::Query("the query is too long to plan, its subqueries with a GROUP BY within one another".into()));
+    }
+    Ok(())
+}
+
+/// The patterns the evaluator's optimizer may read again for the groups they
+/// are in: less than a second of it.
+const OPTIMIZED: u64 = 1 << 20;
+
+/// What the optimizer reads of a pattern and what is in it.
+#[derive(Clone, Copy)]
+struct Optimizing {
+    /// The patterns there are.
+    patterns: u64,
+    /// Those read to find the types of its variables once.
+    types: u64,
+    /// Those read more than there are, each time the types are found.
+    again: u64,
+}
+
+/// What optimizing `p` reads. `sparopt` finds the types of the variables of a
+/// pattern anew wherever it plans one over it, and reads the pattern of a
+/// group twice to (`infer_graph_pattern_types`), so that groups within one
+/// another take twice as long for each. What is long and has no groups in
+/// one another reads nothing `again`. Called once [`needs`] has found `p` not
+/// too deep.
+fn optimizing(p: &GraphPattern) -> Optimizing {
+    let of = |parts: &[&GraphPattern]| {
+        parts.iter().map(|p| optimizing(p)).fold(Optimizing { patterns: 1, types: 1, again: 0 }, |a, b| Optimizing {
+            patterns: a.patterns.saturating_add(b.patterns),
+            types: a.types.saturating_add(b.types),
+            again: a.again.saturating_add(b.again),
+        })
+    };
+    // The types of what is in it are found, to plan it.
+    let found = |o: Optimizing| Optimizing { again: o.again.saturating_add(o.types - o.patterns), ..o };
+    match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } | GraphPattern::Service { .. } => of(&[]),
+        GraphPattern::Join { left, right }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right }
+        | GraphPattern::LeftJoin { left, right, .. } => found(of(&[left, right])),
+        GraphPattern::Filter { inner, .. } | GraphPattern::Extend { inner, .. } | GraphPattern::OrderBy { inner, .. } => {
+            found(of(&[inner]))
+        }
+        GraphPattern::Group { inner, .. } => {
+            let o = of(&[inner]);
+            Optimizing { types: o.types.saturating_mul(2), ..o }
+        }
+        GraphPattern::Graph { inner, .. }
+        | GraphPattern::Project { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. } => of(&[inner]),
+    }
 }
 
 /// The stack evaluating `query` may take: over its parts from the whole

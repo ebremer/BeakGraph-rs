@@ -371,6 +371,31 @@ fn ten_to(n: u32) -> BigInt {
     num_traits::pow(BigInt::from(10), n as usize)
 }
 
+/// `n`, which is not zero, with every factor `by` divided out, and how many
+/// there were: by its powers, each the square of the one before, as one at a
+/// time would take as many divisions as a number of a megabyte has digits.
+fn divided_out(n: &BigInt, by: u32) -> (BigInt, u32) {
+    let (mut rest, mut times) = (n.clone(), 0);
+    let mut powers = vec![(BigInt::from(by), 1u32)];
+    while let Some((power, exponent)) = powers.last() {
+        let (quotient, remainder) = num_integer::Integer::div_rem(&rest, power);
+        if !remainder.is_zero() {
+            break;
+        }
+        (rest, times) = (quotient, times + exponent);
+        let square = (power * power, exponent * 2);
+        powers.push(square);
+    }
+    // What is left has fewer than the last power tried.
+    while let Some((power, exponent)) = powers.pop() {
+        let (quotient, remainder) = num_integer::Integer::div_rem(&rest, &power);
+        if remainder.is_zero() {
+            (rest, times) = (quotient, times + exponent);
+        }
+    }
+    (rest, times)
+}
+
 impl Decimal {
     /// An `xsd:decimal` lexical form's value.
     pub(super) fn parse(lexical: &str) -> Option<Decimal> {
@@ -403,30 +428,25 @@ impl Decimal {
         if other.unscaled.is_zero() {
             return None;
         }
-        // self / other = numerator / denominator, the denominator positive.
-        let (numerator, denominator) = (&self.unscaled * ten_to(other.scale), &other.unscaled * ten_to(self.scale));
-        let (mut numerator, mut denominator) =
-            if denominator.is_negative() { (-numerator, -denominator) } else { (numerator, denominator) };
-        let gcd = num_integer::Integer::gcd(&numerator, &denominator);
-        if !gcd.is_zero() {
-            numerator /= &gcd;
-            denominator /= &gcd;
+        // self / other = numerator / (divisor * 10^scale), the divisor positive.
+        let (mut numerator, divisor) = if other.unscaled.is_negative() {
+            (-&self.unscaled, -&other.unscaled)
+        } else {
+            (self.unscaled.clone(), other.unscaled.clone())
+        };
+        let scale = self.scale.saturating_sub(other.scale);
+        numerator *= ten_to(other.scale.saturating_sub(self.scale));
+        // It ends when the numerator has each prime factor of the divisor but 2 and 5.
+        let (rest, twos) = divided_out(&divisor, 2);
+        let (rest, fives) = divided_out(&rest, 5);
+        let (quotient, remainder) = num_integer::Integer::div_rem(&numerator, &rest);
+        if remainder.is_zero() {
+            let more = twos.max(fives);
+            let rest = num_traits::pow(BigInt::from(2), (more - twos) as usize) * num_traits::pow(BigInt::from(5), (more - fives) as usize);
+            return Some(Decimal { unscaled: quotient * rest, scale: scale + more }.stripped());
         }
-        // It ends when the denominator has no prime factor but 2 and 5.
-        let (mut rest, mut twos, mut fives) = (denominator.clone(), 0u32, 0u32);
-        let (two, five) = (BigInt::from(2), BigInt::from(5));
-        while (&rest % &two).is_zero() {
-            rest /= &two;
-            twos += 1;
-        }
-        while (&rest % &five).is_zero() {
-            rest /= &five;
-            fives += 1;
-        }
-        if rest == BigInt::from(1) {
-            let scale = twos.max(fives);
-            return Some(Decimal { unscaled: numerator * ten_to(scale) / denominator, scale });
-        }
+        let two = BigInt::from(2);
+        let denominator = divisor * ten_to(scale);
         let scaled = numerator * ten_to(DIVIDE_PRECISION);
         let (quotient, remainder) = num_integer::Integer::div_rem(&scaled, &denominator);
         // Half to even, on magnitudes; the quotient rounds away from zero.
@@ -442,16 +462,12 @@ impl Decimal {
 
     /// Without trailing zeros: the same value at its least scale.
     fn stripped(&self) -> Decimal {
-        let (mut unscaled, mut scale) = (self.unscaled.clone(), self.scale);
-        let ten = BigInt::from(10);
-        while scale > 0 && !unscaled.is_zero() && (&unscaled % &ten).is_zero() {
-            unscaled /= &ten;
-            scale -= 1;
+        if self.unscaled.is_zero() || self.scale == 0 {
+            return Decimal { unscaled: self.unscaled.clone(), scale: 0 };
         }
-        if unscaled.is_zero() {
-            scale = 0;
-        }
-        Decimal { unscaled, scale }
+        let (rest, zeros) = divided_out(&self.unscaled, 10);
+        // Of a whole number's zeros, those past the point stay.
+        Decimal { unscaled: rest * ten_to(zeros.saturating_sub(self.scale)), scale: self.scale.saturating_sub(zeros) }
     }
 
     /// `toPlainString`.
@@ -522,6 +538,28 @@ mod tests {
         assert_eq!(quotient("0.0000000000000000000000005", "1"), "0.0000000000000000000000005");
         let third = d("1").divide(&d("3")).unwrap();
         assert_eq!(third.multiply(&d("3")).canonical(), "0.999999999999999999999999");
+    }
+
+    /// The factors taken out by powers are those taken out one at a time, and
+    /// a number with very many is no longer to divide than to read.
+    #[test]
+    fn factors_are_divided_out_by_powers() {
+        for by in [2u32, 5, 10] {
+            for times in [0u32, 1, 2, 3, 6, 7, 8, 31, 100] {
+                for rest in [1i64, -1, 3, 7, 21, -999, 123_457] {
+                    let n = BigInt::from(rest) * num_traits::pow(BigInt::from(by), times as usize);
+                    assert_eq!(divided_out(&n, by), (BigInt::from(rest), times), "{rest} * {by}^{times}");
+                }
+            }
+        }
+        let small = format!("0.{}1", "0".repeat(100_000));
+        let began = std::time::Instant::now();
+        assert_eq!(quotient(&small, "1"), small);
+        assert_eq!(quotient("1", &small), format!("1{}.0", "0".repeat(100_001)));
+        assert_eq!(quotient(&small, &small), "1.0");
+        assert_eq!(quotient("300", "-0.00012"), "-2500000.0");
+        assert_eq!(d(&format!("1200.{}", "0".repeat(50_000))).canonical(), "1200.0");
+        assert!(began.elapsed() < std::time::Duration::from_secs(20), "{:?}", began.elapsed());
     }
 
     #[test]

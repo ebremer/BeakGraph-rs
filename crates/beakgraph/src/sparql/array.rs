@@ -31,6 +31,7 @@ use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern, Variable};
 
 use super::seq::{self, Element, Pattern};
+use super::walk;
 use crate::{Error, Result};
 
 /// The prefix of the variables a translation adds; no result shows them.
@@ -1303,7 +1304,7 @@ impl Translator {
 /// when `sequences` (the store holds some, or the query makes them). Returns
 /// the patterns, by the number their reserved predicate carries.
 pub(super) fn finish(query: &mut Query, sequences: bool) -> Result<Vec<Pattern>> {
-    let mut f = Finisher { patterns: Vec::new(), wrap: sequences };
+    let mut f = Finisher { patterns: Vec::new(), wrap: sequences, copies: walk::Copies::of_a_query() };
     match query {
         Query::Select { pattern, .. } | Query::Ask { pattern, .. } | Query::Describe { pattern, .. } => f.pattern(pattern)?,
         Query::Construct { template, pattern, .. } => {
@@ -1330,6 +1331,38 @@ pub(super) fn construct_parts(template: &mut Vec<TriplePattern>, pattern: GraphP
     }
 }
 
+/// Whether `e` is no sequence, whatever its variables are: a comparison, a
+/// number computed, what a function of SPARQL's own gives.
+fn never_sequence(e: &Expression) -> bool {
+    match e {
+        Expression::NamedNode(_)
+        | Expression::Literal(_)
+        | Expression::Or(..)
+        | Expression::And(..)
+        | Expression::Equal(..)
+        | Expression::SameTerm(..)
+        | Expression::Greater(..)
+        | Expression::GreaterOrEqual(..)
+        | Expression::Less(..)
+        | Expression::LessOrEqual(..)
+        | Expression::In(..)
+        | Expression::Add(..)
+        | Expression::Subtract(..)
+        | Expression::Multiply(..)
+        | Expression::Divide(..)
+        | Expression::UnaryPlus(_)
+        | Expression::UnaryMinus(_)
+        | Expression::Not(_)
+        | Expression::Exists(_)
+        | Expression::Bound(_) => true,
+        Expression::If(_, then, otherwise) => never_sequence(then) && never_sequence(otherwise),
+        // A comparison rewritten.
+        Expression::FunctionCall(Function::Custom(f), _) => [seq::EQ, seq::SAME].contains(&f.as_str()),
+        Expression::FunctionCall(f, _) => walk::gives_plain(f),
+        Expression::Variable(_) | Expression::Coalesce(_) => false,
+    }
+}
+
 /// Whether `query` makes or reads sequences: its functions, or a pattern.
 pub(super) fn uses_sequences(query: &Query) -> bool {
     let text = format!("{query}");
@@ -1350,6 +1383,7 @@ fn is_internal(v: &Variable) -> bool {
 struct Finisher {
     patterns: Vec<Pattern>,
     wrap: bool,
+    copies: walk::Copies,
 }
 
 /// A marker element, before it is resolved.
@@ -1441,7 +1475,10 @@ impl Finisher {
                 self.expression(a)?;
                 self.expression(b)?;
                 let constant = |x: &Expression| matches!(x, Expression::Literal(_) | Expression::NamedNode(_));
-                if self.wrap && !constant(a) && !constant(b) {
+                if self.wrap && !constant(a) && !constant(b) && !(never_sequence(a) && never_sequence(b)) {
+                    if !self.copies.take(a) || !self.copies.take(b) {
+                        return Err(walk::Copies::refused());
+                    }
                     let function = if matches!(e, Expression::Equal(..)) { seq::EQ } else { seq::SAME };
                     let (a, b) = match e {
                         Expression::Equal(a, b) | Expression::SameTerm(a, b) => ((**a).clone(), (**b).clone()),

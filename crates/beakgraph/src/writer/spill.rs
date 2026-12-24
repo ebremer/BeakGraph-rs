@@ -24,14 +24,25 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    /// A new directory in `parent`, named for this process and build.
+    /// A new directory in `parent`, named for this process and build. One of
+    /// that name may be there, another process's: two containers on one
+    /// mounted directory may each run this as process 1. The next name is
+    /// taken then, and the directory never shared.
     pub(crate) fn create(parent: &Path) -> Result<Arc<Workspace>> {
         static BUILDS: AtomicU64 = AtomicU64::new(0);
-        let n = BUILDS.fetch_add(1, AtomicOrdering::Relaxed);
-        let dir = parent.join(format!(".beakgraph-work-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!("cannot make the workspace {}: {e}", dir.display()))))?;
-        Ok(Arc::new(Workspace { dir, next: AtomicU64::new(0) }))
+        let failed = |dir: &Path, e: std::io::Error| {
+            Error::Io(std::io::Error::new(e.kind(), format!("cannot make the workspace {}: {e}", dir.display())))
+        };
+        std::fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
+        loop {
+            let n = BUILDS.fetch_add(1, AtomicOrdering::Relaxed);
+            let dir = parent.join(format!(".beakgraph-work-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Arc::new(Workspace { dir, next: AtomicU64::new(0) })),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(failed(&dir, e)),
+            }
+        }
     }
 
     /// A path for a new file of the workspace.
@@ -673,6 +684,31 @@ impl<R: Record, F: Fn(&R, &R) -> Ordering> Merge<R, F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another process may have this one's id, in a container of its own.
+    #[test]
+    fn a_workspace_is_never_one_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("beakgraph-workspaces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Its parent is made. Tests of this process make workspaces too, so the names after it are many.
+        let first = Workspace::create(&dir.join("a")).unwrap();
+        let name = first.dir.file_name().unwrap().to_str().unwrap().to_owned();
+        let (stem, n) = name.rsplit_once('-').unwrap();
+        let n: u64 = n.parse().unwrap();
+        let others: Vec<PathBuf> = (n + 1..n + 200).map(|n| dir.join("a").join(format!("{stem}-{n}"))).collect();
+        for other in &others {
+            std::fs::create_dir(other).unwrap();
+            std::fs::write(other.join("000000-ids"), "another's").unwrap();
+        }
+        let ours = Workspace::create(&dir.join("a")).unwrap();
+        assert!(!others.contains(&ours.dir) && ours.dir != first.dir, "{}", ours.dir.display());
+        std::fs::write(ours.file("ids"), "ours").unwrap();
+        drop((first, ours));
+        for other in &others {
+            assert_eq!(std::fs::read_to_string(other.join("000000-ids")).unwrap(), "another's");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     impl Record for (u64, u64) {
         fn write(&self, out: &mut Vec<u8>) {

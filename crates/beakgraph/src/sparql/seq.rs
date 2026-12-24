@@ -708,6 +708,7 @@ impl Dataset<'_> {
                         continue;
                     }
                     for run in 0..=longest {
+                        super::limits::step();
                         let mut placed = row.clone();
                         if self.bind_run(&mut placed, *v, &elements[pos..pos + run])? {
                             self.solve(pattern, i + 1, elements, pos + run, placed, out)?;
@@ -716,6 +717,7 @@ impl Dataset<'_> {
                     return Ok(());
                 }
                 step => {
+                    super::limits::step();
                     let mut matched = Vec::new();
                     self.match_one(step, &elements[pos], row, &mut matched)?;
                     match matched.len() {

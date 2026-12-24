@@ -24,7 +24,7 @@
 //! endpoint writes without one, and none of it can happen then. A triple term
 //! or a sequence is refused before this is reached.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 
 use super::java::{bucket, prefix_map, string_hash};
@@ -759,18 +759,15 @@ impl<'g> Xml<'g> {
     }
 
     fn w_typed_node_or_description(&mut self, wt: WType, ty: &Term, r: &Term) -> Result<bool> {
-        let mut found: Vec<Option<Stmt>> = Vec::new();
+        // Those of rdf:_1, rdf:_2 and on, as far as there is one of each; the last of two with one number.
+        let mut found: BTreeMap<usize, Stmt> = BTreeMap::new();
         for s in self.properties(r) {
             let ix = ordinal(&s.1)?;
             if ix != 0 {
-                if ix > found.len() {
-                    found.resize(ix, None);
-                }
-                found[ix - 1] = Some(s);
+                found.insert(ix, s);
             }
         }
-        let last = found.iter().position(Option::is_none).unwrap_or(found.len());
-        let li: Vec<Stmt> = found.into_iter().take(last).flatten().collect();
+        let li: Vec<Stmt> = (1..).zip(found).take_while(|(n, (ix, _))| n == ix).map(|(_, (_, s))| s).collect();
         if li.is_empty() && !self.has_properties(r) {
             // Compact: no property left to write.
             self.tab();

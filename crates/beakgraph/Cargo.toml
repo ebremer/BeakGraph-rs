@@ -29,6 +29,8 @@ spareval = { version = "0.2.10", optional = true, features = ["sparql-12", "sep-
 oxsdatatypes = { version = "0.2.5", optional = true }
 # Jena's decimal arithmetic in SPARQL results (num-bigint's own traits).
 num-traits = { version = "0.2", optional = true }
+# REPLACE, as spareval has it, with a bound on what it makes: the version and features spareval brings.
+regex = { version = "1.13.2", optional = true }
 sparesults = { version = "0.3.6", optional = true, features = ["sparql-12"] }
 # The IRI type of spareval's service handlers: a group's rows come from its workers by one.
 oxiri = { version = "0.2.11", optional = true }
@@ -55,7 +57,7 @@ multara-io = { path = "../../../../projects/Multara/common/io", version = "0.0.0
 
 [features]
 oxrdf = ["dep:oxrdf"]
-sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:sparesults", "dep:oxiri", "dep:sparopt", "dep:quick-xml"]
+sparql = ["oxrdf", "dep:spargebra", "dep:spareval", "dep:oxsdatatypes", "dep:num-traits", "dep:sparesults", "dep:oxiri", "dep:sparopt", "dep:regex", "dep:quick-xml"]
 # The SPARQL endpoint and the directory as Linked Web Storage, over HTTP on the standard library.
 endpoint = ["sparql"]
 # https: URLs for remote stores and JSON-LD contexts.

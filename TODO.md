@@ -1379,7 +1379,7 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       that is not finite taken as none; the count taken down in a `Drop`; a panic answered 500, or its
       connection closed if the answer had begun, the request named on standard error; a lock that a
       panic left is taken all the same, in the endpoint, the caches and the remote reads
-- [ ] Queries that hold or compute without limit between two looks at the switch (`sparql/limits.rs`:
+- [x] Queries that hold or compute without limit between two looks at the switch (`sparql/limits.rs`:
       every `LOOK`, 64, terms copied). Found 2026-12-22 while Halcyon bounded the memory of its queries, and
       tried with `-endpoint -timeout 1` on a debug build of 2026-12-20, a store of one triple:
       - `BIND(CONCAT(?a, ?a) AS ?b) BIND(CONCAT(?b, ?b) AS ?c) ...` doubles a string at every second copy,
@@ -1394,8 +1394,16 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
         variable in each (`steps.rs`, `with_steps`)
       And no bound on what a query holds but `Cancellation::after`'s steps: a caller that counts memory
       can only throw the switch from another thread. A check of its own, asked at each step, would do.
-      Halcyon's security review has the first two as its finding 47, open until they are fixed here
-- [ ] Short queries that plan or write without limit, `-timeout` not looked at:
+      Halcyon's security review has the first two as its finding 47, open until they are fixed here.
+      2026-12-23: a term's text is a step for each 64 bytes of it, and no text a query makes is longer
+      than the 256 MiB a store's term may be: past it the query is an error. `REPLACE` is this crate's own
+      (`sparql/steps.rs`), counted and stopped as it writes. Where both sides of a join may give many
+      solutions that bind nothing, one side binds a hidden variable, seen in no answer. The query of
+      triples in memory, a directory's `/rdf`, is evaluated under the same watch (`sparql/plain.rs`).
+      `Cancellation::with_check` is the check of the caller's own, asked on every thread at each look.
+      `tests/sparql_limits.rs`: thirteen such queries stopped within 5 s of the switch, `REPLACE` and
+      the joins answering as before
+- [x] Short queries that plan or write without limit, `-timeout` not looked at:
       - comparisons in one another, `((?a = ?p) = ?p) ...`: each made three copies of
         (`sparql/temporal.rs`, `rewrite`; `sparql/array.rs`, `Equal`, with RDF-array on). 14 deep, 138
         bytes, took 5.6 GB and had not answered after 16 s of a 3 s limit. A comparison's operand that
@@ -1415,10 +1423,31 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       - `0.000...1 / 1` with 160,000 zeros: 13.3 s (`sparql/numeric.rs`, factors taken out one at a time)
       - a sequence pattern with gaps against 120 elements: 4 gaps 0.3 s, 5 gaps 6.7 s, 6 more than 30 s
         (`sparql/seq.rs`, `solve`; no `limits::step`)
-- [ ] `DESCRIBE` is quadratic in what it describes, and outruns `-timeout` (`sparql.rs`, `describe`):
+      2026-12-23, in the same order (`tests/sparql_limits.rs`, `a_short_query_is_planned_in_a_short_time`):
+      an operand that is a comparison, or what a function gives that gives no date, is not compared as
+      one; within an `IF`, where it may be, up to a million expressions are copied and past that the query
+      is refused. `reuse` gives up past 256 KB. The ordinals are kept sorted. Groups in one another past
+      17 levels, a third of a second to plan, are refused (`sparql/depth.rs`, `optimizing`). A query with
+      many `!(` in one another is read first with a `-` for each, which is as wrong where it is wrong
+      (`sparql/syntax.rs`, `signed`). What is the same in every graph, a `GRAPH` in a `GRAPH ?g` first of
+      all, is made once and joined, once they come to 4,096 patterns, and past 524,288 patterns the query
+      is refused (`sparql/scope.rs`, `apart`). Factors are divided out by powers. A step for each place
+      a gap may end
+- [x] `DESCRIBE` is quadratic in what it describes, and outruns `-timeout` (`sparql.rs`, `describe`):
       `described.contains(term)` for each solution. 15,000, 30,000 and 60,000 resources: 0.8, 2.7 and
       11.5 s; with `-timeout 3` its 503 came after 12.1 s. `held.insert` already says whether a term is new.
-      The loop over the described never looks at the switch: a `limits::step` in it
+      The loop over the described never looks at the switch: a `limits::step` in it. 2026-12-23: both;
+      60,000 resources in 0.6 s, from 11.1 s
+- [ ] A query at an endpoint, or of the command line, has a time limit and none on what it holds. Found
+      2026-12-23, by the code: many rows of long texts, a `CONCAT` of many long arguments, a `GROUP_CONCAT`,
+      an `ORDER BY` over a product: each looks at the switch, and until its time is up may fill memory.
+      `Cancellation::with_check` lets one who meters its allocator stop it, as Halcyon does
+      (`halcyon-query/src/memory.rs`); the endpoint and the command line could, with an option for how much
+- [ ] `REPLACE` reads its replacement as Rust's `regex` does, the reference as Java's. Found 2026-12-23, the
+      same before: of `REPLACE("abab", "(a)", ...)`, `"$1x"` is `axbaxb` there and `bb` here (a group named
+      `1x`), `"$12"` `a2ba2b` and `bb`, `"\\$1x"` `$1xb$1xb` and `\b\b`; `"$2x"`, `"$$x"`, `"x$"` and
+      `"${1}x"` are errors there and text here. A pattern that matches nothing, `"z*"` by `"-"`: `-abab`
+      there, `-a-b-a-b-` here. `sparql/steps.rs`, `replace`, is ours now and can do as Java does
 - [ ] A graph answer with many values on one subject and predicate is quadratic, after the time limit
       has ended: 10,000 and 20,000 values 2.3 and 6.2 s as RDF/XML (`export/rdfxml.rs`, `next_property`,
       `infinite`), 8.4 s and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples
@@ -1448,13 +1477,16 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       also replaces a source of that name beside the store (`data.h5` as TTL, `data.ttl`): say so, or refuse.
       2026-12-22: the second is told as failed, exit 2. A file that is there is replaced, as the
       reference replaces it, so that its scripts run here, with a warning before
-- [ ] A Zarr store is replaced by removing it, then renaming the new one (`container/zarr/writer.rs:243`):
+- [x] A Zarr store is replaced by removing it, then renaming the new one (`container/zarr/writer.rs:243`):
       stopped between the two, there is none at its place, only the `.tmp` (by the code). Rename the old one
-      aside, the new one in, then remove the old
-- [ ] Two builds with the disk engine can share a workspace (`writer/spill.rs`, `Workspace::create`: named
+      aside, the new one in, then remove the old. 2026-12-23: so (`replace_directory`), and the old one put
+      back where the new one cannot be moved. Stopped between the two renames, a moment and no longer the
+      time a store takes to remove, both are there, `.old` and `.tmp`. What came to be there during the
+      build and is no Zarr store is left, the new store kept as `.tmp`: before, it was removed
+- [x] Two builds with the disk engine can share a workspace (`writer/spill.rs`, `Workspace::create`: named
       by process id and a count, `create_dir_all` content with one that is there): two containers, the
       tool process 1 in each, on one mounted directory (by the code). `create_dir`, and the next name if
-      one is taken
+      one is taken. 2026-12-23: so
 
 **The endpoint, otherwise**
 

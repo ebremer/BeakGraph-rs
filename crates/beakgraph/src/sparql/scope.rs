@@ -147,8 +147,16 @@ pub(super) fn with_bnode(evaluator: QueryEvaluator) -> QueryEvaluator {
 /// otherwise than SPARQL into a union over `names`, the dataset's named
 /// graphs (see the module's documentation); and a `GRAPH <g> { P }` whose
 /// `P` gives solutions without triples into nothing, when `is_graph` says the
-/// dataset has no graph `<g>`.
-pub(super) fn graphs(query: &mut Query, names: &[ox::NamedNode], is_graph: &dyn Fn(&ox::NamedNode) -> bool) {
+/// dataset has no graph `<g>`. An error where that would make more than
+/// [`PATTERNS`] patterns: one within another is made as often as there are
+/// graphs, for each of them.
+pub(super) fn graphs(query: &mut Query, names: &[ox::NamedNode], is_graph: &dyn Fn(&ox::NamedNode) -> bool) -> crate::Result<()> {
+    graphs_past(SMALL, query, names, is_graph)
+}
+
+/// [`graphs`], a `GRAPH ?g` made into more than `small` patterns taken [`apart`].
+fn graphs_past(small: usize, query: &mut Query, names: &[ox::NamedNode], is_graph: &dyn Fn(&ox::NamedNode) -> bool) -> crate::Result<()> {
+    let mut made = 0usize;
     walk::patterns(walk::pattern_of(query), &mut |p| {
         if let GraphPattern::Graph { name: NamedNodePattern::NamedNode(name), inner } = p {
             if blind(inner) && !is_graph(name) {
@@ -157,24 +165,132 @@ pub(super) fn graphs(query: &mut Query, names: &[ox::NamedNode], is_graph: &dyn 
             return;
         }
         let GraphPattern::Graph { name: NamedNodePattern::Variable(g), inner } = p else { return };
-        if !blind(inner) && !walk::mentions(inner, g) {
+        if made > PATTERNS || (!blind(inner) && !walk::mentions(inner, g)) {
             return;
         }
         let g = g.clone();
         let mut inner = std::mem::replace(&mut **inner, GraphPattern::Bgp { patterns: Vec::new() });
-        super::limits::copying(walk::size(&mut inner), names.len());
-        let branches: Vec<_> = names
-            .iter()
-            .map(|name| GraphPattern::Join {
-                left: Box::new(GraphPattern::Values {
-                    variables: vec![g.clone()],
-                    bindings: vec![vec![Some(GroundTerm::NamedNode(name.clone()))]],
-                }),
-                right: Box::new(GraphPattern::Graph { name: NamedNodePattern::NamedNode(name.clone()), inner: Box::new(inner.clone()) }),
-            })
-            .collect();
-        *p = union(branches).unwrap_or(GraphPattern::Values { variables: vec![g], bindings: Vec::new() });
+        let small = walk::size(&mut inner).saturating_mul(names.len()) <= small;
+        *p = if small { in_each(&g, inner, names, &mut made) } else { apart(&g, inner, names, &mut made) };
     });
+    if made > PATTERNS {
+        return Err(crate::Error::Query(format!(
+            "the query is too long to evaluate: its GRAPH ?g within one another are {made} patterns or more over {} graphs",
+            names.len()
+        )));
+    }
+    Ok(())
+}
+
+/// The patterns [`graphs`] may make of a query's. The evaluator plans each,
+/// which no switch stops.
+const PATTERNS: usize = 1 << 19;
+
+/// The patterns a `GRAPH ?g` may be made into as it is written, before what in
+/// it no graph changes is taken out ([`apart`]).
+const SMALL: usize = 1 << 12;
+
+/// `GRAPH ?g { inner }` as the union of `inner` in each graph of `names`,
+/// joined with its name; how many patterns that is added to `made`, and none
+/// of them made past [`PATTERNS`].
+fn in_each(g: &Variable, mut inner: GraphPattern, names: &[ox::NamedNode], made: &mut usize) -> GraphPattern {
+    let size = walk::size(&mut inner);
+    *made = made.saturating_add(size.saturating_mul(names.len()));
+    let nothing = || GraphPattern::Values { variables: vec![g.clone()], bindings: Vec::new() };
+    if *made > PATTERNS {
+        return nothing();
+    }
+    super::limits::copying(size, names.len());
+    let branches = names.iter().map(|name| GraphPattern::Join {
+        left: Box::new(named(g, std::slice::from_ref(name))),
+        right: Box::new(GraphPattern::Graph { name: NamedNodePattern::NamedNode(name.clone()), inner: Box::new(inner.clone()) }),
+    });
+    union(branches.collect()).unwrap_or_else(nothing)
+}
+
+/// `VALUES ?g` of `names`.
+fn named(g: &Variable, names: &[ox::NamedNode]) -> GraphPattern {
+    let bindings = names.iter().map(|name| vec![Some(GroundTerm::NamedNode(name.clone()))]).collect();
+    GraphPattern::Values { variables: vec![g.clone()], bindings }
+}
+
+/// `GRAPH ?g { inner }` with what is the same in every graph, a `GRAPH` in it
+/// first of all, once and beside it: `GRAPH ?g { A GRAPH ?h { B } }` is
+/// `GRAPH ?g { A }` joined with `GRAPH ?h { B }`, which over 300 graphs is
+/// not made 300 times, each of them 300 patterns.
+fn apart(g: &Variable, inner: GraphPattern, names: &[ox::NamedNode], made: &mut usize) -> GraphPattern {
+    // Read where `?g` is bound, where it was not: only what does not name it.
+    let free = |e: &Expression| {
+        let mut named = reads(e);
+        walk::expression_variables(e, &mut |v| named |= v == g);
+        !named
+    };
+    let beside = |p: &GraphPattern| anywhere(p) && !walk::mentions(p, g);
+    match inner {
+        p if anywhere(&p) => GraphPattern::Join { left: Box::new(named(g, names)), right: Box::new(p) },
+        GraphPattern::Join { left, right } if anywhere(&right) => {
+            GraphPattern::Join { left: Box::new(apart(g, *left, names, made)), right }
+        }
+        GraphPattern::Join { left, right } if anywhere(&left) => {
+            GraphPattern::Join { left, right: Box::new(apart(g, *right, names, made)) }
+        }
+        GraphPattern::LeftJoin { left, right, expression } if beside(&right) && expression.as_ref().is_none_or(free) => {
+            GraphPattern::LeftJoin { left: Box::new(apart(g, *left, names, made)), right, expression }
+        }
+        GraphPattern::Minus { left, right } if beside(&right) => {
+            GraphPattern::Minus { left: Box::new(apart(g, *left, names, made)), right }
+        }
+        GraphPattern::Filter { expr, inner } if free(&expr) => {
+            GraphPattern::Filter { expr, inner: Box::new(apart(g, *inner, names, made)) }
+        }
+        GraphPattern::Extend { inner, variable, expression } if variable != *g && free(&expression) => {
+            GraphPattern::Extend { inner: Box::new(apart(g, *inner, names, made)), variable, expression }
+        }
+        inner if !blind(&inner) && !walk::mentions(&inner, g) => {
+            GraphPattern::Graph { name: NamedNodePattern::Variable(g.clone()), inner: Box::new(inner) }
+        }
+        inner => in_each(g, inner, names, made),
+    }
+}
+
+/// Whether `p` gives the same in every graph: each triple it reads is in a
+/// `GRAPH` of its own, and it makes nothing that is new each time it is made.
+fn anywhere(p: &GraphPattern) -> bool {
+    let all = |e: &Expression| !reads(e) && !makes_new(e);
+    match p {
+        GraphPattern::Bgp { patterns } => patterns.is_empty(),
+        GraphPattern::Path { .. } => false,
+        GraphPattern::Values { .. } | GraphPattern::Graph { .. } => true,
+        GraphPattern::Join { left, right }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right } => anywhere(left) && anywhere(right),
+        GraphPattern::LeftJoin { left, right, expression } => anywhere(left) && anywhere(right) && expression.as_ref().is_none_or(all),
+        GraphPattern::Filter { expr, inner } => anywhere(inner) && all(expr),
+        GraphPattern::Extend { inner, expression, .. } => anywhere(inner) && all(expression),
+        // A subquery is left as it is written.
+        _ => false,
+    }
+}
+
+/// Whether `e` calls what gives another value each time: a graph's is not the next one's.
+fn makes_new(e: &Expression) -> bool {
+    let mut found = false;
+    walk::expressions(&mut e.clone(), &mut |e| {
+        found |= match e {
+            Expression::FunctionCall(Function::Rand | Function::Uuid | Function::StrUuid | Function::BNode, _) => true,
+            Expression::FunctionCall(Function::Custom(f), _) => f.as_str() == BNODE,
+            _ => false,
+        };
+    });
+    found
+}
+
+/// Whether `e` reads triples: it holds an `EXISTS`.
+fn reads(e: &Expression) -> bool {
+    let mut found = false;
+    walk::exists(&mut e.clone(), &mut |_| found = true);
+    found
 }
 
 /// The union of `branches`, in their order, no deeper than it must be: one
@@ -234,5 +350,94 @@ fn blind_expression(e: &Expression) -> bool {
         Expression::If(a, b, c) => blind_expression(a) || blind_expression(b) || blind_expression(c),
         Expression::Coalesce(list) | Expression::FunctionCall(_, list) => list.iter().any(blind_expression),
         Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use spareval::{QueryEvaluator, QueryResults};
+    use spargebra::SparqlParser;
+
+    use super::*;
+
+    /// What is taken out of a `GRAPH ?g` and put beside it gives the answers
+    /// it gives in each graph.
+    #[test]
+    fn a_graph_taken_apart_gives_what_it_gives_in_each() {
+        let iri = |s: &str| ox::NamedNode::new_unchecked(format!("urn:{s}"));
+        let mut data = ox::Dataset::new();
+        for (s, p, o, g) in [
+            ("a", "p", "b", "g1"),
+            ("b", "p", "c", "g1"),
+            ("a", "q", "g2", "g1"),
+            ("b", "p", "c", "g2"),
+            ("c", "q", "a", "g2"),
+            ("c", "p", "a", "g3"),
+            ("a", "p", "g1", "g3"),
+        ] {
+            data.insert(&ox::Quad::new(iri(s), iri(p), iri(o), iri(g)));
+        }
+        let names = ["g1", "g2", "g3"].map(iri);
+        let solutions = |small: usize, text: &str| {
+            let mut query = SparqlParser::new().parse_query(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            graphs_past(small, &mut query, &names, &|g| names.contains(g)).unwrap();
+            let size = walk::size(walk::pattern_of(&mut query));
+            let QueryResults::Solutions(rows) = QueryEvaluator::new().prepare(&query).execute(&data).unwrap() else { panic!("a SELECT") };
+            let mut rows: Vec<String> = rows
+                .map(|row| {
+                    let row = row.unwrap();
+                    let mut row: Vec<String> = row.iter().map(|(v, t)| format!("{v}={t}")).collect();
+                    row.sort();
+                    row.join(" ")
+                })
+                .collect();
+            rows.sort();
+            (rows, size)
+        };
+        for inner in [
+            "GRAPH ?h { ?s <urn:p> ?o }",
+            "GRAPH ?g { ?s <urn:p> ?o }",
+            "GRAPH ?g { GRAPH ?g { ?s <urn:q> ?o } }",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z MINUS { ?z <urn:q> ?y } }",
+            "?s <urn:p> ?o GRAPH ?g { ?o ?q ?z MINUS { ?z <urn:q> ?y } }",
+            "GRAPH ?h { ?o ?q ?z } ?s <urn:p> ?o",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z } FILTER(?z != ?s)",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z } FILTER(!BOUND(?g))",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z } FILTER EXISTS { ?z <urn:p> ?s }",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z } BIND(STR(?z) AS ?n)",
+            "?s <urn:p> ?o GRAPH ?h { ?o <urn:p> ?z } BIND(COALESCE(?g, 1) AS ?n)",
+            "?s <urn:p> ?o OPTIONAL { GRAPH ?h { ?o <urn:q> ?z } FILTER(?s != ?z) }",
+            "?s <urn:p> ?o OPTIONAL { GRAPH ?h { ?o <urn:q> ?g } }",
+            "?s <urn:p> ?o OPTIONAL { GRAPH ?h { ?o <urn:q> ?z } FILTER(BOUND(?g)) }",
+            "?s <urn:p> ?o MINUS { GRAPH ?h { ?o <urn:q> ?z } }",
+            "?s <urn:p> ?o MINUS { GRAPH ?g { ?o <urn:q> ?z } }",
+            "?s <urn:p> ?o MINUS { GRAPH ?g { ?x <urn:q> ?z } }",
+            "{ ?s <urn:p> ?o } UNION { GRAPH ?h { ?s <urn:q> ?o } }",
+            "{ GRAPH ?g { ?s <urn:p> ?o } } UNION { GRAPH ?h { ?s <urn:q> ?o } }",
+            "?s <urn:q> ?g GRAPH ?h { ?o <urn:p> ?z }",
+            "VALUES ?s { <urn:a> UNDEF } GRAPH ?h { ?s <urn:p> ?z }",
+            "?s <urn:p> ?o { SELECT ?o { GRAPH ?h { ?o <urn:p> ?z } } }",
+            "GRAPH <urn:g2> { ?s <urn:p> ?o } GRAPH <urn:none> { ?a <urn:p> ?b }",
+            "",
+        ] {
+            let text = format!("SELECT * {{ GRAPH ?g {{ {inner} }} }}");
+            let ((each, _), (apart, _)) = (solutions(usize::MAX, &text), solutions(0, &text));
+            assert_eq!(apart, each, "{inner}");
+        }
+        // What is new each time is new in each graph, and in each solution.
+        for (inner, new) in [
+            ("BIND(STRUUID() AS ?x)", 3),
+            ("{ BIND(STRUUID() AS ?x) } GRAPH ?h { ?s <urn:q> ?o }", 3),
+            ("?s <urn:p> ?o GRAPH <urn:g1> { ?a <urn:q> ?b } BIND(STRUUID() AS ?x)", 5),
+        ] {
+            let text = format!("SELECT DISTINCT ?x {{ GRAPH ?g {{ {inner} }} }}");
+            assert_eq!((solutions(usize::MAX, &text).0.len(), solutions(0, &text).0.len()), (new, new), "{inner}");
+        }
+        // One within another is made once, not three times.
+        let deep =
+            |n: usize| format!("SELECT * {{ {}?s ?p ?o MINUS {{ ?s <urn:q> ?o }}{} }}", "GRAPH ?g { ?s ?p ?o . ".repeat(n), " }".repeat(n));
+        let ((each, larger), (apart, smaller)) = (solutions(usize::MAX, &deep(5)), solutions(0, &deep(5)));
+        assert!(apart == each && !each.is_empty() && smaller * 10 < larger, "{smaller} {larger}");
+        assert!(graphs_past(SMALL, &mut SparqlParser::new().parse_query(&deep(200)).unwrap(), &names, &|_| true).is_ok());
     }
 }

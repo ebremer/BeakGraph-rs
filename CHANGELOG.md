@@ -19,7 +19,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   one solution to another is a step, and so is a pattern the planner visits; one it copies, as `GRAPH
   ?g` is made into each named graph, is many, since four of those in one another took 64 GB. Every 64
   steps the switch is looked at. The workers of a split query stop too; only the steps of the thread that asks
-  are counted. No query timed was slower.
+  are counted. No query timed was slower. A long text is a step for each 64 bytes of it.
+- `sparql::Cancellation::with_check`: a check of the caller's own, asked wherever the switch is looked at,
+  on every thread of the evaluation, which throws it by saying so: for a bound only the caller can tell,
+  such as the memory its allocator has given.
 - `BeakGraph::open_blocks`: an HDF5 store read in place through blocks the caller gives
   (`beakgraph::Blocks`: the length, the blocks' size, a block by its index), for bytes that are neither
   a path nor a URL - behind a server's own storage, with its access checks. It takes the path of a
@@ -111,6 +114,27 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- Queries that ran on past their time limit, or filled memory before it was looked at:
+  - `CONCAT` of a text with itself again and again, and one `REPLACE` that makes a long text of a short
+    one. No text a query makes is longer than the 256 MiB a store's term may be: past it, an error;
+  - joins of solutions that bind nothing (`VALUES ?v { UNDEF ... }`, `{} UNION {}`);
+  - comparisons within one another, `((?a = ?p) = ?p) ...`: 14 took 5.6 GB. Where they are within an `IF`,
+    very many are refused;
+  - `SELECT (?a + ?a AS ?b) (?b + ?b AS ?c) ...` that does not parse, and a query that is wrong within
+    `!(` in one another: read for a time that doubled with each, before any limit began;
+  - sub-selects with a `GROUP BY` within one another: each doubles the time to plan. More than 17 are
+    refused;
+  - `GRAPH ?g` within one another: what is the same in every graph is made once, not for each, and past
+    half a million patterns the query is refused. Before, 25 of them took more than 7 GB;
+  - the quotient of a decimal with very many zeros, and a sequence pattern with many gaps.
+- `DESCRIBE` took a time quadratic in what it describes, and did not look at its time limit while it read
+  that: 60,000 resources in 0.6 s, from 11.1 s.
+- `rdf:_40000000` in a graph answered or exported as RDF/XML took 6.4 GB.
+- A Zarr store that is replaced is moved aside, and removed once the new one is in its place: stopped
+  while the old one was removed, there was none. What came to be at the destination during the build and
+  is no Zarr store is left as it is.
+- Two builds of the disk engine never share a workspace, where two processes of one id - each the first
+  of its container - build in one directory.
 - A query cancelled, timed out, or whose remote store stopped being served, while its rows came from
   workers never returned: a group waited for rows no worker would send, and at an endpoint kept its
   connection's place for good; a sorted answer over a product computed on. It ends with the error, its

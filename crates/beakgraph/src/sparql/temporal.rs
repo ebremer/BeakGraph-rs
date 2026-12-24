@@ -42,7 +42,7 @@ use super::walk;
 use crate::order::temporal::{Calendar, CalendarKind, Duration, Relation};
 use crate::order::{Value, typed_value_of};
 
-/// Whether both arguments are dates, times or durations Jena reads.
+/// Whether both arguments are dates, times or durations Jena reads. The other functions here begin with it.
 const TEMPORAL: &str = "urn:x-beakgraph:temporal";
 /// Whether the first argument is one and so is one of the others (`IN`).
 const TEMPORAL_IN: &str = "urn:x-beakgraph:temporal-in";
@@ -268,17 +268,21 @@ fn same_value_as_term(a: &Temporal, at: &ox::Term, b: &Operand) -> Option<bool> 
 }
 
 /// Rewrites the comparisons of `query` (see the module's documentation);
-/// says whether it rewrote one.
-pub(super) fn query(query: &mut Query) -> bool {
+/// says whether it rewrote one. An error where they are so many within one
+/// another that it would not end.
+pub(super) fn query(query: &mut Query) -> crate::Result<bool> {
     let mut any = false;
+    let mut copies = walk::Copies::of_a_query();
+    let mut refused = false;
     walk::patterns(walk::pattern_of(query), &mut |p| {
-        walk::own_expressions(p, &mut |e| walk::expressions(e, &mut |e| rewrite(e, &mut any)))
+        walk::own_expressions(p, &mut |e| walk::expressions(e, &mut |e| refused |= !refused && !rewrite(e, &mut any, &mut copies)))
     });
-    any
+    if refused { Err(walk::Copies::refused()) } else { Ok(any) }
 }
 
-/// Whether `e` is a constant that is not a date, time or duration Jena
-/// reads: it cannot meet a pair of them.
+/// Whether `e` is no date, time or duration Jena reads, whatever its
+/// variables are - another constant, a comparison, what a function gives that
+/// gives none: it cannot meet a pair of them.
 fn never_temporal(e: &Expression) -> bool {
     match e {
         Expression::NamedNode(_) => true,
@@ -286,6 +290,22 @@ fn never_temporal(e: &Expression) -> bool {
             let t: ox::Term = l.clone().into();
             Temporal::of(&t).is_none()
         }
+        Expression::Or(..)
+        | Expression::And(..)
+        | Expression::Equal(..)
+        | Expression::SameTerm(..)
+        | Expression::Greater(..)
+        | Expression::GreaterOrEqual(..)
+        | Expression::Less(..)
+        | Expression::LessOrEqual(..)
+        | Expression::In(..)
+        | Expression::Not(_)
+        | Expression::Exists(_)
+        | Expression::Bound(_) => true,
+        // A comparison rewritten is one of these, of comparisons.
+        Expression::If(_, then, otherwise) => never_temporal(then) && never_temporal(otherwise),
+        Expression::FunctionCall(Function::Custom(f), _) => f.as_str().starts_with(TEMPORAL),
+        Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,
     }
 }
@@ -294,8 +314,8 @@ fn call(name: &str, args: Vec<Expression>) -> Expression {
     Expression::FunctionCall(Function::Custom(NamedNode::new_unchecked(name)), args)
 }
 
-/// Rewrites `e`, if it is a comparison.
-fn rewrite(e: &mut Expression, any: &mut bool) {
+/// Rewrites `e`, if it is a comparison; says whether there was room to.
+fn rewrite(e: &mut Expression, any: &mut bool, copies: &mut walk::Copies) -> bool {
     let (name, a, b) = match e {
         Expression::Equal(a, b) => (EQUAL, a, b),
         Expression::Less(a, b) => (LESS, a, b),
@@ -304,24 +324,31 @@ fn rewrite(e: &mut Expression, any: &mut bool) {
         Expression::GreaterOrEqual(a, b) => (GREATER_OR_EQUAL, a, b),
         Expression::In(a, list) => {
             if never_temporal(a) || list.iter().all(never_temporal) {
-                return;
+                return true;
+            }
+            if !copies.take(a) || !list.iter_mut().all(|e| copies.take(e)) {
+                return false;
             }
             let mut args = vec![operand(a)];
             args.extend(list.iter().map(operand));
             let original = std::mem::replace(e, Expression::Literal(Literal::from(false)));
             *e = Expression::If(Box::new(call(TEMPORAL_IN, args.clone())), Box::new(call(IN, args)), Box::new(original));
             *any = true;
-            return;
+            return true;
         }
-        _ => return,
+        _ => return true,
     };
     if never_temporal(a) || never_temporal(b) || impure(a) || impure(b) {
-        return;
+        return true;
+    }
+    if !copies.take(a) || !copies.take(b) {
+        return false;
     }
     let args = vec![operand(a), operand(b)];
     let original = std::mem::replace(e, Expression::Literal(Literal::from(false)));
     *e = Expression::If(Box::new(call(TEMPORAL, args.clone())), Box::new(call(name, args)), Box::new(original));
     *any = true;
+    true
 }
 
 /// Whether evaluating `e` twice could give two values, or cost much.
