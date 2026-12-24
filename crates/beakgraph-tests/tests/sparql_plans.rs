@@ -1521,3 +1521,45 @@ fn an_optional_that_begins_a_group_is_looked_up_for_a_few_rows() {
     }
     assert!(plan(hashed).contains("HashBuild"), "{}", plan(hashed));
 }
+
+#[test]
+fn a_filter_waits_for_a_variable_a_bind_or_a_subquery_leaves_unbound() {
+    holds(
+        "unbound",
+        &[
+            ("BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 5)", &["5 x"]),
+            ("BIND(1/0 AS ?a) ?t :w ?a FILTER(BOUND(?a))", &["1 y", "2 z", "3 t", "3 y", "5 x"]),
+            ("BIND(1/0 AS ?a) ?t :w ?a FILTER(!BOUND(?a))", &[]),
+            ("BIND(1/0 AS ?a) BIND(COALESCE(?a, :x) AS ?b) ?b :w ?a FILTER(?a = 5)", &["5 x"]),
+            ("GRAPH ?g { BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 1) }", &["1 g1 y", "1 g2 y"]),
+            // It has a value in one row and none in the other.
+            ("?s :r ?u BIND(?u + 2 AS ?a) ?t :w ?a FILTER(?a < 5)", &["1 z y x", "2 z z x", "3 z t x", "3 z y x"]),
+            ("?s :r ?u BIND(?u + 2 AS ?a) ?t :w ?a FILTER(?a > 4)", &["5 x x 3", "5 z x x"]),
+            ("?s :w ?n BIND(?n / 0 AS ?a) OPTIONAL { ?s :r ?a } FILTER(BOUND(?a))", &["3 5 x", "x 2 z"]),
+            // What a subquery selects, or groups by.
+            ("{ SELECT ?a { :t :q ?x } } ?t :w ?a FILTER(?a = 5 || ?a = 1)", &["1 y -", "5 x -"]),
+            ("{ SELECT ?s ?t { ?s :r ?n OPTIONAL { ?s :q ?t } } } ?t :w ?a FILTER(?t = :x)", &["5 - z x"]),
+            ("{ SELECT ?t (COUNT(*) AS ?c) { ?s :w ?n } GROUP BY ?t } ?s :q ?t FILTER(?t = :x)", &["5 - y x"]),
+            ("?s :w 3 { SELECT ?t (COUNT(*) AS ?c) { ?s :w ?n } GROUP BY ?t } ?s :q ?t FILTER EXISTS { ?t :w 5 }", &["5 - y x"]),
+        ],
+    );
+}
+
+#[test]
+fn a_bind_in_a_group_is_joined_with_the_value_a_row_has() {
+    holds(
+        "bind",
+        &[
+            ("VALUES ?s { :t } { BIND(:y AS ?s) ?t :q ?s }", &[]),
+            ("VALUES ?s { :y } { BIND(:y AS ?s) ?t :q ?s }", &["y x"]),
+            ("?s :w 2 OPTIONAL { ?t :r ?a BIND(:z AS ?s) }", &["3 z x", "x z z"]),
+            ("?s :w 2 OPTIONAL { ?t :r ?a BIND(:y AS ?s) }", &["- z -"]),
+            ("?s :w 3 { BIND(:y AS ?s) ?s :q ?n } UNION { ?s :r ?n }", &["x y", "z y"]),
+            ("GRAPH ?g { ?s :w 3 { BIND(:y AS ?s) ?s :q ?n } }", &["g1 x y", "g1 z y"]),
+            // It reads what its own group has by then.
+            ("?s :r ?n OPTIONAL { BIND(COALESCE(?s, :t) AS ?b) ?s :w ?a }", &["2 t x z", "5 t 3 x"]),
+            ("?s :r ?n OPTIONAL { ?s :w ?a BIND(COALESCE(?s, :t) AS ?b) }", &["2 z x z", "5 x 3 x"]),
+            ("?s :r ?n { SELECT ?s ?b { BIND(COALESCE(?s, :t) AS ?b) ?s :w ?a } }", &["- t 3 x", "- t x z"]),
+        ],
+    );
+}

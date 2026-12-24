@@ -667,12 +667,36 @@ impl<'d, 'a> Planner<'d, 'a> {
                     let mut conjuncts = Vec::new();
                     conjuncts_of(expr, &mut conjuncts);
                     let late = bound_late(inner);
-                    let (waiting, conjuncts): (Vec<Expression>, Vec<Expression>) = conjuncts.into_iter().partition(|e| {
-                        let mut read = HashSet::new();
-                        expression_vars(e, true, &mut read);
-                        !read.is_disjoint(&late)
-                    });
+                    // One that reads a variable that may have no value where Jena places it is of
+                    // the whole group's rows; there, it leaves out the rows that have one it is not
+                    // true of, which no later part changes.
+                    let (mut waiting, mut early) = (Vec::new(), Vec::new());
+                    let conjuncts = conjuncts
+                        .into_iter()
+                        .filter_map(|e| {
+                            let mut read = HashSet::new();
+                            expression_vars(&e, true, &mut read);
+                            let mut unsure: Vec<Variable> = read.intersection(&late).cloned().collect();
+                            if unsure.is_empty() {
+                                return Some(e);
+                            }
+                            waiting.push(e.clone());
+                            let mut matches = false;
+                            walk::exists(&mut e.clone(), &mut |_| matches = true);
+                            if matches || !stable(&e) {
+                                return None;
+                            }
+                            unsure.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+                            let e = unsure.into_iter().fold(e, |e, v| {
+                                let unbound = Expression::Not(Box::new(Expression::Bound(v)));
+                                Expression::Or(Box::new(unbound), Box::new(e))
+                            });
+                            early.push(e.clone());
+                            Some(e)
+                        })
+                        .collect();
                     let (placed, mut unplaced) = place(conjuncts, std::mem::take(&mut **inner));
+                    unplaced.retain(|e| !early.contains(e));
                     unplaced.extend(waiting);
                     // What stays here: the conjuncts not placed, and those placed over the
                     // pattern itself (over a `BIND`, a `VALUES`), placed already.
@@ -1563,17 +1587,24 @@ fn place(conjuncts: Vec<Expression>, p: GraphPattern) -> (GraphPattern, Vec<Expr
     }
 }
 
-/// Whether a `BIND` of `e` may leave its variable unbound where the row it is
-/// taken from has a place for it: an empty slot of a sequence, met by a
-/// sequence pattern or an `UNNEST` ([`super::seq::GET`]).
-fn may_be_slot(e: &Expression) -> bool {
-    matches!(e, Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == super::seq::GET)
+/// Whether a `BIND` of `e` gives its variable a value in every row, each of
+/// which has one for the variables in `bound`. An expression that may be an
+/// error does not, nor what may be an empty slot of a sequence.
+fn sure(e: &Expression, bound: &HashSet<Variable>) -> bool {
+    match e {
+        Expression::NamedNode(_) | Expression::Literal(_) | Expression::Bound(_) | Expression::Exists(_) => true,
+        Expression::Variable(v) => bound.contains(v),
+        Expression::Coalesce(list) => list.iter().any(|e| sure(e, bound)),
+        _ => false,
+    }
 }
 
-/// The variables an empty slot in `p`, or an `UNDEF` in a `VALUES`, may leave
-/// unbound for another part of `p` to bind. A filter that reads one is of the
-/// row all of `p` gives (rdf-undef §3): placed after the part that leaves it
-/// so, it would read the variable unbound.
+/// The variables a part of `p` may leave unbound where Jena takes them for
+/// bound, and another part of `p` binds: an empty slot, an `UNDEF` in a
+/// `VALUES`, a `BIND` of an error, what a subquery selects or groups by and
+/// does not bind. A filter that reads one is of the row all of `p` gives
+/// (rdf-undef §3): placed after the part that leaves it so, it would read the
+/// variable unbound.
 fn bound_late(p: &GraphPattern) -> HashSet<Variable> {
     /// How many parts of `p` bind each variable seen outside it, and whether one may leave it unbound.
     fn count(p: &GraphPattern, parts: &mut HashMap<Variable, (u32, bool)>) {
@@ -1613,28 +1644,37 @@ fn bound_late(p: &GraphPattern) -> HashSet<Variable> {
                 count(inner, parts);
             }
             GraphPattern::Extend { inner, variable, expression } => {
-                one(variable);
-                if may_be_slot(expression) {
-                    parts.entry(variable.clone()).or_default().1 = true;
+                let mut bound = HashSet::new();
+                if !matches!(expression, Expression::NamedNode(_) | Expression::Literal(_)) {
+                    certain(inner, &mut bound);
                 }
+                let part = parts.entry(variable.clone()).or_default();
+                *part = (part.0 + 1, part.1 || !sure(expression, &bound));
                 count(inner, parts);
             }
             GraphPattern::Project { inner, variables } => {
-                let mut within = HashMap::new();
+                let (mut within, mut bound) = (HashMap::new(), HashSet::new());
                 count(inner, &mut within);
+                certain(inner, &mut bound);
                 for v in variables {
-                    if let Some((n, slot)) = within.remove(v) {
-                        let whole = parts.entry(v.clone()).or_default();
-                        *whole = (whole.0 + n, whole.1 || slot);
-                    }
+                    let (n, unsure) = within.remove(v).unwrap_or((1, true));
+                    let whole = parts.entry(v.clone()).or_default();
+                    *whole = (whole.0 + n, whole.1 || unsure || !bound.contains(v));
                 }
             }
-            GraphPattern::Group { variables, aggregates, .. } => variables.iter().chain(aggregates.iter().map(|(v, _)| v)).for_each(one),
+            GraphPattern::Group { inner, variables, aggregates } => {
+                let mut bound = HashSet::new();
+                certain(inner, &mut bound);
+                for v in variables.iter().chain(aggregates.iter().map(|(v, _)| v)) {
+                    let part = parts.entry(v.clone()).or_default();
+                    *part = (part.0 + 1, part.1 || !bound.contains(v));
+                }
+            }
         }
     }
     let mut parts = HashMap::new();
     count(p, &mut parts);
-    parts.into_iter().filter(|(_, (n, slot))| *n > 1 && *slot).map(|(v, _)| v).collect()
+    parts.into_iter().filter(|(_, (n, unsure))| *n > 1 && *unsure).map(|(v, _)| v).collect()
 }
 
 /// `p` with `conjuncts` placed into it, and those left over around it
@@ -1836,6 +1876,9 @@ fn linear_join(left: &GraphPattern, right: &GraphPattern) -> bool {
 /// variable to its right finds no match for the row's value, and gives a row
 /// where on its own it has a match, with another. The sides of a `MINUS` have
 /// the row's values both, and share a variable where on their own they may not.
+/// A `BIND` sets its variable, whatever the row has for it, but that of a
+/// member of a sequence ([`super::seq::GET`]), which is compared with it, and
+/// reads the row's value for a variable that has none yet where it is.
 fn takes(p: &GraphPattern, given: &HashSet<Variable>) -> bool {
     super::limits::step();
     if given.is_empty() {
@@ -1855,8 +1898,12 @@ fn takes(p: &GraphPattern, given: &HashSet<Variable>) -> bool {
     };
     match p {
         GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => true,
-        GraphPattern::Join { left, right } | GraphPattern::Lateral { left, right } | GraphPattern::Union { left, right } => {
-            takes(left, given) && takes(right, given)
+        GraphPattern::Join { left, right } | GraphPattern::Union { left, right } => takes(left, given) && takes(right, given),
+        // The right side has what each row of the left binds from that row.
+        GraphPattern::Lateral { left, right } => {
+            let mut bound = HashSet::new();
+            certain(left, &mut bound);
+            takes(left, given) && takes(right, &given.difference(&bound).cloned().collect())
         }
         GraphPattern::LeftJoin { left, right, expression } => {
             takes(left, given) && takes(right, given) && bound_by(left, right, expression.as_ref())
@@ -1871,9 +1918,13 @@ fn takes(p: &GraphPattern, given: &HashSet<Variable>) -> bool {
             let within = variables.iter().filter(|v| given.contains(*v)).cloned().collect();
             takes(inner, &within)
         }
+        GraphPattern::Extend { inner, variable, expression } => {
+            let member = matches!(expression, Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == super::seq::GET);
+            let own = bound_by(inner, &GraphPattern::default(), Some(expression));
+            own && (member || !given.contains(variable)) && takes(inner, given)
+        }
         GraphPattern::Filter { inner, .. }
         | GraphPattern::Graph { inner, .. }
-        | GraphPattern::Extend { inner, .. }
         | GraphPattern::Group { inner, .. }
         | GraphPattern::Distinct { inner }
         | GraphPattern::Reduced { inner }

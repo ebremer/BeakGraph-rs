@@ -146,6 +146,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - SPARQL: a filter on a variable of a `VALUES` with `UNDEF` is applied to the whole group:
   `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` had no row. The reference has none either; this is SPARQL's
   definition.
+- SPARQL: the same for a variable that a `BIND` of an error, or a subquery that selects or groups by it, leaves
+  without a value and another part of the group gives one: `BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 5)` had no row.
+- SPARQL: a `BIND` in a group, an `OPTIONAL` or a `UNION` is joined with the value a row has for its variable
+  already: `VALUES ?s { :t } { BIND(:y AS ?s) ?t :q ?s }` had a row, with `:y` for the `:t`.
 - SPARQL: `GRAPH ?g { ... }` around a `UNION`, a group in braces or an `OPTIONAL` that is joined on its own gives
   `?g`, and rows of one graph only: `GRAPH ?g { ?s :q ?t { ?t :w ?n } UNION { ?s :r ?n } }` had no `?g` and joined
   what is in one graph with what is in another.

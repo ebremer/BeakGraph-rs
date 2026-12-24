@@ -1814,11 +1814,18 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       it does not select, is another than the one outside, and `sparopt` takes it for bound where the subquery is
       run once a row, so that the filter is applied before the pattern that binds it. Such a variable is given a
       name of its own (`scope::subqueries`), as Jena gives it. Found and fixed 2026-12-24
-- [ ] A filter on the variable of a `BIND` whose expression has no value is applied before a later pattern binds it:
+- [x] A filter on the variable of a `BIND` whose expression has no value is applied before a later pattern binds it:
       `BIND(1/0 AS ?a) ?t :w ?a FILTER(?a = 5)` gives no row, and by the definition one. The reference gives none
       either. To wait for the group, as after an `UNDEF`, would look up more for the many filters on a `BIND` that
       has a value. Found 2026-12-24. The same with a variable a subquery selects or groups by and leaves without a
-      value: `{ SELECT ?t (COUNT(*) AS ?c) { ?s :w ?n } GROUP BY ?t } ?s :q ?t FILTER(?t = :x)`
+      value: `{ SELECT ?t (COUNT(*) AS ?c) { ?s :w ?n } GROUP BY ?t } ?s :q ?t FILTER(?t = :x)`. 2026-12-24: the
+      filter is of the whole group where another part of it may bind the variable. Where Jena applies it, it
+      leaves out the rows that have a value it is not true of, so that no more is looked up for those
+- [x] `VALUES ?s { :t } { BIND(:y AS ?s) ?t :q ?s }` gives a row, and by the definition and the reference none: a
+      `BIND` in a group, an `OPTIONAL` or a side of a `UNION` that is run once a row set its variable whatever the
+      row had for it. Such a group is matched on its own (`takes`). Found and fixed 2026-12-24. Decided with it: a
+      `BIND` before the pattern of its group that binds what it reads, `?s :r ?n OPTIONAL { BIND(COALESCE(?s, :t) AS
+      ?b) ?s :w ?a }`, does not read the row's `?s`, as it does in the reference
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
