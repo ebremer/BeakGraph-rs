@@ -43,8 +43,7 @@
 //! `DESCRIBE` gives them in the order Jena's does. Where they differ:
 //!
 //! - literals of mixed types order otherwise; a decimal is computed with to 18
-//!   digits after its point, but for a division; `DISTINCT` in an aggregate
-//!   other than `COUNT` of a variable tells values apart, and not terms;
+//!   digits after its point, but for a division;
 //! - where Jena is not SPARQL, this module is: `BNODE(str)` is not a new node
 //!   in each expression of a solution, and a zero-length path joins a term
 //!   to itself whether it is in a triple or not;
@@ -59,11 +58,10 @@
 //! sequences, `ORDER BY` in their order; a sequence in a `CONSTRUCT`
 //! template. On or off, a store's sequences are terms a query finds,
 //! compares and orders, and results give them in every format
-//! ([`sequence_of`] reads one back from a solution). Where they differ from
-//! the reference: two are the same by `=` where their elements are equal in
-//! value, there where they are the same terms; `IN` with one is an error;
-//! they come in the store's order, by their elements' values, there by their
-//! lexical forms.
+//! ([`sequence_of`] reads one back from a solution). By `=` and `IN` two are
+//! equal if they are the same terms, and one is unequal to anything else.
+//! Where they differ from the reference: they come in the store's order, by
+//! their elements' values, there by their lexical forms.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -593,7 +591,7 @@ impl BeakGraph {
         let keeps = stored::query(&mut query);
         let numeric = numeric::query(&mut query);
         let mut reads = rewrite::query(&mut query);
-        reads.exact |= keeps || numeric.sum;
+        reads.exact |= keeps.reads || numeric.sum;
         // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
         let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
         let patterns = array::finish(&mut query, sequences)?;
@@ -625,8 +623,16 @@ impl BeakGraph {
                 *dataset.state.spatial.borrow_mut() = spatial::query(&mut query).into_iter().map(|r| (r, None)).collect();
             }
         }
-        let mut recipe =
-            Recipe { reads, sequences, bnode, numeric: numeric.any, replaces, temporal: false, unknown: unknown_functions(&mut query) };
+        let mut recipe = Recipe {
+            reads,
+            sequences,
+            bnode,
+            numeric: numeric.any,
+            concats: keeps.concats,
+            replaces,
+            temporal: false,
+            unknown: unknown_functions(&mut query),
+        };
         let mut evaluator = functions(&dataset, &recipe);
         if !options.plain {
             // A pattern run once a row of what is before it is ordered against that row's values,
@@ -678,6 +684,8 @@ struct Recipe {
     sequences: bool,
     bnode: bool,
     numeric: bool,
+    /// The aggregates `GROUP_CONCAT(DISTINCT ...)`s were made into ([`stored::Uses::concats`]).
+    concats: Vec<String>,
     replaces: bool,
     temporal: bool,
     /// The functions the reference's Jena does not have either.
@@ -693,10 +701,10 @@ fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
     for f in &recipe.unknown {
         evaluator = evaluator.with_custom_function(f.clone(), |_| None);
     }
-    let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
+    let mut evaluator = with_spatial_functions(evaluator);
     if let Some(slot) = &dataset.state.exact {
         evaluator = with_exact_functions(evaluator, slot);
-        evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
+        evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept, &recipe.concats);
     }
     if recipe.numeric {
         evaluator = numeric::with_functions(evaluator, dataset.state.exact.as_ref(), &dataset.state.kept);
@@ -1273,7 +1281,8 @@ type ExactSlot = Arc<Mutex<Option<(ExpressionTerm, ox::Term)>>>;
 fn exact_term(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Term> {
     let last = slot.lock().ok()?;
     let (value, term) = last.as_ref()?;
-    (*value == ExpressionTerm::from(arg.clone())).then(|| term.clone())
+    // Most terms are stored as their values are written, and need no reading again.
+    (term == arg || *value == ExpressionTerm::from(arg.clone())).then(|| term.clone())
 }
 
 /// The stored literal behind `arg`, as [`exact_term`].

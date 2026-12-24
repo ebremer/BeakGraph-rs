@@ -23,7 +23,9 @@
 //! canonical form of a value it parsed, so the functions take each operand as
 //! written: a constant passed under a datatype `spareval` does not parse
 //! ([`AS`]), a variable's term found among those expressions were given last
-//! ([`Recent`]), in the order they were given. A value given is recorded once
+//! ([`Recent`]), in the order they were given. Where each operand is a cast to one
+//! of the types or a constant of one, `op'(a, b)` is all, and reads each once.
+//! A value given is recorded once
 //! a stored term with the term `spareval` hands a function for it and its
 //! value as Jena reads it, so that a call finds it by the term and compares
 //! without reading it again.
@@ -304,9 +306,22 @@ fn never_temporal(e: &Expression) -> bool {
         | Expression::Bound(_) => true,
         // A comparison rewritten is one of these, of comparisons.
         Expression::If(_, then, otherwise) => never_temporal(then) && never_temporal(otherwise),
-        Expression::FunctionCall(Function::Custom(f), _) => f.as_str().starts_with(TEMPORAL) || super::stored::gives_plain(f.as_str()),
+        Expression::Coalesce(list) => list.iter().all(never_temporal),
+        Expression::FunctionCall(Function::Custom(f), _) => {
+            let name = f.as_str();
+            name.starts_with(TEMPORAL) || super::seq::gives_plain(name) || super::stored::gives_plain(name)
+        }
         Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,
+    }
+}
+
+/// Whether `e` gives a date, a time or a duration, or is an error: such a
+/// constant, or a cast to one of their types.
+fn always_temporal(e: &Expression) -> bool {
+    match e {
+        Expression::Literal(l) => Temporal::of(&l.clone().into()).is_some(),
+        e => super::stored::casts_to_temporal(e),
     }
 }
 
@@ -345,6 +360,11 @@ fn rewrite(e: &mut Expression, any: &mut bool, copies: &mut walk::Copies) -> boo
         return false;
     }
     let args = vec![operand(a), operand(b)];
+    if always_temporal(a) && always_temporal(b) {
+        *e = call(name, args);
+        *any = true;
+        return true;
+    }
     let original = std::mem::replace(e, Expression::Literal(Literal::from(false)));
     *e = Expression::If(Box::new(call(TEMPORAL, args.clone())), Box::new(call(name, args)), Box::new(original));
     *any = true;
@@ -396,8 +416,12 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, recent: &Recent) -> Quer
         })
         .with_custom_function(NamedNode::new_unchecked(EQUAL), move |args| {
             let args = as_written(args, &r3, &d3);
-            let (a, b, same) = both(&args)?;
-            boolean(same || a.same_value(b)?)
+            let [a, b] = args.as_slice() else { return None };
+            // A cast may give what is of its type by name alone, `"-044"^^xsd:gYear`: equal to itself.
+            if a.term() == b.term() {
+                return boolean(true);
+            }
+            boolean(a.value()?.same_value(b.value()?)?)
         })
         .with_custom_function(NamedNode::new_unchecked(IN), move |args| {
             // `E_OneOf`: true at the first item equal, else an error if one was, else false.

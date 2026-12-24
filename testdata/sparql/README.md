@@ -18,6 +18,9 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `terms.ttl`, `terms.h5` | one subject with an `xsd:int`, an `xsd:integer` `007`, a decimal, a tagged string and a sequence, and the reference's store from it, with rdf-array on |
 | `terms.rq` | 209 queries over `terms.h5`, answered with rdf-array on: the terms expressions give, written as they were given - signs, `STRDT`, casts, `IF`, `COALESCE`, `OBJECT`, `s[i]`, and what `STR`, `DATATYPE`, `sameTerm`, `SEQ` and the aggregates make of them - and sequences in triple terms: bound, compared, grouped, ordered, taken apart, in a `CONSTRUCT` |
 | `terms.expected.json` | the endpoint's answer to each, in order |
+| `values.ttl`, `values.h5` | subjects with numbers of one value in several forms, literals of every kind a cast takes, sequences, and the reference's store from it, with rdf-array on |
+| `values.rq` | 260 queries over `values.h5`, answered with rdf-array on: sequences and triple terms that hold them compared by `=`, `!=`, `IN` and `NOT IN`, in filters, conditions, `HAVING`; `DISTINCT` in every aggregate; `COUNT` of what errors in some rows; casts to the types derived from `xsd:integer`, to durations, dates and times |
+| `values.expected.json` | the endpoint's answer to each, in order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
 | `make_expected.py` | writes `<set>.expected.json`, or the file named third, from a running endpoint |
@@ -25,9 +28,9 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 
 A block of a query set may open with lines that say how it is checked:
 
-- `#known: <why>` - our answer differs from the reference's for a reason given there (in `sq.rq` two: a
-  zero-length path, where Jena is not SPARQL, and the `COUNT` of an expression that errors; in `terms.rq`
-  16, most of them open items of `TODO.md`, Phase 18). The query is run and
+- `#known: <why>` - our answer differs from the reference's for a reason given there (in `sq.rq` one: a
+  zero-length path, where Jena is not SPARQL; in `terms.rq` 5 and in `values.rq` 11, open items of `TODO.md`,
+  Phase 18, or kept on purpose, as the line says). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#known-order: <why>` (in `order.rq`) - our rows are the reference's, in another order, for a reason
   given there; rows that have come into the reference's order fail the test, so that the line goes.
@@ -42,8 +45,8 @@ Blank nodes are compared without their labels, rows as a multiset unless the que
 v6), and checked again on 2026-12-14 with the v7 reference (the `rdfarray` branch on Jena 6.3.0's
 `rdf-array` fork) serving the same stores: every answer the same, `graphs/` byte for byte, but the
 nested triple-term pattern of five variables, which the main line failed (HTTP 500) and the v7
-reference answers - its answer is the one here now. `terms.expected.json` is the v7 reference's, recorded on
-2026-12-23; nothing else here has a sequence.
+reference answers - its answer is the one here now. `terms.expected.json` and `values.expected.json` are the
+v7 reference's, recorded on 2026-12-23; nothing else here has a sequence.
 
 To rebuild (with that jar as `$JAR`):
 
@@ -54,6 +57,9 @@ python make_expected.py sq.rq http://localhost:18431/rdf/query
 java -jar $JAR -rdfarray true -src terms.ttl -dest terms.h5
 java -jar $JAR -rdfarray true -endpoint terms.h5 -port 18451 &
 python make_expected.py terms.rq http://localhost:18451/rdf/query
+java -jar $JAR -rdfarray true -src values.ttl -dest values.h5
+java -jar $JAR -rdfarray true -endpoint values.h5 -port 18452 &
+python make_expected.py values.rq http://localhost:18452/rdf/query
 java -jar $JAR -endpoint ../export/quads.h5 -port 18432 &
 python make_expected.py relative.rq http://localhost:18432/rdf/query
 python make_expected.py order.rq http://localhost:18431/rdf/query

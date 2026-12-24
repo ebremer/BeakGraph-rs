@@ -21,7 +21,7 @@ use spareval::QuerySolutionIter;
 use super::seq::{sequence_of, spelled};
 use super::{QueryResultsFormat, query_error};
 use crate::Result;
-use crate::term::{Term, XSD_STRING};
+use crate::term::Term;
 
 /// Writes `solutions` in `format`; returns how many there were.
 pub(super) fn write_solutions(solutions: QuerySolutionIter<'_>, format: QueryResultsFormat, out: impl Write) -> Result<u64> {
@@ -384,7 +384,8 @@ fn csv_term(out: &mut String, term: &ox::Term) {
     }
 }
 
-/// A sequence in a CSV cell: IRIs bare, literals' lexical forms quoted.
+/// A sequence in a CSV cell: IRIs bare, literals' lexical forms quoted, with
+/// Turtle's escapes, a triple term as in a cell of its own.
 fn csv_stored(out: &mut String, term: Option<&Term>) {
     match term {
         None => out.push_str("undef"),
@@ -403,12 +404,8 @@ fn csv_stored(out: &mut String, term: Option<&Term>) {
             out.push_str("_:");
             out.push_str(b);
         }
-        Some(Term::Literal(l)) => {
-            out.push('"');
-            out.push_str(l.lexical());
-            out.push('"');
-        }
-        Some(t @ Term::Triple(_)) => out.push_str(&t.to_string()),
+        Some(Term::Literal(l)) => tsv_quoted(out, l.lexical()),
+        Some(Term::Triple(_)) => tsv_stored(out, term),
     }
 }
 
@@ -478,34 +475,20 @@ fn tsv_term(out: &mut String, term: &ox::Term) {
     }
 }
 
-/// A sequence in TSV: its elements in Turtle's full forms, a datatype always written.
+/// A sequence in TSV, as the reference's Turtle formatter has it
+/// (`NodeFormatterBase.formatNodeSeq`): a space inside each parenthesis, none
+/// in an empty one, its elements as in cells of their own.
 fn tsv_stored(out: &mut String, term: Option<&Term>) {
     match term {
         None => out.push_str("undef"),
+        Some(Term::Sequence(elements)) if elements.is_empty() => out.push_str("()"),
         Some(Term::Sequence(elements)) => {
-            out.push('(');
-            for (i, e) in elements.iter().enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
+            out.push_str("( ");
+            for e in elements {
                 tsv_stored(out, e.as_ref());
+                out.push(' ');
             }
             out.push(')');
-        }
-        Some(Term::Literal(l)) => {
-            tsv_quoted(out, l.lexical());
-            if let Some(language) = l.language() {
-                out.push('@');
-                out.push_str(language);
-                if let Some(d) = l.direction() {
-                    out.push_str("--");
-                    out.push_str(d.as_str());
-                }
-            } else if l.datatype() != XSD_STRING {
-                out.push_str("^^<");
-                out.push_str(l.datatype());
-                out.push('>');
-            }
         }
         Some(t) => match spelled(t) {
             Ok(ox) => tsv_term(out, &ox),
@@ -521,6 +504,7 @@ fn tsv_quoted(out: &mut String, s: &str) {
             '\t' => out.push_str("\\t"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            '\u{c}' => out.push_str("\\f"),
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             c => out.push(c),
@@ -600,6 +584,52 @@ mod tests {
             w.serialize_event(e).unwrap();
         }
         w.finish().unwrap()
+    }
+
+    /// The cells of the reference's endpoint, byte for byte (2026-12-23).
+    #[test]
+    fn a_sequence_in_tsv_is_turtle_s() {
+        let xsd = |lexical: &str, local: &str| {
+            let datatype = ox::NamedNode::new_unchecked(format!("http://www.w3.org/2001/XMLSchema#{local}"));
+            Some(Term::from_oxrdf(&ox::Literal::new_typed_literal(lexical, datatype).into()))
+        };
+        let string = |s: &str| Some(Term::from_oxrdf(&ox::Literal::new_simple_literal(s).into()));
+        let one = || Some(Term::Sequence(vec![xsd("1", "integer")]));
+        let written = |term: &Term| {
+            let mut out = String::new();
+            tsv_term(&mut out, &spelled(term).unwrap());
+            out
+        };
+        let tagged = Some(Term::from_oxrdf(&ox::Literal::new_language_tagged_literal_unchecked("a", "en").into()));
+        for (elements, cell) in [
+            (vec![], "()"),
+            (vec![xsd("1", "integer"), None, xsd("3", "integer")], "( 1 undef 3 )"),
+            (vec![xsd("1.5", "decimal"), xsd("2e0", "double"), xsd("true", "boolean")], "( 1.5 2e0 true )"),
+            (vec![string("a\t\"b"), tagged, Some(Term::iri("http://e/x")), one()], r#"( "a\t\"b" "a"@en <http://e/x> ( 1 ) )"#),
+            (
+                vec![xsd("01", "integer"), xsd("+1.0", "decimal"), xsd("1", "double"), xsd("1", "boolean")],
+                r#"( 01 +1.0 "1"^^<http://www.w3.org/2001/XMLSchema#double> "1"^^<http://www.w3.org/2001/XMLSchema#boolean> )"#,
+            ),
+        ] {
+            assert_eq!(written(&Term::Sequence(elements)), cell);
+        }
+        let holding = Term::triple(Term::iri("http://e/a"), Term::iri("http://e/p"), one().unwrap());
+        assert_eq!(written(&holding), "<<( <http://e/a> <http://e/p> ( 1 ) )>>");
+    }
+
+    /// The reference's cells.
+    #[test]
+    fn a_sequence_is_one_field_of_csv() {
+        let literal = |s: &str| Term::from_oxrdf(&ox::Literal::new_simple_literal(s).into());
+        let triple = Term::triple(Term::iri("http://e/a"), Term::iri("http://e/p"), Term::from_oxrdf(&ox::Literal::from(1).into()));
+        let cell = |elements: Vec<Option<Term>>| {
+            let mut out = String::new();
+            csv_term(&mut out, &spelled(&Term::Sequence(elements)).unwrap());
+            out
+        };
+        assert_eq!(cell(vec![Some(literal("a\t\"b")), None]), r#""(""a\t\""b"" undef)""#);
+        assert_eq!(cell(vec![Some(literal("line\nbreak")), Some(literal("back\\slash"))]), r#""(""line\nbreak"" ""back\\slash"")""#);
+        assert_eq!(cell(vec![Some(triple), Some(literal("a,b"))]), r#""(<<( <http://e/a> <http://e/p> 1 )>> ""a,b"")""#);
     }
 
     fn events_term(out: &mut Vec<JsonEvent<'static>>, term: &ox::Term) {

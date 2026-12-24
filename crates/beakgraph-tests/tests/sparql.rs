@@ -203,6 +203,13 @@ fn expressions_give_the_terms_the_reference_gives() {
     against_reference("terms", "sparql/terms.h5", true);
 }
 
+/// Which values are equal, sequences among them, which terms `DISTINCT` tells
+/// apart in an aggregate, what `COUNT` passes over, and what a cast makes.
+#[test]
+fn values_compare_and_are_cast_as_in_the_reference() {
+    against_reference("values", "sparql/values.h5", true);
+}
+
 #[test]
 fn relative_iris_as_the_reference_serves_them() {
     against_reference("relative", "export/quads.h5", false);

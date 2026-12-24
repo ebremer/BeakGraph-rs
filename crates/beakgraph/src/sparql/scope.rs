@@ -77,7 +77,11 @@ pub(super) fn query(query: &mut Query) -> bool {
             }
             GraphPattern::Group { aggregates, .. } => {
                 for (_, a) in aggregates {
-                    if let AggregateExpression::FunctionCall { name: AggregateFunction::GroupConcat { .. }, expr, .. } = a {
+                    if let AggregateExpression::FunctionCall { name: AggregateFunction::GroupConcat { .. }, expr, distinct } = a {
+                        // DISTINCT is of the terms, and `STR` makes one of two: `stored`'s.
+                        if *distinct {
+                            continue;
+                        }
                         let value = std::mem::replace(expr, Expression::Variable(Variable::new_unchecked("_")));
                         *expr = Expression::FunctionCall(Function::Str, vec![value]);
                     }

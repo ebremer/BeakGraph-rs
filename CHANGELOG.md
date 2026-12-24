@@ -142,6 +142,16 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   `xsd:decimal(-1.9e0)` was `-1.899999999999999911`, `xsd:boolean(" 1")` was true. A date-time made by
   `STRDT` or `NOW` is compared by its rules, as a stored one is: one without a timezone against one with is
   undecided within 14 hours, where it was false.
+- SPARQL: `DISTINCT` in an aggregate tells terms apart, as the reference's does, and not values or strings:
+  `SUM(DISTINCT ?v)` of `1`, `01` and `1.0` was 2.0 and is 3.0. `COUNT` of an expression passes over the rows
+  where it is an error; one such row left it without a value.
+- SPARQL: casts to the types derived from `xsd:integer` (`xsd:int`, `xsd:long`, `xsd:unsignedByte` ...), refused
+  before; from one duration type to another by the fields they have, `xsd:dayTimeDuration("P1Y2M3DT4H"^^xsd:duration)`
+  being `P3DT4H`; and to dates and times by the form they are cast from: `24:00:00` stays on its day.
+- SPARQL-array: two sequences are `=` if they are the same terms, as in the reference, and were where their
+  elements were equal in value; a sequence is unequal to anything else, where it was an error, so that
+  `FILTER(?x != 1)`, `NOT IN` and `!(?x = 1)` dropped the rows with one. `IN` takes sequences.
+- SPARQL-array: a sequence in TSV and CSV results is written as the reference writes it, `( 1 2 3 )` in TSV.
 - SPARQL-array: a triple term made in a query may have a sequence as its object: it answered with an
   internal name, as `MAX` and `MIN` of sequences made in the query did. `STR` of one is the reference's.
 - An endpoint gives a client 60 s for the whole of a request, and 30 s to begin one: it had 30 s for each

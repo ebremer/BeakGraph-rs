@@ -20,6 +20,8 @@
 //! single value is that value's term (`AccSum` adds from the second value on:
 //! `SUM` of `"42"^^xsd:int` alone is that literal).
 
+use std::collections::HashSet;
+
 use num_bigint::{BigInt, Sign};
 use num_traits::{Signed, Zero};
 use oxrdf as ox;
@@ -49,6 +51,12 @@ pub(super) const SUM: &str = "urn:x-beakgraph:sum";
 const SUM_OF: &str = "urn:x-beakgraph:sum-of";
 /// The aggregate `AVG` is made into.
 pub(super) const AVG: &str = "urn:x-beakgraph:avg";
+/// `SUM(DISTINCT ?v)` and `AVG(DISTINCT ?v)`: of each term once, as `stored` has `DISTINCT`.
+const SUM_DISTINCT: &str = "urn:x-beakgraph:sum-distinct";
+const AVG_DISTINCT: &str = "urn:x-beakgraph:avg-distinct";
+/// The same of any other expression, which gives stand-ins.
+const SUM_DISTINCT_OF: &str = "urn:x-beakgraph:sum-distinct-of";
+const AVG_DISTINCT_OF: &str = "urn:x-beakgraph:avg-distinct-of";
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
@@ -60,7 +68,7 @@ const DIVIDE_PRECISION: u32 = 24;
 pub(super) struct Uses {
     /// The functions or the aggregates of this module.
     pub(super) any: bool,
-    /// [`SUM`], which gives a stored term.
+    /// [`SUM`], which gives a stored term, or one that asks for stored terms.
     pub(super) sum: bool,
 }
 
@@ -81,13 +89,20 @@ pub(super) fn query(query: &mut Query) -> Uses {
             GraphPattern::Extend { expression, .. } => uses.any |= result(expression),
             GraphPattern::Group { aggregates, .. } => {
                 for (_, a) in aggregates.iter_mut() {
-                    let AggregateExpression::FunctionCall { name, expr, .. } = a else { continue };
+                    let AggregateExpression::FunctionCall { name, expr, distinct } = a else { continue };
+                    let of_variable = matches!(expr, Expression::Variable(_));
                     let own = match name {
-                        AggregateFunction::Sum if matches!(expr, Expression::Variable(_)) => {
+                        AggregateFunction::Sum | AggregateFunction::Avg if of_variable && *distinct => {
+                            uses.sum = true;
+                            if matches!(name, AggregateFunction::Sum) { SUM_DISTINCT } else { AVG_DISTINCT }
+                        }
+                        AggregateFunction::Sum if of_variable => {
                             uses.sum = true;
                             SUM
                         }
+                        AggregateFunction::Sum if *distinct => SUM_DISTINCT_OF,
                         AggregateFunction::Sum => SUM_OF,
+                        AggregateFunction::Avg if *distinct => AVG_DISTINCT_OF,
                         AggregateFunction::Avg => AVG,
                         AggregateFunction::Custom(_) => {
                             uses.any |= result(expr);
@@ -96,6 +111,7 @@ pub(super) fn query(query: &mut Query) -> Uses {
                         _ => continue,
                     };
                     *name = AggregateFunction::Custom(ox::NamedNode::new_unchecked(own));
+                    *distinct = false;
                     // Each value is added as it is: the division in it Jena's.
                     result(expr);
                     uses.any = true;
@@ -151,17 +167,22 @@ fn result(e: &mut Expression) -> bool {
 }
 
 /// `evaluator` with [`ADD`], [`SUBTRACT`], [`MULTIPLY`], [`DIVIDE`],
-/// [`NEGATE`], [`PLUS`], [`SUM`], [`SUM_OF`] and [`AVG`], [`SUM`] reading stored terms from `slot`.
+/// [`NEGATE`], [`PLUS`], [`SUM`], [`AVG`] and those like them, which read stored terms from `slot`.
 pub(super) fn with_functions(evaluator: QueryEvaluator, slot: Option<&ExactSlot>, kept: &Kept) -> QueryEvaluator {
-    let aggregate = |evaluator: QueryEvaluator, name: &'static str, average: bool, slot: Option<&ExactSlot>| {
+    let aggregate = |evaluator: QueryEvaluator, name: &'static str, average: bool, distinct: bool, slot: Option<&ExactSlot>| {
         let (slot, kept) = (slot.cloned(), kept.clone());
         evaluator.with_custom_aggregate_function(ox::NamedNode::new_unchecked(name), move || {
-            Box::new(Total { slot: slot.clone(), kept: kept.clone(), average, total: None, first: None, count: 0, error: false })
+            let seen = distinct.then(HashSet::new);
+            Box::new(Total { slot: slot.clone(), kept: kept.clone(), average, seen, total: None, first: None, count: 0, error: false })
         })
     };
-    let evaluator = aggregate(evaluator, SUM, false, slot);
-    let evaluator = aggregate(evaluator, SUM_OF, false, None);
-    let evaluator = aggregate(evaluator, AVG, true, None);
+    let evaluator = aggregate(evaluator, SUM, false, false, slot);
+    let evaluator = aggregate(evaluator, SUM_OF, false, false, None);
+    let evaluator = aggregate(evaluator, AVG, true, false, None);
+    let evaluator = aggregate(evaluator, SUM_DISTINCT, false, true, slot);
+    let evaluator = aggregate(evaluator, SUM_DISTINCT_OF, false, true, None);
+    let evaluator = aggregate(evaluator, AVG_DISTINCT, true, true, slot);
+    let evaluator = aggregate(evaluator, AVG_DISTINCT_OF, true, true, None);
     let binary = |evaluator: QueryEvaluator, name: &str, op: fn(Number, Number) -> Option<Number>| {
         evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| {
             let [a, b] = args else { return None };
@@ -200,6 +221,8 @@ struct Total {
     slot: Option<ExactSlot>,
     kept: Kept,
     average: bool,
+    /// The terms added, where each is to be only once.
+    seen: Option<HashSet<ox::Term>>,
     total: Option<Number>,
     /// The first value, as it was given.
     first: Option<ox::Term>,
@@ -212,7 +235,13 @@ impl AggregateFunctionAccumulator for Total {
         if self.error {
             return;
         }
-        let element = if self.slot.is_some() { element } else { self.kept.given(&element) };
+        let mut element = if self.slot.is_some() { element } else { self.kept.given(&element) };
+        if let Some(seen) = &mut self.seen {
+            element = self.slot.as_ref().and_then(|slot| exact_term(slot, &element)).unwrap_or(element);
+            if !seen.insert(element.clone()) {
+                return;
+            }
+        }
         let Some(n) = Number::of(&element) else {
             self.error = true;
             return;
@@ -369,6 +398,16 @@ impl Number {
             Number::Decimal(d) => d.plain().parse().unwrap_or(f32::NAN),
             Number::Float(f) => *f,
             Number::Double(d) => *d as f32,
+        }
+    }
+
+    /// Whether it is equal to `other` as Jena compares numbers (`XSDFuncOp.compareNumeric`):
+    /// as doubles if either is one, floats, or exactly; NaN to nothing.
+    pub(super) fn equals(&self, other: &Number) -> bool {
+        match (self, other) {
+            (Number::Double(_), _) | (_, Number::Double(_)) => self.double() == other.double(),
+            (Number::Float(_), _) | (_, Number::Float(_)) => self.float() == other.float(),
+            _ => self.decimal().zip(other.decimal()).is_some_and(|(a, b)| a.stripped() == b.stripped()),
         }
     }
 

@@ -243,6 +243,8 @@ fn a_long_query_is_not_a_deep_one() {
         ("VALUES rows", group(format!("?s ?p ?o VALUES (?a ?b) {{ {} }}", "(-1 <http://e/x#('y')>) ".repeat(20_000)))),
         ("VALUES values", group(format!("VALUES ?o {{ {} }} ?s ?p ?o", numbers(20_000)))),
         ("IN", filter(format!("?o IN ({})", chain("-1", ", ", 20_000)))),
+        ("IN of sequences", filter(format!("?o IN ({})", chain("SEQ(-1)", ", ", 5_000)))),
+        ("NOT IN of sequences", filter(format!("?o NOT IN (1, {})", chain("SEQ(-1)", ", ", 5_000)))),
         ("CONCAT", filter(format!("CONCAT({}) = \"a\"", chain("STR(?p)", ", ", 500)))),
         ("SELECT", format!("SELECT {} {{ ?s ?p ?o }}", each(2_000, |i| format!("?v{i}")))),
         ("PREFIX", format!("{} {}", each(20_000, |i| format!("PREFIX p{i}: <http://e/{i}>")), group("?s ?p ?o".into()))),

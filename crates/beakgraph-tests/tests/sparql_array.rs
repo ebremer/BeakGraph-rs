@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use beakgraph::arrays::ArrayOptions;
 use beakgraph::ingest::Normalizer;
+use beakgraph::rdf::Syntax;
 use beakgraph::sparql::{QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
 use beakgraph::writer::StoreBuilder;
 use beakgraph::{BeakGraph, Term};
@@ -245,6 +246,39 @@ fn srj(path: &Path) -> Answer {
     let rows =
         j["results"]["bindings"].as_array().unwrap().iter().map(|b| vars.iter().map(|v| b.get(v).and_then(T::of_json)).collect()).collect();
     Answer::Solutions(vars, rows)
+}
+
+/// SPARQL TSV results: a cell is a term in Turtle, read as one, the object of a triple of its own.
+fn tsv(text: &str) -> Answer {
+    let mut lines = text.lines();
+    let vars: Vec<String> = lines.next().unwrap().split('\t').map(|v| v.strip_prefix('?').unwrap().to_owned()).collect();
+    let mut rows: Vec<Row> = Vec::new();
+    let mut document = String::new();
+    for (i, line) in lines.enumerate() {
+        rows.push(vec![None; vars.len()]);
+        for (j, cell) in line.split('\t').enumerate().filter(|(_, cell)| !cell.is_empty()) {
+            assert!(j < vars.len(), "a cell without a variable: {line}");
+            document.push_str(&format!("<http://row/{i}> <http://column/{j}> {cell} .\n"));
+        }
+    }
+    beakgraph::rdf::read_bytes(Syntax::Turtle, document.as_bytes(), BASE, Path::new("cells.ttl"), &reading_sequences(), |st| {
+        let n = |t: &Term, of: &str| t.as_iri().unwrap().strip_prefix(of).unwrap().parse::<usize>().unwrap();
+        rows[n(&st.subject, "http://row/")][n(&st.predicate, "http://column/")] = Some(T::of_store(&st.object));
+        Ok(())
+    })
+    .unwrap();
+    Answer::Solutions(vars, rows)
+}
+
+/// Two spellings of a term are one to [`tsv`], and two terms of one value two.
+#[test]
+fn tsv_is_read_as_terms() {
+    let same = |a: &str, b: &str| same_answer(&tsv(&format!("?x\t?y\r\n{a}\t\r\n")), &tsv(&format!("?x\t?y\n{b}\t\n")), true);
+    let full = |n: &str| format!("\"{n}\"^^<http://www.w3.org/2001/XMLSchema#integer>");
+    assert!(same("( 1 undef ( 2 ) )", &format!("({} undef ({}))", full("1"), full("2"))));
+    for other in ["( 1 undef ( 3 ) )", "( 01 undef ( 2 ) )", "( 1.0 undef ( 2 ) )", "( 1 ( 2 ) )", "( 1 undef 2 )", "()", ""] {
+        assert!(!same("( 1 undef ( 2 ) )", other), "{other}");
+    }
 }
 
 /// SPARQL XML results, with sequences: `<seq>`, and `<unbound/>` for a slot.
@@ -534,9 +568,15 @@ fn run(dir: &Path, n: usize, test: &Test, layout: Layout, held: &mut [usize; 2])
             return if got == want { Ok(()) } else { Err(format!("\n      expected:\n{want}      ours:\n{got}")) };
         }
         "tsv" => {
-            let got = written(QueryResultsFormat::Tsv)?.replace("\r\n", "\n");
-            let want = std::fs::read_to_string(result).unwrap().replace("\r\n", "\n");
-            return if got == want { Ok(()) } else { Err(format!("\n      expected:\n{want}      ours:\n{got}")) };
+            // The same terms, as the reference holds itself to the file: it writes `( 1 2 3 )`, and so do we,
+            // where the file has the numbers in full (`sparql/results.rs` holds the bytes to the reference's).
+            let got = written(QueryResultsFormat::Tsv)?;
+            let want = std::fs::read_to_string(result).unwrap();
+            return if same_answer(&tsv(&want), &tsv(&got), orders(&text)) {
+                Ok(())
+            } else {
+                Err(format!("\n      expected:\n{want}      ours:\n{got}"))
+            };
         }
         "srx" => {
             let (got, want) = (srx(&written(QueryResultsFormat::Xml)?), srx(&std::fs::read_to_string(result).unwrap()));

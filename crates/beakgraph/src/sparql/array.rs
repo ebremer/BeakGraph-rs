@@ -1331,6 +1331,22 @@ pub(super) fn construct_parts(template: &mut Vec<TriplePattern>, pattern: GraphP
     }
 }
 
+fn custom(name: &str, args: Vec<Expression>) -> Expression {
+    Expression::FunctionCall(Function::Custom(ox::NamedNode::new_unchecked(name)), args)
+}
+
+fn constant(e: &Expression) -> bool {
+    matches!(e, Expression::Literal(_) | Expression::NamedNode(_))
+}
+
+/// Whether `spareval`'s `a = b` will do where values may be sequences: neither
+/// is one; or one is an IRI, which it says no sequence is, or, where an error is
+/// as good as false (`condition`), any constant.
+fn settled(a: &Expression, b: &Expression, condition: bool) -> bool {
+    let either = |f: &dyn Fn(&Expression) -> bool| f(a) || f(b);
+    (never_sequence(a) && never_sequence(b)) || either(&|x| matches!(x, Expression::NamedNode(_))) || (condition && either(&constant))
+}
+
 /// Whether `e` is no sequence, whatever its variables are: a comparison, a
 /// number computed, what a function of SPARQL's own gives.
 fn never_sequence(e: &Expression) -> bool {
@@ -1357,11 +1373,12 @@ fn never_sequence(e: &Expression) -> bool {
         | Expression::Bound(_) => true,
         Expression::If(_, then, otherwise) => never_sequence(then) && never_sequence(otherwise),
         // A comparison rewritten, and what reads a term.
+        Expression::Coalesce(list) => list.iter().all(never_sequence),
         Expression::FunctionCall(Function::Custom(f), _) => {
-            [seq::EQ, seq::SAME].contains(&f.as_str()) || super::stored::gives_plain(f.as_str())
+            seq::gives_plain(f.as_str()) || super::stored::gives_plain(f.as_str()) || super::stored::casts(f.as_str())
         }
         Expression::FunctionCall(f, _) => matches!(f, Function::StrDt | Function::Now) || walk::gives_plain(f),
-        Expression::Variable(_) | Expression::Coalesce(_) => false,
+        Expression::Variable(_) => false,
     }
 }
 
@@ -1416,11 +1433,11 @@ impl Finisher {
                 self.pattern(left)?;
                 self.pattern(right)?;
                 if let Some(e) = expression {
-                    self.expression(e)?;
+                    self.expression(e, true)?;
                 }
             }
             GraphPattern::Filter { expr, inner } => {
-                self.expression(expr)?;
+                self.expression(expr, true)?;
                 self.pattern(inner)?;
             }
             GraphPattern::Graph { inner, .. }
@@ -1430,13 +1447,13 @@ impl Finisher {
             | GraphPattern::Service { inner, .. } => self.pattern(inner)?,
             GraphPattern::Extend { inner, expression, .. } => {
                 self.pattern(inner)?;
-                self.expression(expression)?;
+                self.expression(expression, false)?;
             }
             GraphPattern::OrderBy { inner, expression } => {
                 self.pattern(inner)?;
                 for o in expression {
                     match o {
-                        OrderExpression::Asc(e) | OrderExpression::Desc(e) => self.expression(e)?,
+                        OrderExpression::Asc(e) | OrderExpression::Desc(e) => self.expression(e, false)?,
                     }
                 }
             }
@@ -1449,7 +1466,7 @@ impl Finisher {
                 self.pattern(inner)?;
                 for (_, a) in aggregates {
                     if let AggregateExpression::FunctionCall { expr, .. } = a {
-                        self.expression(expr)?;
+                        self.expression(expr, false)?;
                     }
                 }
             }
@@ -1457,12 +1474,17 @@ impl Finisher {
         Ok(())
     }
 
-    fn expression(&mut self, e: &mut Expression) -> Result<()> {
+    /// `e`, its comparisons made to compare sequences; `condition` where only its
+    /// being true counts, a filter's or a part of its `&&` and `||`: an error
+    /// there is as good as false.
+    fn expression(&mut self, e: &mut Expression, condition: bool) -> Result<()> {
         match e {
             Expression::Exists(p) => self.pattern(p)?,
-            Expression::Or(a, b)
-            | Expression::And(a, b)
-            | Expression::Greater(a, b)
+            Expression::Or(a, b) | Expression::And(a, b) => {
+                self.expression(a, condition)?;
+                self.expression(b, condition)?;
+            }
+            Expression::Greater(a, b)
             | Expression::GreaterOrEqual(a, b)
             | Expression::Less(a, b)
             | Expression::LessOrEqual(a, b)
@@ -1470,53 +1492,52 @@ impl Finisher {
             | Expression::Subtract(a, b)
             | Expression::Multiply(a, b)
             | Expression::Divide(a, b) => {
-                self.expression(a)?;
-                self.expression(b)?;
+                self.expression(a, false)?;
+                self.expression(b, false)?;
             }
-            Expression::Equal(a, b) | Expression::SameTerm(a, b) => {
-                self.expression(a)?;
-                self.expression(b)?;
-                let constant = |x: &Expression| matches!(x, Expression::Literal(_) | Expression::NamedNode(_));
+            Expression::Equal(a, b) => {
+                self.expression(a, false)?;
+                self.expression(b, false)?;
+                if self.wrap && !settled(a, b, condition) {
+                    *e = self.equal(a, b)?;
+                }
+            }
+            Expression::SameTerm(a, b) => {
+                self.expression(a, false)?;
+                self.expression(b, false)?;
                 if self.wrap && !constant(a) && !constant(b) && !(never_sequence(a) && never_sequence(b)) {
                     if !self.copies.take(a) || !self.copies.take(b) {
                         return Err(walk::Copies::refused());
                     }
-                    let function = if matches!(e, Expression::Equal(..)) { seq::EQ } else { seq::SAME };
-                    let (a, b) = match e {
-                        Expression::Equal(a, b) | Expression::SameTerm(a, b) => ((**a).clone(), (**b).clone()),
-                        _ => unreachable!(),
-                    };
-                    let custom = |name: &str, args: Vec<Expression>| {
-                        Expression::FunctionCall(Function::Custom(ox::NamedNode::new_unchecked(name)), args)
-                    };
+                    let args = vec![(**a).clone(), (**b).clone()];
                     // A sequence compared: by its elements; anything else as before.
-                    *e = Expression::If(
-                        Box::new(custom(seq::EITHER, vec![a.clone(), b.clone()])),
-                        Box::new(custom(function, vec![a, b])),
-                        Box::new(e.clone()),
-                    );
+                    *e =
+                        Expression::If(Box::new(custom(seq::EITHER, args.clone())), Box::new(custom(seq::SAME, args)), Box::new(e.clone()));
                 }
             }
             Expression::In(a, list) => {
-                self.expression(a)?;
-                for x in list {
-                    self.expression(x)?;
+                self.expression(a, false)?;
+                for x in list.iter_mut() {
+                    self.expression(x, false)?;
+                }
+                if self.wrap && !list.iter().all(|x| settled(a, x, condition)) {
+                    *e = self.one_of(a, std::mem::take(list), condition)?;
                 }
             }
-            Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => self.expression(a)?,
+            Expression::UnaryPlus(a) | Expression::UnaryMinus(a) | Expression::Not(a) => self.expression(a, false)?,
             Expression::If(a, b, c) => {
-                self.expression(a)?;
-                self.expression(b)?;
-                self.expression(c)?;
+                self.expression(a, false)?;
+                self.expression(b, false)?;
+                self.expression(c, false)?;
             }
             Expression::Coalesce(list) => {
                 for x in list {
-                    self.expression(x)?;
+                    self.expression(x, false)?;
                 }
             }
             Expression::FunctionCall(f, list) => {
                 for x in list.iter_mut() {
-                    self.expression(x)?;
+                    self.expression(x, false)?;
                 }
                 // A sequence is a literal to spareval.
                 let own = match f {
@@ -1533,6 +1554,51 @@ impl Finisher {
             Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => {}
         }
         Ok(())
+    }
+
+    /// `a = b`, either of which may be a sequence: `spareval`'s own, and where that
+    /// is an error, as it is of a sequence and another literal, [`seq::EQ`].
+    fn equal(&mut self, a: &mut Expression, b: &mut Expression) -> Result<Expression> {
+        if !self.copies.take(a) || !self.copies.take(b) {
+            return Err(walk::Copies::refused());
+        }
+        let own = Expression::Equal(Box::new(a.clone()), Box::new(b.clone()));
+        Ok(Expression::Coalesce(vec![own, custom(seq::EQ, vec![a.clone(), b.clone()])]))
+    }
+
+    /// `a IN (list)`, some of it perhaps a sequence: `a = x || ...` of those, as
+    /// SPARQL has it, and an `IN` of the others.
+    fn one_of(&mut self, a: &mut Expression, list: Vec<Expression>, condition: bool) -> Result<Expression> {
+        let (constants, others): (Vec<_>, Vec<_>) = list.into_iter().partition(|x| constant(x) || settled(a, x, condition));
+        let mut any = Vec::new();
+        if !constants.is_empty() {
+            // A literal a sequence is compared with, all of them alike: none is one.
+            let literal = constants.iter().find(|x| !settled(a, x, condition)).cloned();
+            if !self.copies.take(a) {
+                return Err(walk::Copies::refused());
+            }
+            let own = Expression::In(Box::new(a.clone()), constants);
+            any.push(match literal {
+                Some(l) => Expression::Coalesce(vec![own, custom(seq::EQ, vec![a.clone(), l])]),
+                None => own,
+            });
+        }
+        for mut x in others {
+            any.push(self.equal(a, &mut x)?);
+        }
+        // Halved, not one within the other: a list may be as long as a query.
+        while any.len() > 1 {
+            let mut pairs = Vec::with_capacity(any.len().div_ceil(2));
+            let mut rest = any.into_iter();
+            while let Some(left) = rest.next() {
+                pairs.push(match rest.next() {
+                    Some(right) => Expression::Or(Box::new(left), Box::new(right)),
+                    None => left,
+                });
+            }
+            any = pairs;
+        }
+        Ok(any.pop().unwrap_or_else(|| Expression::Literal(ox::Literal::from(false))))
     }
 
     /// A basic graph pattern with markers: its triples, joined with each of

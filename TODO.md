@@ -1370,28 +1370,50 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       the same before: `c$` before a last line end is true there and false here; `\w`, `\d` and `\s` are
       ASCII there and all of Unicode here (`é`, `٣`, a no-break space), `\b` with them; `.` takes a `\r` or a
       U+0085 here only; back-references, look-ahead and `\Q...\E` work there and are errors here
-- [ ] Two sequences are the same by `=` if their elements are equal in value here, if they are the same
-      terms there: `SEQ(1.0) = SEQ(1)` is true here, false there. Found 2026-12-23, the same before
-- [ ] `?x IN (SEQ(1, 2, 3))`, `1 IN (?x)` with a sequence `?x`, and `IN` with a triple term that holds one are
-      errors here, true or false there. Found 2026-12-23, the same before
+- [x] Two sequences are the same by `=` if their elements are equal in value here, if they are the same
+      terms there: `SEQ(1.0) = SEQ(1)` is true here, false there. Found 2026-12-23, the same before.
+      2026-12-23: only if they are the same terms, in a triple term too (`sparql/seq.rs`, `equal`). Worse, and
+      found on the way: a sequence and any other value were an error to `=`, where they are unequal, so
+      `FILTER(?x != 1)`, `NOT IN` and `!(?x = 1)` dropped every row whose value is a sequence. They keep
+      them now
+- [x] `?x IN (SEQ(1, 2, 3))`, `1 IN (?x)` with a sequence `?x`, and `IN` with a triple term that holds one are
+      errors here, true or false there. Found 2026-12-23, the same before. 2026-12-23: as `=` has it, item by
+      item (`sparql/array.rs`, `one_of`); in `x IN s` what cannot be compared with `x` is not equal to it
 - [ ] Sequences come in another order: here the store's (SPEC §7.6b), by their elements' values, there by
       their lexical forms (`NodeCmp.compareRDFTerms`): `ORDER BY`, `MIN` and `MAX` have `SEQ(9)` before
       `SEQ(10)`, the reference after it. Which is meant is the specification's to say. Found 2026-12-23
 - [ ] `DISTINCT` in an aggregate: over `"01"^^xsd:integer`, `1`, `"1"^^xsd:int`, `1.0` and `1.00`,
       `SUM(DISTINCT ?v)` is 2.0 here and 5.0 there, `GROUP_CONCAT(DISTINCT ?v)` `01 1 1.0 1.00` and
       `01 1 1 1.0 1.00`, `COUNT(DISTINCT STRDT(STR(?v), xsd:integer))` 3 and 4: values or strings are told
-      apart here, terms there. `COUNT(DISTINCT ?v)` is the same. Found 2026-12-23, the same before
-- [ ] Casts the reference has and this does not: to the types derived from `xsd:integer` (`xsd:int("01")`,
+      apart here, terms there. `COUNT(DISTINCT ?v)` is the same. Found 2026-12-23, the same before.
+      2026-12-23: terms are told apart, in every aggregate (`sparql/stored.rs`, `Distinct`;
+      `sparql/numeric.rs`, `Total`; `sparql/group.rs`, `Once`). 300,000 rows of 100,000 numbers take 0.3 s
+      for 0.2 s in `SUM(DISTINCT ?v)`
+- [x] `COUNT(expr)` had no value when `expr` was an error in one row of the group, where the reference counts
+      the others: `COUNT(1/?x)` with a 0 among them. It was held a known difference (`sq.rq`). Found
+      2026-12-23, the same before; so is it now
+- [x] Casts the reference has and this does not: to the types derived from `xsd:integer` (`xsd:int("01")`,
       `xsd:long(?x)`), refused, 400; and from one duration type to another where something is lost
       (`xsd:dayTimeDuration("P1Y2M3DT4H"^^xsd:duration)` is `P3DT4H` there, no value here) or by its form
       (`PT60M` stays, `PT1H` here). Of a date-time, `xsd:date` has `-00:00` as `Z`, and `24:00:00` on the
-      next day, there on the same. Found 2026-12-23, the same before
+      next day, there on the same. Found 2026-12-23, the same before. 2026-12-23: as there, but for `xsd:anyURI`
+      (below) and four kept on purpose (`testdata/sparql/values.rq`, `terms.rq`): NaN is false to `xsd:boolean`;
+      true is no `xsd:negativeInteger`; an `xsd:dateTimeStamp` made an `xsd:dateTime` is one; a year before the
+      first has four digits. `xsd:boolean(" 1")` was true in a `FILTER`, and is an error
 - [ ] Arithmetic on a decimal of more than 18 digits after the point, or more than `spareval` holds before
       it, is on 18, or has no value: `?v + 0` and `CEIL(?v)` of 123456789012345678901234567890.5. Found
       2026-12-23, the same before
-- [ ] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
+- [x] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
       where it writes it `1` elsewhere and the reference `( 1 2 3 )`; CSV does so in a triple term's
-      sequence. The same terms. Found 2026-12-23
+      sequence. The same terms. Found 2026-12-23. 2026-12-23: both are the reference's, byte for byte, and
+      so are the escapes within a sequence's strings in CSV (`sparql/results.rs`)
+- [ ] The fields of a date-time at `24:00:00` are the next day's: `DAY("2020-01-31T24:00:00"^^xsd:dateTime)`
+      is 1 here, 31 there. Found 2026-12-23, the same before
+- [ ] `xsd:anyURI(?x)` is refused, 400; the reference casts to it. Found 2026-12-23, the same before
+- [ ] An integer past 64 bits is no number to a comparison: `xsd:integer(1e30) > 5` is an error here, true
+      there. Beside the arithmetic on such decimals above. Found 2026-12-23, the same before
+- [ ] A sum of durations is written in its least form, `PT2H`, where the reference adds field by field:
+      `PT1H + PT60M` is `PT1H60M` there. The same value. Found 2026-12-24
 
 **One request ends or stops the server**
 
@@ -1595,7 +1617,8 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [ ] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
       server's: a request for it scans only if the file is newer than the last scan (`endpoint/meta.rs`,
       `refresh_on_demand`). Found 2026-12-23 on a Windows disk under WSL, half a second behind, where
-      `a_directory_is_linked_web_storage` failed once in some ten runs
+      `a_directory_is_linked_web_storage` failed once in some ten runs. 2026-12-24: up to 1.1 s behind, and it
+      failed in three of eight
 - [ ] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread

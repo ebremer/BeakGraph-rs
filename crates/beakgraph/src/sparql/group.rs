@@ -27,9 +27,10 @@
 //!   stored terms compared by `ORDER BY`'s order, the first of equals kept.
 //! - **`GROUP_CONCAT`** is of `STR` of its values (`scope` makes it so, as
 //!   Jena's `AccGroupConcat` reads them), the lexical form as stored
-//!   (`EXACT_STR`): the strings joined in the order of the rows, a
-//!   `DISTINCT` one's each once where first met, compared as strings, as
-//!   `spareval`'s `DISTINCT` compares `STR`'s values. A blank node's string is
+//!   (`EXACT_STR`): the strings joined in the order of the rows, those of
+//!   `GROUP_CONCAT(DISTINCT STR(?v))` each once where first met, compared as
+//!   strings, and those of `GROUP_CONCAT(DISTINCT ?v)` once for each term
+//!   (`stored`), so that `1` and `"1"` are two. A blank node's string is
 //!   the label it goes out with: where one is met, the evaluator answers.
 //! - **A missing value**, or one `SUM` or `AVG` cannot read as a number,
 //!   fails its aggregate, as it fails the evaluator's.
@@ -146,9 +147,18 @@ enum Agg {
     /// the rows, a row without one passed over.
     Sample(usize),
     /// `GROUP_CONCAT(STR(?v))`, `DISTINCT` or not, as the query's rewrite
-    /// gives it (`scope`), with the plan's separator `sep`: the strings in
-    /// the order of the rows, each distinct one once in the order first met.
-    Concat { slot: usize, distinct: bool, sep: usize },
+    /// gives it (`scope`), or `GROUP_CONCAT(DISTINCT ?v)` (`stored`), with the
+    /// plan's separator `sep`: the strings in the order of the rows, each
+    /// distinct one, or each distinct term's, once in the order first met.
+    Concat { slot: usize, distinct: Once, sep: usize },
+}
+
+/// What a `GROUP_CONCAT` has once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Once {
+    Not,
+    Strings,
+    Terms,
 }
 
 /// A grouped count over a join, planned: its graph, its patterns in the order
@@ -493,7 +503,19 @@ fn plan_from(
                     return Ok(None);
                 }
                 separators.push(separator.clone().unwrap_or_else(|| " ".to_owned()));
-                Agg::Concat { slot, distinct: *distinct, sep: separators.len() - 1 }
+                let distinct = if *distinct { Once::Strings } else { Once::Not };
+                Agg::Concat { slot, distinct, sep: separators.len() - 1 }
+            }
+            // GROUP_CONCAT(DISTINCT ?v), as `stored` makes it: of the terms, not of their strings.
+            AggregateExpression::FunctionCall { name: AggregateFunction::Custom(f), expr: Expression::Variable(v), distinct: false }
+                if block.optional.is_empty() && super::stored::concat_separator(f.as_str()).is_some() =>
+            {
+                let slot = slots.slot(v.as_str());
+                if slots.predicate[slot] {
+                    return Ok(None);
+                }
+                separators.extend(super::stored::concat_separator(f.as_str()));
+                Agg::Concat { slot, distinct: Once::Terms, sep: separators.len() - 1 }
             }
             // SAMPLE, the first of the values in the order of the rows: no OPTIONAL's, as above.
             AggregateExpression::FunctionCall { name: AggregateFunction::Custom(f), expr, distinct: false }
@@ -1105,9 +1127,9 @@ enum Tally {
     /// `GROUP_CONCAT` in a worker: the values in the order of the rows, each
     /// once if `DISTINCT` (`seen`); whether a value was missing.
     Concat { error: bool, ids: Vec<u64>, seen: HashSet<u64, FastBuild> },
-    /// `GROUP_CONCAT` put together: the text so far, the strings in it if
-    /// `DISTINCT`; whether a value was missing.
-    Joined { error: bool, text: String, seen: HashSet<Arc<str>, FastBuild>, empty: bool },
+    /// `GROUP_CONCAT` put together: the text so far, the strings or the terms in
+    /// it if `DISTINCT`; whether a value was missing.
+    Joined { error: bool, text: String, seen: HashSet<Arc<str>, FastBuild>, terms: HashSet<u64, FastBuild>, empty: bool },
 }
 
 impl Tally {
@@ -1121,7 +1143,9 @@ impl Tally {
                 Agg::Sum(_) | Agg::Avg(_) if global => Tally::Total { error: false, total: None, count: 0, first: None },
                 Agg::Sum(_) | Agg::Avg(_) => Tally::Sum { error: false, exact: None, exact_count: 0, first: None, then: Vec::new() },
                 Agg::Min(_) | Agg::Max(_) | Agg::Sample(_) => Tally::Pick { error: false, best: None },
-                Agg::Concat { .. } if global => Tally::Joined { error: false, text: String::new(), seen: HashSet::default(), empty: true },
+                Agg::Concat { .. } if global => {
+                    Tally::Joined { error: false, text: String::new(), seen: HashSet::default(), terms: HashSet::default(), empty: true }
+                }
                 Agg::Concat { .. } => Tally::Concat { error: false, ids: Vec::new(), seen: HashSet::default() },
             })
             .collect()
@@ -1373,7 +1397,7 @@ impl Groups {
                         *error = true;
                         continue;
                     };
-                    if !distinct || seen.insert(id) {
+                    if distinct == Once::Not || seen.insert(id) {
                         ids.push(id);
                     }
                 }
@@ -1449,16 +1473,19 @@ impl Groups {
                             (a, Some(_)) => a,
                         };
                     }
-                    (Tally::Joined { error, text, seen, empty }, Tally::Concat { error: e, ids, .. }) => {
+                    (Tally::Joined { error, text, seen, terms, empty }, Tally::Concat { error: e, ids, .. }) => {
                         if *error || e {
                             *error = true;
                             continue;
                         }
                         let Agg::Concat { distinct, sep, .. } = *agg else { unreachable!("a concat's tally") };
                         for id in ids {
+                            if distinct == Once::Terms && !terms.insert(id) {
+                                continue;
+                            }
                             let Some(string) = values.string(id)? else { return Ok(()) };
                             // Distinct strings, as the evaluator's `DISTINCT` compares `STR`'s values.
-                            if distinct && !seen.insert(Arc::clone(&string)) {
+                            if distinct == Once::Strings && !seen.insert(Arc::clone(&string)) {
                                 continue;
                             }
                             if !*empty {

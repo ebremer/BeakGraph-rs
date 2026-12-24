@@ -10,10 +10,14 @@
 //! - what is given to `STR`, `DATATYPE`, `xsd:string`, `sameTerm` and `SEQ`
 //!   (SPARQL-array: a sequence holds terms);
 //! - what `MIN`, `MAX`, `SAMPLE` and `SUM` are of: `SUM` of one value is that
-//!   value's term in Jena (`AccSum` adds from the second on).
+//!   value's term in Jena (`AccSum` adds from the second on);
+//! - what an aggregate with `DISTINCT` is of: Jena tells terms apart there
+//!   (`AccumulatorExpr`), `spareval` values ([`Distinct`]).
 //!
 //! Anywhere else - compared, added to, a condition - only its value counts, and
-//! the expression is left as it is.
+//! the expression is left as it is, but for a cast `spareval` does not have or
+//! makes another way ([`CAST_OF`], [`VALUE`]). `COUNT` of an expression passes
+//! over the rows where it is an error, as in Jena ([`valued`]).
 //!
 //! In such a place an expression is made to give a stand-in of the term it is
 //! ([`Rewriter::kept`]), a literal of the datatype [`KEPT`] that names a place
@@ -45,7 +49,7 @@
 //! [`STRING`], [`SAME`], `SEQ` and the aggregates here.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
@@ -85,6 +89,10 @@ const OBJECT: &str = "urn:x-beakgraph:object";
 /// or a lexical form ([`keeps`]) or computes a number or a boolean. Where it
 /// computes another value it is an error, and what `e` gives is left for [`READ`].
 const CAST: &str = "urn:x-beakgraph:cast";
+/// The value of the term its argument stands in for: a cast's, where that is what counts.
+const VALUE: &str = "urn:x-beakgraph:value";
+/// `CAST_OF(?v, T)`: that value of the cast of a variable, in one call.
+const CAST_OF: &str = "urn:x-beakgraph:cast-of";
 /// `WHOLE(e, n)`: the term `e` gives, if it is an integer; else an error, and
 /// what `e` gives is left for [`READ`].
 const WHOLE: &str = "urn:x-beakgraph:whole";
@@ -111,15 +119,34 @@ const WRITTEN: &str = "urn:x-beakgraph:written:";
 /// The datatype of what stands for no value in [`SAMPLE`]'s argument.
 const NONE: &str = "urn:x-beakgraph:none";
 
-/// Whether `name` is an aggregate that gives the least or the greatest of its values.
-pub(super) fn is_extreme(name: &str) -> bool {
-    [MIN, MAX, MIN_OF, MAX_OF].contains(&name)
+/// The aggregate `COUNT(DISTINCT e)` of an expression is made into.
+const COUNT_DISTINCT: &str = "urn:x-beakgraph:count-distinct";
+/// What the names of the aggregates begin with that `GROUP_CONCAT(DISTINCT ?v)`
+/// is made into: its separator follows, in hexadecimal.
+const CONCAT_DISTINCT: &str = "urn:x-beakgraph:concat-distinct:";
+/// The same of any other expression, which gives stand-ins.
+const CONCAT_DISTINCT_OF: &str = "urn:x-beakgraph:concat-distinct-of:";
+
+/// Whether `name` is an aggregate that is the same whatever rows are repeated: the
+/// least or the greatest of its values, or how many there are.
+pub(super) fn takes_repeats(name: &str) -> bool {
+    [MIN, MAX, MIN_OF, MAX_OF, COUNT_DISTINCT].contains(&name)
+}
+
+/// The separator of the aggregate `name`, if `GROUP_CONCAT(DISTINCT ?v)` was made into it.
+pub(super) fn concat_separator(name: &str) -> Option<String> {
+    separator(name.strip_prefix(CONCAT_DISTINCT)?)
+}
+
+fn separator(hex: &str) -> Option<String> {
+    let bytes = hex.as_bytes().chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok());
+    String::from_utf8(bytes.collect::<Option<_>>()?).ok()
 }
 
 /// Whether the function `name` reads the terms all its arguments give: those a
 /// division in them is computed Jena's way for (see `numeric`).
 pub(super) fn reads_terms(name: &str) -> bool {
-    [STR, STRING, SAME, seq::MAKE].contains(&name)
+    [STR, STRING, SAME, seq::MAKE, seq::IN].contains(&name)
 }
 
 /// Whether the function `name` gives what its first argument does, or a cast of it.
@@ -148,8 +175,20 @@ pub(super) fn sampled(e: &Expression) -> Option<&Variable> {
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
 /// The casts rewritten, by their local names: those whose lexical forms
-/// Jena may keep - numbers, booleans, dates, times and durations.
-const CASTS: [&str; 16] = [
+/// Jena may keep - numbers, booleans, dates, times and durations - and those
+/// `spareval` does not have, to the integer types ([`DERIVED`]) and the `g*` types.
+const CASTS: [&str; 27] = [
+    "long",
+    "int",
+    "short",
+    "byte",
+    "nonPositiveInteger",
+    "negativeInteger",
+    "nonNegativeInteger",
+    "positiveInteger",
+    "unsignedLong",
+    "unsignedInt",
+    "unsignedShort",
     "integer",
     "decimal",
     "float",
@@ -168,14 +207,37 @@ const CASTS: [&str; 16] = [
     "yearMonthDuration",
 ];
 
-/// The temporal ones among [`CASTS`].
-fn temporal(local: &str) -> bool {
-    !matches!(local, "integer" | "decimal" | "float" | "double" | "boolean")
+/// How many of [`CASTS`], its first, are types derived from `xsd:integer`: those
+/// Jena casts to (`StandardFunctions`), which `xsd:unsignedByte` is not among.
+const DERIVED: usize = 11;
+
+/// Whether `local` is `integer` or one of the [`DERIVED`] types.
+fn integral(local: &str) -> bool {
+    local == "integer" || CASTS[..DERIVED].contains(&local)
 }
 
-/// Rewrites `query` (see the module's documentation); says whether it now
-/// reads stored literals, with a function or an aggregate of this module.
-pub(super) fn query(query: &mut Query) -> bool {
+/// Whether `spareval`'s own cast to `local` will do where only the value
+/// counts: to a number. A boolean, a date or a duration it reads otherwise.
+fn cast_by_value(local: &str) -> bool {
+    matches!(local, "integer" | "decimal" | "float" | "double")
+}
+
+/// The temporal ones among [`CASTS`].
+fn temporal(local: &str) -> bool {
+    !integral(local) && !matches!(local, "decimal" | "float" | "double" | "boolean")
+}
+
+/// What [`query`] made of a query.
+#[derive(Clone, Default)]
+pub(super) struct Uses {
+    /// Whether it now reads stored literals, with a function or an aggregate of this module.
+    pub(super) reads: bool,
+    /// The names of the aggregates its `GROUP_CONCAT(DISTINCT ...)`s were made into.
+    pub(super) concats: Vec<String>,
+}
+
+/// Rewrites `query` (see the module's documentation).
+pub(super) fn query(query: &mut Query) -> Uses {
     let mut rewriter = Rewriter::default();
     walk::patterns(walk::pattern_of(query), &mut |p| {
         walk::own_expressions(p, &mut |e| {
@@ -190,7 +252,7 @@ pub(super) fn query(query: &mut Query) -> bool {
             _ => {}
         }
     });
-    rewriter.reads
+    rewriter.uses
 }
 
 fn call(name: &str, args: Vec<Expression>) -> Expression {
@@ -265,14 +327,14 @@ fn says_its_term(l: &ox::Literal) -> bool {
 #[derive(Default)]
 struct Rewriter {
     places: usize,
-    reads: bool,
+    uses: Uses,
 }
 
 impl Rewriter {
     /// A place of its own, as an argument: the stand-in of what is kept there.
     fn place(&mut self) -> Expression {
         self.places += 1;
-        self.reads = true;
+        self.uses.reads = true;
         Expression::Literal(ox::Literal::new_typed_literal(format!("{PLACE}{}", self.places - 1), ox::NamedNode::new_unchecked(KEPT)))
     }
 
@@ -285,9 +347,24 @@ impl Rewriter {
 
     /// `e`, if it reads the terms its arguments give, made to: `STR`,
     /// `DATATYPE`, `sameTerm` where the value of an argument may not say its
-    /// term, and `xsd:string` and `SEQ` always.
+    /// term, and `xsd:string`, `SEQ` and the casts Jena makes of terms
+    /// ([`cast_by_value`]) always.
     fn reader(&mut self, e: &mut Expression) {
         let own = match e {
+            Expression::FunctionCall(f, args) if args.len() == 1 && cast_to(f).is_some() => {
+                let target = cast_to(f).expect("a cast").clone();
+                if target.as_str().strip_prefix(XSD).is_some_and(cast_by_value) {
+                    return;
+                }
+                if matches!(args[0], Expression::Variable(_)) {
+                    *e = call(CAST_OF, vec![std::mem::replace(&mut args[0], nothing()), Expression::NamedNode(target)]);
+                    self.uses.reads = true;
+                } else {
+                    self.kept(e);
+                    *e = call(VALUE, vec![std::mem::replace(e, nothing())]);
+                }
+                return;
+            }
             Expression::FunctionCall(f @ (Function::Str | Function::Datatype), args) => match args.as_slice() {
                 [Expression::Variable(_) | Expression::Literal(_)] => return,
                 [arg] if !plain(arg) => {
@@ -317,18 +394,40 @@ impl Rewriter {
         };
         let Expression::FunctionCall(f, args) = e else { unreachable!("a call") };
         *f = Function::Custom(ox::NamedNode::new_unchecked(own));
-        self.reads = true;
+        self.uses.reads = true;
         for a in args {
             self.kept(a);
         }
     }
 
-    /// `a`, if it is one of `MIN`, `MAX`, `SAMPLE` and `SUM`, made to read the
-    /// terms its argument gives; the first three made aggregates of this module.
+    /// `a`, if it is one of `MIN`, `MAX`, `SAMPLE` and `SUM`, or `DISTINCT`, made
+    /// to read the terms its argument gives - `DISTINCT` is of terms, as Jena
+    /// has it (`AccumulatorExpr`), and `spareval`'s of values - and all but `SUM`
+    /// and `AVG` made aggregates of this module.
     fn aggregate(&mut self, a: &mut AggregateExpression) {
         let AggregateExpression::FunctionCall { name, expr, distinct } = a else { return };
         let of_variable = matches!(expr, Expression::Variable(_));
+        let concat;
         let own = match (&*name, of_variable) {
+            (AggregateFunction::Count, _) if bound_as_it_is(expr) => return,
+            (AggregateFunction::Count, _) if *distinct => {
+                self.kept(expr);
+                pass_over(expr);
+                COUNT_DISTINCT
+            }
+            (AggregateFunction::Count, _) => {
+                valued(expr);
+                return;
+            }
+            (AggregateFunction::GroupConcat { .. }, _) if !*distinct || matches!(expr, Expression::FunctionCall(Function::Str, _)) => {
+                return;
+            }
+            (AggregateFunction::GroupConcat { separator }, of_variable) => {
+                let hex: String = separator.as_deref().unwrap_or(" ").bytes().map(|b| format!("{b:02x}")).collect();
+                concat = format!("{}{hex}", if of_variable { CONCAT_DISTINCT } else { CONCAT_DISTINCT_OF });
+                self.uses.concats.push(concat.clone());
+                &concat
+            }
             (AggregateFunction::Min, true) => MIN,
             (AggregateFunction::Min, false) => MIN_OF,
             (AggregateFunction::Max, true) => MAX,
@@ -340,19 +439,21 @@ impl Rewriter {
                 self.kept(expr);
                 return;
             }
+            (AggregateFunction::Avg, false) if *distinct => {
+                self.kept(expr);
+                return;
+            }
             _ => return,
         };
-        if !of_variable {
+        if !of_variable && own != COUNT_DISTINCT {
             self.kept(expr);
         }
         if matches!(name, AggregateFunction::Sample) {
-            // SAMPLE passes over what has no value; an aggregate of its own would fail on it.
-            let value = std::mem::replace(expr, nothing());
-            *expr = Expression::Coalesce(vec![value, Expression::Literal(none())]);
+            pass_over(expr);
         }
         *name = AggregateFunction::Custom(ox::NamedNode::new_unchecked(own));
         *distinct = false;
-        self.reads = true;
+        self.uses.reads = true;
     }
 
     /// Makes `e` give a stand-in of the term it is wherever its value may not
@@ -360,6 +461,16 @@ impl Rewriter {
     /// of it: if not, `e` gives a value that is computed, or says its term.
     fn kept(&mut self, e: &mut Expression) -> bool {
         let made = match e {
+            // The value of a stand-in, wanted no more.
+            Expression::FunctionCall(Function::Custom(f), args) if f.as_str() == VALUE => {
+                *e = std::mem::replace(&mut args[0], nothing());
+                return true;
+            }
+            Expression::FunctionCall(Function::Custom(f), args) if f.as_str() == CAST_OF => {
+                let Some(Expression::NamedNode(target)) = args.pop() else { unreachable!("made with its type") };
+                *e = Expression::FunctionCall(Function::Custom(target), std::mem::take(args));
+                return self.kept(e);
+            }
             Expression::If(_, then, otherwise) => return self.kept(then) | self.kept(otherwise),
             Expression::Coalesce(list) => return list.iter_mut().fold(false, |any, e| self.kept(e) | any),
             Expression::Literal(_) => return write(e),
@@ -410,9 +521,16 @@ impl Rewriter {
                 self.kept(&mut args[0]);
                 let mut args = std::mem::take(args);
                 let place = self.place();
-                args.extend([Expression::NamedNode(cast_to(f).expect("a cast").clone()), place.clone()]);
-                let computed = Expression::FunctionCall(f.clone(), vec![call(READ, vec![place])]);
-                Expression::Coalesce(vec![call(CAST, args), computed])
+                let target = cast_to(f).expect("a cast").clone();
+                let own = target.as_str().strip_prefix(XSD).is_some_and(cast_by_value);
+                args.extend([Expression::NamedNode(target), place.clone()]);
+                let cast = call(CAST, args);
+                if own {
+                    let computed = Expression::FunctionCall(f.clone(), vec![call(READ, vec![place])]);
+                    Expression::Coalesce(vec![cast, computed])
+                } else {
+                    cast
+                }
             }
             Expression::FunctionCall(Function::Custom(f), args) if f.as_str() == seq::AT && args.len() == 2 => {
                 args.push(self.place());
@@ -423,6 +541,24 @@ impl Rewriter {
         *e = made;
         true
     }
+}
+
+/// The argument `e` of an aggregate that passes over what has no value, as
+/// `SAMPLE` and `COUNT` do, made to say so: one of our own would fail on it.
+fn pass_over(e: &mut Expression) {
+    let value = std::mem::replace(e, nothing());
+    *e = Expression::Coalesce(vec![value, Expression::Literal(none())]);
+}
+
+/// The argument `e` of a `COUNT`, made into something `spareval` counts where `e`
+/// has a value and not where it is an error: it counts none of a group with
+/// an error in it, but for a variable's or a constant's. `isIRI(e)` is true or
+/// false of any value, and the `IF` an error where `e` is one; `e` is evaluated
+/// once, where an `IN` would evaluate it for each item.
+fn valued(e: &mut Expression) {
+    let counted = || Box::new(Expression::Literal(ox::Literal::from(true)));
+    let any = Expression::FunctionCall(Function::IsIri, vec![std::mem::replace(e, nothing())]);
+    *e = Expression::If(Box::new(any), counted(), counted());
 }
 
 /// `e`, if it is a literal whose value may be another's too, made to say its
@@ -605,9 +741,9 @@ impl Kept {
     }
 }
 
-/// `evaluator` with the functions and the aggregates of this module, reading
-/// stored terms from `slot`.
-pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &Kept) -> QueryEvaluator {
+/// `evaluator` with the functions and the aggregates of this module, `concats`
+/// among them ([`Uses::concats`]), reading stored terms from `slot`.
+pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &Kept, concats: &[String]) -> QueryEvaluator {
     let aggregate = |evaluator: QueryEvaluator, name: &'static str, choose: Choose, slot: Option<&ExactSlot>| {
         let (slot, kept) = (slot.cloned(), kept.clone());
         evaluator.with_custom_aggregate_function(ox::NamedNode::new_unchecked(name), move || {
@@ -620,6 +756,21 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
     let evaluator = aggregate(evaluator, MIN_OF, Choose::Least, None);
     let evaluator = aggregate(evaluator, MAX_OF, Choose::Greatest, None);
     let evaluator = aggregate(evaluator, SAMPLE_OF, Choose::First, None);
+    let counted = kept.clone();
+    let mut evaluator = evaluator.with_custom_aggregate_function(ox::NamedNode::new_unchecked(COUNT_DISTINCT), move || {
+        Box::new(Distinct { slot: None, kept: counted.clone(), seen: HashSet::new(), joined: None, error: false })
+    });
+    for name in concats {
+        let (slot, hex) = match name.strip_prefix(CONCAT_DISTINCT) {
+            Some(hex) => (Some(slot.clone()), hex),
+            None => (None, name.strip_prefix(CONCAT_DISTINCT_OF).unwrap_or_default()),
+        };
+        let (separator, kept) = (separator(hex).unwrap_or_default(), kept.clone());
+        evaluator = evaluator.with_custom_aggregate_function(ox::NamedNode::new_unchecked(name), move || {
+            let joined = Some((String::new(), separator.clone()));
+            Box::new(Distinct { slot: slot.clone(), kept: kept.clone(), seen: HashSet::new(), joined, error: false })
+        });
+    }
     let function = |evaluator: QueryEvaluator, name: &str, f: fn(&Kept, &[ox::Term]) -> Option<ox::Term>| {
         let kept = kept.clone();
         evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| f(&kept, args))
@@ -658,8 +809,7 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
         let [arg, ox::Term::NamedNode(target), place] = args else { return None };
         let term = kept.given(arg);
         match &term {
-            ox::Term::Literal(l) if keeps(l, target.as_str().strip_prefix(XSD)?) => kept.put(place, cast(l, target.as_str())?.into()),
-            ox::Term::Literal(l) => match computed(l, target.as_str()) {
+            ox::Term::Literal(l) => match cast_or_computed(l, target.as_str()) {
                 Some(literal) => kept.put(place, literal?.into()),
                 None => kept.leave(place, term),
             },
@@ -670,6 +820,10 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
         let [place] = args else { return None };
         let left = kept.held().left.get_mut(place_of(place)?)?.take()?;
         Some(super::numeric::read(left).into())
+    });
+    let evaluator = function(evaluator, VALUE, |kept, args| {
+        let [arg] = args else { return None };
+        Some(super::numeric::read(kept.given(arg)).into())
     });
     let evaluator = function(evaluator, STR, |kept, args| {
         let [arg] = args else { return None };
@@ -689,6 +843,12 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
     let evaluator = function(evaluator, SAME, |kept, args| {
         let [a, b] = args else { return None };
         Some(ox::Literal::from(kept.term(a) == kept.term(b)).into())
+    });
+    let (last, own) = (Arc::clone(slot), kept.clone());
+    let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(CAST_OF), move |args| {
+        let [arg, ox::Term::NamedNode(target)] = args else { return None };
+        let ox::Term::Literal(l) = exact_term(&last, arg).map_or_else(|| arg.clone(), |t| own.value(t)) else { return None };
+        cast_or_computed(&l, target.as_str())?.map(Into::into)
     });
     let (last, kept) = (Arc::clone(slot), kept.clone());
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(KEEP), move |args| {
@@ -737,7 +897,7 @@ fn keeps(literal: &ox::Literal, target: &str) -> bool {
     let computed = match target {
         "boolean" => true,
         "decimal" => matches!(source, Some("double" | "float" | "boolean")),
-        "integer" => matches!(source, Some("double" | "float" | "decimal" | "boolean")),
+        target if integral(target) => matches!(source, Some("double" | "float" | "decimal" | "boolean")),
         _ => false,
     };
     !computed
@@ -765,16 +925,47 @@ fn cast(literal: &ox::Literal, target: &str) -> Option<ox::Literal> {
     Some(ox::Literal::new_typed_literal(lexical, datatype))
 }
 
+/// Jena's cast of `literal` to `target`: [`cast`] or [`computed`], as [`keeps`] has it.
+fn cast_or_computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> {
+    if keeps(literal, target.strip_prefix(XSD)?) { Some(cast(literal, target)) } else { computed(literal, target) }
+}
+
+/// Whether the function `name` is a cast, SPARQL's or as [`query`] makes it where
+/// its value counts: a literal, or an error.
+pub(super) fn casts(name: &str) -> bool {
+    [VALUE, CAST_OF].contains(&name) || name.strip_prefix(XSD).is_some_and(|local| local == "string" || CASTS.contains(&local))
+}
+
+/// Whether `e` is a cast to a date, a time or a duration, as [`query`] makes it
+/// where its value counts: a value of that type, or an error.
+pub(super) fn casts_to_temporal(e: &Expression) -> bool {
+    let Expression::FunctionCall(Function::Custom(f), args) = e else { return false };
+    let to = |target: &Expression| matches!(target, Expression::NamedNode(t) if t.as_str().strip_prefix(XSD).is_some_and(temporal));
+    match (f.as_str(), args.as_slice()) {
+        (CAST_OF, [_, target]) | (CAST, [_, target, _]) => to(target),
+        (VALUE, [cast]) => casts_to_temporal(cast),
+        _ => false,
+    }
+}
+
 /// Jena's cast of `literal` to `target`, where [`keeps`] does not hold and Jena's
 /// answer is not `spareval`'s, whose integers have 64 bits and whose decimals 18
 /// digits after the point: a number made an integer or a decimal, anything made a
-/// boolean, a date-time made a time (its lexical form's). `Some(None)` where the
-/// cast fails, `None` for any other cast.
+/// boolean, a date, a time or a duration, by the lexical form. `Some(None)` where
+/// the cast fails, `None` for a cast that is `spareval`'s ([`cast_by_value`]).
 fn computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> {
     let made = |lexical: String| ox::Literal::new_typed_literal(lexical, ox::NamedNode::new_unchecked(target));
     let number = || super::numeric::Number::of(&literal.clone().into());
     match (target.strip_prefix(XSD)?, xsd(literal)) {
-        ("integer", Some("decimal" | "double" | "float")) => Some(number()?.integer_lexical().map(made)),
+        (target, Some("decimal" | "double" | "float")) if integral(target) => {
+            let lexical = number().and_then(|n| n.integer_lexical()).filter(|lexical| valid(target, lexical));
+            Some(lexical.map(made))
+        }
+        // Jena makes true an `xsd:negativeInteger` too, "1"; there it is an error, as in XPath.
+        (target, Some("boolean")) if integral(target) => {
+            let one = number::parse_boolean(literal.value()).map(|b| if b { "1" } else { "0" });
+            Some(one.filter(|lexical| valid(target, lexical)).map(|lexical| made(lexical.to_owned())))
+        }
         ("decimal", Some("double" | "float")) => Some(number()?.decimal_lexical().map(made)),
         // NaN is false, as in XPath and in the rule `castToBoolean` quotes; it gives true.
         ("boolean", source) => Some(match (number(), source, literal.value()) {
@@ -787,42 +978,92 @@ fn computed(literal: &ox::Literal, target: &str) -> Option<Option<ox::Literal>> 
         ("time", Some(source @ ("dateTime" | "dateTimeStamp"))) if valid(source, literal.value()) => {
             literal.value().trim().split_once('T').map(|(_, time)| Some(made(time.to_owned())))
         }
+        // Jena leaves this one an `xsd:dateTimeStamp`.
+        ("dateTime", Some(source @ "dateTimeStamp")) if valid(source, literal.value()) => Some(Some(made(literal.value().to_owned()))),
+        (part @ ("yearMonthDuration" | "dayTimeDuration"), Some(source))
+            if source.ends_with("uration") && valid(source, literal.value()) =>
+        {
+            Some(Some(made(part_of_duration(literal.value(), part == "yearMonthDuration"))))
+        }
+        (target, _) if temporal(target) => Some(date_of(literal).and_then(|(date, zone)| date_as(date, zone, target)).map(made)),
         _ => None,
     }
 }
 
-/// `evaluator` with the casts to the five `g*` types, which `spareval` does
-/// not have, as Jena casts (`XSDFuncOp.dateTimeCast`): a string valid for
-/// the type, or a literal of the type, as it is; a date-time or a date to
-/// its fields, without its timezone.
-pub(super) fn with_gregorian_casts(evaluator: QueryEvaluator) -> QueryEvaluator {
-    let mut evaluator = evaluator;
-    for local in ["gYear", "gYearMonth", "gMonth", "gMonthDay", "gDay"] {
-        let target = format!("{XSD}{local}");
-        evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(target.clone()), move |args| {
-            let [ox::Term::Literal(l)] = args else { return None };
-            let datatype = ox::NamedNode::new_unchecked(target.clone());
-            let source = xsd(l);
-            if matches!(source, Some("string")) || source == Some(local) {
-                return valid(local, l.value()).then(|| ox::Literal::new_typed_literal(l.value(), datatype).into());
-            }
-            let calendar = match crate::order::typed_value_of(l.datatype().as_str(), l.value()) {
-                crate::order::Value::Instant(crate::order::temporal::CalendarKind::DateTime, c) | crate::order::Value::Date(c) => c,
-                _ => return None,
-            };
-            let (Some(year), Some(month), Some(day)) = calendar.date_fields() else { return None };
-            let year = if year.sign() == num_bigint::Sign::Minus { format!("-{:03}", -year) } else { format!("{year:04}") };
-            let lexical = match local {
-                "gYear" => year,
-                "gYearMonth" => format!("{year}-{month:02}"),
-                "gMonth" => format!("--{month:02}"),
-                "gMonthDay" => format!("--{month:02}-{day:02}"),
-                _ => format!("---{day:02}"),
-            };
-            Some(ox::Literal::new_typed_literal(lexical, datatype).into())
-        });
+/// The date of `literal`, a date-time or a date, and its timezone as they are
+/// written: `24:00:00` is of the day it ends, as in Jena's calendar.
+fn date_of(literal: &ox::Literal) -> Option<(&str, &str)> {
+    let source = xsd(literal)?;
+    if !matches!(source, "dateTime" | "dateTimeStamp" | "date") || !valid(source, literal.value()) {
+        return None;
     }
-    evaluator
+    let text = literal.value().trim();
+    if let Some((date, time)) = text.split_once('T') {
+        return Some((date, time.find(['Z', '+', '-']).map_or("", |at| &time[at..])));
+    }
+    let zone = match text.len().checked_sub(6).map(|at| text.split_at(at)) {
+        _ if text.ends_with('Z') => 1,
+        Some((_, zone)) if zone.starts_with(['+', '-']) && zone.contains(':') => 6,
+        _ => 0,
+    };
+    Some(text.split_at(text.len() - zone))
+}
+
+/// The lexical form of Jena's cast of `date`, in `zone`, to `target`, another of
+/// the types with a date in them (`XSDFuncOp.dateTimeCast`): the `g*` types
+/// without the timezone, and a year before the first as Java's `%04d` has it.
+fn date_as(date: &str, zone: &str, target: &str) -> Option<String> {
+    let (year_month, day) = date.rsplit_once('-')?;
+    let (year, month) = year_month.rsplit_once('-')?;
+    let year = match year.strip_prefix('-') {
+        Some(before) => format!("-{:0>3}", before.trim_start_matches('0')),
+        None => year.to_owned(),
+    };
+    Some(match target {
+        "dateTime" => format!("{date}T00:00:00{zone}"),
+        "date" => format!("{date}{zone}"),
+        "gYear" => year,
+        "gYearMonth" => format!("{year}-{month}"),
+        "gMonth" => format!("--{month}"),
+        "gMonthDay" => format!("--{month}-{day}"),
+        "gDay" => format!("---{day}"),
+        _ => return None,
+    })
+}
+
+/// The lexical form of Jena's cast of the duration `lexical` to
+/// `xsd:yearMonthDuration`, if `months`, or to `xsd:dayTimeDuration`
+/// (`castToDuration`): the fields of that type it has, as numbers, those of the other
+/// left out; zero where it has none.
+fn part_of_duration(lexical: &str, months: bool) -> String {
+    let text = lexical.trim();
+    let (negative, text) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
+    let (date, time) = text.split_once('T').unwrap_or((text, ""));
+    let fields = |part: &str| -> Vec<(String, char)> {
+        let mut fields = Vec::new();
+        let mut digits = String::new();
+        for c in part.trim_start_matches('P').chars() {
+            if c.is_ascii_digit() || c == '.' {
+                digits.push(c);
+                continue;
+            }
+            // `BigInteger` and `BigDecimal`: no zeros before the number.
+            let number = digits.trim_start_matches('0');
+            let zero = if number.is_empty() || number.starts_with('.') { "0" } else { "" };
+            fields.push((format!("{zero}{number}"), c));
+            digits.clear();
+        }
+        fields
+    };
+    let (dates, times) = (fields(date), if months { Vec::new() } else { fields(time) });
+    let dates: Vec<_> = dates.into_iter().filter(|(_, c)| matches!(c, 'Y' | 'M') == months).collect();
+    if dates.is_empty() && times.is_empty() {
+        return if months { "P0M" } else { "PT0S" }.to_owned();
+    }
+    let write = |fields: &[(String, char)]| fields.iter().map(|(n, c)| format!("{n}{c}")).collect::<String>();
+    let nothing = dates.iter().chain(&times).all(|(n, _)| n.bytes().all(|b| matches!(b, b'0' | b'.')));
+    let sign = if negative && !nothing { "-" } else { "" };
+    format!("{sign}P{}{}{}", write(&dates), if times.is_empty() { "" } else { "T" }, write(&times))
 }
 
 /// Jena's cast of `term` to `xsd:string` (`CastXSD.castToString`): an IRI
@@ -873,10 +1114,37 @@ fn valid(local: &str, lexical: &str) -> bool {
         "double" => number::parse_double(lexical).is_some(),
         "boolean" => number::parse_boolean(lexical).is_some(),
         local if temporal(local) => {
-            !matches!(crate::order::typed_value_of(&format!("{XSD}{local}"), lexical), crate::order::Value::Unknown)
+            plainly_dated(local, lexical)
+                || !matches!(crate::order::typed_value_of(&format!("{XSD}{local}"), lexical), crate::order::Value::Unknown)
         }
         integer => number::parse_integer_of(integer, lexical).is_some(),
     }
+}
+
+/// Whether `lexical` is a date or a date-time of the type `local` in the plainest
+/// form, `2020-01-31T10:00:00Z` with the `Z` or without, on a day every month has:
+/// valid, as most are, and told so without reading its numbers.
+fn plainly_dated(local: &str, lexical: &str) -> bool {
+    let b = lexical.as_bytes();
+    let two = |at: usize, least: u8, most: u8| match b.get(at..at + 2) {
+        Some(&[a @ b'0'..=b'9', c @ b'0'..=b'9']) => (least..=most).contains(&((a - b'0') * 10 + (c - b'0'))),
+        _ => false,
+    };
+    let is = |at: usize, c: u8| b.get(at) == Some(&c);
+    let year = b.get(..4).is_some_and(|y| y.iter().all(u8::is_ascii_digit) && y != b"0000");
+    if !(year && is(4, b'-') && two(5, 1, 12) && is(7, b'-') && two(8, 1, 28)) {
+        return false;
+    }
+    let zone = match local {
+        "date" => &b[10..],
+        "dateTime" | "dateTimeStamp"
+            if is(10, b'T') && two(11, 0, 23) && is(13, b':') && two(14, 0, 59) && is(16, b':') && two(17, 0, 59) =>
+        {
+            &b[19..]
+        }
+        _ => return false,
+    };
+    zone == b"Z" || (zone.is_empty() && local != "dateTimeStamp")
 }
 
 #[derive(Clone, Copy)]
@@ -930,6 +1198,59 @@ impl AggregateFunctionAccumulator for Chooser {
     }
 }
 
+/// [`COUNT_DISTINCT`] and the `GROUP_CONCAT(DISTINCT ...)`s: the terms of a
+/// group, each one once.
+struct Distinct {
+    /// Where a variable's term is read, `None` where the argument is another
+    /// expression, which gives stand-ins.
+    slot: Option<ExactSlot>,
+    kept: Kept,
+    seen: HashSet<ox::Term>,
+    /// The strings of the terms so far, put together, and what goes between them;
+    /// `None` where the terms are only counted.
+    joined: Option<(String, String)>,
+    /// Whether a term had no string: a sequence.
+    error: bool,
+}
+
+impl AggregateFunctionAccumulator for Distinct {
+    fn accumulate(&mut self, element: ox::Term) {
+        if self.error || matches!(&element, ox::Term::Literal(l) if l.datatype().as_str() == NONE) {
+            return;
+        }
+        let term = match &self.slot {
+            Some(slot) => exact_term(slot, &element).unwrap_or(element),
+            None => self.kept.given(&element),
+        };
+        let term = self.kept.spelled(term);
+        if self.seen.contains(&term) {
+            return;
+        }
+        if let Some((text, separator)) = &mut self.joined {
+            // As it is: a stored `1.00` too, which a computed number is not written as.
+            let Some(string) = lexical(&seq::term_of(&term)) else {
+                self.error = true;
+                return;
+            };
+            if !self.seen.is_empty() {
+                text.push_str(separator);
+            }
+            text.push_str(&string);
+        }
+        self.seen.insert(term);
+    }
+
+    fn finish(&mut self) -> Option<ox::Term> {
+        if self.error {
+            return None;
+        }
+        Some(match self.joined.take() {
+            Some((text, _)) => ox::Literal::new_simple_literal(text).into(),
+            None => ox::Literal::from(i64::try_from(self.seen.len()).ok()?).into(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,6 +1275,37 @@ mod tests {
     }
 
     /// The reference's answers, but for NaN's, which it makes true.
+    /// What is plainly a date is one, and the rest is left to be read.
+    #[test]
+    fn a_plain_date_is_a_valid_one() {
+        for (local, lexical, plain) in [
+            ("date", "2020-01-28", true),
+            ("date", "0001-12-01Z", true),
+            ("dateTime", "2020-01-28T23:59:59", true),
+            ("dateTimeStamp", "2020-01-28T00:00:00Z", true),
+            ("dateTimeStamp", "2020-01-28T00:00:00", false),
+            ("date", "2020-01-31", false),
+            ("date", "0000-01-01", false),
+            ("date", "2020-13-01", false),
+            ("date", "2020-00-01", false),
+            ("date", "2020-01-00", false),
+            ("date", "2020-01-01T00:00:00", false),
+            ("date", "2020-01-01ZZ", false),
+            ("date", "2020-1-01", false),
+            ("dateTime", "2020-01-01", false),
+            ("dateTime", "2020-01-01T24:00:00", false),
+            ("dateTime", "2020-01-01T23:60:00", false),
+            ("dateTime", "2020-01-01T23:00:60", false),
+            ("dateTime", "2020-01-01T23:00", false),
+            ("dateTime", "", false),
+            ("gYear", "2020-01-01", false),
+        ] {
+            assert_eq!(plainly_dated(local, lexical), plain, "{lexical} as {local}");
+            let read = !matches!(crate::order::typed_value_of(&format!("{XSD}{local}"), lexical), crate::order::Value::Unknown);
+            assert!(read || !plain, "{lexical} as {local}");
+        }
+    }
+
     #[test]
     fn casts_compute_what_jena_computes() {
         for (literal, target, expected) in [
@@ -978,6 +1330,30 @@ mod tests {
             (lit(" 1", "string"), "boolean", None),
             (lit("x", "integer"), "boolean", None),
             (ox::Literal::new_language_tagged_literal_unchecked("1", "en"), "boolean", Some("1")),
+            (lit("x", "decimal"), "integer", None),
+            (lit("true", "boolean"), "integer", Some("1")),
+            (lit("1.99", "decimal"), "int", Some("1")),
+            (lit("2147483648.0", "decimal"), "int", None),
+            (lit("1500", "double"), "short", Some("1500")),
+            (lit("-1", "float"), "unsignedShort", None),
+            (lit("0", "boolean"), "positiveInteger", None),
+            (lit("P1Y2M3DT4H", "duration"), "dayTimeDuration", Some("P3DT4H")),
+            (lit("-P1Y2M3DT4H", "duration"), "yearMonthDuration", Some("-P1Y2M")),
+            (lit("PT60M", "dayTimeDuration"), "yearMonthDuration", Some("P0M")),
+            (lit("P14M", "yearMonthDuration"), "dayTimeDuration", Some("PT0S")),
+            (lit("P1Y007DT01M01.50S", "duration"), "dayTimeDuration", Some("P7DT1M1.50S")),
+            (lit("P1YT0.0S", "duration"), "dayTimeDuration", Some("PT0.0S")),
+            (lit("-P0Y3D", "duration"), "yearMonthDuration", Some("P0Y")),
+            (lit("-P1Y0D", "duration"), "dayTimeDuration", Some("P0D")),
+            (lit("2020-01-31T24:00:00-00:00", "dateTime"), "date", Some("2020-01-31-00:00")),
+            (lit("2020-01-31T10:00:00.5+02:00", "dateTime"), "date", Some("2020-01-31+02:00")),
+            (lit("2020-01-31+14:00", "date"), "dateTime", Some("2020-01-31T00:00:00+14:00")),
+            (lit("2020-01-31", "date"), "gMonthDay", Some("--01-31")),
+            (lit("-0044-03-15Z", "date"), "gYearMonth", Some("-044-03")),
+            (lit("12020-01-31T24:00:00Z", "dateTime"), "gYear", Some("12020")),
+            (lit("2020-01-31", "date"), "time", None),
+            (lit("12:00:00", "time"), "date", None),
+            (lit("2020-02-30T00:00:00", "dateTime"), "date", None),
             (lit("2020-01-01T12:34:56.7890-00:00", "dateTime"), "time", Some("12:34:56.7890-00:00")),
             (lit("2020-01-01T24:00:00", "dateTime"), "time", Some("24:00:00")),
         ] {
@@ -985,8 +1361,7 @@ mod tests {
             let made = computed(&literal, &format!("{XSD}{target}")).unwrap_or_else(|| panic!("{literal} to {target} is not computed"));
             assert_eq!(made, expected.map(|lexical| lit(lexical, target)), "{literal} to {target}");
         }
-        for (literal, target) in [(lit("x", "decimal"), "integer"), (lit("1", "boolean"), "integer"), (lit("2020-01-01", "date"), "time")] {
-            assert_eq!(computed(&literal, &format!("{XSD}{target}")), None, "{literal} to {target}");
-        }
+        // `spareval`'s.
+        assert_eq!(computed(&lit("1", "boolean"), &format!("{XSD}decimal")), None);
     }
 }

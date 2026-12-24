@@ -1,0 +1,8 @@
+@prefix : <http://e/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+:s1 :q ( 1 2 3 ) . :s2 :q ( 1.0 2 3 ) . :s3 :q ( 10 ) . :s4 :q ( 9 ) . :s5 :q () . :s6 :q ( 1 undef 3 ) . :s7 :q ( "a" :x ) . :s8 :q ( ( 1 ) 2 ) . :s9 :q ( 1 2 ) .
+:n1 :v "01"^^xsd:integer . :n2 :v 1 . :n3 :v "1"^^xsd:int . :n4 :v 1.0 . :n5 :v 1.00 . :n6 :v 2 .
+:t2 :t <<( :a :p 1 )>> .
+:d1 :d "P1Y2M3DT4H"^^xsd:duration . :d2 :d "PT60M"^^xsd:duration . :d3 :d "P400D"^^xsd:dayTimeDuration . :d4 :d "P14M"^^xsd:yearMonthDuration .
+:l1 :l "a" . :l2 :l "a"@en . :l3 :l "b" . :l4 :l :a . :l5 :l "01" . :l6 :l " 7 " . :l7 :l "300" . :l8 :l "-5" . :l9 :l "x" . :l10 :l true . :l11 :l 1.9 . :l12 :l "1e2"^^xsd:double . :l13 :l "NaN"^^xsd:double .
+:m1 :g :A ; :w 1 . :m2 :g :A ; :w "1"^^xsd:int . :m3 :g :A ; :w 1.0 . :m4 :g :B ; :w 2 . :m5 :g :B ; :w 2 .

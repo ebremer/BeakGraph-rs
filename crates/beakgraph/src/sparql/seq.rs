@@ -40,6 +40,7 @@ use std::sync::{Arc, Mutex};
 use oxrdf as ox;
 use spareval::{ExpressionTerm, QueryEvaluator};
 
+use super::numeric::Number;
 use super::{Dataset, Node, node_of, stored};
 use crate::dict::IdSpace;
 use crate::interop::Mode;
@@ -79,9 +80,9 @@ pub(super) const AT: &str = "urn:x-beakgraph:fn#at";
 pub(super) const SLICE: &str = "urn:x-beakgraph:fn#slice";
 /// `x IN s`.
 pub(super) const IN: &str = "urn:x-beakgraph:fn#in";
-/// Whether either of two values is a sequence, or a triple term with one in it.
+/// Whether either of two values is a sequence, or a triple term with one in it: `sameTerm` asks.
 pub(super) const EITHER: &str = "urn:x-beakgraph:fn#either";
-/// `=` where a sequence is compared.
+/// `=` where `spareval`'s is an error: of two values one of which is a sequence, or holds one.
 pub(super) const EQ: &str = "urn:x-beakgraph:fn#eq";
 /// `sameTerm` where a sequence is compared.
 pub(super) const SAME: &str = "urn:x-beakgraph:fn#same";
@@ -91,6 +92,11 @@ pub(super) const LITERAL: &str = "urn:x-beakgraph:fn#literal";
 pub(super) const TERM: &str = "urn:x-beakgraph:fn#term";
 /// Value `i` of a match.
 pub(super) const GET: &str = "urn:x-beakgraph:fn#get";
+
+/// Whether the function `name`, one of those here, gives a boolean or a number, whatever it is given.
+pub(super) fn gives_plain(name: &str) -> bool {
+    [LEN, IS, IN, EITHER, EQ, SAME, LITERAL].contains(&name)
+}
 
 /// The elements of a sequence as expressions see them: terms, a nested
 /// sequence, or one in a triple term, as its handle, `None` an empty slot.
@@ -380,29 +386,15 @@ fn boolean(b: bool) -> ox::Term {
 
 /// SPARQL's `=` of two terms neither of which is a sequence: `None` for an error.
 fn leaf_equal(a: &ox::Term, b: &ox::Term) -> Option<bool> {
+    // NaN is not equal to itself.
+    if let (Some(x), Some(y)) = (Number::of(a), Number::of(b)) {
+        return Some(x.equals(&y));
+    }
     if a == b {
         return Some(true);
     }
     let (ea, eb) = (ExpressionTerm::from(a.clone()), ExpressionTerm::from(b.clone()));
     use ExpressionTerm as E;
-    let decimal = |e: &E| match e {
-        E::IntegerLiteral(i) => Some(i.to_string()),
-        E::DecimalLiteral(d) => Some(d.to_string()),
-        _ => None,
-    };
-    let double = |e: &E| match e {
-        E::IntegerLiteral(i) => i.to_string().parse::<f64>().ok(),
-        E::DecimalLiteral(d) => d.to_string().parse::<f64>().ok(),
-        E::FloatLiteral(f) => Some(f64::from(f32::from(*f))),
-        E::DoubleLiteral(d) => Some(f64::from(*d)),
-        _ => None,
-    };
-    if let (Some(x), Some(y)) = (decimal(&ea), decimal(&eb)) {
-        return Some(normal_decimal(&x) == normal_decimal(&y));
-    }
-    if let (Some(x), Some(y)) = (double(&ea), double(&eb)) {
-        return Some(x == y);
-    }
     match (&ea, &eb) {
         (E::OtherTypedLiteral { .. }, E::OtherTypedLiteral { .. }) => None,
         (E::OtherTypedLiteral { .. }, _) | (_, E::OtherTypedLiteral { .. }) if is_literal(a) && is_literal(b) => None,
@@ -414,54 +406,15 @@ fn is_literal(t: &ox::Term) -> bool {
     matches!(t, ox::Term::Literal(_))
 }
 
-/// A decimal's text without a sign of zero or trailing zeros, to compare values.
-fn normal_decimal(s: &str) -> String {
-    let (negative, digits) = match s.strip_prefix('-') {
-        Some(d) => (true, d),
-        None => (false, s.strip_prefix('+').unwrap_or(s)),
-    };
-    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
-    let (whole, fraction) = (whole.trim_start_matches('0'), fraction.trim_end_matches('0'));
-    let zero = whole.is_empty() && fraction.is_empty();
-    format!("{}{whole}.{fraction}", if negative && !zero { "-" } else { "" })
-}
-
-/// `=` of two values, a sequence equal to another when their elements are,
-/// pairwise, a slot only to a slot (rdf-undef §3); `None` for an error. Within
-/// a triple term a sequence is equal to the same term only, as Jena has it.
+/// `=` of two values, `None` for an error. A sequence is equal to the same
+/// sequence only, element by element the same term, a slot only to a slot, and to
+/// nothing else (rdf-array has equal sequences be one term; Jena's
+/// `NVCompare.sameValueAs` compares what is no literal so); in a triple term too.
 fn equal(values: &Values, a: &ox::Term, b: &ox::Term) -> Option<bool> {
     if let (ox::Term::Triple(x), ox::Term::Triple(y)) = (a, b) {
-        let sequence = handle_of(&x.object).is_some() || handle_of(&y.object).is_some();
-        return if x.subject != y.subject || x.predicate != y.predicate {
-            Some(false)
-        } else if sequence {
-            Some(same(values, &x.object, &y.object))
-        } else {
-            equal(values, &x.object, &y.object)
-        };
+        return if x.subject != y.subject || x.predicate != y.predicate { Some(false) } else { equal(values, &x.object, &y.object) };
     }
-    match (values.get(a), values.get(b)) {
-        (Some(x), Some(y)) => {
-            if x.len() != y.len() {
-                return Some(false);
-            }
-            let mut error = false;
-            for (p, q) in x.iter().zip(y.iter()) {
-                match (p, q) {
-                    (None, None) => {}
-                    (Some(p), Some(q)) => match equal(values, p, q) {
-                        Some(true) => {}
-                        Some(false) => return Some(false),
-                        None => error = true,
-                    },
-                    _ => return Some(false),
-                }
-            }
-            if error { None } else { Some(true) }
-        }
-        (Some(_), None) | (None, Some(_)) => Some(false),
-        (None, None) => leaf_equal(a, b),
-    }
+    if handle_of(a).is_some() || handle_of(b).is_some() { Some(same(values, a, b)) } else { leaf_equal(a, b) }
 }
 
 /// `sameTerm` of two values: a sequence the same term as another when its
@@ -537,16 +490,13 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
         let [x, seq] = args else { return None };
         let values = s.lock().ok()?;
         let elements = values.get(seq)?;
-        let mut error = false;
-        // A slot is no member (rdf-undef §3: IN skips it).
+        // A slot is no member (rdf-undef §3: IN skips it), nor is what cannot be compared.
         for e in elements.iter().flatten() {
-            match equal(&values, x, e) {
-                Some(true) => return Some(boolean(true)),
-                Some(false) => {}
-                None => error = true,
+            if equal(&values, x, e) == Some(true) {
+                return Some(boolean(true));
             }
         }
-        if error { None } else { Some(boolean(false)) }
+        Some(boolean(false))
     });
     let evaluator = evaluator.with_custom_function(function(EITHER), |args| {
         let [a, b] = args else { return None };
@@ -554,7 +504,11 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
     });
     let s = Arc::clone(shared);
     let evaluator = evaluator.with_custom_function(function(EQ), move |args| {
+        // Asked where `spareval`'s own `=` is an error: still one where neither is a sequence.
         let [a, b] = args else { return None };
+        if !has_handle(a) && !has_handle(b) {
+            return None;
+        }
         let values = s.lock().ok()?;
         Some(boolean(equal(&values, a, b)?))
     });
@@ -1126,8 +1080,10 @@ mod tests {
         assert_eq!(leaf_equal(&int(2), &dec("2.0")), Some(true));
         assert_eq!(leaf_equal(&int(2), &dec("2.5")), Some(false));
         assert_eq!(leaf_equal(&int(1), &ox::Literal::new_simple_literal("1").into()), Some(false));
-        assert_eq!(normal_decimal("-0.00"), ".");
-        assert_eq!(normal_decimal("+010.50"), "10.5");
+        assert_eq!(leaf_equal(&int(0), &dec("-0.00")), Some(true));
+        assert_eq!(leaf_equal(&dec("0.333333333333333333333333"), &dec("0.333333333333333333")), Some(false));
+        let nan = ox::Term::from(ox::Literal::new_typed_literal("NaN", ox::vocab::xsd::DOUBLE));
+        assert_eq!(leaf_equal(&nan, &nan), Some(false));
     }
 
     #[test]
