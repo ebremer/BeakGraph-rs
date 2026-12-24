@@ -9,7 +9,7 @@ import org.apache.jena.sys.JenaSystem;
  * {@code XSDFuncOp.strReplace}) finds of patterns in texts, {@code REGEX}
  * reading its patterns the same way: one a line, a tab between the text, the
  * pattern, the flags and the text with each match in brackets, its first group
- * after a bar where there is one; {@code !} where it is an error. A backslash,
+ * after a bar, nothing where there is none; {@code !} where it is an error. A backslash,
  * a tab, a carriage return and a line feed in one of them are {@code \\},
  * {@code \t}, {@code \r} and {@code \n}.
  *
@@ -59,18 +59,13 @@ public class Regex {
             || !quoted && flags.contains("m") && pattern.contains("^") && text.matches("(?s).*[\n\r].*")) {
             return;
         }
-        String result = null;
-        for (String replacement : new String[] {"[$0|$1]", "[$0]"}) {
-            try {
-                NodeValue made = XSDFuncOp.strReplace(NodeValue.makeString(text), NodeValue.makeString(pattern), NodeValue.makeString(replacement), NodeValue.makeString(flags));
-                result = escaped(made.getString());
-                break;
-            } catch (ExprEvalException e) {
-                result = "!";
-            } catch (IndexOutOfBoundsException e) {
-                // No such group.
-                result = "!";
-            }
+        String result;
+        try {
+            // Where the pattern has no group, the second is nothing.
+            NodeValue made = XSDFuncOp.strReplace(NodeValue.makeString(text), NodeValue.makeString(pattern), NodeValue.makeString("[$0|$1]"), NodeValue.makeString(flags));
+            result = escaped(made.getString());
+        } catch (ExprEvalException e) {
+            result = "!";
         }
         OUT.append(escaped(text)).append('\t').append(escaped(pattern)).append('\t').append(flags).append('\t').append(result).append('\n');
     }

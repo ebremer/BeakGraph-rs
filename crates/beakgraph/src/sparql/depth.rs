@@ -361,7 +361,7 @@ fn expression_needs(e: &Expression, wanted: Wanted) -> usize {
         (Expression::If(..), _) | (_, Wanted::Number) => 0,
         // In a `COALESCE`, an `IF` and a function of `wide`'s.
         (Expression::Variable(_) | Expression::Literal(_) | Expression::Coalesce(_), Wanted::Truth) => 3 * CALL,
-        (e, Wanted::Truth) if super::wide::computes(e) => 3 * CALL,
+        (e, Wanted::Truth) if super::wide::computes(e) || super::wide::may_have_language(e) => 3 * CALL,
         (Expression::FunctionCall(f, _), Wanted::Value) if super::stored::deepens(f) => 0,
         (e, Wanted::Value) if super::wide::computes(e) => CALL,
         _ => 0,

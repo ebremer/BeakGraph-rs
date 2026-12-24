@@ -231,7 +231,7 @@ pub(super) fn with_arithmetic(evaluator: QueryEvaluator) -> QueryEvaluator {
     };
     let add: Binary = |a, b| Some(arithmetic(a, b, |x, y| x + y, |x, y| x + y, Decimal::add, |x, y| x + y));
     let subtract: Binary = |a, b| Some(arithmetic(a, b, |x, y| x - y, |x, y| x - y, Decimal::subtract, |x, y| x - y));
-    let evaluator = binary(evaluator, ADD, add, |a, b| moved(a, b, false));
+    let evaluator = binary(evaluator, ADD, add, |a, b| joined(a, b).or_else(|| moved(a, b, false)));
     let evaluator = binary(evaluator, SUBTRACT, subtract, |a, b| moved(a, b, true));
     let evaluator = binary(evaluator, MULTIPLY, multiply, |a, b| scaled(a, b, false));
     let evaluator = binary(evaluator, DIVIDE, divide, |a, b| scaled(a, b, true));
@@ -603,6 +603,15 @@ fn divide(a: Number, b: Number) -> Option<Number> {
         (Number::Float(_), _) | (_, Number::Float(_)) => Number::Float(a.float() / b.float()),
         _ => Number::Decimal(a.decimal()?.divide(&b.decimal()?)?),
     })
+}
+
+/// `a + b` of two strings, one after the other, as Jena has it.
+fn joined(a: &ox::Literal, b: &ox::Literal) -> Option<ox::Term> {
+    if [a, b].iter().any(|l| l.datatype() != ox::vocab::xsd::STRING) {
+        return None;
+    }
+    super::limits::made(a.value().len() + b.value().len());
+    Some(ox::Literal::new_simple_literal([a.value(), b.value()].concat()).into())
 }
 
 /// `a + b`, or `a - b` where `less`, of dates, times and durations, as

@@ -19,13 +19,13 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `terms.rq` | 209 queries over `terms.h5`, answered with rdf-array on: the terms expressions give, written as they were given - signs, `STRDT`, casts, `IF`, `COALESCE`, `OBJECT`, `s[i]`, and what `STR`, `DATATYPE`, `sameTerm`, `SEQ` and the aggregates make of them - and sequences in triple terms: bound, compared, grouped, ordered, taken apart, in a `CONSTRUCT` |
 | `terms.expected.json` | the endpoint's answer to each, in order |
 | `values.ttl`, `values.h5` | subjects with numbers of one value in several forms, literals of every kind a cast takes, sequences, and the reference's store from it, with rdf-array on |
-| `values.rq` | 285 queries over `values.h5`, answered with rdf-array on: sequences and triple terms that hold them compared by `=`, `!=`, `IN` and `NOT IN`, in filters, conditions, `HAVING`; `DISTINCT` in every aggregate; `COUNT` of what errors in some rows; casts to the types derived from `xsd:integer`, to durations, dates and times, to `xsd:anyURI`; `YEAR` to `TZ` of durations and of the `g*` types |
+| `values.rq` | 389 queries over `values.h5`, answered with rdf-array on: sequences and triple terms that hold them compared by `=`, `!=`, `IN` and `NOT IN`, in filters, conditions, `HAVING`; `DISTINCT` in every aggregate; `COUNT` of what errors in some rows; casts to the types derived from `xsd:integer`, to durations, dates and times, to `xsd:anyURI`; `YEAR` to `TZ` of durations and of the `g*` types; the boolean value of strings with a language, and sums of strings |
 | `values.expected.json` | the endpoint's answer to each, in order |
 | `wide.ttl`, `wide.h5` | subjects with integers past 64 bits, decimals past 18 digits after the point, doubles, NaN, literals out of the range of their datatypes, and what none of them compares with, and the reference's store from it |
 | `wide.rq` | 147 queries over `wide.h5`, answered with rdf-array on: such numbers, constants and stored, computed with, compared, cast, rounded, tested, added up by group, sorted and joined on; 59 expressions made at random of all of these, each over 14 pairs of values |
 | `wide.expected.json` | the endpoint's answer to each, in order |
 | `literals.ttl`, `literals.h5` | subjects with numbers that are none of their type, floats, doubles, durations, texts and patterns, and the reference's store from it, with rdf-array on |
-| `literals.rq` | 280 queries over `literals.h5`, answered with rdf-array on: numbers written in a query that are none of their type, floats cast to doubles and decimals and compared, durations times and by numbers and by one another, patterns of `REGEX` and `REPLACE` that look around and back, written in the query and stored |
+| `literals.rq` | 341 queries over `literals.h5`, answered with rdf-array on: numbers written in a query that are none of their type, floats cast to doubles and decimals and compared, durations times and by numbers and by one another, patterns of `REGEX` and `REPLACE` that look around and back, written in the query and stored; patterns, flags and replacements that are none |
 | `literals.expected.json` | the endpoint's answer to each, in order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
@@ -35,7 +35,7 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 A block of a query set may open with lines that say how it is checked:
 
 - `#known: <why>` - our answer differs from the reference's for a reason given there (in `sq.rq` one: a
-  zero-length path, where Jena is not SPARQL; in `terms.rq` 5, in `values.rq` 11, in `wide.rq` 2 and in `literals.rq` 34, open items of `TODO.md`,
+  zero-length path, where Jena is not SPARQL; in `terms.rq` 5, in `values.rq` 13, in `wide.rq` 2 and in `literals.rq` 35, open items of `TODO.md`,
   Phase 18, or kept on purpose, as the line says). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#known-order: <why>` (in `order.rq`) - our rows are the reference's, in another order, for a reason
@@ -54,6 +54,12 @@ nested triple-term pattern of five variables, which the main line failed (HTTP 5
 reference answers - its answer is the one here now. `terms.expected.json` and `values.expected.json` are the
 v7 reference's, recorded on 2026-12-23, `wide.expected.json` and
 `literals.expected.json`, on 2026-12-24; nothing else here has a sequence.
+
+Asked again on 2026-12-24 of the reference on stock Jena 6.4.0 (a jar built of `f26edcf`), which answers all
+but 13 of them the same. Four are its answers now: three of `REPLACE`, whose replacement it has read as XPath
+does since, and a `DESCRIBE` it failed. The nine others, in `terms.rq`, write or order a sequence in a triple
+term, which that reference refuses (`TODO.md`, "Defects found in the reference"): the older one's answers are
+kept. The last 104 of `values.rq` and the last 61 of `literals.rq` were recorded with it.
 
 To rebuild (with that jar as `$JAR`):
 

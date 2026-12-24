@@ -94,7 +94,7 @@ docs.rs.
 Compatibility is tested, not assumed. Stores built by the Java reference are the test data, and the
 tests compare against them: the bytes of its exports, its stores dataset for dataset, what libhdf5 and
 zarr-python read of ours, 3,628 documents of the W3C RDF and JSON-LD suites, the W3C SPARQL query
-suites (1,082 of 1,090 tests pass), the rdf-array suite, and the reference endpoint's answers, request
+suites (1,079 of 1,090 tests pass), the rdf-array suite, and the reference endpoint's answers, request
 for request. [Compatibility](COMPATIBILITY.md) is the matrix, test by test.
 
 That testing also found defects in the reference and in Jena; [the patches and issue

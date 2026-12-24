@@ -35,17 +35,19 @@ reason. As of this writing there are 19:
 
 - 7 the store's keeping of numbers by value, which the reference shares;
 - 1 a cast to the datatype a literal has, which gives the literal itself, as in the reference;
+- 3 Jena's ways taken here on purpose: `+` joins two strings (2), and a string with a language is a condition,
+  as SPARQL 1.1 has it and the draft of SPARQL 1.2 has not (1);
 - 1, with rdf-array on, a collection as a template's subject: a sequence, which may not be a subject, so
   no triple, in the reference too;
-- 10 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
+- 7 Jena's ways where ours follow the suites. Some are defects of the reference, listed in
   `TODO.md`; the others are values it writes another way.
 
 None is spareval's any longer: where its semantics or spargebra's verdicts differ from SPARQL's, the
 query is rewritten (`crates/beakgraph/src/sparql/scope.rs`, `syntax.rs`).
 
-Of the 602 queries, 592 are answered as the reference answers them and 10 otherwise; the reference
+Of the 602 queries, 595 are answered as the reference answers them and 7 otherwise; the reference
 fails none. Held to the suites themselves, the reference answers 586 of the 598 that are not CSV
-tests as they say; this repository, 593 of 602.
+tests as they say; this repository, 590 of 602.
 
 **Which reference.** The v7 reference, recorded on 2026-12-14: BeakGraph 0.20.0's `rdfarray` branch
 (built 2026-11-25) on Jena's `rdf-array` branch, `6.3.0-array-SNAPSHOT`. It builds its own store from
@@ -58,7 +60,8 @@ refused a `VALUES` variable in a grouped `SELECT` and took a literal as `TRIPLE(
 a collection in the data or in a query is a sequence. `reference.json` was recorded with it on.
 `reference-off.json` has the answers that are others with it off: one, the collection in a template
 above, which is then a list, as the suite has it. (Recorded on 2026-12-20 with BeakGraph 0.20.0 of
-2026-12-18, on Jena 6.4.0, whose answers with rdf-array on are those of `reference.json`.)
+2026-12-18, on Jena 6.4.0, whose answers with rdf-array on are those of `reference.json`. Asked again on
+2026-12-24 of the reference of `f26edcf`, on stock Jena 6.4.0: every answer the same, with it on and off.)
 
 To record `reference.json` again (with that jar as `$JAR`, `$OUT` an empty directory; for the other
 file, `off` and `false`, and the answers that differ kept):

@@ -1,6 +1,8 @@
 //! Walks over a query's algebra, for the rewrites that need to reach every
 //! pattern or every expression of it.
 
+use std::collections::HashMap;
+
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern, OrderExpression};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern, Variable};
@@ -66,6 +68,20 @@ pub(super) fn patterns(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern
         | GraphPattern::Service { inner, .. } => patterns(inner, f),
     }
     f(p);
+}
+
+/// How many places in `p` bind each variable: triples, paths, `VALUES`,
+/// `GRAPH`, `BIND` and aggregates, in every scope and in `EXISTS`.
+pub(super) fn bindings(p: &mut GraphPattern) -> HashMap<Variable, usize> {
+    let mut bound: HashMap<Variable, usize> = HashMap::new();
+    let mut one = |v: &Variable| *bound.entry(v.clone()).or_default() += 1;
+    patterns(p, &mut |p| match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => variables(p, &mut one),
+        GraphPattern::Graph { name: NamedNodePattern::Variable(v), .. } | GraphPattern::Extend { variable: v, .. } => one(v),
+        GraphPattern::Group { aggregates, .. } => aggregates.iter().for_each(|(v, _)| one(v)),
+        _ => {}
+    });
+    bound
 }
 
 /// How many patterns `p` is made of.

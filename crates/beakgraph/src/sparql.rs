@@ -601,7 +601,7 @@ impl BeakGraph {
         // SPARQL-array: sequence patterns made into matches, comparisons that may meet a sequence.
         let sequences = self.dictionary().num_sequences() > 0 || array::uses_sequences(&query);
         let patterns = array::finish(&mut query, sequences)?;
-        let replaces = steps::query(&mut query);
+        let replaces = steps::query(&mut query)?;
         let mut dataset = Dataset::new(self, &query, options, reads, sequences)?;
         Rc::get_mut(&mut dataset.state).expect("a new dataset's state is its own").escaped = escaped;
         let names: Vec<ox::NamedNode> =

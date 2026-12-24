@@ -38,6 +38,9 @@
 //!   not read ([`stored::unread`]), and so is what `STRDT` makes of one.
 //! - A duration times or over a number, and over another duration, for which
 //!   `spareval` has no value ([`numeric`]).
+//! - `"a" + "b"`, which is `"ab"` in Jena, and what is compared with it.
+//! - The effective boolean value of a string with a language, that of the
+//!   string (SPARQL 1.1 §17.2.2), for which `spareval` has none.
 //!
 //! What a rewrite copies is bounded ([`COPIED`]): of a query with very many
 //! operations within one another, each holding the one before in what is not
@@ -65,7 +68,7 @@ const LESS: &str = "urn:x-beakgraph:wide:less";
 const LESS_OR_EQUAL: &str = "urn:x-beakgraph:wide:less-or-equal";
 const GREATER: &str = "urn:x-beakgraph:wide:greater";
 const GREATER_OR_EQUAL: &str = "urn:x-beakgraph:wide:greater-or-equal";
-/// The effective boolean value of a number.
+/// The effective boolean value of a number, or of a string.
 const TRUTH: &str = "urn:x-beakgraph:wide:truth";
 /// `isNumeric`.
 const NUMERIC: &str = "urn:x-beakgraph:wide:numeric";
@@ -334,6 +337,54 @@ fn may_be_number(e: &Expression) -> bool {
     }
 }
 
+/// Whether `e` may be a sum of two strings, which `spareval` has not.
+fn joins(e: &Expression) -> bool {
+    match e {
+        Expression::Add(a, b) => may_be_string(a) && may_be_string(b),
+        Expression::If(_, a, b) => joins(a) || joins(b),
+        _ => false,
+    }
+}
+
+/// Whether `e` may give an `xsd:string`.
+fn may_be_string(e: &Expression) -> bool {
+    match e {
+        Expression::Variable(_) => true,
+        Expression::Literal(l) => l.datatype() == ox::vocab::xsd::STRING,
+        Expression::If(_, a, b) => may_be_string(a) || may_be_string(b),
+        Expression::Coalesce(list) => list.iter().any(may_be_string),
+        Expression::Add(..) => joins(e),
+        Expression::FunctionCall(..) => !computes(e),
+        _ => false,
+    }
+}
+
+/// Whether `e` may give a string with a language.
+pub(super) fn may_have_language(e: &Expression) -> bool {
+    match e {
+        Expression::Variable(_) => true,
+        Expression::Literal(l) => l.language().is_some(),
+        Expression::If(_, a, b) => may_have_language(a) || may_have_language(b),
+        Expression::Coalesce(list) => list.iter().any(may_have_language),
+        e if computes(e) => false,
+        Expression::FunctionCall(f, _) => match f {
+            Function::SubStr
+            | Function::Replace
+            | Function::UCase
+            | Function::LCase
+            | Function::Concat
+            | Function::StrBefore
+            | Function::StrAfter
+            | Function::StrLang
+            | Function::StrLangDir
+            | Function::Object => true,
+            Function::Custom(name) => !gives_text(name.as_str()) && !name.as_str().starts_with(XSD),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Whether `spareval` compares `e` for equality with any other term: an IRI, or
 /// a string with a language.
 fn known(e: &Expression) -> bool {
@@ -411,19 +462,28 @@ impl Rewriter {
                 self.condition(b);
                 return;
             }
-            // Of the functions that are no operations of numbers, one that gives a number is not looked for.
-            Expression::Variable(_) | Expression::Literal(_) | Expression::Coalesce(_) => {}
-            ref e if computes(e) => {}
-            _ => return self.inside(e),
+            Expression::Literal(l) if l.language().is_some() => {
+                *e = boolean(!l.value().is_empty());
+                self.any = true;
+                return;
+            }
+            _ => {}
         }
-        self.operands(e);
-        let (width, exact) = (width(e), exactness(e));
-        if width == Width::Held || !may_be_number(e) || !self.copies.take(e) {
+        // Of the functions that are no operations of numbers, one that gives a number is not looked for.
+        let number = computes(e) || matches!(e, Expression::Variable(_) | Expression::Literal(_) | Expression::Coalesce(_));
+        if number {
+            self.operands(e);
+        } else {
+            self.inside(e);
+        }
+        let number = number && width(e) != Width::Held && may_be_number(e);
+        if !(number || may_have_language(e)) || !self.copies.take(e) {
             return;
         }
-        let own = call(TRUTH, vec![own(e)]);
+        // Not asked first whether a number was met: it may be a string with a language.
+        let (own, exact) = (call(TRUTH, vec![own(e)]), exactness(e));
         let native = not(not(take(e)));
-        *e = if exact == Exactness::Same { or_else(native, guarded(own, width)) } else { or_else(own, native) };
+        *e = if exact == Exactness::Same { or_else(native, own) } else { or_else(own, native) };
         self.any = true;
     }
 
@@ -514,7 +574,7 @@ impl Rewriter {
         let numbers = [&**a, &**b].map(may_be_number);
         let needed = if equal { !known(a) && !known(b) && numbers.contains(&true) } else { !numbers.contains(&false) };
         // What `spareval` compares with it is any other, too.
-        let needed = needed || scales(a) || scales(b);
+        let needed = needed || scales(a) || scales(b) || joins(a) || joins(b);
         if width == Width::Held || !needed || !self.copies.take(a) || !self.copies.take(b) {
             return;
         }
@@ -590,8 +650,24 @@ fn types_integers(datatype: &str) -> bool {
     datatype.strip_prefix(XSD).is_some_and(|local| local != "integer" && crate::order::number::is_integer_type(local))
 }
 
-/// The order of two numbers, or of two dates, times or durations computed
-/// here: `None` if one is neither.
+/// The string `t` is.
+pub(super) fn string_of(t: &ox::Term) -> Option<&str> {
+    match t {
+        ox::Term::Literal(l) if l.datatype() == ox::vocab::xsd::STRING => Some(l.value()),
+        _ => None,
+    }
+}
+
+/// The effective boolean value of a number, or of a string with a language or without.
+fn truth(t: &ox::Term) -> Option<bool> {
+    match t {
+        ox::Term::Literal(l) if l.language().is_some() || l.datatype() == ox::vocab::xsd::STRING => Some(!l.value().is_empty()),
+        _ => Some(!Number::of(t)?.is_nothing()),
+    }
+}
+
+/// The order of two numbers or strings, or of two dates, times or durations
+/// computed here: `None` if one is none of them, or they are not of one kind.
 fn compared(a: &ox::Term, b: &ox::Term, accept: fn(std::cmp::Ordering) -> bool) -> Option<bool> {
     if let (ox::Term::Triple(a), ox::Term::Triple(b)) = (a, b) {
         return if a.subject == b.subject && a.predicate == b.predicate { compared(&a.object, &b.object, accept) } else { None };
@@ -603,6 +679,8 @@ fn compared(a: &ox::Term, b: &ox::Term, accept: fn(std::cmp::Ordering) -> bool) 
             let unread = [a, b].into_iter().any(|t| matches!(t, ox::Term::Literal(l) if is_unread(l)));
             if unread && stored::as_written(a) == stored::as_written(b) {
                 Some(accept(std::cmp::Ordering::Equal))
+            } else if let (Some(a), Some(b)) = (string_of(a), string_of(b)) {
+                Some(accept(a.cmp(b)))
             } else {
                 Temporal::of(a)?.compare(&Temporal::of(b)?).map(accept)
             }
@@ -653,13 +731,13 @@ fn apart(other: &ox::Term) -> Option<bool> {
 /// `evaluator` with the functions here and those of `numeric` that compute,
 /// `met` saying whether a number was met ([`notice`]).
 pub(super) fn with_functions(evaluator: QueryEvaluator, met: &Met) -> QueryEvaluator {
-    let truth = |b: bool| ox::Term::from(ox::Literal::from(b));
+    let boolean = |b: bool| ox::Term::from(ox::Literal::from(b));
     let function = |evaluator: QueryEvaluator, name: &str, f: fn(&[ox::Term]) -> Option<bool>| {
-        evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| f(args).map(truth))
+        evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| f(args).map(boolean))
     };
     let met = Arc::clone(met);
     let evaluator = numeric::with_arithmetic(evaluator)
-        .with_custom_function(ox::NamedNode::new_unchecked(MET), move |_| met.load(Ordering::Relaxed).then(|| truth(true)))
+        .with_custom_function(ox::NamedNode::new_unchecked(MET), move |_| met.load(Ordering::Relaxed).then(|| boolean(true)))
         .with_custom_function(ox::NamedNode::new_unchecked(CAST), |args| {
             let [a, ox::Term::NamedNode(target)] = args else { return None };
             let ox::Term::Literal(l) = &*stored::as_written(a) else { return None };
@@ -678,7 +756,7 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, met: &Met) -> QueryEvalu
     let evaluator = function(evaluator, LESS_OR_EQUAL, |args| compared(args.first()?, args.get(1)?, std::cmp::Ordering::is_le));
     let evaluator = function(evaluator, GREATER, |args| compared(args.first()?, args.get(1)?, std::cmp::Ordering::is_gt));
     let evaluator = function(evaluator, GREATER_OR_EQUAL, |args| compared(args.first()?, args.get(1)?, std::cmp::Ordering::is_ge));
-    let evaluator = function(evaluator, TRUTH, |args| Some(!Number::of(args.first()?)?.is_nothing()));
+    let evaluator = function(evaluator, TRUTH, |args| truth(args.first()?));
     function(evaluator, NUMERIC, |args| Some(Number::of(args.first()?).is_some()))
 }
 
@@ -723,6 +801,19 @@ mod tests {
         }
         for condition in ["?v = 5", "?v > ?w", "?v", "!?v", "isNumeric(?v)", "?v IN (:a, 5)", "?v + 1 = 2", "9223372036854775808 > ?v"] {
             assert!(calls(condition), "{condition}: {}", made(condition));
+        }
+    }
+
+    /// The effective boolean value of a string with a language is that of the string.
+    #[test]
+    fn a_string_with_a_language_is_a_condition() {
+        assert!(made("\"a\"@en").starts_with("\"true\"") && made("\"\"@en").starts_with("\"false\""));
+        for condition in ["!UCASE(?v)", "STRLANG(\"a\", \"en\")", "COALESCE(?v, \"a\"@en)", "IF(?v, true, false)"] {
+            assert!(made(condition).contains(TRUTH), "{condition}: {}", made(condition));
+        }
+        // These give none.
+        for condition in ["!STR(?v)", "LANG(?v)", "BOUND(?v)", "COALESCE(STR(?v), \"a\")"] {
+            assert!(!calls(condition), "{condition}: {}", made(condition));
         }
     }
 

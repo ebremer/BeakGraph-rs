@@ -10,28 +10,28 @@
 	b	$01	
 	b	$00	
 	b	$9	
-	b	$n	
-	b	${n}x	
-	b	${m2}${n}	
-	b	${1}x	
-	b	${}	
-	b	${n	
-	b	${n$m2}	
-	b	${no}	
-	b	$ {n}	
-	b	$$	
-	b	$$x	
-	b	x$	
+	b	$n	!
+	b	${n}x	!
+	b	${m2}${n}	!
+	b	${1}x	!
+	b	${}	!
+	b	${n	!
+	b	${n$m2}	!
+	b	${no}	!
+	b	$ {n}	!
+	b	$$	!
+	b	$$x	!
+	b	x$	!
 	b	\\$1x	
 	b	\\\\	
 	b	\\\\$1	
-	b	\\	
-	b	a\\	
-	b	\\n	
-	b	[$0]\\[	
-	b	$-1	
+	b	\\	!
+	b	a\\	!
+	b	\\n	!
+	b	[$0]\\[	!
+	b	$-1	!
 	b	é$0Ж	
-	b	\\é	
+	b	\\é	!
 	(a)		
 	(a)	-	
 	(a)	$0	
@@ -44,28 +44,28 @@
 	(a)	$01	
 	(a)	$00	
 	(a)	$9	
-	(a)	$n	
-	(a)	${n}x	
-	(a)	${m2}${n}	
-	(a)	${1}x	
-	(a)	${}	
-	(a)	${n	
-	(a)	${n$m2}	
-	(a)	${no}	
-	(a)	$ {n}	
-	(a)	$$	
-	(a)	$$x	
-	(a)	x$	
+	(a)	$n	!
+	(a)	${n}x	!
+	(a)	${m2}${n}	!
+	(a)	${1}x	!
+	(a)	${}	!
+	(a)	${n	!
+	(a)	${n$m2}	!
+	(a)	${no}	!
+	(a)	$ {n}	!
+	(a)	$$	!
+	(a)	$$x	!
+	(a)	x$	!
 	(a)	\\$1x	
 	(a)	\\\\	
 	(a)	\\\\$1	
-	(a)	\\	
-	(a)	a\\	
-	(a)	\\n	
-	(a)	[$0]\\[	
-	(a)	$-1	
+	(a)	\\	!
+	(a)	a\\	!
+	(a)	\\n	!
+	(a)	[$0]\\[	!
+	(a)	$-1	!
 	(a)	é$0Ж	
-	(a)	\\é	
+	(a)	\\é	!
 	(a)(b)?		
 	(a)(b)?	-	
 	(a)(b)?	$0	
@@ -78,28 +78,28 @@
 	(a)(b)?	$01	
 	(a)(b)?	$00	
 	(a)(b)?	$9	
-	(a)(b)?	$n	
-	(a)(b)?	${n}x	
-	(a)(b)?	${m2}${n}	
-	(a)(b)?	${1}x	
-	(a)(b)?	${}	
-	(a)(b)?	${n	
-	(a)(b)?	${n$m2}	
-	(a)(b)?	${no}	
-	(a)(b)?	$ {n}	
-	(a)(b)?	$$	
-	(a)(b)?	$$x	
-	(a)(b)?	x$	
+	(a)(b)?	$n	!
+	(a)(b)?	${n}x	!
+	(a)(b)?	${m2}${n}	!
+	(a)(b)?	${1}x	!
+	(a)(b)?	${}	!
+	(a)(b)?	${n	!
+	(a)(b)?	${n$m2}	!
+	(a)(b)?	${no}	!
+	(a)(b)?	$ {n}	!
+	(a)(b)?	$$	!
+	(a)(b)?	$$x	!
+	(a)(b)?	x$	!
 	(a)(b)?	\\$1x	
 	(a)(b)?	\\\\	
 	(a)(b)?	\\\\$1	
-	(a)(b)?	\\	
-	(a)(b)?	a\\	
-	(a)(b)?	\\n	
-	(a)(b)?	[$0]\\[	
-	(a)(b)?	$-1	
+	(a)(b)?	\\	!
+	(a)(b)?	a\\	!
+	(a)(b)?	\\n	!
+	(a)(b)?	[$0]\\[	!
+	(a)(b)?	$-1	!
 	(a)(b)?	é$0Ж	
-	(a)(b)?	\\é	
+	(a)(b)?	\\é	!
 	(b)|(a)		
 	(b)|(a)	-	
 	(b)|(a)	$0	
@@ -112,40 +112,40 @@
 	(b)|(a)	$01	
 	(b)|(a)	$00	
 	(b)|(a)	$9	
-	(b)|(a)	$n	
-	(b)|(a)	${n}x	
-	(b)|(a)	${m2}${n}	
-	(b)|(a)	${1}x	
-	(b)|(a)	${}	
-	(b)|(a)	${n	
-	(b)|(a)	${n$m2}	
-	(b)|(a)	${no}	
-	(b)|(a)	$ {n}	
-	(b)|(a)	$$	
-	(b)|(a)	$$x	
-	(b)|(a)	x$	
+	(b)|(a)	$n	!
+	(b)|(a)	${n}x	!
+	(b)|(a)	${m2}${n}	!
+	(b)|(a)	${1}x	!
+	(b)|(a)	${}	!
+	(b)|(a)	${n	!
+	(b)|(a)	${n$m2}	!
+	(b)|(a)	${no}	!
+	(b)|(a)	$ {n}	!
+	(b)|(a)	$$	!
+	(b)|(a)	$$x	!
+	(b)|(a)	x$	!
 	(b)|(a)	\\$1x	
 	(b)|(a)	\\\\	
 	(b)|(a)	\\\\$1	
-	(b)|(a)	\\	
-	(b)|(a)	a\\	
-	(b)|(a)	\\n	
-	(b)|(a)	[$0]\\[	
-	(b)|(a)	$-1	
+	(b)|(a)	\\	!
+	(b)|(a)	a\\	!
+	(b)|(a)	\\n	!
+	(b)|(a)	[$0]\\[	!
+	(b)|(a)	$-1	!
 	(b)|(a)	é$0Ж	
-	(b)|(a)	\\é	
+	(b)|(a)	\\é	!
 			
 		-	-
 		$0	
-		$1	!
-		$1x	!
-		$1$2	!
-		$12	!
-		$123	!
-		$2x	!
+		$1	
+		$1x	x
+		$1$2	
+		$12	2
+		$123	23
+		$2x	x
 		$01	1
 		$00	
-		$9	!
+		$9	
 		$n	!
 		${n}x	!
 		${m2}${n}	!
@@ -160,26 +160,26 @@
 		x$	!
 		\\$1x	$1x
 		\\\\	\\
-		\\\\$1	!
+		\\\\$1	\\
 		\\	!
 		a\\	!
-		\\n	n
-		[$0]\\[	[][
+		\\n	!
+		[$0]\\[	!
 		$-1	!
 		é$0Ж	éЖ
-		\\é	é
+		\\é	!
 	a*		
 	a*	-	-
 	a*	$0	
-	a*	$1	!
-	a*	$1x	!
-	a*	$1$2	!
-	a*	$12	!
-	a*	$123	!
-	a*	$2x	!
+	a*	$1	
+	a*	$1x	x
+	a*	$1$2	
+	a*	$12	2
+	a*	$123	23
+	a*	$2x	x
 	a*	$01	1
 	a*	$00	
-	a*	$9	!
+	a*	$9	
 	a*	$n	!
 	a*	${n}x	!
 	a*	${m2}${n}	!
@@ -194,26 +194,26 @@
 	a*	x$	!
 	a*	\\$1x	$1x
 	a*	\\\\	\\
-	a*	\\\\$1	!
+	a*	\\\\$1	\\
 	a*	\\	!
 	a*	a\\	!
-	a*	\\n	n
-	a*	[$0]\\[	[][
+	a*	\\n	!
+	a*	[$0]\\[	!
 	a*	$-1	!
 	a*	é$0Ж	éЖ
-	a*	\\é	é
+	a*	\\é	!
 	z*		
 	z*	-	-
 	z*	$0	
-	z*	$1	!
-	z*	$1x	!
-	z*	$1$2	!
-	z*	$12	!
-	z*	$123	!
-	z*	$2x	!
+	z*	$1	
+	z*	$1x	x
+	z*	$1$2	
+	z*	$12	2
+	z*	$123	23
+	z*	$2x	x
 	z*	$01	1
 	z*	$00	
-	z*	$9	!
+	z*	$9	
 	z*	$n	!
 	z*	${n}x	!
 	z*	${m2}${n}	!
@@ -228,26 +228,26 @@
 	z*	x$	!
 	z*	\\$1x	$1x
 	z*	\\\\	\\
-	z*	\\\\$1	!
+	z*	\\\\$1	\\
 	z*	\\	!
 	z*	a\\	!
-	z*	\\n	n
-	z*	[$0]\\[	[][
+	z*	\\n	!
+	z*	[$0]\\[	!
 	z*	$-1	!
 	z*	é$0Ж	éЖ
-	z*	\\é	é
+	z*	\\é	!
 	a*?		
 	a*?	-	-
 	a*?	$0	
-	a*?	$1	!
-	a*?	$1x	!
-	a*?	$1$2	!
-	a*?	$12	!
-	a*?	$123	!
-	a*?	$2x	!
+	a*?	$1	
+	a*?	$1x	x
+	a*?	$1$2	
+	a*?	$12	2
+	a*?	$123	23
+	a*?	$2x	x
 	a*?	$01	1
 	a*?	$00	
-	a*?	$9	!
+	a*?	$9	
 	a*?	$n	!
 	a*?	${n}x	!
 	a*?	${m2}${n}	!
@@ -262,14 +262,14 @@
 	a*?	x$	!
 	a*?	\\$1x	$1x
 	a*?	\\\\	\\
-	a*?	\\\\$1	!
+	a*?	\\\\$1	\\
 	a*?	\\	!
 	a*?	a\\	!
-	a*?	\\n	n
-	a*?	[$0]\\[	[][
+	a*?	\\n	!
+	a*?	[$0]\\[	!
 	a*?	$-1	!
 	a*?	é$0Ж	éЖ
-	a*?	\\é	é
+	a*?	\\é	!
 	(?<n>[a-c])(?<m2>.)		
 	(?<n>[a-c])(?<m2>.)	-	
 	(?<n>[a-c])(?<m2>.)	$0	
@@ -282,28 +282,28 @@
 	(?<n>[a-c])(?<m2>.)	$01	
 	(?<n>[a-c])(?<m2>.)	$00	
 	(?<n>[a-c])(?<m2>.)	$9	
-	(?<n>[a-c])(?<m2>.)	$n	
-	(?<n>[a-c])(?<m2>.)	${n}x	
-	(?<n>[a-c])(?<m2>.)	${m2}${n}	
-	(?<n>[a-c])(?<m2>.)	${1}x	
-	(?<n>[a-c])(?<m2>.)	${}	
-	(?<n>[a-c])(?<m2>.)	${n	
-	(?<n>[a-c])(?<m2>.)	${n$m2}	
-	(?<n>[a-c])(?<m2>.)	${no}	
-	(?<n>[a-c])(?<m2>.)	$ {n}	
-	(?<n>[a-c])(?<m2>.)	$$	
-	(?<n>[a-c])(?<m2>.)	$$x	
-	(?<n>[a-c])(?<m2>.)	x$	
+	(?<n>[a-c])(?<m2>.)	$n	!
+	(?<n>[a-c])(?<m2>.)	${n}x	!
+	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
+	(?<n>[a-c])(?<m2>.)	${1}x	!
+	(?<n>[a-c])(?<m2>.)	${}	!
+	(?<n>[a-c])(?<m2>.)	${n	!
+	(?<n>[a-c])(?<m2>.)	${n$m2}	!
+	(?<n>[a-c])(?<m2>.)	${no}	!
+	(?<n>[a-c])(?<m2>.)	$ {n}	!
+	(?<n>[a-c])(?<m2>.)	$$	!
+	(?<n>[a-c])(?<m2>.)	$$x	!
+	(?<n>[a-c])(?<m2>.)	x$	!
 	(?<n>[a-c])(?<m2>.)	\\$1x	
 	(?<n>[a-c])(?<m2>.)	\\\\	
 	(?<n>[a-c])(?<m2>.)	\\\\$1	
-	(?<n>[a-c])(?<m2>.)	\\	
-	(?<n>[a-c])(?<m2>.)	a\\	
-	(?<n>[a-c])(?<m2>.)	\\n	
-	(?<n>[a-c])(?<m2>.)	[$0]\\[	
-	(?<n>[a-c])(?<m2>.)	$-1	
+	(?<n>[a-c])(?<m2>.)	\\	!
+	(?<n>[a-c])(?<m2>.)	a\\	!
+	(?<n>[a-c])(?<m2>.)	\\n	!
+	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
+	(?<n>[a-c])(?<m2>.)	$-1	!
 	(?<n>[a-c])(?<m2>.)	é$0Ж	
-	(?<n>[a-c])(?<m2>.)	\\é	
+	(?<n>[a-c])(?<m2>.)	\\é	!
 	zzz		
 	zzz	-	
 	zzz	$0	
@@ -316,40 +316,40 @@
 	zzz	$01	
 	zzz	$00	
 	zzz	$9	
-	zzz	$n	
-	zzz	${n}x	
-	zzz	${m2}${n}	
-	zzz	${1}x	
-	zzz	${}	
-	zzz	${n	
-	zzz	${n$m2}	
-	zzz	${no}	
-	zzz	$ {n}	
-	zzz	$$	
-	zzz	$$x	
-	zzz	x$	
+	zzz	$n	!
+	zzz	${n}x	!
+	zzz	${m2}${n}	!
+	zzz	${1}x	!
+	zzz	${}	!
+	zzz	${n	!
+	zzz	${n$m2}	!
+	zzz	${no}	!
+	zzz	$ {n}	!
+	zzz	$$	!
+	zzz	$$x	!
+	zzz	x$	!
 	zzz	\\$1x	
 	zzz	\\\\	
 	zzz	\\\\$1	
-	zzz	\\	
-	zzz	a\\	
-	zzz	\\n	
-	zzz	[$0]\\[	
-	zzz	$-1	
+	zzz	\\	!
+	zzz	a\\	!
+	zzz	\\n	!
+	zzz	[$0]\\[	!
+	zzz	$-1	!
 	zzz	é$0Ж	
-	zzz	\\é	
+	zzz	\\é	!
 	^		
 	^	-	-
 	^	$0	
-	^	$1	!
-	^	$1x	!
-	^	$1$2	!
-	^	$12	!
-	^	$123	!
-	^	$2x	!
+	^	$1	
+	^	$1x	x
+	^	$1$2	
+	^	$12	2
+	^	$123	23
+	^	$2x	x
 	^	$01	1
 	^	$00	
-	^	$9	!
+	^	$9	
 	^	$n	!
 	^	${n}x	!
 	^	${m2}${n}	!
@@ -364,26 +364,26 @@
 	^	x$	!
 	^	\\$1x	$1x
 	^	\\\\	\\
-	^	\\\\$1	!
+	^	\\\\$1	\\
 	^	\\	!
 	^	a\\	!
-	^	\\n	n
-	^	[$0]\\[	[][
+	^	\\n	!
+	^	[$0]\\[	!
 	^	$-1	!
 	^	é$0Ж	éЖ
-	^	\\é	é
+	^	\\é	!
 	$		
 	$	-	-
 	$	$0	
-	$	$1	!
-	$	$1x	!
-	$	$1$2	!
-	$	$12	!
-	$	$123	!
-	$	$2x	!
+	$	$1	
+	$	$1x	x
+	$	$1$2	
+	$	$12	2
+	$	$123	23
+	$	$2x	x
 	$	$01	1
 	$	$00	
-	$	$9	!
+	$	$9	
 	$	$n	!
 	$	${n}x	!
 	$	${m2}${n}	!
@@ -398,14 +398,14 @@
 	$	x$	!
 	$	\\$1x	$1x
 	$	\\\\	\\
-	$	\\\\$1	!
+	$	\\\\$1	\\
 	$	\\	!
 	$	a\\	!
-	$	\\n	n
-	$	[$0]\\[	[][
+	$	\\n	!
+	$	[$0]\\[	!
 	$	$-1	!
 	$	é$0Ж	éЖ
-	$	\\é	é
+	$	\\é	!
 	\\$		
 	\\$	-	
 	\\$	$0	
@@ -418,40 +418,40 @@
 	\\$	$01	
 	\\$	$00	
 	\\$	$9	
-	\\$	$n	
-	\\$	${n}x	
-	\\$	${m2}${n}	
-	\\$	${1}x	
-	\\$	${}	
-	\\$	${n	
-	\\$	${n$m2}	
-	\\$	${no}	
-	\\$	$ {n}	
-	\\$	$$	
-	\\$	$$x	
-	\\$	x$	
+	\\$	$n	!
+	\\$	${n}x	!
+	\\$	${m2}${n}	!
+	\\$	${1}x	!
+	\\$	${}	!
+	\\$	${n	!
+	\\$	${n$m2}	!
+	\\$	${no}	!
+	\\$	$ {n}	!
+	\\$	$$	!
+	\\$	$$x	!
+	\\$	x$	!
 	\\$	\\$1x	
 	\\$	\\\\	
 	\\$	\\\\$1	
-	\\$	\\	
-	\\$	a\\	
-	\\$	\\n	
-	\\$	[$0]\\[	
-	\\$	$-1	
+	\\$	\\	!
+	\\$	a\\	!
+	\\$	\\n	!
+	\\$	[$0]\\[	!
+	\\$	$-1	!
 	\\$	é$0Ж	
-	\\$	\\é	
+	\\$	\\é	!
 	[^a]*		
 	[^a]*	-	-
 	[^a]*	$0	
-	[^a]*	$1	!
-	[^a]*	$1x	!
-	[^a]*	$1$2	!
-	[^a]*	$12	!
-	[^a]*	$123	!
-	[^a]*	$2x	!
+	[^a]*	$1	
+	[^a]*	$1x	x
+	[^a]*	$1$2	
+	[^a]*	$12	2
+	[^a]*	$123	23
+	[^a]*	$2x	x
 	[^a]*	$01	1
 	[^a]*	$00	
-	[^a]*	$9	!
+	[^a]*	$9	
 	[^a]*	$n	!
 	[^a]*	${n}x	!
 	[^a]*	${m2}${n}	!
@@ -466,26 +466,26 @@
 	[^a]*	x$	!
 	[^a]*	\\$1x	$1x
 	[^a]*	\\\\	\\
-	[^a]*	\\\\$1	!
+	[^a]*	\\\\$1	\\
 	[^a]*	\\	!
 	[^a]*	a\\	!
-	[^a]*	\\n	n
-	[^a]*	[$0]\\[	[][
+	[^a]*	\\n	!
+	[^a]*	[$0]\\[	!
 	[^a]*	$-1	!
 	[^a]*	é$0Ж	éЖ
-	[^a]*	\\é	é
+	[^a]*	\\é	!
 	.*		
 	.*	-	-
 	.*	$0	
-	.*	$1	!
-	.*	$1x	!
-	.*	$1$2	!
-	.*	$12	!
-	.*	$123	!
-	.*	$2x	!
+	.*	$1	
+	.*	$1x	x
+	.*	$1$2	
+	.*	$12	2
+	.*	$123	23
+	.*	$2x	x
 	.*	$01	1
 	.*	$00	
-	.*	$9	!
+	.*	$9	
 	.*	$n	!
 	.*	${n}x	!
 	.*	${m2}${n}	!
@@ -500,14 +500,14 @@
 	.*	x$	!
 	.*	\\$1x	$1x
 	.*	\\\\	\\
-	.*	\\\\$1	!
+	.*	\\\\$1	\\
 	.*	\\	!
 	.*	a\\	!
-	.*	\\n	n
-	.*	[$0]\\[	[][
+	.*	\\n	!
+	.*	[$0]\\[	!
 	.*	$-1	!
 	.*	é$0Ж	éЖ
-	.*	\\é	é
+	.*	\\é	!
 	\\b		
 	\\b	-	
 	\\b	$0	
@@ -520,40 +520,40 @@
 	\\b	$01	
 	\\b	$00	
 	\\b	$9	
-	\\b	$n	
-	\\b	${n}x	
-	\\b	${m2}${n}	
-	\\b	${1}x	
-	\\b	${}	
-	\\b	${n	
-	\\b	${n$m2}	
-	\\b	${no}	
-	\\b	$ {n}	
-	\\b	$$	
-	\\b	$$x	
-	\\b	x$	
+	\\b	$n	!
+	\\b	${n}x	!
+	\\b	${m2}${n}	!
+	\\b	${1}x	!
+	\\b	${}	!
+	\\b	${n	!
+	\\b	${n$m2}	!
+	\\b	${no}	!
+	\\b	$ {n}	!
+	\\b	$$	!
+	\\b	$$x	!
+	\\b	x$	!
 	\\b	\\$1x	
 	\\b	\\\\	
 	\\b	\\\\$1	
-	\\b	\\	
-	\\b	a\\	
-	\\b	\\n	
-	\\b	[$0]\\[	
-	\\b	$-1	
+	\\b	\\	!
+	\\b	a\\	!
+	\\b	\\n	!
+	\\b	[$0]\\[	!
+	\\b	$-1	!
 	\\b	é$0Ж	
-	\\b	\\é	
+	\\b	\\é	!
 	(a|b*)		
 	(a|b*)	-	-
 	(a|b*)	$0	
 	(a|b*)	$1	
 	(a|b*)	$1x	x
-	(a|b*)	$1$2	!
+	(a|b*)	$1$2	
 	(a|b*)	$12	2
 	(a|b*)	$123	23
-	(a|b*)	$2x	!
+	(a|b*)	$2x	x
 	(a|b*)	$01	
 	(a|b*)	$00	
-	(a|b*)	$9	!
+	(a|b*)	$9	
 	(a|b*)	$n	!
 	(a|b*)	${n}x	!
 	(a|b*)	${m2}${n}	!
@@ -571,23 +571,23 @@
 	(a|b*)	\\\\$1	\\
 	(a|b*)	\\	!
 	(a|b*)	a\\	!
-	(a|b*)	\\n	n
-	(a|b*)	[$0]\\[	[][
+	(a|b*)	\\n	!
+	(a|b*)	[$0]\\[	!
 	(a|b*)	$-1	!
 	(a|b*)	é$0Ж	éЖ
-	(a|b*)	\\é	é
+	(a|b*)	\\é	!
 	()		
 	()	-	-
 	()	$0	
 	()	$1	
 	()	$1x	x
-	()	$1$2	!
+	()	$1$2	
 	()	$12	2
 	()	$123	23
-	()	$2x	!
+	()	$2x	x
 	()	$01	
 	()	$00	
-	()	$9	!
+	()	$9	
 	()	$n	!
 	()	${n}x	!
 	()	${m2}${n}	!
@@ -605,11 +605,11 @@
 	()	\\\\$1	\\
 	()	\\	!
 	()	a\\	!
-	()	\\n	n
-	()	[$0]\\[	[][
+	()	\\n	!
+	()	[$0]\\[	!
 	()	$-1	!
 	()	é$0Ж	éЖ
-	()	\\é	é
+	()	\\é	!
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	
@@ -622,40 +622,40 @@
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	
-	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	
+	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 abab	b		aa
 abab	b	-	a-a-
 abab	b	$0	abab
-abab	b	$1	!
-abab	b	$1x	!
-abab	b	$1$2	!
-abab	b	$12	!
-abab	b	$123	!
-abab	b	$2x	!
+abab	b	$1	aa
+abab	b	$1x	axax
+abab	b	$1$2	aa
+abab	b	$12	a2a2
+abab	b	$123	a23a23
+abab	b	$2x	axax
 abab	b	$01	ab1ab1
 abab	b	$00	abab
-abab	b	$9	!
+abab	b	$9	aa
 abab	b	$n	!
 abab	b	${n}x	!
 abab	b	${m2}${n}	!
@@ -670,26 +670,26 @@ abab	b	$$x	!
 abab	b	x$	!
 abab	b	\\$1x	a$1xa$1x
 abab	b	\\\\	a\\a\\
-abab	b	\\\\$1	!
+abab	b	\\\\$1	a\\a\\
 abab	b	\\	!
 abab	b	a\\	!
-abab	b	\\n	anan
-abab	b	[$0]\\[	a[b][a[b][
+abab	b	\\n	!
+abab	b	[$0]\\[	!
 abab	b	$-1	!
 abab	b	é$0Ж	aébЖaébЖ
-abab	b	\\é	aéaé
+abab	b	\\é	!
 abab	(a)		bb
 abab	(a)	-	-b-b
 abab	(a)	$0	abab
 abab	(a)	$1	abab
 abab	(a)	$1x	axbaxb
-abab	(a)	$1$2	!
+abab	(a)	$1$2	abab
 abab	(a)	$12	a2ba2b
 abab	(a)	$123	a23ba23b
-abab	(a)	$2x	!
+abab	(a)	$2x	xbxb
 abab	(a)	$01	abab
 abab	(a)	$00	abab
-abab	(a)	$9	!
+abab	(a)	$9	bb
 abab	(a)	$n	!
 abab	(a)	${n}x	!
 abab	(a)	${m2}${n}	!
@@ -707,11 +707,11 @@ abab	(a)	\\\\	\\b\\b
 abab	(a)	\\\\$1	\\ab\\ab
 abab	(a)	\\	!
 abab	(a)	a\\	!
-abab	(a)	\\n	nbnb
-abab	(a)	[$0]\\[	[a][b[a][b
+abab	(a)	\\n	!
+abab	(a)	[$0]\\[	!
 abab	(a)	$-1	!
 abab	(a)	é$0Ж	éaЖbéaЖb
-abab	(a)	\\é	ébéb
+abab	(a)	\\é	!
 abab	(a)(b)?		
 abab	(a)(b)?	-	--
 abab	(a)(b)?	$0	abab
@@ -723,7 +723,7 @@ abab	(a)(b)?	$123	a23a23
 abab	(a)(b)?	$2x	bxbx
 abab	(a)(b)?	$01	aa
 abab	(a)(b)?	$00	abab
-abab	(a)(b)?	$9	!
+abab	(a)(b)?	$9	
 abab	(a)(b)?	$n	!
 abab	(a)(b)?	${n}x	!
 abab	(a)(b)?	${m2}${n}	!
@@ -741,11 +741,11 @@ abab	(a)(b)?	\\\\	\\\\
 abab	(a)(b)?	\\\\$1	\\a\\a
 abab	(a)(b)?	\\	!
 abab	(a)(b)?	a\\	!
-abab	(a)(b)?	\\n	nn
-abab	(a)(b)?	[$0]\\[	[ab][[ab][
+abab	(a)(b)?	\\n	!
+abab	(a)(b)?	[$0]\\[	!
 abab	(a)(b)?	$-1	!
 abab	(a)(b)?	é$0Ж	éabЖéabЖ
-abab	(a)(b)?	\\é	éé
+abab	(a)(b)?	\\é	!
 abab	(b)|(a)		
 abab	(b)|(a)	-	----
 abab	(b)|(a)	$0	abab
@@ -757,7 +757,7 @@ abab	(b)|(a)	$123	23b2323b23
 abab	(b)|(a)	$2x	axxaxx
 abab	(b)|(a)	$01	bb
 abab	(b)|(a)	$00	abab
-abab	(b)|(a)	$9	!
+abab	(b)|(a)	$9	
 abab	(b)|(a)	$n	!
 abab	(b)|(a)	${n}x	!
 abab	(b)|(a)	${m2}${n}	!
@@ -775,23 +775,23 @@ abab	(b)|(a)	\\\\	\\\\\\\\
 abab	(b)|(a)	\\\\$1	\\\\b\\\\b
 abab	(b)|(a)	\\	!
 abab	(b)|(a)	a\\	!
-abab	(b)|(a)	\\n	nnnn
-abab	(b)|(a)	[$0]\\[	[a][[b][[a][[b][
+abab	(b)|(a)	\\n	!
+abab	(b)|(a)	[$0]\\[	!
 abab	(b)|(a)	$-1	!
 abab	(b)|(a)	é$0Ж	éaЖébЖéaЖébЖ
-abab	(b)|(a)	\\é	éééé
+abab	(b)|(a)	\\é	!
 abab			abab
 abab		-	-abab
 abab		$0	abab
-abab		$1	!
-abab		$1x	!
-abab		$1$2	!
-abab		$12	!
-abab		$123	!
-abab		$2x	!
+abab		$1	abab
+abab		$1x	xabab
+abab		$1$2	abab
+abab		$12	2abab
+abab		$123	23abab
+abab		$2x	xabab
 abab		$01	1abab
 abab		$00	abab
-abab		$9	!
+abab		$9	abab
 abab		$n	!
 abab		${n}x	!
 abab		${m2}${n}	!
@@ -806,26 +806,26 @@ abab		$$x	!
 abab		x$	!
 abab		\\$1x	$1xabab
 abab		\\\\	\\abab
-abab		\\\\$1	!
+abab		\\\\$1	\\abab
 abab		\\	!
 abab		a\\	!
-abab		\\n	nabab
-abab		[$0]\\[	[][abab
+abab		\\n	!
+abab		[$0]\\[	!
 abab		$-1	!
 abab		é$0Ж	éЖabab
-abab		\\é	éabab
+abab		\\é	!
 abab	a*		bb
 abab	a*	-	-b-b
 abab	a*	$0	abab
-abab	a*	$1	!
-abab	a*	$1x	!
-abab	a*	$1$2	!
-abab	a*	$12	!
-abab	a*	$123	!
-abab	a*	$2x	!
+abab	a*	$1	bb
+abab	a*	$1x	xbxb
+abab	a*	$1$2	bb
+abab	a*	$12	2b2b
+abab	a*	$123	23b23b
+abab	a*	$2x	xbxb
 abab	a*	$01	a1ba1b
 abab	a*	$00	abab
-abab	a*	$9	!
+abab	a*	$9	bb
 abab	a*	$n	!
 abab	a*	${n}x	!
 abab	a*	${m2}${n}	!
@@ -840,26 +840,26 @@ abab	a*	$$x	!
 abab	a*	x$	!
 abab	a*	\\$1x	$1xb$1xb
 abab	a*	\\\\	\\b\\b
-abab	a*	\\\\$1	!
+abab	a*	\\\\$1	\\b\\b
 abab	a*	\\	!
 abab	a*	a\\	!
-abab	a*	\\n	nbnb
-abab	a*	[$0]\\[	[a][b[a][b
+abab	a*	\\n	!
+abab	a*	[$0]\\[	!
 abab	a*	$-1	!
 abab	a*	é$0Ж	éaЖbéaЖb
-abab	a*	\\é	ébéb
+abab	a*	\\é	!
 abab	z*		abab
 abab	z*	-	-abab
 abab	z*	$0	abab
-abab	z*	$1	!
-abab	z*	$1x	!
-abab	z*	$1$2	!
-abab	z*	$12	!
-abab	z*	$123	!
-abab	z*	$2x	!
+abab	z*	$1	abab
+abab	z*	$1x	xabab
+abab	z*	$1$2	abab
+abab	z*	$12	2abab
+abab	z*	$123	23abab
+abab	z*	$2x	xabab
 abab	z*	$01	1abab
 abab	z*	$00	abab
-abab	z*	$9	!
+abab	z*	$9	abab
 abab	z*	$n	!
 abab	z*	${n}x	!
 abab	z*	${m2}${n}	!
@@ -874,26 +874,26 @@ abab	z*	$$x	!
 abab	z*	x$	!
 abab	z*	\\$1x	$1xabab
 abab	z*	\\\\	\\abab
-abab	z*	\\\\$1	!
+abab	z*	\\\\$1	\\abab
 abab	z*	\\	!
 abab	z*	a\\	!
-abab	z*	\\n	nabab
-abab	z*	[$0]\\[	[][abab
+abab	z*	\\n	!
+abab	z*	[$0]\\[	!
 abab	z*	$-1	!
 abab	z*	é$0Ж	éЖabab
-abab	z*	\\é	éabab
+abab	z*	\\é	!
 abab	a*?		abab
 abab	a*?	-	-abab
 abab	a*?	$0	abab
-abab	a*?	$1	!
-abab	a*?	$1x	!
-abab	a*?	$1$2	!
-abab	a*?	$12	!
-abab	a*?	$123	!
-abab	a*?	$2x	!
+abab	a*?	$1	abab
+abab	a*?	$1x	xabab
+abab	a*?	$1$2	abab
+abab	a*?	$12	2abab
+abab	a*?	$123	23abab
+abab	a*?	$2x	xabab
 abab	a*?	$01	1abab
 abab	a*?	$00	abab
-abab	a*?	$9	!
+abab	a*?	$9	abab
 abab	a*?	$n	!
 abab	a*?	${n}x	!
 abab	a*?	${m2}${n}	!
@@ -908,14 +908,14 @@ abab	a*?	$$x	!
 abab	a*?	x$	!
 abab	a*?	\\$1x	$1xabab
 abab	a*?	\\\\	\\abab
-abab	a*?	\\\\$1	!
+abab	a*?	\\\\$1	\\abab
 abab	a*?	\\	!
 abab	a*?	a\\	!
-abab	a*?	\\n	nabab
-abab	a*?	[$0]\\[	[][abab
+abab	a*?	\\n	!
+abab	a*?	[$0]\\[	!
 abab	a*?	$-1	!
 abab	a*?	é$0Ж	éЖabab
-abab	a*?	\\é	éabab
+abab	a*?	\\é	!
 abab	(?<n>[a-c])(?<m2>.)		
 abab	(?<n>[a-c])(?<m2>.)	-	--
 abab	(?<n>[a-c])(?<m2>.)	$0	abab
@@ -927,10 +927,10 @@ abab	(?<n>[a-c])(?<m2>.)	$123	a23a23
 abab	(?<n>[a-c])(?<m2>.)	$2x	bxbx
 abab	(?<n>[a-c])(?<m2>.)	$01	aa
 abab	(?<n>[a-c])(?<m2>.)	$00	abab
-abab	(?<n>[a-c])(?<m2>.)	$9	!
+abab	(?<n>[a-c])(?<m2>.)	$9	
 abab	(?<n>[a-c])(?<m2>.)	$n	!
-abab	(?<n>[a-c])(?<m2>.)	${n}x	axax
-abab	(?<n>[a-c])(?<m2>.)	${m2}${n}	baba
+abab	(?<n>[a-c])(?<m2>.)	${n}x	!
+abab	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 abab	(?<n>[a-c])(?<m2>.)	${1}x	!
 abab	(?<n>[a-c])(?<m2>.)	${}	!
 abab	(?<n>[a-c])(?<m2>.)	${n	!
@@ -945,11 +945,11 @@ abab	(?<n>[a-c])(?<m2>.)	\\\\	\\\\
 abab	(?<n>[a-c])(?<m2>.)	\\\\$1	\\a\\a
 abab	(?<n>[a-c])(?<m2>.)	\\	!
 abab	(?<n>[a-c])(?<m2>.)	a\\	!
-abab	(?<n>[a-c])(?<m2>.)	\\n	nn
-abab	(?<n>[a-c])(?<m2>.)	[$0]\\[	[ab][[ab][
+abab	(?<n>[a-c])(?<m2>.)	\\n	!
+abab	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 abab	(?<n>[a-c])(?<m2>.)	$-1	!
 abab	(?<n>[a-c])(?<m2>.)	é$0Ж	éabЖéabЖ
-abab	(?<n>[a-c])(?<m2>.)	\\é	éé
+abab	(?<n>[a-c])(?<m2>.)	\\é	!
 abab	zzz		abab
 abab	zzz	-	abab
 abab	zzz	$0	abab
@@ -962,40 +962,40 @@ abab	zzz	$2x	abab
 abab	zzz	$01	abab
 abab	zzz	$00	abab
 abab	zzz	$9	abab
-abab	zzz	$n	abab
-abab	zzz	${n}x	abab
-abab	zzz	${m2}${n}	abab
-abab	zzz	${1}x	abab
-abab	zzz	${}	abab
-abab	zzz	${n	abab
-abab	zzz	${n$m2}	abab
-abab	zzz	${no}	abab
-abab	zzz	$ {n}	abab
-abab	zzz	$$	abab
-abab	zzz	$$x	abab
-abab	zzz	x$	abab
+abab	zzz	$n	!
+abab	zzz	${n}x	!
+abab	zzz	${m2}${n}	!
+abab	zzz	${1}x	!
+abab	zzz	${}	!
+abab	zzz	${n	!
+abab	zzz	${n$m2}	!
+abab	zzz	${no}	!
+abab	zzz	$ {n}	!
+abab	zzz	$$	!
+abab	zzz	$$x	!
+abab	zzz	x$	!
 abab	zzz	\\$1x	abab
 abab	zzz	\\\\	abab
 abab	zzz	\\\\$1	abab
-abab	zzz	\\	abab
-abab	zzz	a\\	abab
-abab	zzz	\\n	abab
-abab	zzz	[$0]\\[	abab
-abab	zzz	$-1	abab
+abab	zzz	\\	!
+abab	zzz	a\\	!
+abab	zzz	\\n	!
+abab	zzz	[$0]\\[	!
+abab	zzz	$-1	!
 abab	zzz	é$0Ж	abab
-abab	zzz	\\é	abab
+abab	zzz	\\é	!
 abab	^		abab
 abab	^	-	-abab
 abab	^	$0	abab
-abab	^	$1	!
-abab	^	$1x	!
-abab	^	$1$2	!
-abab	^	$12	!
-abab	^	$123	!
-abab	^	$2x	!
+abab	^	$1	abab
+abab	^	$1x	xabab
+abab	^	$1$2	abab
+abab	^	$12	2abab
+abab	^	$123	23abab
+abab	^	$2x	xabab
 abab	^	$01	1abab
 abab	^	$00	abab
-abab	^	$9	!
+abab	^	$9	abab
 abab	^	$n	!
 abab	^	${n}x	!
 abab	^	${m2}${n}	!
@@ -1010,26 +1010,26 @@ abab	^	$$x	!
 abab	^	x$	!
 abab	^	\\$1x	$1xabab
 abab	^	\\\\	\\abab
-abab	^	\\\\$1	!
+abab	^	\\\\$1	\\abab
 abab	^	\\	!
 abab	^	a\\	!
-abab	^	\\n	nabab
-abab	^	[$0]\\[	[][abab
+abab	^	\\n	!
+abab	^	[$0]\\[	!
 abab	^	$-1	!
 abab	^	é$0Ж	éЖabab
-abab	^	\\é	éabab
+abab	^	\\é	!
 abab	$		abab
 abab	$	-	abab-
 abab	$	$0	abab
-abab	$	$1	!
-abab	$	$1x	!
-abab	$	$1$2	!
-abab	$	$12	!
-abab	$	$123	!
-abab	$	$2x	!
+abab	$	$1	abab
+abab	$	$1x	ababx
+abab	$	$1$2	abab
+abab	$	$12	abab2
+abab	$	$123	abab23
+abab	$	$2x	ababx
 abab	$	$01	abab1
 abab	$	$00	abab
-abab	$	$9	!
+abab	$	$9	abab
 abab	$	$n	!
 abab	$	${n}x	!
 abab	$	${m2}${n}	!
@@ -1044,14 +1044,14 @@ abab	$	$$x	!
 abab	$	x$	!
 abab	$	\\$1x	abab$1x
 abab	$	\\\\	abab\\
-abab	$	\\\\$1	!
+abab	$	\\\\$1	abab\\
 abab	$	\\	!
 abab	$	a\\	!
-abab	$	\\n	ababn
-abab	$	[$0]\\[	abab[][
+abab	$	\\n	!
+abab	$	[$0]\\[	!
 abab	$	$-1	!
 abab	$	é$0Ж	ababéЖ
-abab	$	\\é	ababé
+abab	$	\\é	!
 abab	\\$		abab
 abab	\\$	-	abab
 abab	\\$	$0	abab
@@ -1064,40 +1064,40 @@ abab	\\$	$2x	abab
 abab	\\$	$01	abab
 abab	\\$	$00	abab
 abab	\\$	$9	abab
-abab	\\$	$n	abab
-abab	\\$	${n}x	abab
-abab	\\$	${m2}${n}	abab
-abab	\\$	${1}x	abab
-abab	\\$	${}	abab
-abab	\\$	${n	abab
-abab	\\$	${n$m2}	abab
-abab	\\$	${no}	abab
-abab	\\$	$ {n}	abab
-abab	\\$	$$	abab
-abab	\\$	$$x	abab
-abab	\\$	x$	abab
+abab	\\$	$n	!
+abab	\\$	${n}x	!
+abab	\\$	${m2}${n}	!
+abab	\\$	${1}x	!
+abab	\\$	${}	!
+abab	\\$	${n	!
+abab	\\$	${n$m2}	!
+abab	\\$	${no}	!
+abab	\\$	$ {n}	!
+abab	\\$	$$	!
+abab	\\$	$$x	!
+abab	\\$	x$	!
 abab	\\$	\\$1x	abab
 abab	\\$	\\\\	abab
 abab	\\$	\\\\$1	abab
-abab	\\$	\\	abab
-abab	\\$	a\\	abab
-abab	\\$	\\n	abab
-abab	\\$	[$0]\\[	abab
-abab	\\$	$-1	abab
+abab	\\$	\\	!
+abab	\\$	a\\	!
+abab	\\$	\\n	!
+abab	\\$	[$0]\\[	!
+abab	\\$	$-1	!
 abab	\\$	é$0Ж	abab
-abab	\\$	\\é	abab
+abab	\\$	\\é	!
 abab	[^a]*		aa
 abab	[^a]*	-	-a-a-
 abab	[^a]*	$0	abab
-abab	[^a]*	$1	!
-abab	[^a]*	$1x	!
-abab	[^a]*	$1$2	!
-abab	[^a]*	$12	!
-abab	[^a]*	$123	!
-abab	[^a]*	$2x	!
+abab	[^a]*	$1	aa
+abab	[^a]*	$1x	xaxax
+abab	[^a]*	$1$2	aa
+abab	[^a]*	$12	2a2a2
+abab	[^a]*	$123	23a23a23
+abab	[^a]*	$2x	xaxax
 abab	[^a]*	$01	1ab1ab1
 abab	[^a]*	$00	abab
-abab	[^a]*	$9	!
+abab	[^a]*	$9	aa
 abab	[^a]*	$n	!
 abab	[^a]*	${n}x	!
 abab	[^a]*	${m2}${n}	!
@@ -1112,26 +1112,26 @@ abab	[^a]*	$$x	!
 abab	[^a]*	x$	!
 abab	[^a]*	\\$1x	$1xa$1xa$1x
 abab	[^a]*	\\\\	\\a\\a\\
-abab	[^a]*	\\\\$1	!
+abab	[^a]*	\\\\$1	\\a\\a\\
 abab	[^a]*	\\	!
 abab	[^a]*	a\\	!
-abab	[^a]*	\\n	nanan
-abab	[^a]*	[$0]\\[	[][a[b][a[b][
+abab	[^a]*	\\n	!
+abab	[^a]*	[$0]\\[	!
 abab	[^a]*	$-1	!
 abab	[^a]*	é$0Ж	éЖaébЖaébЖ
-abab	[^a]*	\\é	éaéaé
+abab	[^a]*	\\é	!
 abab	.*		
 abab	.*	-	-
 abab	.*	$0	abab
-abab	.*	$1	!
-abab	.*	$1x	!
-abab	.*	$1$2	!
-abab	.*	$12	!
-abab	.*	$123	!
-abab	.*	$2x	!
+abab	.*	$1	
+abab	.*	$1x	x
+abab	.*	$1$2	
+abab	.*	$12	2
+abab	.*	$123	23
+abab	.*	$2x	x
 abab	.*	$01	abab1
 abab	.*	$00	abab
-abab	.*	$9	!
+abab	.*	$9	
 abab	.*	$n	!
 abab	.*	${n}x	!
 abab	.*	${m2}${n}	!
@@ -1146,26 +1146,26 @@ abab	.*	$$x	!
 abab	.*	x$	!
 abab	.*	\\$1x	$1x
 abab	.*	\\\\	\\
-abab	.*	\\\\$1	!
+abab	.*	\\\\$1	\\
 abab	.*	\\	!
 abab	.*	a\\	!
-abab	.*	\\n	n
-abab	.*	[$0]\\[	[abab][
+abab	.*	\\n	!
+abab	.*	[$0]\\[	!
 abab	.*	$-1	!
 abab	.*	é$0Ж	éababЖ
-abab	.*	\\é	é
+abab	.*	\\é	!
 abab	\\b		abab
 abab	\\b	-	-abab
 abab	\\b	$0	abab
-abab	\\b	$1	!
-abab	\\b	$1x	!
-abab	\\b	$1$2	!
-abab	\\b	$12	!
-abab	\\b	$123	!
-abab	\\b	$2x	!
+abab	\\b	$1	abab
+abab	\\b	$1x	xabab
+abab	\\b	$1$2	abab
+abab	\\b	$12	2abab
+abab	\\b	$123	23abab
+abab	\\b	$2x	xabab
 abab	\\b	$01	1abab
 abab	\\b	$00	abab
-abab	\\b	$9	!
+abab	\\b	$9	abab
 abab	\\b	$n	!
 abab	\\b	${n}x	!
 abab	\\b	${m2}${n}	!
@@ -1180,26 +1180,26 @@ abab	\\b	$$x	!
 abab	\\b	x$	!
 abab	\\b	\\$1x	$1xabab
 abab	\\b	\\\\	\\abab
-abab	\\b	\\\\$1	!
+abab	\\b	\\\\$1	\\abab
 abab	\\b	\\	!
 abab	\\b	a\\	!
-abab	\\b	\\n	nabab
-abab	\\b	[$0]\\[	[][abab
+abab	\\b	\\n	!
+abab	\\b	[$0]\\[	!
 abab	\\b	$-1	!
 abab	\\b	é$0Ж	éЖabab
-abab	\\b	\\é	éabab
+abab	\\b	\\é	!
 abab	(a|b*)		
 abab	(a|b*)	-	----
 abab	(a|b*)	$0	abab
 abab	(a|b*)	$1	abab
 abab	(a|b*)	$1x	axbxaxbx
-abab	(a|b*)	$1$2	!
+abab	(a|b*)	$1$2	abab
 abab	(a|b*)	$12	a2b2a2b2
 abab	(a|b*)	$123	a23b23a23b23
-abab	(a|b*)	$2x	!
+abab	(a|b*)	$2x	xxxx
 abab	(a|b*)	$01	abab
 abab	(a|b*)	$00	abab
-abab	(a|b*)	$9	!
+abab	(a|b*)	$9	
 abab	(a|b*)	$n	!
 abab	(a|b*)	${n}x	!
 abab	(a|b*)	${m2}${n}	!
@@ -1217,23 +1217,23 @@ abab	(a|b*)	\\\\	\\\\\\\\
 abab	(a|b*)	\\\\$1	\\a\\b\\a\\b
 abab	(a|b*)	\\	!
 abab	(a|b*)	a\\	!
-abab	(a|b*)	\\n	nnnn
-abab	(a|b*)	[$0]\\[	[a][[b][[a][[b][
+abab	(a|b*)	\\n	!
+abab	(a|b*)	[$0]\\[	!
 abab	(a|b*)	$-1	!
 abab	(a|b*)	é$0Ж	éaЖébЖéaЖébЖ
-abab	(a|b*)	\\é	éééé
+abab	(a|b*)	\\é	!
 abab	()		abab
 abab	()	-	-abab
 abab	()	$0	abab
 abab	()	$1	abab
 abab	()	$1x	xabab
-abab	()	$1$2	!
+abab	()	$1$2	abab
 abab	()	$12	2abab
 abab	()	$123	23abab
-abab	()	$2x	!
+abab	()	$2x	xabab
 abab	()	$01	abab
 abab	()	$00	abab
-abab	()	$9	!
+abab	()	$9	abab
 abab	()	$n	!
 abab	()	${n}x	!
 abab	()	${m2}${n}	!
@@ -1251,11 +1251,11 @@ abab	()	\\\\	\\abab
 abab	()	\\\\$1	\\abab
 abab	()	\\	!
 abab	()	a\\	!
-abab	()	\\n	nabab
-abab	()	[$0]\\[	[][abab
+abab	()	\\n	!
+abab	()	[$0]\\[	!
 abab	()	$-1	!
 abab	()	é$0Ж	éЖabab
-abab	()	\\é	éabab
+abab	()	\\é	!
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	abab
@@ -1268,40 +1268,40 @@ abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	abab
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	abab
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	abab
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	abab
-abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	abab
+abab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 abcabc	b		acac
 abcabc	b	-	a-ca-c
 abcabc	b	$0	abcabc
-abcabc	b	$1	!
-abcabc	b	$1x	!
-abcabc	b	$1$2	!
-abcabc	b	$12	!
-abcabc	b	$123	!
-abcabc	b	$2x	!
+abcabc	b	$1	acac
+abcabc	b	$1x	axcaxc
+abcabc	b	$1$2	acac
+abcabc	b	$12	a2ca2c
+abcabc	b	$123	a23ca23c
+abcabc	b	$2x	axcaxc
 abcabc	b	$01	ab1cab1c
 abcabc	b	$00	abcabc
-abcabc	b	$9	!
+abcabc	b	$9	acac
 abcabc	b	$n	!
 abcabc	b	${n}x	!
 abcabc	b	${m2}${n}	!
@@ -1316,26 +1316,26 @@ abcabc	b	$$x	!
 abcabc	b	x$	!
 abcabc	b	\\$1x	a$1xca$1xc
 abcabc	b	\\\\	a\\ca\\c
-abcabc	b	\\\\$1	!
+abcabc	b	\\\\$1	a\\ca\\c
 abcabc	b	\\	!
 abcabc	b	a\\	!
-abcabc	b	\\n	ancanc
-abcabc	b	[$0]\\[	a[b][ca[b][c
+abcabc	b	\\n	!
+abcabc	b	[$0]\\[	!
 abcabc	b	$-1	!
 abcabc	b	é$0Ж	aébЖcaébЖc
-abcabc	b	\\é	aécaéc
+abcabc	b	\\é	!
 abcabc	(a)		bcbc
 abcabc	(a)	-	-bc-bc
 abcabc	(a)	$0	abcabc
 abcabc	(a)	$1	abcabc
 abcabc	(a)	$1x	axbcaxbc
-abcabc	(a)	$1$2	!
+abcabc	(a)	$1$2	abcabc
 abcabc	(a)	$12	a2bca2bc
 abcabc	(a)	$123	a23bca23bc
-abcabc	(a)	$2x	!
+abcabc	(a)	$2x	xbcxbc
 abcabc	(a)	$01	abcabc
 abcabc	(a)	$00	abcabc
-abcabc	(a)	$9	!
+abcabc	(a)	$9	bcbc
 abcabc	(a)	$n	!
 abcabc	(a)	${n}x	!
 abcabc	(a)	${m2}${n}	!
@@ -1353,11 +1353,11 @@ abcabc	(a)	\\\\	\\bc\\bc
 abcabc	(a)	\\\\$1	\\abc\\abc
 abcabc	(a)	\\	!
 abcabc	(a)	a\\	!
-abcabc	(a)	\\n	nbcnbc
-abcabc	(a)	[$0]\\[	[a][bc[a][bc
+abcabc	(a)	\\n	!
+abcabc	(a)	[$0]\\[	!
 abcabc	(a)	$-1	!
 abcabc	(a)	é$0Ж	éaЖbcéaЖbc
-abcabc	(a)	\\é	ébcébc
+abcabc	(a)	\\é	!
 abcabc	(a)(b)?		cc
 abcabc	(a)(b)?	-	-c-c
 abcabc	(a)(b)?	$0	abcabc
@@ -1369,7 +1369,7 @@ abcabc	(a)(b)?	$123	a23ca23c
 abcabc	(a)(b)?	$2x	bxcbxc
 abcabc	(a)(b)?	$01	acac
 abcabc	(a)(b)?	$00	abcabc
-abcabc	(a)(b)?	$9	!
+abcabc	(a)(b)?	$9	cc
 abcabc	(a)(b)?	$n	!
 abcabc	(a)(b)?	${n}x	!
 abcabc	(a)(b)?	${m2}${n}	!
@@ -1387,11 +1387,11 @@ abcabc	(a)(b)?	\\\\	\\c\\c
 abcabc	(a)(b)?	\\\\$1	\\ac\\ac
 abcabc	(a)(b)?	\\	!
 abcabc	(a)(b)?	a\\	!
-abcabc	(a)(b)?	\\n	ncnc
-abcabc	(a)(b)?	[$0]\\[	[ab][c[ab][c
+abcabc	(a)(b)?	\\n	!
+abcabc	(a)(b)?	[$0]\\[	!
 abcabc	(a)(b)?	$-1	!
 abcabc	(a)(b)?	é$0Ж	éabЖcéabЖc
-abcabc	(a)(b)?	\\é	écéc
+abcabc	(a)(b)?	\\é	!
 abcabc	(b)|(a)		cc
 abcabc	(b)|(a)	-	--c--c
 abcabc	(b)|(a)	$0	abcabc
@@ -1403,7 +1403,7 @@ abcabc	(b)|(a)	$123	23b23c23b23c
 abcabc	(b)|(a)	$2x	axxcaxxc
 abcabc	(b)|(a)	$01	bcbc
 abcabc	(b)|(a)	$00	abcabc
-abcabc	(b)|(a)	$9	!
+abcabc	(b)|(a)	$9	cc
 abcabc	(b)|(a)	$n	!
 abcabc	(b)|(a)	${n}x	!
 abcabc	(b)|(a)	${m2}${n}	!
@@ -1421,23 +1421,23 @@ abcabc	(b)|(a)	\\\\	\\\\c\\\\c
 abcabc	(b)|(a)	\\\\$1	\\\\bc\\\\bc
 abcabc	(b)|(a)	\\	!
 abcabc	(b)|(a)	a\\	!
-abcabc	(b)|(a)	\\n	nncnnc
-abcabc	(b)|(a)	[$0]\\[	[a][[b][c[a][[b][c
+abcabc	(b)|(a)	\\n	!
+abcabc	(b)|(a)	[$0]\\[	!
 abcabc	(b)|(a)	$-1	!
 abcabc	(b)|(a)	é$0Ж	éaЖébЖcéaЖébЖc
-abcabc	(b)|(a)	\\é	éécééc
+abcabc	(b)|(a)	\\é	!
 abcabc			abcabc
 abcabc		-	-abcabc
 abcabc		$0	abcabc
-abcabc		$1	!
-abcabc		$1x	!
-abcabc		$1$2	!
-abcabc		$12	!
-abcabc		$123	!
-abcabc		$2x	!
+abcabc		$1	abcabc
+abcabc		$1x	xabcabc
+abcabc		$1$2	abcabc
+abcabc		$12	2abcabc
+abcabc		$123	23abcabc
+abcabc		$2x	xabcabc
 abcabc		$01	1abcabc
 abcabc		$00	abcabc
-abcabc		$9	!
+abcabc		$9	abcabc
 abcabc		$n	!
 abcabc		${n}x	!
 abcabc		${m2}${n}	!
@@ -1452,26 +1452,26 @@ abcabc		$$x	!
 abcabc		x$	!
 abcabc		\\$1x	$1xabcabc
 abcabc		\\\\	\\abcabc
-abcabc		\\\\$1	!
+abcabc		\\\\$1	\\abcabc
 abcabc		\\	!
 abcabc		a\\	!
-abcabc		\\n	nabcabc
-abcabc		[$0]\\[	[][abcabc
+abcabc		\\n	!
+abcabc		[$0]\\[	!
 abcabc		$-1	!
 abcabc		é$0Ж	éЖabcabc
-abcabc		\\é	éabcabc
+abcabc		\\é	!
 abcabc	a*		bcbc
 abcabc	a*	-	-bc-bc
 abcabc	a*	$0	abcabc
-abcabc	a*	$1	!
-abcabc	a*	$1x	!
-abcabc	a*	$1$2	!
-abcabc	a*	$12	!
-abcabc	a*	$123	!
-abcabc	a*	$2x	!
+abcabc	a*	$1	bcbc
+abcabc	a*	$1x	xbcxbc
+abcabc	a*	$1$2	bcbc
+abcabc	a*	$12	2bc2bc
+abcabc	a*	$123	23bc23bc
+abcabc	a*	$2x	xbcxbc
 abcabc	a*	$01	a1bca1bc
 abcabc	a*	$00	abcabc
-abcabc	a*	$9	!
+abcabc	a*	$9	bcbc
 abcabc	a*	$n	!
 abcabc	a*	${n}x	!
 abcabc	a*	${m2}${n}	!
@@ -1486,26 +1486,26 @@ abcabc	a*	$$x	!
 abcabc	a*	x$	!
 abcabc	a*	\\$1x	$1xbc$1xbc
 abcabc	a*	\\\\	\\bc\\bc
-abcabc	a*	\\\\$1	!
+abcabc	a*	\\\\$1	\\bc\\bc
 abcabc	a*	\\	!
 abcabc	a*	a\\	!
-abcabc	a*	\\n	nbcnbc
-abcabc	a*	[$0]\\[	[a][bc[a][bc
+abcabc	a*	\\n	!
+abcabc	a*	[$0]\\[	!
 abcabc	a*	$-1	!
 abcabc	a*	é$0Ж	éaЖbcéaЖbc
-abcabc	a*	\\é	ébcébc
+abcabc	a*	\\é	!
 abcabc	z*		abcabc
 abcabc	z*	-	-abcabc
 abcabc	z*	$0	abcabc
-abcabc	z*	$1	!
-abcabc	z*	$1x	!
-abcabc	z*	$1$2	!
-abcabc	z*	$12	!
-abcabc	z*	$123	!
-abcabc	z*	$2x	!
+abcabc	z*	$1	abcabc
+abcabc	z*	$1x	xabcabc
+abcabc	z*	$1$2	abcabc
+abcabc	z*	$12	2abcabc
+abcabc	z*	$123	23abcabc
+abcabc	z*	$2x	xabcabc
 abcabc	z*	$01	1abcabc
 abcabc	z*	$00	abcabc
-abcabc	z*	$9	!
+abcabc	z*	$9	abcabc
 abcabc	z*	$n	!
 abcabc	z*	${n}x	!
 abcabc	z*	${m2}${n}	!
@@ -1520,26 +1520,26 @@ abcabc	z*	$$x	!
 abcabc	z*	x$	!
 abcabc	z*	\\$1x	$1xabcabc
 abcabc	z*	\\\\	\\abcabc
-abcabc	z*	\\\\$1	!
+abcabc	z*	\\\\$1	\\abcabc
 abcabc	z*	\\	!
 abcabc	z*	a\\	!
-abcabc	z*	\\n	nabcabc
-abcabc	z*	[$0]\\[	[][abcabc
+abcabc	z*	\\n	!
+abcabc	z*	[$0]\\[	!
 abcabc	z*	$-1	!
 abcabc	z*	é$0Ж	éЖabcabc
-abcabc	z*	\\é	éabcabc
+abcabc	z*	\\é	!
 abcabc	a*?		abcabc
 abcabc	a*?	-	-abcabc
 abcabc	a*?	$0	abcabc
-abcabc	a*?	$1	!
-abcabc	a*?	$1x	!
-abcabc	a*?	$1$2	!
-abcabc	a*?	$12	!
-abcabc	a*?	$123	!
-abcabc	a*?	$2x	!
+abcabc	a*?	$1	abcabc
+abcabc	a*?	$1x	xabcabc
+abcabc	a*?	$1$2	abcabc
+abcabc	a*?	$12	2abcabc
+abcabc	a*?	$123	23abcabc
+abcabc	a*?	$2x	xabcabc
 abcabc	a*?	$01	1abcabc
 abcabc	a*?	$00	abcabc
-abcabc	a*?	$9	!
+abcabc	a*?	$9	abcabc
 abcabc	a*?	$n	!
 abcabc	a*?	${n}x	!
 abcabc	a*?	${m2}${n}	!
@@ -1554,14 +1554,14 @@ abcabc	a*?	$$x	!
 abcabc	a*?	x$	!
 abcabc	a*?	\\$1x	$1xabcabc
 abcabc	a*?	\\\\	\\abcabc
-abcabc	a*?	\\\\$1	!
+abcabc	a*?	\\\\$1	\\abcabc
 abcabc	a*?	\\	!
 abcabc	a*?	a\\	!
-abcabc	a*?	\\n	nabcabc
-abcabc	a*?	[$0]\\[	[][abcabc
+abcabc	a*?	\\n	!
+abcabc	a*?	[$0]\\[	!
 abcabc	a*?	$-1	!
 abcabc	a*?	é$0Ж	éЖabcabc
-abcabc	a*?	\\é	éabcabc
+abcabc	a*?	\\é	!
 abcabc	(?<n>[a-c])(?<m2>.)		
 abcabc	(?<n>[a-c])(?<m2>.)	-	---
 abcabc	(?<n>[a-c])(?<m2>.)	$0	abcabc
@@ -1573,10 +1573,10 @@ abcabc	(?<n>[a-c])(?<m2>.)	$123	a23c23b23
 abcabc	(?<n>[a-c])(?<m2>.)	$2x	bxaxcx
 abcabc	(?<n>[a-c])(?<m2>.)	$01	acb
 abcabc	(?<n>[a-c])(?<m2>.)	$00	abcabc
-abcabc	(?<n>[a-c])(?<m2>.)	$9	!
+abcabc	(?<n>[a-c])(?<m2>.)	$9	
 abcabc	(?<n>[a-c])(?<m2>.)	$n	!
-abcabc	(?<n>[a-c])(?<m2>.)	${n}x	axcxbx
-abcabc	(?<n>[a-c])(?<m2>.)	${m2}${n}	baaccb
+abcabc	(?<n>[a-c])(?<m2>.)	${n}x	!
+abcabc	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 abcabc	(?<n>[a-c])(?<m2>.)	${1}x	!
 abcabc	(?<n>[a-c])(?<m2>.)	${}	!
 abcabc	(?<n>[a-c])(?<m2>.)	${n	!
@@ -1591,11 +1591,11 @@ abcabc	(?<n>[a-c])(?<m2>.)	\\\\	\\\\\\
 abcabc	(?<n>[a-c])(?<m2>.)	\\\\$1	\\a\\c\\b
 abcabc	(?<n>[a-c])(?<m2>.)	\\	!
 abcabc	(?<n>[a-c])(?<m2>.)	a\\	!
-abcabc	(?<n>[a-c])(?<m2>.)	\\n	nnn
-abcabc	(?<n>[a-c])(?<m2>.)	[$0]\\[	[ab][[ca][[bc][
+abcabc	(?<n>[a-c])(?<m2>.)	\\n	!
+abcabc	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 abcabc	(?<n>[a-c])(?<m2>.)	$-1	!
 abcabc	(?<n>[a-c])(?<m2>.)	é$0Ж	éabЖécaЖébcЖ
-abcabc	(?<n>[a-c])(?<m2>.)	\\é	ééé
+abcabc	(?<n>[a-c])(?<m2>.)	\\é	!
 abcabc	zzz		abcabc
 abcabc	zzz	-	abcabc
 abcabc	zzz	$0	abcabc
@@ -1608,40 +1608,40 @@ abcabc	zzz	$2x	abcabc
 abcabc	zzz	$01	abcabc
 abcabc	zzz	$00	abcabc
 abcabc	zzz	$9	abcabc
-abcabc	zzz	$n	abcabc
-abcabc	zzz	${n}x	abcabc
-abcabc	zzz	${m2}${n}	abcabc
-abcabc	zzz	${1}x	abcabc
-abcabc	zzz	${}	abcabc
-abcabc	zzz	${n	abcabc
-abcabc	zzz	${n$m2}	abcabc
-abcabc	zzz	${no}	abcabc
-abcabc	zzz	$ {n}	abcabc
-abcabc	zzz	$$	abcabc
-abcabc	zzz	$$x	abcabc
-abcabc	zzz	x$	abcabc
+abcabc	zzz	$n	!
+abcabc	zzz	${n}x	!
+abcabc	zzz	${m2}${n}	!
+abcabc	zzz	${1}x	!
+abcabc	zzz	${}	!
+abcabc	zzz	${n	!
+abcabc	zzz	${n$m2}	!
+abcabc	zzz	${no}	!
+abcabc	zzz	$ {n}	!
+abcabc	zzz	$$	!
+abcabc	zzz	$$x	!
+abcabc	zzz	x$	!
 abcabc	zzz	\\$1x	abcabc
 abcabc	zzz	\\\\	abcabc
 abcabc	zzz	\\\\$1	abcabc
-abcabc	zzz	\\	abcabc
-abcabc	zzz	a\\	abcabc
-abcabc	zzz	\\n	abcabc
-abcabc	zzz	[$0]\\[	abcabc
-abcabc	zzz	$-1	abcabc
+abcabc	zzz	\\	!
+abcabc	zzz	a\\	!
+abcabc	zzz	\\n	!
+abcabc	zzz	[$0]\\[	!
+abcabc	zzz	$-1	!
 abcabc	zzz	é$0Ж	abcabc
-abcabc	zzz	\\é	abcabc
+abcabc	zzz	\\é	!
 abcabc	^		abcabc
 abcabc	^	-	-abcabc
 abcabc	^	$0	abcabc
-abcabc	^	$1	!
-abcabc	^	$1x	!
-abcabc	^	$1$2	!
-abcabc	^	$12	!
-abcabc	^	$123	!
-abcabc	^	$2x	!
+abcabc	^	$1	abcabc
+abcabc	^	$1x	xabcabc
+abcabc	^	$1$2	abcabc
+abcabc	^	$12	2abcabc
+abcabc	^	$123	23abcabc
+abcabc	^	$2x	xabcabc
 abcabc	^	$01	1abcabc
 abcabc	^	$00	abcabc
-abcabc	^	$9	!
+abcabc	^	$9	abcabc
 abcabc	^	$n	!
 abcabc	^	${n}x	!
 abcabc	^	${m2}${n}	!
@@ -1656,26 +1656,26 @@ abcabc	^	$$x	!
 abcabc	^	x$	!
 abcabc	^	\\$1x	$1xabcabc
 abcabc	^	\\\\	\\abcabc
-abcabc	^	\\\\$1	!
+abcabc	^	\\\\$1	\\abcabc
 abcabc	^	\\	!
 abcabc	^	a\\	!
-abcabc	^	\\n	nabcabc
-abcabc	^	[$0]\\[	[][abcabc
+abcabc	^	\\n	!
+abcabc	^	[$0]\\[	!
 abcabc	^	$-1	!
 abcabc	^	é$0Ж	éЖabcabc
-abcabc	^	\\é	éabcabc
+abcabc	^	\\é	!
 abcabc	$		abcabc
 abcabc	$	-	abcabc-
 abcabc	$	$0	abcabc
-abcabc	$	$1	!
-abcabc	$	$1x	!
-abcabc	$	$1$2	!
-abcabc	$	$12	!
-abcabc	$	$123	!
-abcabc	$	$2x	!
+abcabc	$	$1	abcabc
+abcabc	$	$1x	abcabcx
+abcabc	$	$1$2	abcabc
+abcabc	$	$12	abcabc2
+abcabc	$	$123	abcabc23
+abcabc	$	$2x	abcabcx
 abcabc	$	$01	abcabc1
 abcabc	$	$00	abcabc
-abcabc	$	$9	!
+abcabc	$	$9	abcabc
 abcabc	$	$n	!
 abcabc	$	${n}x	!
 abcabc	$	${m2}${n}	!
@@ -1690,14 +1690,14 @@ abcabc	$	$$x	!
 abcabc	$	x$	!
 abcabc	$	\\$1x	abcabc$1x
 abcabc	$	\\\\	abcabc\\
-abcabc	$	\\\\$1	!
+abcabc	$	\\\\$1	abcabc\\
 abcabc	$	\\	!
 abcabc	$	a\\	!
-abcabc	$	\\n	abcabcn
-abcabc	$	[$0]\\[	abcabc[][
+abcabc	$	\\n	!
+abcabc	$	[$0]\\[	!
 abcabc	$	$-1	!
 abcabc	$	é$0Ж	abcabcéЖ
-abcabc	$	\\é	abcabcé
+abcabc	$	\\é	!
 abcabc	\\$		abcabc
 abcabc	\\$	-	abcabc
 abcabc	\\$	$0	abcabc
@@ -1710,40 +1710,40 @@ abcabc	\\$	$2x	abcabc
 abcabc	\\$	$01	abcabc
 abcabc	\\$	$00	abcabc
 abcabc	\\$	$9	abcabc
-abcabc	\\$	$n	abcabc
-abcabc	\\$	${n}x	abcabc
-abcabc	\\$	${m2}${n}	abcabc
-abcabc	\\$	${1}x	abcabc
-abcabc	\\$	${}	abcabc
-abcabc	\\$	${n	abcabc
-abcabc	\\$	${n$m2}	abcabc
-abcabc	\\$	${no}	abcabc
-abcabc	\\$	$ {n}	abcabc
-abcabc	\\$	$$	abcabc
-abcabc	\\$	$$x	abcabc
-abcabc	\\$	x$	abcabc
+abcabc	\\$	$n	!
+abcabc	\\$	${n}x	!
+abcabc	\\$	${m2}${n}	!
+abcabc	\\$	${1}x	!
+abcabc	\\$	${}	!
+abcabc	\\$	${n	!
+abcabc	\\$	${n$m2}	!
+abcabc	\\$	${no}	!
+abcabc	\\$	$ {n}	!
+abcabc	\\$	$$	!
+abcabc	\\$	$$x	!
+abcabc	\\$	x$	!
 abcabc	\\$	\\$1x	abcabc
 abcabc	\\$	\\\\	abcabc
 abcabc	\\$	\\\\$1	abcabc
-abcabc	\\$	\\	abcabc
-abcabc	\\$	a\\	abcabc
-abcabc	\\$	\\n	abcabc
-abcabc	\\$	[$0]\\[	abcabc
-abcabc	\\$	$-1	abcabc
+abcabc	\\$	\\	!
+abcabc	\\$	a\\	!
+abcabc	\\$	\\n	!
+abcabc	\\$	[$0]\\[	!
+abcabc	\\$	$-1	!
 abcabc	\\$	é$0Ж	abcabc
-abcabc	\\$	\\é	abcabc
+abcabc	\\$	\\é	!
 abcabc	[^a]*		aa
 abcabc	[^a]*	-	-a-a-
 abcabc	[^a]*	$0	abcabc
-abcabc	[^a]*	$1	!
-abcabc	[^a]*	$1x	!
-abcabc	[^a]*	$1$2	!
-abcabc	[^a]*	$12	!
-abcabc	[^a]*	$123	!
-abcabc	[^a]*	$2x	!
+abcabc	[^a]*	$1	aa
+abcabc	[^a]*	$1x	xaxax
+abcabc	[^a]*	$1$2	aa
+abcabc	[^a]*	$12	2a2a2
+abcabc	[^a]*	$123	23a23a23
+abcabc	[^a]*	$2x	xaxax
 abcabc	[^a]*	$01	1abc1abc1
 abcabc	[^a]*	$00	abcabc
-abcabc	[^a]*	$9	!
+abcabc	[^a]*	$9	aa
 abcabc	[^a]*	$n	!
 abcabc	[^a]*	${n}x	!
 abcabc	[^a]*	${m2}${n}	!
@@ -1758,26 +1758,26 @@ abcabc	[^a]*	$$x	!
 abcabc	[^a]*	x$	!
 abcabc	[^a]*	\\$1x	$1xa$1xa$1x
 abcabc	[^a]*	\\\\	\\a\\a\\
-abcabc	[^a]*	\\\\$1	!
+abcabc	[^a]*	\\\\$1	\\a\\a\\
 abcabc	[^a]*	\\	!
 abcabc	[^a]*	a\\	!
-abcabc	[^a]*	\\n	nanan
-abcabc	[^a]*	[$0]\\[	[][a[bc][a[bc][
+abcabc	[^a]*	\\n	!
+abcabc	[^a]*	[$0]\\[	!
 abcabc	[^a]*	$-1	!
 abcabc	[^a]*	é$0Ж	éЖaébcЖaébcЖ
-abcabc	[^a]*	\\é	éaéaé
+abcabc	[^a]*	\\é	!
 abcabc	.*		
 abcabc	.*	-	-
 abcabc	.*	$0	abcabc
-abcabc	.*	$1	!
-abcabc	.*	$1x	!
-abcabc	.*	$1$2	!
-abcabc	.*	$12	!
-abcabc	.*	$123	!
-abcabc	.*	$2x	!
+abcabc	.*	$1	
+abcabc	.*	$1x	x
+abcabc	.*	$1$2	
+abcabc	.*	$12	2
+abcabc	.*	$123	23
+abcabc	.*	$2x	x
 abcabc	.*	$01	abcabc1
 abcabc	.*	$00	abcabc
-abcabc	.*	$9	!
+abcabc	.*	$9	
 abcabc	.*	$n	!
 abcabc	.*	${n}x	!
 abcabc	.*	${m2}${n}	!
@@ -1792,26 +1792,26 @@ abcabc	.*	$$x	!
 abcabc	.*	x$	!
 abcabc	.*	\\$1x	$1x
 abcabc	.*	\\\\	\\
-abcabc	.*	\\\\$1	!
+abcabc	.*	\\\\$1	\\
 abcabc	.*	\\	!
 abcabc	.*	a\\	!
-abcabc	.*	\\n	n
-abcabc	.*	[$0]\\[	[abcabc][
+abcabc	.*	\\n	!
+abcabc	.*	[$0]\\[	!
 abcabc	.*	$-1	!
 abcabc	.*	é$0Ж	éabcabcЖ
-abcabc	.*	\\é	é
+abcabc	.*	\\é	!
 abcabc	\\b		abcabc
 abcabc	\\b	-	-abcabc
 abcabc	\\b	$0	abcabc
-abcabc	\\b	$1	!
-abcabc	\\b	$1x	!
-abcabc	\\b	$1$2	!
-abcabc	\\b	$12	!
-abcabc	\\b	$123	!
-abcabc	\\b	$2x	!
+abcabc	\\b	$1	abcabc
+abcabc	\\b	$1x	xabcabc
+abcabc	\\b	$1$2	abcabc
+abcabc	\\b	$12	2abcabc
+abcabc	\\b	$123	23abcabc
+abcabc	\\b	$2x	xabcabc
 abcabc	\\b	$01	1abcabc
 abcabc	\\b	$00	abcabc
-abcabc	\\b	$9	!
+abcabc	\\b	$9	abcabc
 abcabc	\\b	$n	!
 abcabc	\\b	${n}x	!
 abcabc	\\b	${m2}${n}	!
@@ -1826,26 +1826,26 @@ abcabc	\\b	$$x	!
 abcabc	\\b	x$	!
 abcabc	\\b	\\$1x	$1xabcabc
 abcabc	\\b	\\\\	\\abcabc
-abcabc	\\b	\\\\$1	!
+abcabc	\\b	\\\\$1	\\abcabc
 abcabc	\\b	\\	!
 abcabc	\\b	a\\	!
-abcabc	\\b	\\n	nabcabc
-abcabc	\\b	[$0]\\[	[][abcabc
+abcabc	\\b	\\n	!
+abcabc	\\b	[$0]\\[	!
 abcabc	\\b	$-1	!
 abcabc	\\b	é$0Ж	éЖabcabc
-abcabc	\\b	\\é	éabcabc
+abcabc	\\b	\\é	!
 abcabc	(a|b*)		cc
 abcabc	(a|b*)	-	--c--c
 abcabc	(a|b*)	$0	abcabc
 abcabc	(a|b*)	$1	abcabc
 abcabc	(a|b*)	$1x	axbxcaxbxc
-abcabc	(a|b*)	$1$2	!
+abcabc	(a|b*)	$1$2	abcabc
 abcabc	(a|b*)	$12	a2b2ca2b2c
 abcabc	(a|b*)	$123	a23b23ca23b23c
-abcabc	(a|b*)	$2x	!
+abcabc	(a|b*)	$2x	xxcxxc
 abcabc	(a|b*)	$01	abcabc
 abcabc	(a|b*)	$00	abcabc
-abcabc	(a|b*)	$9	!
+abcabc	(a|b*)	$9	cc
 abcabc	(a|b*)	$n	!
 abcabc	(a|b*)	${n}x	!
 abcabc	(a|b*)	${m2}${n}	!
@@ -1863,23 +1863,23 @@ abcabc	(a|b*)	\\\\	\\\\c\\\\c
 abcabc	(a|b*)	\\\\$1	\\a\\bc\\a\\bc
 abcabc	(a|b*)	\\	!
 abcabc	(a|b*)	a\\	!
-abcabc	(a|b*)	\\n	nncnnc
-abcabc	(a|b*)	[$0]\\[	[a][[b][c[a][[b][c
+abcabc	(a|b*)	\\n	!
+abcabc	(a|b*)	[$0]\\[	!
 abcabc	(a|b*)	$-1	!
 abcabc	(a|b*)	é$0Ж	éaЖébЖcéaЖébЖc
-abcabc	(a|b*)	\\é	éécééc
+abcabc	(a|b*)	\\é	!
 abcabc	()		abcabc
 abcabc	()	-	-abcabc
 abcabc	()	$0	abcabc
 abcabc	()	$1	abcabc
 abcabc	()	$1x	xabcabc
-abcabc	()	$1$2	!
+abcabc	()	$1$2	abcabc
 abcabc	()	$12	2abcabc
 abcabc	()	$123	23abcabc
-abcabc	()	$2x	!
+abcabc	()	$2x	xabcabc
 abcabc	()	$01	abcabc
 abcabc	()	$00	abcabc
-abcabc	()	$9	!
+abcabc	()	$9	abcabc
 abcabc	()	$n	!
 abcabc	()	${n}x	!
 abcabc	()	${m2}${n}	!
@@ -1897,11 +1897,11 @@ abcabc	()	\\\\	\\abcabc
 abcabc	()	\\\\$1	\\abcabc
 abcabc	()	\\	!
 abcabc	()	a\\	!
-abcabc	()	\\n	nabcabc
-abcabc	()	[$0]\\[	[][abcabc
+abcabc	()	\\n	!
+abcabc	()	[$0]\\[	!
 abcabc	()	$-1	!
 abcabc	()	é$0Ж	éЖabcabc
-abcabc	()	\\é	éabcabc
+abcabc	()	\\é	!
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	abcabc
@@ -1914,40 +1914,40 @@ abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	abcabc
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	abcabc
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	abcabc
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	abcabc
-abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	abcabc
+abcabc	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 baac	b		aac
 baac	b	-	-aac
 baac	b	$0	baac
-baac	b	$1	!
-baac	b	$1x	!
-baac	b	$1$2	!
-baac	b	$12	!
-baac	b	$123	!
-baac	b	$2x	!
+baac	b	$1	aac
+baac	b	$1x	xaac
+baac	b	$1$2	aac
+baac	b	$12	2aac
+baac	b	$123	23aac
+baac	b	$2x	xaac
 baac	b	$01	b1aac
 baac	b	$00	baac
-baac	b	$9	!
+baac	b	$9	aac
 baac	b	$n	!
 baac	b	${n}x	!
 baac	b	${m2}${n}	!
@@ -1962,26 +1962,26 @@ baac	b	$$x	!
 baac	b	x$	!
 baac	b	\\$1x	$1xaac
 baac	b	\\\\	\\aac
-baac	b	\\\\$1	!
+baac	b	\\\\$1	\\aac
 baac	b	\\	!
 baac	b	a\\	!
-baac	b	\\n	naac
-baac	b	[$0]\\[	[b][aac
+baac	b	\\n	!
+baac	b	[$0]\\[	!
 baac	b	$-1	!
 baac	b	é$0Ж	ébЖaac
-baac	b	\\é	éaac
+baac	b	\\é	!
 baac	(a)		bc
 baac	(a)	-	b--c
 baac	(a)	$0	baac
 baac	(a)	$1	baac
 baac	(a)	$1x	baxaxc
-baac	(a)	$1$2	!
+baac	(a)	$1$2	baac
 baac	(a)	$12	ba2a2c
 baac	(a)	$123	ba23a23c
-baac	(a)	$2x	!
+baac	(a)	$2x	bxxc
 baac	(a)	$01	baac
 baac	(a)	$00	baac
-baac	(a)	$9	!
+baac	(a)	$9	bc
 baac	(a)	$n	!
 baac	(a)	${n}x	!
 baac	(a)	${m2}${n}	!
@@ -1999,11 +1999,11 @@ baac	(a)	\\\\	b\\\\c
 baac	(a)	\\\\$1	b\\a\\ac
 baac	(a)	\\	!
 baac	(a)	a\\	!
-baac	(a)	\\n	bnnc
-baac	(a)	[$0]\\[	b[a][[a][c
+baac	(a)	\\n	!
+baac	(a)	[$0]\\[	!
 baac	(a)	$-1	!
 baac	(a)	é$0Ж	béaЖéaЖc
-baac	(a)	\\é	bééc
+baac	(a)	\\é	!
 baac	(a)(b)?		bc
 baac	(a)(b)?	-	b--c
 baac	(a)(b)?	$0	baac
@@ -2015,7 +2015,7 @@ baac	(a)(b)?	$123	ba23a23c
 baac	(a)(b)?	$2x	bxxc
 baac	(a)(b)?	$01	baac
 baac	(a)(b)?	$00	baac
-baac	(a)(b)?	$9	!
+baac	(a)(b)?	$9	bc
 baac	(a)(b)?	$n	!
 baac	(a)(b)?	${n}x	!
 baac	(a)(b)?	${m2}${n}	!
@@ -2033,11 +2033,11 @@ baac	(a)(b)?	\\\\	b\\\\c
 baac	(a)(b)?	\\\\$1	b\\a\\ac
 baac	(a)(b)?	\\	!
 baac	(a)(b)?	a\\	!
-baac	(a)(b)?	\\n	bnnc
-baac	(a)(b)?	[$0]\\[	b[a][[a][c
+baac	(a)(b)?	\\n	!
+baac	(a)(b)?	[$0]\\[	!
 baac	(a)(b)?	$-1	!
 baac	(a)(b)?	é$0Ж	béaЖéaЖc
-baac	(a)(b)?	\\é	bééc
+baac	(a)(b)?	\\é	!
 baac	(b)|(a)		c
 baac	(b)|(a)	-	---c
 baac	(b)|(a)	$0	baac
@@ -2049,7 +2049,7 @@ baac	(b)|(a)	$123	b232323c
 baac	(b)|(a)	$2x	xaxaxc
 baac	(b)|(a)	$01	bc
 baac	(b)|(a)	$00	baac
-baac	(b)|(a)	$9	!
+baac	(b)|(a)	$9	c
 baac	(b)|(a)	$n	!
 baac	(b)|(a)	${n}x	!
 baac	(b)|(a)	${m2}${n}	!
@@ -2067,23 +2067,23 @@ baac	(b)|(a)	\\\\	\\\\\\c
 baac	(b)|(a)	\\\\$1	\\b\\\\c
 baac	(b)|(a)	\\	!
 baac	(b)|(a)	a\\	!
-baac	(b)|(a)	\\n	nnnc
-baac	(b)|(a)	[$0]\\[	[b][[a][[a][c
+baac	(b)|(a)	\\n	!
+baac	(b)|(a)	[$0]\\[	!
 baac	(b)|(a)	$-1	!
 baac	(b)|(a)	é$0Ж	ébЖéaЖéaЖc
-baac	(b)|(a)	\\é	éééc
+baac	(b)|(a)	\\é	!
 baac			baac
 baac		-	-baac
 baac		$0	baac
-baac		$1	!
-baac		$1x	!
-baac		$1$2	!
-baac		$12	!
-baac		$123	!
-baac		$2x	!
+baac		$1	baac
+baac		$1x	xbaac
+baac		$1$2	baac
+baac		$12	2baac
+baac		$123	23baac
+baac		$2x	xbaac
 baac		$01	1baac
 baac		$00	baac
-baac		$9	!
+baac		$9	baac
 baac		$n	!
 baac		${n}x	!
 baac		${m2}${n}	!
@@ -2098,26 +2098,26 @@ baac		$$x	!
 baac		x$	!
 baac		\\$1x	$1xbaac
 baac		\\\\	\\baac
-baac		\\\\$1	!
+baac		\\\\$1	\\baac
 baac		\\	!
 baac		a\\	!
-baac		\\n	nbaac
-baac		[$0]\\[	[][baac
+baac		\\n	!
+baac		[$0]\\[	!
 baac		$-1	!
 baac		é$0Ж	éЖbaac
-baac		\\é	ébaac
+baac		\\é	!
 baac	a*		bc
 baac	a*	-	-b-c
 baac	a*	$0	baac
-baac	a*	$1	!
-baac	a*	$1x	!
-baac	a*	$1$2	!
-baac	a*	$12	!
-baac	a*	$123	!
-baac	a*	$2x	!
+baac	a*	$1	bc
+baac	a*	$1x	xbxc
+baac	a*	$1$2	bc
+baac	a*	$12	2b2c
+baac	a*	$123	23b23c
+baac	a*	$2x	xbxc
 baac	a*	$01	1baa1c
 baac	a*	$00	baac
-baac	a*	$9	!
+baac	a*	$9	bc
 baac	a*	$n	!
 baac	a*	${n}x	!
 baac	a*	${m2}${n}	!
@@ -2132,26 +2132,26 @@ baac	a*	$$x	!
 baac	a*	x$	!
 baac	a*	\\$1x	$1xb$1xc
 baac	a*	\\\\	\\b\\c
-baac	a*	\\\\$1	!
+baac	a*	\\\\$1	\\b\\c
 baac	a*	\\	!
 baac	a*	a\\	!
-baac	a*	\\n	nbnc
-baac	a*	[$0]\\[	[][b[aa][c
+baac	a*	\\n	!
+baac	a*	[$0]\\[	!
 baac	a*	$-1	!
 baac	a*	é$0Ж	éЖbéaaЖc
-baac	a*	\\é	ébéc
+baac	a*	\\é	!
 baac	z*		baac
 baac	z*	-	-baac
 baac	z*	$0	baac
-baac	z*	$1	!
-baac	z*	$1x	!
-baac	z*	$1$2	!
-baac	z*	$12	!
-baac	z*	$123	!
-baac	z*	$2x	!
+baac	z*	$1	baac
+baac	z*	$1x	xbaac
+baac	z*	$1$2	baac
+baac	z*	$12	2baac
+baac	z*	$123	23baac
+baac	z*	$2x	xbaac
 baac	z*	$01	1baac
 baac	z*	$00	baac
-baac	z*	$9	!
+baac	z*	$9	baac
 baac	z*	$n	!
 baac	z*	${n}x	!
 baac	z*	${m2}${n}	!
@@ -2166,26 +2166,26 @@ baac	z*	$$x	!
 baac	z*	x$	!
 baac	z*	\\$1x	$1xbaac
 baac	z*	\\\\	\\baac
-baac	z*	\\\\$1	!
+baac	z*	\\\\$1	\\baac
 baac	z*	\\	!
 baac	z*	a\\	!
-baac	z*	\\n	nbaac
-baac	z*	[$0]\\[	[][baac
+baac	z*	\\n	!
+baac	z*	[$0]\\[	!
 baac	z*	$-1	!
 baac	z*	é$0Ж	éЖbaac
-baac	z*	\\é	ébaac
+baac	z*	\\é	!
 baac	a*?		baac
 baac	a*?	-	-baac
 baac	a*?	$0	baac
-baac	a*?	$1	!
-baac	a*?	$1x	!
-baac	a*?	$1$2	!
-baac	a*?	$12	!
-baac	a*?	$123	!
-baac	a*?	$2x	!
+baac	a*?	$1	baac
+baac	a*?	$1x	xbaac
+baac	a*?	$1$2	baac
+baac	a*?	$12	2baac
+baac	a*?	$123	23baac
+baac	a*?	$2x	xbaac
 baac	a*?	$01	1baac
 baac	a*?	$00	baac
-baac	a*?	$9	!
+baac	a*?	$9	baac
 baac	a*?	$n	!
 baac	a*?	${n}x	!
 baac	a*?	${m2}${n}	!
@@ -2200,14 +2200,14 @@ baac	a*?	$$x	!
 baac	a*?	x$	!
 baac	a*?	\\$1x	$1xbaac
 baac	a*?	\\\\	\\baac
-baac	a*?	\\\\$1	!
+baac	a*?	\\\\$1	\\baac
 baac	a*?	\\	!
 baac	a*?	a\\	!
-baac	a*?	\\n	nbaac
-baac	a*?	[$0]\\[	[][baac
+baac	a*?	\\n	!
+baac	a*?	[$0]\\[	!
 baac	a*?	$-1	!
 baac	a*?	é$0Ж	éЖbaac
-baac	a*?	\\é	ébaac
+baac	a*?	\\é	!
 baac	(?<n>[a-c])(?<m2>.)		
 baac	(?<n>[a-c])(?<m2>.)	-	--
 baac	(?<n>[a-c])(?<m2>.)	$0	baac
@@ -2219,10 +2219,10 @@ baac	(?<n>[a-c])(?<m2>.)	$123	b23a23
 baac	(?<n>[a-c])(?<m2>.)	$2x	axcx
 baac	(?<n>[a-c])(?<m2>.)	$01	ba
 baac	(?<n>[a-c])(?<m2>.)	$00	baac
-baac	(?<n>[a-c])(?<m2>.)	$9	!
+baac	(?<n>[a-c])(?<m2>.)	$9	
 baac	(?<n>[a-c])(?<m2>.)	$n	!
-baac	(?<n>[a-c])(?<m2>.)	${n}x	bxax
-baac	(?<n>[a-c])(?<m2>.)	${m2}${n}	abca
+baac	(?<n>[a-c])(?<m2>.)	${n}x	!
+baac	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 baac	(?<n>[a-c])(?<m2>.)	${1}x	!
 baac	(?<n>[a-c])(?<m2>.)	${}	!
 baac	(?<n>[a-c])(?<m2>.)	${n	!
@@ -2237,11 +2237,11 @@ baac	(?<n>[a-c])(?<m2>.)	\\\\	\\\\
 baac	(?<n>[a-c])(?<m2>.)	\\\\$1	\\b\\a
 baac	(?<n>[a-c])(?<m2>.)	\\	!
 baac	(?<n>[a-c])(?<m2>.)	a\\	!
-baac	(?<n>[a-c])(?<m2>.)	\\n	nn
-baac	(?<n>[a-c])(?<m2>.)	[$0]\\[	[ba][[ac][
+baac	(?<n>[a-c])(?<m2>.)	\\n	!
+baac	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 baac	(?<n>[a-c])(?<m2>.)	$-1	!
 baac	(?<n>[a-c])(?<m2>.)	é$0Ж	ébaЖéacЖ
-baac	(?<n>[a-c])(?<m2>.)	\\é	éé
+baac	(?<n>[a-c])(?<m2>.)	\\é	!
 baac	zzz		baac
 baac	zzz	-	baac
 baac	zzz	$0	baac
@@ -2254,40 +2254,40 @@ baac	zzz	$2x	baac
 baac	zzz	$01	baac
 baac	zzz	$00	baac
 baac	zzz	$9	baac
-baac	zzz	$n	baac
-baac	zzz	${n}x	baac
-baac	zzz	${m2}${n}	baac
-baac	zzz	${1}x	baac
-baac	zzz	${}	baac
-baac	zzz	${n	baac
-baac	zzz	${n$m2}	baac
-baac	zzz	${no}	baac
-baac	zzz	$ {n}	baac
-baac	zzz	$$	baac
-baac	zzz	$$x	baac
-baac	zzz	x$	baac
+baac	zzz	$n	!
+baac	zzz	${n}x	!
+baac	zzz	${m2}${n}	!
+baac	zzz	${1}x	!
+baac	zzz	${}	!
+baac	zzz	${n	!
+baac	zzz	${n$m2}	!
+baac	zzz	${no}	!
+baac	zzz	$ {n}	!
+baac	zzz	$$	!
+baac	zzz	$$x	!
+baac	zzz	x$	!
 baac	zzz	\\$1x	baac
 baac	zzz	\\\\	baac
 baac	zzz	\\\\$1	baac
-baac	zzz	\\	baac
-baac	zzz	a\\	baac
-baac	zzz	\\n	baac
-baac	zzz	[$0]\\[	baac
-baac	zzz	$-1	baac
+baac	zzz	\\	!
+baac	zzz	a\\	!
+baac	zzz	\\n	!
+baac	zzz	[$0]\\[	!
+baac	zzz	$-1	!
 baac	zzz	é$0Ж	baac
-baac	zzz	\\é	baac
+baac	zzz	\\é	!
 baac	^		baac
 baac	^	-	-baac
 baac	^	$0	baac
-baac	^	$1	!
-baac	^	$1x	!
-baac	^	$1$2	!
-baac	^	$12	!
-baac	^	$123	!
-baac	^	$2x	!
+baac	^	$1	baac
+baac	^	$1x	xbaac
+baac	^	$1$2	baac
+baac	^	$12	2baac
+baac	^	$123	23baac
+baac	^	$2x	xbaac
 baac	^	$01	1baac
 baac	^	$00	baac
-baac	^	$9	!
+baac	^	$9	baac
 baac	^	$n	!
 baac	^	${n}x	!
 baac	^	${m2}${n}	!
@@ -2302,26 +2302,26 @@ baac	^	$$x	!
 baac	^	x$	!
 baac	^	\\$1x	$1xbaac
 baac	^	\\\\	\\baac
-baac	^	\\\\$1	!
+baac	^	\\\\$1	\\baac
 baac	^	\\	!
 baac	^	a\\	!
-baac	^	\\n	nbaac
-baac	^	[$0]\\[	[][baac
+baac	^	\\n	!
+baac	^	[$0]\\[	!
 baac	^	$-1	!
 baac	^	é$0Ж	éЖbaac
-baac	^	\\é	ébaac
+baac	^	\\é	!
 baac	$		baac
 baac	$	-	baac-
 baac	$	$0	baac
-baac	$	$1	!
-baac	$	$1x	!
-baac	$	$1$2	!
-baac	$	$12	!
-baac	$	$123	!
-baac	$	$2x	!
+baac	$	$1	baac
+baac	$	$1x	baacx
+baac	$	$1$2	baac
+baac	$	$12	baac2
+baac	$	$123	baac23
+baac	$	$2x	baacx
 baac	$	$01	baac1
 baac	$	$00	baac
-baac	$	$9	!
+baac	$	$9	baac
 baac	$	$n	!
 baac	$	${n}x	!
 baac	$	${m2}${n}	!
@@ -2336,14 +2336,14 @@ baac	$	$$x	!
 baac	$	x$	!
 baac	$	\\$1x	baac$1x
 baac	$	\\\\	baac\\
-baac	$	\\\\$1	!
+baac	$	\\\\$1	baac\\
 baac	$	\\	!
 baac	$	a\\	!
-baac	$	\\n	baacn
-baac	$	[$0]\\[	baac[][
+baac	$	\\n	!
+baac	$	[$0]\\[	!
 baac	$	$-1	!
 baac	$	é$0Ж	baacéЖ
-baac	$	\\é	baacé
+baac	$	\\é	!
 baac	\\$		baac
 baac	\\$	-	baac
 baac	\\$	$0	baac
@@ -2356,40 +2356,40 @@ baac	\\$	$2x	baac
 baac	\\$	$01	baac
 baac	\\$	$00	baac
 baac	\\$	$9	baac
-baac	\\$	$n	baac
-baac	\\$	${n}x	baac
-baac	\\$	${m2}${n}	baac
-baac	\\$	${1}x	baac
-baac	\\$	${}	baac
-baac	\\$	${n	baac
-baac	\\$	${n$m2}	baac
-baac	\\$	${no}	baac
-baac	\\$	$ {n}	baac
-baac	\\$	$$	baac
-baac	\\$	$$x	baac
-baac	\\$	x$	baac
+baac	\\$	$n	!
+baac	\\$	${n}x	!
+baac	\\$	${m2}${n}	!
+baac	\\$	${1}x	!
+baac	\\$	${}	!
+baac	\\$	${n	!
+baac	\\$	${n$m2}	!
+baac	\\$	${no}	!
+baac	\\$	$ {n}	!
+baac	\\$	$$	!
+baac	\\$	$$x	!
+baac	\\$	x$	!
 baac	\\$	\\$1x	baac
 baac	\\$	\\\\	baac
 baac	\\$	\\\\$1	baac
-baac	\\$	\\	baac
-baac	\\$	a\\	baac
-baac	\\$	\\n	baac
-baac	\\$	[$0]\\[	baac
-baac	\\$	$-1	baac
+baac	\\$	\\	!
+baac	\\$	a\\	!
+baac	\\$	\\n	!
+baac	\\$	[$0]\\[	!
+baac	\\$	$-1	!
 baac	\\$	é$0Ж	baac
-baac	\\$	\\é	baac
+baac	\\$	\\é	!
 baac	[^a]*		aa
 baac	[^a]*	-	-aa-
 baac	[^a]*	$0	baac
-baac	[^a]*	$1	!
-baac	[^a]*	$1x	!
-baac	[^a]*	$1$2	!
-baac	[^a]*	$12	!
-baac	[^a]*	$123	!
-baac	[^a]*	$2x	!
+baac	[^a]*	$1	aa
+baac	[^a]*	$1x	xaax
+baac	[^a]*	$1$2	aa
+baac	[^a]*	$12	2aa2
+baac	[^a]*	$123	23aa23
+baac	[^a]*	$2x	xaax
 baac	[^a]*	$01	b1aac1
 baac	[^a]*	$00	baac
-baac	[^a]*	$9	!
+baac	[^a]*	$9	aa
 baac	[^a]*	$n	!
 baac	[^a]*	${n}x	!
 baac	[^a]*	${m2}${n}	!
@@ -2404,26 +2404,26 @@ baac	[^a]*	$$x	!
 baac	[^a]*	x$	!
 baac	[^a]*	\\$1x	$1xaa$1x
 baac	[^a]*	\\\\	\\aa\\
-baac	[^a]*	\\\\$1	!
+baac	[^a]*	\\\\$1	\\aa\\
 baac	[^a]*	\\	!
 baac	[^a]*	a\\	!
-baac	[^a]*	\\n	naan
-baac	[^a]*	[$0]\\[	[b][aa[c][
+baac	[^a]*	\\n	!
+baac	[^a]*	[$0]\\[	!
 baac	[^a]*	$-1	!
 baac	[^a]*	é$0Ж	ébЖaaécЖ
-baac	[^a]*	\\é	éaaé
+baac	[^a]*	\\é	!
 baac	.*		
 baac	.*	-	-
 baac	.*	$0	baac
-baac	.*	$1	!
-baac	.*	$1x	!
-baac	.*	$1$2	!
-baac	.*	$12	!
-baac	.*	$123	!
-baac	.*	$2x	!
+baac	.*	$1	
+baac	.*	$1x	x
+baac	.*	$1$2	
+baac	.*	$12	2
+baac	.*	$123	23
+baac	.*	$2x	x
 baac	.*	$01	baac1
 baac	.*	$00	baac
-baac	.*	$9	!
+baac	.*	$9	
 baac	.*	$n	!
 baac	.*	${n}x	!
 baac	.*	${m2}${n}	!
@@ -2438,26 +2438,26 @@ baac	.*	$$x	!
 baac	.*	x$	!
 baac	.*	\\$1x	$1x
 baac	.*	\\\\	\\
-baac	.*	\\\\$1	!
+baac	.*	\\\\$1	\\
 baac	.*	\\	!
 baac	.*	a\\	!
-baac	.*	\\n	n
-baac	.*	[$0]\\[	[baac][
+baac	.*	\\n	!
+baac	.*	[$0]\\[	!
 baac	.*	$-1	!
 baac	.*	é$0Ж	ébaacЖ
-baac	.*	\\é	é
+baac	.*	\\é	!
 baac	\\b		baac
 baac	\\b	-	-baac
 baac	\\b	$0	baac
-baac	\\b	$1	!
-baac	\\b	$1x	!
-baac	\\b	$1$2	!
-baac	\\b	$12	!
-baac	\\b	$123	!
-baac	\\b	$2x	!
+baac	\\b	$1	baac
+baac	\\b	$1x	xbaac
+baac	\\b	$1$2	baac
+baac	\\b	$12	2baac
+baac	\\b	$123	23baac
+baac	\\b	$2x	xbaac
 baac	\\b	$01	1baac
 baac	\\b	$00	baac
-baac	\\b	$9	!
+baac	\\b	$9	baac
 baac	\\b	$n	!
 baac	\\b	${n}x	!
 baac	\\b	${m2}${n}	!
@@ -2472,26 +2472,26 @@ baac	\\b	$$x	!
 baac	\\b	x$	!
 baac	\\b	\\$1x	$1xbaac
 baac	\\b	\\\\	\\baac
-baac	\\b	\\\\$1	!
+baac	\\b	\\\\$1	\\baac
 baac	\\b	\\	!
 baac	\\b	a\\	!
-baac	\\b	\\n	nbaac
-baac	\\b	[$0]\\[	[][baac
+baac	\\b	\\n	!
+baac	\\b	[$0]\\[	!
 baac	\\b	$-1	!
 baac	\\b	é$0Ж	éЖbaac
-baac	\\b	\\é	ébaac
+baac	\\b	\\é	!
 baac	(a|b*)		c
 baac	(a|b*)	-	---c
 baac	(a|b*)	$0	baac
 baac	(a|b*)	$1	baac
 baac	(a|b*)	$1x	bxaxaxc
-baac	(a|b*)	$1$2	!
+baac	(a|b*)	$1$2	baac
 baac	(a|b*)	$12	b2a2a2c
 baac	(a|b*)	$123	b23a23a23c
-baac	(a|b*)	$2x	!
+baac	(a|b*)	$2x	xxxc
 baac	(a|b*)	$01	baac
 baac	(a|b*)	$00	baac
-baac	(a|b*)	$9	!
+baac	(a|b*)	$9	c
 baac	(a|b*)	$n	!
 baac	(a|b*)	${n}x	!
 baac	(a|b*)	${m2}${n}	!
@@ -2509,23 +2509,23 @@ baac	(a|b*)	\\\\	\\\\\\c
 baac	(a|b*)	\\\\$1	\\b\\a\\ac
 baac	(a|b*)	\\	!
 baac	(a|b*)	a\\	!
-baac	(a|b*)	\\n	nnnc
-baac	(a|b*)	[$0]\\[	[b][[a][[a][c
+baac	(a|b*)	\\n	!
+baac	(a|b*)	[$0]\\[	!
 baac	(a|b*)	$-1	!
 baac	(a|b*)	é$0Ж	ébЖéaЖéaЖc
-baac	(a|b*)	\\é	éééc
+baac	(a|b*)	\\é	!
 baac	()		baac
 baac	()	-	-baac
 baac	()	$0	baac
 baac	()	$1	baac
 baac	()	$1x	xbaac
-baac	()	$1$2	!
+baac	()	$1$2	baac
 baac	()	$12	2baac
 baac	()	$123	23baac
-baac	()	$2x	!
+baac	()	$2x	xbaac
 baac	()	$01	baac
 baac	()	$00	baac
-baac	()	$9	!
+baac	()	$9	baac
 baac	()	$n	!
 baac	()	${n}x	!
 baac	()	${m2}${n}	!
@@ -2543,11 +2543,11 @@ baac	()	\\\\	\\baac
 baac	()	\\\\$1	\\baac
 baac	()	\\	!
 baac	()	a\\	!
-baac	()	\\n	nbaac
-baac	()	[$0]\\[	[][baac
+baac	()	\\n	!
+baac	()	[$0]\\[	!
 baac	()	$-1	!
 baac	()	é$0Ж	éЖbaac
-baac	()	\\é	ébaac
+baac	()	\\é	!
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	baac
@@ -2560,28 +2560,28 @@ baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	baac
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	baac
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	baac
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	baac
-baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	baac
+baac	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 aaa	b		aaa
 aaa	b	-	aaa
 aaa	b	$0	aaa
@@ -2594,40 +2594,40 @@ aaa	b	$2x	aaa
 aaa	b	$01	aaa
 aaa	b	$00	aaa
 aaa	b	$9	aaa
-aaa	b	$n	aaa
-aaa	b	${n}x	aaa
-aaa	b	${m2}${n}	aaa
-aaa	b	${1}x	aaa
-aaa	b	${}	aaa
-aaa	b	${n	aaa
-aaa	b	${n$m2}	aaa
-aaa	b	${no}	aaa
-aaa	b	$ {n}	aaa
-aaa	b	$$	aaa
-aaa	b	$$x	aaa
-aaa	b	x$	aaa
+aaa	b	$n	!
+aaa	b	${n}x	!
+aaa	b	${m2}${n}	!
+aaa	b	${1}x	!
+aaa	b	${}	!
+aaa	b	${n	!
+aaa	b	${n$m2}	!
+aaa	b	${no}	!
+aaa	b	$ {n}	!
+aaa	b	$$	!
+aaa	b	$$x	!
+aaa	b	x$	!
 aaa	b	\\$1x	aaa
 aaa	b	\\\\	aaa
 aaa	b	\\\\$1	aaa
-aaa	b	\\	aaa
-aaa	b	a\\	aaa
-aaa	b	\\n	aaa
-aaa	b	[$0]\\[	aaa
-aaa	b	$-1	aaa
+aaa	b	\\	!
+aaa	b	a\\	!
+aaa	b	\\n	!
+aaa	b	[$0]\\[	!
+aaa	b	$-1	!
 aaa	b	é$0Ж	aaa
-aaa	b	\\é	aaa
+aaa	b	\\é	!
 aaa	(a)		
 aaa	(a)	-	---
 aaa	(a)	$0	aaa
 aaa	(a)	$1	aaa
 aaa	(a)	$1x	axaxax
-aaa	(a)	$1$2	!
+aaa	(a)	$1$2	aaa
 aaa	(a)	$12	a2a2a2
 aaa	(a)	$123	a23a23a23
-aaa	(a)	$2x	!
+aaa	(a)	$2x	xxx
 aaa	(a)	$01	aaa
 aaa	(a)	$00	aaa
-aaa	(a)	$9	!
+aaa	(a)	$9	
 aaa	(a)	$n	!
 aaa	(a)	${n}x	!
 aaa	(a)	${m2}${n}	!
@@ -2645,11 +2645,11 @@ aaa	(a)	\\\\	\\\\\\
 aaa	(a)	\\\\$1	\\a\\a\\a
 aaa	(a)	\\	!
 aaa	(a)	a\\	!
-aaa	(a)	\\n	nnn
-aaa	(a)	[$0]\\[	[a][[a][[a][
+aaa	(a)	\\n	!
+aaa	(a)	[$0]\\[	!
 aaa	(a)	$-1	!
 aaa	(a)	é$0Ж	éaЖéaЖéaЖ
-aaa	(a)	\\é	ééé
+aaa	(a)	\\é	!
 aaa	(a)(b)?		
 aaa	(a)(b)?	-	---
 aaa	(a)(b)?	$0	aaa
@@ -2661,7 +2661,7 @@ aaa	(a)(b)?	$123	a23a23a23
 aaa	(a)(b)?	$2x	xxx
 aaa	(a)(b)?	$01	aaa
 aaa	(a)(b)?	$00	aaa
-aaa	(a)(b)?	$9	!
+aaa	(a)(b)?	$9	
 aaa	(a)(b)?	$n	!
 aaa	(a)(b)?	${n}x	!
 aaa	(a)(b)?	${m2}${n}	!
@@ -2679,11 +2679,11 @@ aaa	(a)(b)?	\\\\	\\\\\\
 aaa	(a)(b)?	\\\\$1	\\a\\a\\a
 aaa	(a)(b)?	\\	!
 aaa	(a)(b)?	a\\	!
-aaa	(a)(b)?	\\n	nnn
-aaa	(a)(b)?	[$0]\\[	[a][[a][[a][
+aaa	(a)(b)?	\\n	!
+aaa	(a)(b)?	[$0]\\[	!
 aaa	(a)(b)?	$-1	!
 aaa	(a)(b)?	é$0Ж	éaЖéaЖéaЖ
-aaa	(a)(b)?	\\é	ééé
+aaa	(a)(b)?	\\é	!
 aaa	(b)|(a)		
 aaa	(b)|(a)	-	---
 aaa	(b)|(a)	$0	aaa
@@ -2695,7 +2695,7 @@ aaa	(b)|(a)	$123	232323
 aaa	(b)|(a)	$2x	axaxax
 aaa	(b)|(a)	$01	
 aaa	(b)|(a)	$00	aaa
-aaa	(b)|(a)	$9	!
+aaa	(b)|(a)	$9	
 aaa	(b)|(a)	$n	!
 aaa	(b)|(a)	${n}x	!
 aaa	(b)|(a)	${m2}${n}	!
@@ -2713,23 +2713,23 @@ aaa	(b)|(a)	\\\\	\\\\\\
 aaa	(b)|(a)	\\\\$1	\\\\\\
 aaa	(b)|(a)	\\	!
 aaa	(b)|(a)	a\\	!
-aaa	(b)|(a)	\\n	nnn
-aaa	(b)|(a)	[$0]\\[	[a][[a][[a][
+aaa	(b)|(a)	\\n	!
+aaa	(b)|(a)	[$0]\\[	!
 aaa	(b)|(a)	$-1	!
 aaa	(b)|(a)	é$0Ж	éaЖéaЖéaЖ
-aaa	(b)|(a)	\\é	ééé
+aaa	(b)|(a)	\\é	!
 aaa			aaa
 aaa		-	-aaa
 aaa		$0	aaa
-aaa		$1	!
-aaa		$1x	!
-aaa		$1$2	!
-aaa		$12	!
-aaa		$123	!
-aaa		$2x	!
+aaa		$1	aaa
+aaa		$1x	xaaa
+aaa		$1$2	aaa
+aaa		$12	2aaa
+aaa		$123	23aaa
+aaa		$2x	xaaa
 aaa		$01	1aaa
 aaa		$00	aaa
-aaa		$9	!
+aaa		$9	aaa
 aaa		$n	!
 aaa		${n}x	!
 aaa		${m2}${n}	!
@@ -2744,26 +2744,26 @@ aaa		$$x	!
 aaa		x$	!
 aaa		\\$1x	$1xaaa
 aaa		\\\\	\\aaa
-aaa		\\\\$1	!
+aaa		\\\\$1	\\aaa
 aaa		\\	!
 aaa		a\\	!
-aaa		\\n	naaa
-aaa		[$0]\\[	[][aaa
+aaa		\\n	!
+aaa		[$0]\\[	!
 aaa		$-1	!
 aaa		é$0Ж	éЖaaa
-aaa		\\é	éaaa
+aaa		\\é	!
 aaa	a*		
 aaa	a*	-	-
 aaa	a*	$0	aaa
-aaa	a*	$1	!
-aaa	a*	$1x	!
-aaa	a*	$1$2	!
-aaa	a*	$12	!
-aaa	a*	$123	!
-aaa	a*	$2x	!
+aaa	a*	$1	
+aaa	a*	$1x	x
+aaa	a*	$1$2	
+aaa	a*	$12	2
+aaa	a*	$123	23
+aaa	a*	$2x	x
 aaa	a*	$01	aaa1
 aaa	a*	$00	aaa
-aaa	a*	$9	!
+aaa	a*	$9	
 aaa	a*	$n	!
 aaa	a*	${n}x	!
 aaa	a*	${m2}${n}	!
@@ -2778,26 +2778,26 @@ aaa	a*	$$x	!
 aaa	a*	x$	!
 aaa	a*	\\$1x	$1x
 aaa	a*	\\\\	\\
-aaa	a*	\\\\$1	!
+aaa	a*	\\\\$1	\\
 aaa	a*	\\	!
 aaa	a*	a\\	!
-aaa	a*	\\n	n
-aaa	a*	[$0]\\[	[aaa][
+aaa	a*	\\n	!
+aaa	a*	[$0]\\[	!
 aaa	a*	$-1	!
 aaa	a*	é$0Ж	éaaaЖ
-aaa	a*	\\é	é
+aaa	a*	\\é	!
 aaa	z*		aaa
 aaa	z*	-	-aaa
 aaa	z*	$0	aaa
-aaa	z*	$1	!
-aaa	z*	$1x	!
-aaa	z*	$1$2	!
-aaa	z*	$12	!
-aaa	z*	$123	!
-aaa	z*	$2x	!
+aaa	z*	$1	aaa
+aaa	z*	$1x	xaaa
+aaa	z*	$1$2	aaa
+aaa	z*	$12	2aaa
+aaa	z*	$123	23aaa
+aaa	z*	$2x	xaaa
 aaa	z*	$01	1aaa
 aaa	z*	$00	aaa
-aaa	z*	$9	!
+aaa	z*	$9	aaa
 aaa	z*	$n	!
 aaa	z*	${n}x	!
 aaa	z*	${m2}${n}	!
@@ -2812,26 +2812,26 @@ aaa	z*	$$x	!
 aaa	z*	x$	!
 aaa	z*	\\$1x	$1xaaa
 aaa	z*	\\\\	\\aaa
-aaa	z*	\\\\$1	!
+aaa	z*	\\\\$1	\\aaa
 aaa	z*	\\	!
 aaa	z*	a\\	!
-aaa	z*	\\n	naaa
-aaa	z*	[$0]\\[	[][aaa
+aaa	z*	\\n	!
+aaa	z*	[$0]\\[	!
 aaa	z*	$-1	!
 aaa	z*	é$0Ж	éЖaaa
-aaa	z*	\\é	éaaa
+aaa	z*	\\é	!
 aaa	a*?		aaa
 aaa	a*?	-	-aaa
 aaa	a*?	$0	aaa
-aaa	a*?	$1	!
-aaa	a*?	$1x	!
-aaa	a*?	$1$2	!
-aaa	a*?	$12	!
-aaa	a*?	$123	!
-aaa	a*?	$2x	!
+aaa	a*?	$1	aaa
+aaa	a*?	$1x	xaaa
+aaa	a*?	$1$2	aaa
+aaa	a*?	$12	2aaa
+aaa	a*?	$123	23aaa
+aaa	a*?	$2x	xaaa
 aaa	a*?	$01	1aaa
 aaa	a*?	$00	aaa
-aaa	a*?	$9	!
+aaa	a*?	$9	aaa
 aaa	a*?	$n	!
 aaa	a*?	${n}x	!
 aaa	a*?	${m2}${n}	!
@@ -2846,14 +2846,14 @@ aaa	a*?	$$x	!
 aaa	a*?	x$	!
 aaa	a*?	\\$1x	$1xaaa
 aaa	a*?	\\\\	\\aaa
-aaa	a*?	\\\\$1	!
+aaa	a*?	\\\\$1	\\aaa
 aaa	a*?	\\	!
 aaa	a*?	a\\	!
-aaa	a*?	\\n	naaa
-aaa	a*?	[$0]\\[	[][aaa
+aaa	a*?	\\n	!
+aaa	a*?	[$0]\\[	!
 aaa	a*?	$-1	!
 aaa	a*?	é$0Ж	éЖaaa
-aaa	a*?	\\é	éaaa
+aaa	a*?	\\é	!
 aaa	(?<n>[a-c])(?<m2>.)		a
 aaa	(?<n>[a-c])(?<m2>.)	-	-a
 aaa	(?<n>[a-c])(?<m2>.)	$0	aaa
@@ -2865,10 +2865,10 @@ aaa	(?<n>[a-c])(?<m2>.)	$123	a23a
 aaa	(?<n>[a-c])(?<m2>.)	$2x	axa
 aaa	(?<n>[a-c])(?<m2>.)	$01	aa
 aaa	(?<n>[a-c])(?<m2>.)	$00	aaa
-aaa	(?<n>[a-c])(?<m2>.)	$9	!
+aaa	(?<n>[a-c])(?<m2>.)	$9	a
 aaa	(?<n>[a-c])(?<m2>.)	$n	!
-aaa	(?<n>[a-c])(?<m2>.)	${n}x	axa
-aaa	(?<n>[a-c])(?<m2>.)	${m2}${n}	aaa
+aaa	(?<n>[a-c])(?<m2>.)	${n}x	!
+aaa	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 aaa	(?<n>[a-c])(?<m2>.)	${1}x	!
 aaa	(?<n>[a-c])(?<m2>.)	${}	!
 aaa	(?<n>[a-c])(?<m2>.)	${n	!
@@ -2883,11 +2883,11 @@ aaa	(?<n>[a-c])(?<m2>.)	\\\\	\\a
 aaa	(?<n>[a-c])(?<m2>.)	\\\\$1	\\aa
 aaa	(?<n>[a-c])(?<m2>.)	\\	!
 aaa	(?<n>[a-c])(?<m2>.)	a\\	!
-aaa	(?<n>[a-c])(?<m2>.)	\\n	na
-aaa	(?<n>[a-c])(?<m2>.)	[$0]\\[	[aa][a
+aaa	(?<n>[a-c])(?<m2>.)	\\n	!
+aaa	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 aaa	(?<n>[a-c])(?<m2>.)	$-1	!
 aaa	(?<n>[a-c])(?<m2>.)	é$0Ж	éaaЖa
-aaa	(?<n>[a-c])(?<m2>.)	\\é	éa
+aaa	(?<n>[a-c])(?<m2>.)	\\é	!
 aaa	zzz		aaa
 aaa	zzz	-	aaa
 aaa	zzz	$0	aaa
@@ -2900,40 +2900,40 @@ aaa	zzz	$2x	aaa
 aaa	zzz	$01	aaa
 aaa	zzz	$00	aaa
 aaa	zzz	$9	aaa
-aaa	zzz	$n	aaa
-aaa	zzz	${n}x	aaa
-aaa	zzz	${m2}${n}	aaa
-aaa	zzz	${1}x	aaa
-aaa	zzz	${}	aaa
-aaa	zzz	${n	aaa
-aaa	zzz	${n$m2}	aaa
-aaa	zzz	${no}	aaa
-aaa	zzz	$ {n}	aaa
-aaa	zzz	$$	aaa
-aaa	zzz	$$x	aaa
-aaa	zzz	x$	aaa
+aaa	zzz	$n	!
+aaa	zzz	${n}x	!
+aaa	zzz	${m2}${n}	!
+aaa	zzz	${1}x	!
+aaa	zzz	${}	!
+aaa	zzz	${n	!
+aaa	zzz	${n$m2}	!
+aaa	zzz	${no}	!
+aaa	zzz	$ {n}	!
+aaa	zzz	$$	!
+aaa	zzz	$$x	!
+aaa	zzz	x$	!
 aaa	zzz	\\$1x	aaa
 aaa	zzz	\\\\	aaa
 aaa	zzz	\\\\$1	aaa
-aaa	zzz	\\	aaa
-aaa	zzz	a\\	aaa
-aaa	zzz	\\n	aaa
-aaa	zzz	[$0]\\[	aaa
-aaa	zzz	$-1	aaa
+aaa	zzz	\\	!
+aaa	zzz	a\\	!
+aaa	zzz	\\n	!
+aaa	zzz	[$0]\\[	!
+aaa	zzz	$-1	!
 aaa	zzz	é$0Ж	aaa
-aaa	zzz	\\é	aaa
+aaa	zzz	\\é	!
 aaa	^		aaa
 aaa	^	-	-aaa
 aaa	^	$0	aaa
-aaa	^	$1	!
-aaa	^	$1x	!
-aaa	^	$1$2	!
-aaa	^	$12	!
-aaa	^	$123	!
-aaa	^	$2x	!
+aaa	^	$1	aaa
+aaa	^	$1x	xaaa
+aaa	^	$1$2	aaa
+aaa	^	$12	2aaa
+aaa	^	$123	23aaa
+aaa	^	$2x	xaaa
 aaa	^	$01	1aaa
 aaa	^	$00	aaa
-aaa	^	$9	!
+aaa	^	$9	aaa
 aaa	^	$n	!
 aaa	^	${n}x	!
 aaa	^	${m2}${n}	!
@@ -2948,26 +2948,26 @@ aaa	^	$$x	!
 aaa	^	x$	!
 aaa	^	\\$1x	$1xaaa
 aaa	^	\\\\	\\aaa
-aaa	^	\\\\$1	!
+aaa	^	\\\\$1	\\aaa
 aaa	^	\\	!
 aaa	^	a\\	!
-aaa	^	\\n	naaa
-aaa	^	[$0]\\[	[][aaa
+aaa	^	\\n	!
+aaa	^	[$0]\\[	!
 aaa	^	$-1	!
 aaa	^	é$0Ж	éЖaaa
-aaa	^	\\é	éaaa
+aaa	^	\\é	!
 aaa	$		aaa
 aaa	$	-	aaa-
 aaa	$	$0	aaa
-aaa	$	$1	!
-aaa	$	$1x	!
-aaa	$	$1$2	!
-aaa	$	$12	!
-aaa	$	$123	!
-aaa	$	$2x	!
+aaa	$	$1	aaa
+aaa	$	$1x	aaax
+aaa	$	$1$2	aaa
+aaa	$	$12	aaa2
+aaa	$	$123	aaa23
+aaa	$	$2x	aaax
 aaa	$	$01	aaa1
 aaa	$	$00	aaa
-aaa	$	$9	!
+aaa	$	$9	aaa
 aaa	$	$n	!
 aaa	$	${n}x	!
 aaa	$	${m2}${n}	!
@@ -2982,14 +2982,14 @@ aaa	$	$$x	!
 aaa	$	x$	!
 aaa	$	\\$1x	aaa$1x
 aaa	$	\\\\	aaa\\
-aaa	$	\\\\$1	!
+aaa	$	\\\\$1	aaa\\
 aaa	$	\\	!
 aaa	$	a\\	!
-aaa	$	\\n	aaan
-aaa	$	[$0]\\[	aaa[][
+aaa	$	\\n	!
+aaa	$	[$0]\\[	!
 aaa	$	$-1	!
 aaa	$	é$0Ж	aaaéЖ
-aaa	$	\\é	aaaé
+aaa	$	\\é	!
 aaa	\\$		aaa
 aaa	\\$	-	aaa
 aaa	\\$	$0	aaa
@@ -3002,40 +3002,40 @@ aaa	\\$	$2x	aaa
 aaa	\\$	$01	aaa
 aaa	\\$	$00	aaa
 aaa	\\$	$9	aaa
-aaa	\\$	$n	aaa
-aaa	\\$	${n}x	aaa
-aaa	\\$	${m2}${n}	aaa
-aaa	\\$	${1}x	aaa
-aaa	\\$	${}	aaa
-aaa	\\$	${n	aaa
-aaa	\\$	${n$m2}	aaa
-aaa	\\$	${no}	aaa
-aaa	\\$	$ {n}	aaa
-aaa	\\$	$$	aaa
-aaa	\\$	$$x	aaa
-aaa	\\$	x$	aaa
+aaa	\\$	$n	!
+aaa	\\$	${n}x	!
+aaa	\\$	${m2}${n}	!
+aaa	\\$	${1}x	!
+aaa	\\$	${}	!
+aaa	\\$	${n	!
+aaa	\\$	${n$m2}	!
+aaa	\\$	${no}	!
+aaa	\\$	$ {n}	!
+aaa	\\$	$$	!
+aaa	\\$	$$x	!
+aaa	\\$	x$	!
 aaa	\\$	\\$1x	aaa
 aaa	\\$	\\\\	aaa
 aaa	\\$	\\\\$1	aaa
-aaa	\\$	\\	aaa
-aaa	\\$	a\\	aaa
-aaa	\\$	\\n	aaa
-aaa	\\$	[$0]\\[	aaa
-aaa	\\$	$-1	aaa
+aaa	\\$	\\	!
+aaa	\\$	a\\	!
+aaa	\\$	\\n	!
+aaa	\\$	[$0]\\[	!
+aaa	\\$	$-1	!
 aaa	\\$	é$0Ж	aaa
-aaa	\\$	\\é	aaa
+aaa	\\$	\\é	!
 aaa	[^a]*		aaa
 aaa	[^a]*	-	-aaa
 aaa	[^a]*	$0	aaa
-aaa	[^a]*	$1	!
-aaa	[^a]*	$1x	!
-aaa	[^a]*	$1$2	!
-aaa	[^a]*	$12	!
-aaa	[^a]*	$123	!
-aaa	[^a]*	$2x	!
+aaa	[^a]*	$1	aaa
+aaa	[^a]*	$1x	xaaa
+aaa	[^a]*	$1$2	aaa
+aaa	[^a]*	$12	2aaa
+aaa	[^a]*	$123	23aaa
+aaa	[^a]*	$2x	xaaa
 aaa	[^a]*	$01	1aaa
 aaa	[^a]*	$00	aaa
-aaa	[^a]*	$9	!
+aaa	[^a]*	$9	aaa
 aaa	[^a]*	$n	!
 aaa	[^a]*	${n}x	!
 aaa	[^a]*	${m2}${n}	!
@@ -3050,26 +3050,26 @@ aaa	[^a]*	$$x	!
 aaa	[^a]*	x$	!
 aaa	[^a]*	\\$1x	$1xaaa
 aaa	[^a]*	\\\\	\\aaa
-aaa	[^a]*	\\\\$1	!
+aaa	[^a]*	\\\\$1	\\aaa
 aaa	[^a]*	\\	!
 aaa	[^a]*	a\\	!
-aaa	[^a]*	\\n	naaa
-aaa	[^a]*	[$0]\\[	[][aaa
+aaa	[^a]*	\\n	!
+aaa	[^a]*	[$0]\\[	!
 aaa	[^a]*	$-1	!
 aaa	[^a]*	é$0Ж	éЖaaa
-aaa	[^a]*	\\é	éaaa
+aaa	[^a]*	\\é	!
 aaa	.*		
 aaa	.*	-	-
 aaa	.*	$0	aaa
-aaa	.*	$1	!
-aaa	.*	$1x	!
-aaa	.*	$1$2	!
-aaa	.*	$12	!
-aaa	.*	$123	!
-aaa	.*	$2x	!
+aaa	.*	$1	
+aaa	.*	$1x	x
+aaa	.*	$1$2	
+aaa	.*	$12	2
+aaa	.*	$123	23
+aaa	.*	$2x	x
 aaa	.*	$01	aaa1
 aaa	.*	$00	aaa
-aaa	.*	$9	!
+aaa	.*	$9	
 aaa	.*	$n	!
 aaa	.*	${n}x	!
 aaa	.*	${m2}${n}	!
@@ -3084,26 +3084,26 @@ aaa	.*	$$x	!
 aaa	.*	x$	!
 aaa	.*	\\$1x	$1x
 aaa	.*	\\\\	\\
-aaa	.*	\\\\$1	!
+aaa	.*	\\\\$1	\\
 aaa	.*	\\	!
 aaa	.*	a\\	!
-aaa	.*	\\n	n
-aaa	.*	[$0]\\[	[aaa][
+aaa	.*	\\n	!
+aaa	.*	[$0]\\[	!
 aaa	.*	$-1	!
 aaa	.*	é$0Ж	éaaaЖ
-aaa	.*	\\é	é
+aaa	.*	\\é	!
 aaa	\\b		aaa
 aaa	\\b	-	-aaa
 aaa	\\b	$0	aaa
-aaa	\\b	$1	!
-aaa	\\b	$1x	!
-aaa	\\b	$1$2	!
-aaa	\\b	$12	!
-aaa	\\b	$123	!
-aaa	\\b	$2x	!
+aaa	\\b	$1	aaa
+aaa	\\b	$1x	xaaa
+aaa	\\b	$1$2	aaa
+aaa	\\b	$12	2aaa
+aaa	\\b	$123	23aaa
+aaa	\\b	$2x	xaaa
 aaa	\\b	$01	1aaa
 aaa	\\b	$00	aaa
-aaa	\\b	$9	!
+aaa	\\b	$9	aaa
 aaa	\\b	$n	!
 aaa	\\b	${n}x	!
 aaa	\\b	${m2}${n}	!
@@ -3118,26 +3118,26 @@ aaa	\\b	$$x	!
 aaa	\\b	x$	!
 aaa	\\b	\\$1x	$1xaaa
 aaa	\\b	\\\\	\\aaa
-aaa	\\b	\\\\$1	!
+aaa	\\b	\\\\$1	\\aaa
 aaa	\\b	\\	!
 aaa	\\b	a\\	!
-aaa	\\b	\\n	naaa
-aaa	\\b	[$0]\\[	[][aaa
+aaa	\\b	\\n	!
+aaa	\\b	[$0]\\[	!
 aaa	\\b	$-1	!
 aaa	\\b	é$0Ж	éЖaaa
-aaa	\\b	\\é	éaaa
+aaa	\\b	\\é	!
 aaa	(a|b*)		
 aaa	(a|b*)	-	---
 aaa	(a|b*)	$0	aaa
 aaa	(a|b*)	$1	aaa
 aaa	(a|b*)	$1x	axaxax
-aaa	(a|b*)	$1$2	!
+aaa	(a|b*)	$1$2	aaa
 aaa	(a|b*)	$12	a2a2a2
 aaa	(a|b*)	$123	a23a23a23
-aaa	(a|b*)	$2x	!
+aaa	(a|b*)	$2x	xxx
 aaa	(a|b*)	$01	aaa
 aaa	(a|b*)	$00	aaa
-aaa	(a|b*)	$9	!
+aaa	(a|b*)	$9	
 aaa	(a|b*)	$n	!
 aaa	(a|b*)	${n}x	!
 aaa	(a|b*)	${m2}${n}	!
@@ -3155,23 +3155,23 @@ aaa	(a|b*)	\\\\	\\\\\\
 aaa	(a|b*)	\\\\$1	\\a\\a\\a
 aaa	(a|b*)	\\	!
 aaa	(a|b*)	a\\	!
-aaa	(a|b*)	\\n	nnn
-aaa	(a|b*)	[$0]\\[	[a][[a][[a][
+aaa	(a|b*)	\\n	!
+aaa	(a|b*)	[$0]\\[	!
 aaa	(a|b*)	$-1	!
 aaa	(a|b*)	é$0Ж	éaЖéaЖéaЖ
-aaa	(a|b*)	\\é	ééé
+aaa	(a|b*)	\\é	!
 aaa	()		aaa
 aaa	()	-	-aaa
 aaa	()	$0	aaa
 aaa	()	$1	aaa
 aaa	()	$1x	xaaa
-aaa	()	$1$2	!
+aaa	()	$1$2	aaa
 aaa	()	$12	2aaa
 aaa	()	$123	23aaa
-aaa	()	$2x	!
+aaa	()	$2x	xaaa
 aaa	()	$01	aaa
 aaa	()	$00	aaa
-aaa	()	$9	!
+aaa	()	$9	aaa
 aaa	()	$n	!
 aaa	()	${n}x	!
 aaa	()	${m2}${n}	!
@@ -3189,11 +3189,11 @@ aaa	()	\\\\	\\aaa
 aaa	()	\\\\$1	\\aaa
 aaa	()	\\	!
 aaa	()	a\\	!
-aaa	()	\\n	naaa
-aaa	()	[$0]\\[	[][aaa
+aaa	()	\\n	!
+aaa	()	[$0]\\[	!
 aaa	()	$-1	!
 aaa	()	é$0Ж	éЖaaa
-aaa	()	\\é	éaaa
+aaa	()	\\é	!
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	aaa
@@ -3206,28 +3206,28 @@ aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	aaa
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	aaa
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	aaa
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	aaa
-aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	aaa
+aaa	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 café ЖЖ	b		café ЖЖ
 café ЖЖ	b	-	café ЖЖ
 café ЖЖ	b	$0	café ЖЖ
@@ -3240,40 +3240,40 @@ café ЖЖ	b	$2x	café ЖЖ
 café ЖЖ	b	$01	café ЖЖ
 café ЖЖ	b	$00	café ЖЖ
 café ЖЖ	b	$9	café ЖЖ
-café ЖЖ	b	$n	café ЖЖ
-café ЖЖ	b	${n}x	café ЖЖ
-café ЖЖ	b	${m2}${n}	café ЖЖ
-café ЖЖ	b	${1}x	café ЖЖ
-café ЖЖ	b	${}	café ЖЖ
-café ЖЖ	b	${n	café ЖЖ
-café ЖЖ	b	${n$m2}	café ЖЖ
-café ЖЖ	b	${no}	café ЖЖ
-café ЖЖ	b	$ {n}	café ЖЖ
-café ЖЖ	b	$$	café ЖЖ
-café ЖЖ	b	$$x	café ЖЖ
-café ЖЖ	b	x$	café ЖЖ
+café ЖЖ	b	$n	!
+café ЖЖ	b	${n}x	!
+café ЖЖ	b	${m2}${n}	!
+café ЖЖ	b	${1}x	!
+café ЖЖ	b	${}	!
+café ЖЖ	b	${n	!
+café ЖЖ	b	${n$m2}	!
+café ЖЖ	b	${no}	!
+café ЖЖ	b	$ {n}	!
+café ЖЖ	b	$$	!
+café ЖЖ	b	$$x	!
+café ЖЖ	b	x$	!
 café ЖЖ	b	\\$1x	café ЖЖ
 café ЖЖ	b	\\\\	café ЖЖ
 café ЖЖ	b	\\\\$1	café ЖЖ
-café ЖЖ	b	\\	café ЖЖ
-café ЖЖ	b	a\\	café ЖЖ
-café ЖЖ	b	\\n	café ЖЖ
-café ЖЖ	b	[$0]\\[	café ЖЖ
-café ЖЖ	b	$-1	café ЖЖ
+café ЖЖ	b	\\	!
+café ЖЖ	b	a\\	!
+café ЖЖ	b	\\n	!
+café ЖЖ	b	[$0]\\[	!
+café ЖЖ	b	$-1	!
 café ЖЖ	b	é$0Ж	café ЖЖ
-café ЖЖ	b	\\é	café ЖЖ
+café ЖЖ	b	\\é	!
 café ЖЖ	(a)		cfé ЖЖ
 café ЖЖ	(a)	-	c-fé ЖЖ
 café ЖЖ	(a)	$0	café ЖЖ
 café ЖЖ	(a)	$1	café ЖЖ
 café ЖЖ	(a)	$1x	caxfé ЖЖ
-café ЖЖ	(a)	$1$2	!
+café ЖЖ	(a)	$1$2	café ЖЖ
 café ЖЖ	(a)	$12	ca2fé ЖЖ
 café ЖЖ	(a)	$123	ca23fé ЖЖ
-café ЖЖ	(a)	$2x	!
+café ЖЖ	(a)	$2x	cxfé ЖЖ
 café ЖЖ	(a)	$01	café ЖЖ
 café ЖЖ	(a)	$00	café ЖЖ
-café ЖЖ	(a)	$9	!
+café ЖЖ	(a)	$9	cfé ЖЖ
 café ЖЖ	(a)	$n	!
 café ЖЖ	(a)	${n}x	!
 café ЖЖ	(a)	${m2}${n}	!
@@ -3291,11 +3291,11 @@ café ЖЖ	(a)	\\\\	c\\fé ЖЖ
 café ЖЖ	(a)	\\\\$1	c\\afé ЖЖ
 café ЖЖ	(a)	\\	!
 café ЖЖ	(a)	a\\	!
-café ЖЖ	(a)	\\n	cnfé ЖЖ
-café ЖЖ	(a)	[$0]\\[	c[a][fé ЖЖ
+café ЖЖ	(a)	\\n	!
+café ЖЖ	(a)	[$0]\\[	!
 café ЖЖ	(a)	$-1	!
 café ЖЖ	(a)	é$0Ж	céaЖfé ЖЖ
-café ЖЖ	(a)	\\é	céfé ЖЖ
+café ЖЖ	(a)	\\é	!
 café ЖЖ	(a)(b)?		cfé ЖЖ
 café ЖЖ	(a)(b)?	-	c-fé ЖЖ
 café ЖЖ	(a)(b)?	$0	café ЖЖ
@@ -3307,7 +3307,7 @@ café ЖЖ	(a)(b)?	$123	ca23fé ЖЖ
 café ЖЖ	(a)(b)?	$2x	cxfé ЖЖ
 café ЖЖ	(a)(b)?	$01	café ЖЖ
 café ЖЖ	(a)(b)?	$00	café ЖЖ
-café ЖЖ	(a)(b)?	$9	!
+café ЖЖ	(a)(b)?	$9	cfé ЖЖ
 café ЖЖ	(a)(b)?	$n	!
 café ЖЖ	(a)(b)?	${n}x	!
 café ЖЖ	(a)(b)?	${m2}${n}	!
@@ -3325,11 +3325,11 @@ café ЖЖ	(a)(b)?	\\\\	c\\fé ЖЖ
 café ЖЖ	(a)(b)?	\\\\$1	c\\afé ЖЖ
 café ЖЖ	(a)(b)?	\\	!
 café ЖЖ	(a)(b)?	a\\	!
-café ЖЖ	(a)(b)?	\\n	cnfé ЖЖ
-café ЖЖ	(a)(b)?	[$0]\\[	c[a][fé ЖЖ
+café ЖЖ	(a)(b)?	\\n	!
+café ЖЖ	(a)(b)?	[$0]\\[	!
 café ЖЖ	(a)(b)?	$-1	!
 café ЖЖ	(a)(b)?	é$0Ж	céaЖfé ЖЖ
-café ЖЖ	(a)(b)?	\\é	céfé ЖЖ
+café ЖЖ	(a)(b)?	\\é	!
 café ЖЖ	(b)|(a)		cfé ЖЖ
 café ЖЖ	(b)|(a)	-	c-fé ЖЖ
 café ЖЖ	(b)|(a)	$0	café ЖЖ
@@ -3341,7 +3341,7 @@ café ЖЖ	(b)|(a)	$123	c23fé ЖЖ
 café ЖЖ	(b)|(a)	$2x	caxfé ЖЖ
 café ЖЖ	(b)|(a)	$01	cfé ЖЖ
 café ЖЖ	(b)|(a)	$00	café ЖЖ
-café ЖЖ	(b)|(a)	$9	!
+café ЖЖ	(b)|(a)	$9	cfé ЖЖ
 café ЖЖ	(b)|(a)	$n	!
 café ЖЖ	(b)|(a)	${n}x	!
 café ЖЖ	(b)|(a)	${m2}${n}	!
@@ -3359,23 +3359,23 @@ café ЖЖ	(b)|(a)	\\\\	c\\fé ЖЖ
 café ЖЖ	(b)|(a)	\\\\$1	c\\fé ЖЖ
 café ЖЖ	(b)|(a)	\\	!
 café ЖЖ	(b)|(a)	a\\	!
-café ЖЖ	(b)|(a)	\\n	cnfé ЖЖ
-café ЖЖ	(b)|(a)	[$0]\\[	c[a][fé ЖЖ
+café ЖЖ	(b)|(a)	\\n	!
+café ЖЖ	(b)|(a)	[$0]\\[	!
 café ЖЖ	(b)|(a)	$-1	!
 café ЖЖ	(b)|(a)	é$0Ж	céaЖfé ЖЖ
-café ЖЖ	(b)|(a)	\\é	céfé ЖЖ
+café ЖЖ	(b)|(a)	\\é	!
 café ЖЖ			café ЖЖ
 café ЖЖ		-	-café ЖЖ
 café ЖЖ		$0	café ЖЖ
-café ЖЖ		$1	!
-café ЖЖ		$1x	!
-café ЖЖ		$1$2	!
-café ЖЖ		$12	!
-café ЖЖ		$123	!
-café ЖЖ		$2x	!
+café ЖЖ		$1	café ЖЖ
+café ЖЖ		$1x	xcafé ЖЖ
+café ЖЖ		$1$2	café ЖЖ
+café ЖЖ		$12	2café ЖЖ
+café ЖЖ		$123	23café ЖЖ
+café ЖЖ		$2x	xcafé ЖЖ
 café ЖЖ		$01	1café ЖЖ
 café ЖЖ		$00	café ЖЖ
-café ЖЖ		$9	!
+café ЖЖ		$9	café ЖЖ
 café ЖЖ		$n	!
 café ЖЖ		${n}x	!
 café ЖЖ		${m2}${n}	!
@@ -3390,26 +3390,26 @@ café ЖЖ		$$x	!
 café ЖЖ		x$	!
 café ЖЖ		\\$1x	$1xcafé ЖЖ
 café ЖЖ		\\\\	\\café ЖЖ
-café ЖЖ		\\\\$1	!
+café ЖЖ		\\\\$1	\\café ЖЖ
 café ЖЖ		\\	!
 café ЖЖ		a\\	!
-café ЖЖ		\\n	ncafé ЖЖ
-café ЖЖ		[$0]\\[	[][café ЖЖ
+café ЖЖ		\\n	!
+café ЖЖ		[$0]\\[	!
 café ЖЖ		$-1	!
 café ЖЖ		é$0Ж	éЖcafé ЖЖ
-café ЖЖ		\\é	écafé ЖЖ
+café ЖЖ		\\é	!
 café ЖЖ	a*		cfé ЖЖ
 café ЖЖ	a*	-	-c-fé ЖЖ
 café ЖЖ	a*	$0	café ЖЖ
-café ЖЖ	a*	$1	!
-café ЖЖ	a*	$1x	!
-café ЖЖ	a*	$1$2	!
-café ЖЖ	a*	$12	!
-café ЖЖ	a*	$123	!
-café ЖЖ	a*	$2x	!
+café ЖЖ	a*	$1	cfé ЖЖ
+café ЖЖ	a*	$1x	xcxfé ЖЖ
+café ЖЖ	a*	$1$2	cfé ЖЖ
+café ЖЖ	a*	$12	2c2fé ЖЖ
+café ЖЖ	a*	$123	23c23fé ЖЖ
+café ЖЖ	a*	$2x	xcxfé ЖЖ
 café ЖЖ	a*	$01	1ca1fé ЖЖ
 café ЖЖ	a*	$00	café ЖЖ
-café ЖЖ	a*	$9	!
+café ЖЖ	a*	$9	cfé ЖЖ
 café ЖЖ	a*	$n	!
 café ЖЖ	a*	${n}x	!
 café ЖЖ	a*	${m2}${n}	!
@@ -3424,26 +3424,26 @@ café ЖЖ	a*	$$x	!
 café ЖЖ	a*	x$	!
 café ЖЖ	a*	\\$1x	$1xc$1xfé ЖЖ
 café ЖЖ	a*	\\\\	\\c\\fé ЖЖ
-café ЖЖ	a*	\\\\$1	!
+café ЖЖ	a*	\\\\$1	\\c\\fé ЖЖ
 café ЖЖ	a*	\\	!
 café ЖЖ	a*	a\\	!
-café ЖЖ	a*	\\n	ncnfé ЖЖ
-café ЖЖ	a*	[$0]\\[	[][c[a][fé ЖЖ
+café ЖЖ	a*	\\n	!
+café ЖЖ	a*	[$0]\\[	!
 café ЖЖ	a*	$-1	!
 café ЖЖ	a*	é$0Ж	éЖcéaЖfé ЖЖ
-café ЖЖ	a*	\\é	écéfé ЖЖ
+café ЖЖ	a*	\\é	!
 café ЖЖ	z*		café ЖЖ
 café ЖЖ	z*	-	-café ЖЖ
 café ЖЖ	z*	$0	café ЖЖ
-café ЖЖ	z*	$1	!
-café ЖЖ	z*	$1x	!
-café ЖЖ	z*	$1$2	!
-café ЖЖ	z*	$12	!
-café ЖЖ	z*	$123	!
-café ЖЖ	z*	$2x	!
+café ЖЖ	z*	$1	café ЖЖ
+café ЖЖ	z*	$1x	xcafé ЖЖ
+café ЖЖ	z*	$1$2	café ЖЖ
+café ЖЖ	z*	$12	2café ЖЖ
+café ЖЖ	z*	$123	23café ЖЖ
+café ЖЖ	z*	$2x	xcafé ЖЖ
 café ЖЖ	z*	$01	1café ЖЖ
 café ЖЖ	z*	$00	café ЖЖ
-café ЖЖ	z*	$9	!
+café ЖЖ	z*	$9	café ЖЖ
 café ЖЖ	z*	$n	!
 café ЖЖ	z*	${n}x	!
 café ЖЖ	z*	${m2}${n}	!
@@ -3458,26 +3458,26 @@ café ЖЖ	z*	$$x	!
 café ЖЖ	z*	x$	!
 café ЖЖ	z*	\\$1x	$1xcafé ЖЖ
 café ЖЖ	z*	\\\\	\\café ЖЖ
-café ЖЖ	z*	\\\\$1	!
+café ЖЖ	z*	\\\\$1	\\café ЖЖ
 café ЖЖ	z*	\\	!
 café ЖЖ	z*	a\\	!
-café ЖЖ	z*	\\n	ncafé ЖЖ
-café ЖЖ	z*	[$0]\\[	[][café ЖЖ
+café ЖЖ	z*	\\n	!
+café ЖЖ	z*	[$0]\\[	!
 café ЖЖ	z*	$-1	!
 café ЖЖ	z*	é$0Ж	éЖcafé ЖЖ
-café ЖЖ	z*	\\é	écafé ЖЖ
+café ЖЖ	z*	\\é	!
 café ЖЖ	a*?		café ЖЖ
 café ЖЖ	a*?	-	-café ЖЖ
 café ЖЖ	a*?	$0	café ЖЖ
-café ЖЖ	a*?	$1	!
-café ЖЖ	a*?	$1x	!
-café ЖЖ	a*?	$1$2	!
-café ЖЖ	a*?	$12	!
-café ЖЖ	a*?	$123	!
-café ЖЖ	a*?	$2x	!
+café ЖЖ	a*?	$1	café ЖЖ
+café ЖЖ	a*?	$1x	xcafé ЖЖ
+café ЖЖ	a*?	$1$2	café ЖЖ
+café ЖЖ	a*?	$12	2café ЖЖ
+café ЖЖ	a*?	$123	23café ЖЖ
+café ЖЖ	a*?	$2x	xcafé ЖЖ
 café ЖЖ	a*?	$01	1café ЖЖ
 café ЖЖ	a*?	$00	café ЖЖ
-café ЖЖ	a*?	$9	!
+café ЖЖ	a*?	$9	café ЖЖ
 café ЖЖ	a*?	$n	!
 café ЖЖ	a*?	${n}x	!
 café ЖЖ	a*?	${m2}${n}	!
@@ -3492,14 +3492,14 @@ café ЖЖ	a*?	$$x	!
 café ЖЖ	a*?	x$	!
 café ЖЖ	a*?	\\$1x	$1xcafé ЖЖ
 café ЖЖ	a*?	\\\\	\\café ЖЖ
-café ЖЖ	a*?	\\\\$1	!
+café ЖЖ	a*?	\\\\$1	\\café ЖЖ
 café ЖЖ	a*?	\\	!
 café ЖЖ	a*?	a\\	!
-café ЖЖ	a*?	\\n	ncafé ЖЖ
-café ЖЖ	a*?	[$0]\\[	[][café ЖЖ
+café ЖЖ	a*?	\\n	!
+café ЖЖ	a*?	[$0]\\[	!
 café ЖЖ	a*?	$-1	!
 café ЖЖ	a*?	é$0Ж	éЖcafé ЖЖ
-café ЖЖ	a*?	\\é	écafé ЖЖ
+café ЖЖ	a*?	\\é	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)		fé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	-	-fé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$0	café ЖЖ
@@ -3511,10 +3511,10 @@ café ЖЖ	(?<n>[a-c])(?<m2>.)	$123	c23fé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$2x	axfé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$01	cfé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$00	café ЖЖ
-café ЖЖ	(?<n>[a-c])(?<m2>.)	$9	!
+café ЖЖ	(?<n>[a-c])(?<m2>.)	$9	fé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$n	!
-café ЖЖ	(?<n>[a-c])(?<m2>.)	${n}x	cxfé ЖЖ
-café ЖЖ	(?<n>[a-c])(?<m2>.)	${m2}${n}	acfé ЖЖ
+café ЖЖ	(?<n>[a-c])(?<m2>.)	${n}x	!
+café ЖЖ	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	${1}x	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	${}	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	${n	!
@@ -3529,11 +3529,11 @@ café ЖЖ	(?<n>[a-c])(?<m2>.)	\\\\	\\fé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	\\\\$1	\\cfé ЖЖ
 café ЖЖ	(?<n>[a-c])(?<m2>.)	\\	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	a\\	!
-café ЖЖ	(?<n>[a-c])(?<m2>.)	\\n	nfé ЖЖ
-café ЖЖ	(?<n>[a-c])(?<m2>.)	[$0]\\[	[ca][fé ЖЖ
+café ЖЖ	(?<n>[a-c])(?<m2>.)	\\n	!
+café ЖЖ	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	$-1	!
 café ЖЖ	(?<n>[a-c])(?<m2>.)	é$0Ж	écaЖfé ЖЖ
-café ЖЖ	(?<n>[a-c])(?<m2>.)	\\é	éfé ЖЖ
+café ЖЖ	(?<n>[a-c])(?<m2>.)	\\é	!
 café ЖЖ	zzz		café ЖЖ
 café ЖЖ	zzz	-	café ЖЖ
 café ЖЖ	zzz	$0	café ЖЖ
@@ -3546,40 +3546,40 @@ café ЖЖ	zzz	$2x	café ЖЖ
 café ЖЖ	zzz	$01	café ЖЖ
 café ЖЖ	zzz	$00	café ЖЖ
 café ЖЖ	zzz	$9	café ЖЖ
-café ЖЖ	zzz	$n	café ЖЖ
-café ЖЖ	zzz	${n}x	café ЖЖ
-café ЖЖ	zzz	${m2}${n}	café ЖЖ
-café ЖЖ	zzz	${1}x	café ЖЖ
-café ЖЖ	zzz	${}	café ЖЖ
-café ЖЖ	zzz	${n	café ЖЖ
-café ЖЖ	zzz	${n$m2}	café ЖЖ
-café ЖЖ	zzz	${no}	café ЖЖ
-café ЖЖ	zzz	$ {n}	café ЖЖ
-café ЖЖ	zzz	$$	café ЖЖ
-café ЖЖ	zzz	$$x	café ЖЖ
-café ЖЖ	zzz	x$	café ЖЖ
+café ЖЖ	zzz	$n	!
+café ЖЖ	zzz	${n}x	!
+café ЖЖ	zzz	${m2}${n}	!
+café ЖЖ	zzz	${1}x	!
+café ЖЖ	zzz	${}	!
+café ЖЖ	zzz	${n	!
+café ЖЖ	zzz	${n$m2}	!
+café ЖЖ	zzz	${no}	!
+café ЖЖ	zzz	$ {n}	!
+café ЖЖ	zzz	$$	!
+café ЖЖ	zzz	$$x	!
+café ЖЖ	zzz	x$	!
 café ЖЖ	zzz	\\$1x	café ЖЖ
 café ЖЖ	zzz	\\\\	café ЖЖ
 café ЖЖ	zzz	\\\\$1	café ЖЖ
-café ЖЖ	zzz	\\	café ЖЖ
-café ЖЖ	zzz	a\\	café ЖЖ
-café ЖЖ	zzz	\\n	café ЖЖ
-café ЖЖ	zzz	[$0]\\[	café ЖЖ
-café ЖЖ	zzz	$-1	café ЖЖ
+café ЖЖ	zzz	\\	!
+café ЖЖ	zzz	a\\	!
+café ЖЖ	zzz	\\n	!
+café ЖЖ	zzz	[$0]\\[	!
+café ЖЖ	zzz	$-1	!
 café ЖЖ	zzz	é$0Ж	café ЖЖ
-café ЖЖ	zzz	\\é	café ЖЖ
+café ЖЖ	zzz	\\é	!
 café ЖЖ	^		café ЖЖ
 café ЖЖ	^	-	-café ЖЖ
 café ЖЖ	^	$0	café ЖЖ
-café ЖЖ	^	$1	!
-café ЖЖ	^	$1x	!
-café ЖЖ	^	$1$2	!
-café ЖЖ	^	$12	!
-café ЖЖ	^	$123	!
-café ЖЖ	^	$2x	!
+café ЖЖ	^	$1	café ЖЖ
+café ЖЖ	^	$1x	xcafé ЖЖ
+café ЖЖ	^	$1$2	café ЖЖ
+café ЖЖ	^	$12	2café ЖЖ
+café ЖЖ	^	$123	23café ЖЖ
+café ЖЖ	^	$2x	xcafé ЖЖ
 café ЖЖ	^	$01	1café ЖЖ
 café ЖЖ	^	$00	café ЖЖ
-café ЖЖ	^	$9	!
+café ЖЖ	^	$9	café ЖЖ
 café ЖЖ	^	$n	!
 café ЖЖ	^	${n}x	!
 café ЖЖ	^	${m2}${n}	!
@@ -3594,26 +3594,26 @@ café ЖЖ	^	$$x	!
 café ЖЖ	^	x$	!
 café ЖЖ	^	\\$1x	$1xcafé ЖЖ
 café ЖЖ	^	\\\\	\\café ЖЖ
-café ЖЖ	^	\\\\$1	!
+café ЖЖ	^	\\\\$1	\\café ЖЖ
 café ЖЖ	^	\\	!
 café ЖЖ	^	a\\	!
-café ЖЖ	^	\\n	ncafé ЖЖ
-café ЖЖ	^	[$0]\\[	[][café ЖЖ
+café ЖЖ	^	\\n	!
+café ЖЖ	^	[$0]\\[	!
 café ЖЖ	^	$-1	!
 café ЖЖ	^	é$0Ж	éЖcafé ЖЖ
-café ЖЖ	^	\\é	écafé ЖЖ
+café ЖЖ	^	\\é	!
 café ЖЖ	$		café ЖЖ
 café ЖЖ	$	-	café ЖЖ-
 café ЖЖ	$	$0	café ЖЖ
-café ЖЖ	$	$1	!
-café ЖЖ	$	$1x	!
-café ЖЖ	$	$1$2	!
-café ЖЖ	$	$12	!
-café ЖЖ	$	$123	!
-café ЖЖ	$	$2x	!
+café ЖЖ	$	$1	café ЖЖ
+café ЖЖ	$	$1x	café ЖЖx
+café ЖЖ	$	$1$2	café ЖЖ
+café ЖЖ	$	$12	café ЖЖ2
+café ЖЖ	$	$123	café ЖЖ23
+café ЖЖ	$	$2x	café ЖЖx
 café ЖЖ	$	$01	café ЖЖ1
 café ЖЖ	$	$00	café ЖЖ
-café ЖЖ	$	$9	!
+café ЖЖ	$	$9	café ЖЖ
 café ЖЖ	$	$n	!
 café ЖЖ	$	${n}x	!
 café ЖЖ	$	${m2}${n}	!
@@ -3628,14 +3628,14 @@ café ЖЖ	$	$$x	!
 café ЖЖ	$	x$	!
 café ЖЖ	$	\\$1x	café ЖЖ$1x
 café ЖЖ	$	\\\\	café ЖЖ\\
-café ЖЖ	$	\\\\$1	!
+café ЖЖ	$	\\\\$1	café ЖЖ\\
 café ЖЖ	$	\\	!
 café ЖЖ	$	a\\	!
-café ЖЖ	$	\\n	café ЖЖn
-café ЖЖ	$	[$0]\\[	café ЖЖ[][
+café ЖЖ	$	\\n	!
+café ЖЖ	$	[$0]\\[	!
 café ЖЖ	$	$-1	!
 café ЖЖ	$	é$0Ж	café ЖЖéЖ
-café ЖЖ	$	\\é	café ЖЖé
+café ЖЖ	$	\\é	!
 café ЖЖ	\\$		café ЖЖ
 café ЖЖ	\\$	-	café ЖЖ
 café ЖЖ	\\$	$0	café ЖЖ
@@ -3648,40 +3648,40 @@ café ЖЖ	\\$	$2x	café ЖЖ
 café ЖЖ	\\$	$01	café ЖЖ
 café ЖЖ	\\$	$00	café ЖЖ
 café ЖЖ	\\$	$9	café ЖЖ
-café ЖЖ	\\$	$n	café ЖЖ
-café ЖЖ	\\$	${n}x	café ЖЖ
-café ЖЖ	\\$	${m2}${n}	café ЖЖ
-café ЖЖ	\\$	${1}x	café ЖЖ
-café ЖЖ	\\$	${}	café ЖЖ
-café ЖЖ	\\$	${n	café ЖЖ
-café ЖЖ	\\$	${n$m2}	café ЖЖ
-café ЖЖ	\\$	${no}	café ЖЖ
-café ЖЖ	\\$	$ {n}	café ЖЖ
-café ЖЖ	\\$	$$	café ЖЖ
-café ЖЖ	\\$	$$x	café ЖЖ
-café ЖЖ	\\$	x$	café ЖЖ
+café ЖЖ	\\$	$n	!
+café ЖЖ	\\$	${n}x	!
+café ЖЖ	\\$	${m2}${n}	!
+café ЖЖ	\\$	${1}x	!
+café ЖЖ	\\$	${}	!
+café ЖЖ	\\$	${n	!
+café ЖЖ	\\$	${n$m2}	!
+café ЖЖ	\\$	${no}	!
+café ЖЖ	\\$	$ {n}	!
+café ЖЖ	\\$	$$	!
+café ЖЖ	\\$	$$x	!
+café ЖЖ	\\$	x$	!
 café ЖЖ	\\$	\\$1x	café ЖЖ
 café ЖЖ	\\$	\\\\	café ЖЖ
 café ЖЖ	\\$	\\\\$1	café ЖЖ
-café ЖЖ	\\$	\\	café ЖЖ
-café ЖЖ	\\$	a\\	café ЖЖ
-café ЖЖ	\\$	\\n	café ЖЖ
-café ЖЖ	\\$	[$0]\\[	café ЖЖ
-café ЖЖ	\\$	$-1	café ЖЖ
+café ЖЖ	\\$	\\	!
+café ЖЖ	\\$	a\\	!
+café ЖЖ	\\$	\\n	!
+café ЖЖ	\\$	[$0]\\[	!
+café ЖЖ	\\$	$-1	!
 café ЖЖ	\\$	é$0Ж	café ЖЖ
-café ЖЖ	\\$	\\é	café ЖЖ
+café ЖЖ	\\$	\\é	!
 café ЖЖ	[^a]*		a
 café ЖЖ	[^a]*	-	-a-
 café ЖЖ	[^a]*	$0	café ЖЖ
-café ЖЖ	[^a]*	$1	!
-café ЖЖ	[^a]*	$1x	!
-café ЖЖ	[^a]*	$1$2	!
-café ЖЖ	[^a]*	$12	!
-café ЖЖ	[^a]*	$123	!
-café ЖЖ	[^a]*	$2x	!
+café ЖЖ	[^a]*	$1	a
+café ЖЖ	[^a]*	$1x	xax
+café ЖЖ	[^a]*	$1$2	a
+café ЖЖ	[^a]*	$12	2a2
+café ЖЖ	[^a]*	$123	23a23
+café ЖЖ	[^a]*	$2x	xax
 café ЖЖ	[^a]*	$01	c1afé ЖЖ1
 café ЖЖ	[^a]*	$00	café ЖЖ
-café ЖЖ	[^a]*	$9	!
+café ЖЖ	[^a]*	$9	a
 café ЖЖ	[^a]*	$n	!
 café ЖЖ	[^a]*	${n}x	!
 café ЖЖ	[^a]*	${m2}${n}	!
@@ -3696,26 +3696,26 @@ café ЖЖ	[^a]*	$$x	!
 café ЖЖ	[^a]*	x$	!
 café ЖЖ	[^a]*	\\$1x	$1xa$1x
 café ЖЖ	[^a]*	\\\\	\\a\\
-café ЖЖ	[^a]*	\\\\$1	!
+café ЖЖ	[^a]*	\\\\$1	\\a\\
 café ЖЖ	[^a]*	\\	!
 café ЖЖ	[^a]*	a\\	!
-café ЖЖ	[^a]*	\\n	nan
-café ЖЖ	[^a]*	[$0]\\[	[c][a[fé ЖЖ][
+café ЖЖ	[^a]*	\\n	!
+café ЖЖ	[^a]*	[$0]\\[	!
 café ЖЖ	[^a]*	$-1	!
 café ЖЖ	[^a]*	é$0Ж	écЖaéfé ЖЖЖ
-café ЖЖ	[^a]*	\\é	éaé
+café ЖЖ	[^a]*	\\é	!
 café ЖЖ	.*		
 café ЖЖ	.*	-	-
 café ЖЖ	.*	$0	café ЖЖ
-café ЖЖ	.*	$1	!
-café ЖЖ	.*	$1x	!
-café ЖЖ	.*	$1$2	!
-café ЖЖ	.*	$12	!
-café ЖЖ	.*	$123	!
-café ЖЖ	.*	$2x	!
+café ЖЖ	.*	$1	
+café ЖЖ	.*	$1x	x
+café ЖЖ	.*	$1$2	
+café ЖЖ	.*	$12	2
+café ЖЖ	.*	$123	23
+café ЖЖ	.*	$2x	x
 café ЖЖ	.*	$01	café ЖЖ1
 café ЖЖ	.*	$00	café ЖЖ
-café ЖЖ	.*	$9	!
+café ЖЖ	.*	$9	
 café ЖЖ	.*	$n	!
 café ЖЖ	.*	${n}x	!
 café ЖЖ	.*	${m2}${n}	!
@@ -3730,26 +3730,26 @@ café ЖЖ	.*	$$x	!
 café ЖЖ	.*	x$	!
 café ЖЖ	.*	\\$1x	$1x
 café ЖЖ	.*	\\\\	\\
-café ЖЖ	.*	\\\\$1	!
+café ЖЖ	.*	\\\\$1	\\
 café ЖЖ	.*	\\	!
 café ЖЖ	.*	a\\	!
-café ЖЖ	.*	\\n	n
-café ЖЖ	.*	[$0]\\[	[café ЖЖ][
+café ЖЖ	.*	\\n	!
+café ЖЖ	.*	[$0]\\[	!
 café ЖЖ	.*	$-1	!
 café ЖЖ	.*	é$0Ж	écafé ЖЖЖ
-café ЖЖ	.*	\\é	é
+café ЖЖ	.*	\\é	!
 café ЖЖ	\\b		café ЖЖ
 café ЖЖ	\\b	-	-café ЖЖ
 café ЖЖ	\\b	$0	café ЖЖ
-café ЖЖ	\\b	$1	!
-café ЖЖ	\\b	$1x	!
-café ЖЖ	\\b	$1$2	!
-café ЖЖ	\\b	$12	!
-café ЖЖ	\\b	$123	!
-café ЖЖ	\\b	$2x	!
+café ЖЖ	\\b	$1	café ЖЖ
+café ЖЖ	\\b	$1x	xcafé ЖЖ
+café ЖЖ	\\b	$1$2	café ЖЖ
+café ЖЖ	\\b	$12	2café ЖЖ
+café ЖЖ	\\b	$123	23café ЖЖ
+café ЖЖ	\\b	$2x	xcafé ЖЖ
 café ЖЖ	\\b	$01	1café ЖЖ
 café ЖЖ	\\b	$00	café ЖЖ
-café ЖЖ	\\b	$9	!
+café ЖЖ	\\b	$9	café ЖЖ
 café ЖЖ	\\b	$n	!
 café ЖЖ	\\b	${n}x	!
 café ЖЖ	\\b	${m2}${n}	!
@@ -3764,26 +3764,26 @@ café ЖЖ	\\b	$$x	!
 café ЖЖ	\\b	x$	!
 café ЖЖ	\\b	\\$1x	$1xcafé ЖЖ
 café ЖЖ	\\b	\\\\	\\café ЖЖ
-café ЖЖ	\\b	\\\\$1	!
+café ЖЖ	\\b	\\\\$1	\\café ЖЖ
 café ЖЖ	\\b	\\	!
 café ЖЖ	\\b	a\\	!
-café ЖЖ	\\b	\\n	ncafé ЖЖ
-café ЖЖ	\\b	[$0]\\[	[][café ЖЖ
+café ЖЖ	\\b	\\n	!
+café ЖЖ	\\b	[$0]\\[	!
 café ЖЖ	\\b	$-1	!
 café ЖЖ	\\b	é$0Ж	éЖcafé ЖЖ
-café ЖЖ	\\b	\\é	écafé ЖЖ
+café ЖЖ	\\b	\\é	!
 café ЖЖ	(a|b*)		cfé ЖЖ
 café ЖЖ	(a|b*)	-	-c-fé ЖЖ
 café ЖЖ	(a|b*)	$0	café ЖЖ
 café ЖЖ	(a|b*)	$1	café ЖЖ
 café ЖЖ	(a|b*)	$1x	xcaxfé ЖЖ
-café ЖЖ	(a|b*)	$1$2	!
+café ЖЖ	(a|b*)	$1$2	café ЖЖ
 café ЖЖ	(a|b*)	$12	2ca2fé ЖЖ
 café ЖЖ	(a|b*)	$123	23ca23fé ЖЖ
-café ЖЖ	(a|b*)	$2x	!
+café ЖЖ	(a|b*)	$2x	xcxfé ЖЖ
 café ЖЖ	(a|b*)	$01	café ЖЖ
 café ЖЖ	(a|b*)	$00	café ЖЖ
-café ЖЖ	(a|b*)	$9	!
+café ЖЖ	(a|b*)	$9	cfé ЖЖ
 café ЖЖ	(a|b*)	$n	!
 café ЖЖ	(a|b*)	${n}x	!
 café ЖЖ	(a|b*)	${m2}${n}	!
@@ -3801,23 +3801,23 @@ café ЖЖ	(a|b*)	\\\\	\\c\\fé ЖЖ
 café ЖЖ	(a|b*)	\\\\$1	\\c\\afé ЖЖ
 café ЖЖ	(a|b*)	\\	!
 café ЖЖ	(a|b*)	a\\	!
-café ЖЖ	(a|b*)	\\n	ncnfé ЖЖ
-café ЖЖ	(a|b*)	[$0]\\[	[][c[a][fé ЖЖ
+café ЖЖ	(a|b*)	\\n	!
+café ЖЖ	(a|b*)	[$0]\\[	!
 café ЖЖ	(a|b*)	$-1	!
 café ЖЖ	(a|b*)	é$0Ж	éЖcéaЖfé ЖЖ
-café ЖЖ	(a|b*)	\\é	écéfé ЖЖ
+café ЖЖ	(a|b*)	\\é	!
 café ЖЖ	()		café ЖЖ
 café ЖЖ	()	-	-café ЖЖ
 café ЖЖ	()	$0	café ЖЖ
 café ЖЖ	()	$1	café ЖЖ
 café ЖЖ	()	$1x	xcafé ЖЖ
-café ЖЖ	()	$1$2	!
+café ЖЖ	()	$1$2	café ЖЖ
 café ЖЖ	()	$12	2café ЖЖ
 café ЖЖ	()	$123	23café ЖЖ
-café ЖЖ	()	$2x	!
+café ЖЖ	()	$2x	xcafé ЖЖ
 café ЖЖ	()	$01	café ЖЖ
 café ЖЖ	()	$00	café ЖЖ
-café ЖЖ	()	$9	!
+café ЖЖ	()	$9	café ЖЖ
 café ЖЖ	()	$n	!
 café ЖЖ	()	${n}x	!
 café ЖЖ	()	${m2}${n}	!
@@ -3835,11 +3835,11 @@ café ЖЖ	()	\\\\	\\café ЖЖ
 café ЖЖ	()	\\\\$1	\\café ЖЖ
 café ЖЖ	()	\\	!
 café ЖЖ	()	a\\	!
-café ЖЖ	()	\\n	ncafé ЖЖ
-café ЖЖ	()	[$0]\\[	[][café ЖЖ
+café ЖЖ	()	\\n	!
+café ЖЖ	()	[$0]\\[	!
 café ЖЖ	()	$-1	!
 café ЖЖ	()	é$0Ж	éЖcafé ЖЖ
-café ЖЖ	()	\\é	écafé ЖЖ
+café ЖЖ	()	\\é	!
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	café ЖЖ
@@ -3852,28 +3852,28 @@ café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	café ЖЖ
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	café ЖЖ
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	café ЖЖ
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	café ЖЖ
-café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	café ЖЖ
+café ЖЖ	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 x$y\\z	b		x$y\\z
 x$y\\z	b	-	x$y\\z
 x$y\\z	b	$0	x$y\\z
@@ -3886,28 +3886,28 @@ x$y\\z	b	$2x	x$y\\z
 x$y\\z	b	$01	x$y\\z
 x$y\\z	b	$00	x$y\\z
 x$y\\z	b	$9	x$y\\z
-x$y\\z	b	$n	x$y\\z
-x$y\\z	b	${n}x	x$y\\z
-x$y\\z	b	${m2}${n}	x$y\\z
-x$y\\z	b	${1}x	x$y\\z
-x$y\\z	b	${}	x$y\\z
-x$y\\z	b	${n	x$y\\z
-x$y\\z	b	${n$m2}	x$y\\z
-x$y\\z	b	${no}	x$y\\z
-x$y\\z	b	$ {n}	x$y\\z
-x$y\\z	b	$$	x$y\\z
-x$y\\z	b	$$x	x$y\\z
-x$y\\z	b	x$	x$y\\z
+x$y\\z	b	$n	!
+x$y\\z	b	${n}x	!
+x$y\\z	b	${m2}${n}	!
+x$y\\z	b	${1}x	!
+x$y\\z	b	${}	!
+x$y\\z	b	${n	!
+x$y\\z	b	${n$m2}	!
+x$y\\z	b	${no}	!
+x$y\\z	b	$ {n}	!
+x$y\\z	b	$$	!
+x$y\\z	b	$$x	!
+x$y\\z	b	x$	!
 x$y\\z	b	\\$1x	x$y\\z
 x$y\\z	b	\\\\	x$y\\z
 x$y\\z	b	\\\\$1	x$y\\z
-x$y\\z	b	\\	x$y\\z
-x$y\\z	b	a\\	x$y\\z
-x$y\\z	b	\\n	x$y\\z
-x$y\\z	b	[$0]\\[	x$y\\z
-x$y\\z	b	$-1	x$y\\z
+x$y\\z	b	\\	!
+x$y\\z	b	a\\	!
+x$y\\z	b	\\n	!
+x$y\\z	b	[$0]\\[	!
+x$y\\z	b	$-1	!
 x$y\\z	b	é$0Ж	x$y\\z
-x$y\\z	b	\\é	x$y\\z
+x$y\\z	b	\\é	!
 x$y\\z	(a)		x$y\\z
 x$y\\z	(a)	-	x$y\\z
 x$y\\z	(a)	$0	x$y\\z
@@ -3920,28 +3920,28 @@ x$y\\z	(a)	$2x	x$y\\z
 x$y\\z	(a)	$01	x$y\\z
 x$y\\z	(a)	$00	x$y\\z
 x$y\\z	(a)	$9	x$y\\z
-x$y\\z	(a)	$n	x$y\\z
-x$y\\z	(a)	${n}x	x$y\\z
-x$y\\z	(a)	${m2}${n}	x$y\\z
-x$y\\z	(a)	${1}x	x$y\\z
-x$y\\z	(a)	${}	x$y\\z
-x$y\\z	(a)	${n	x$y\\z
-x$y\\z	(a)	${n$m2}	x$y\\z
-x$y\\z	(a)	${no}	x$y\\z
-x$y\\z	(a)	$ {n}	x$y\\z
-x$y\\z	(a)	$$	x$y\\z
-x$y\\z	(a)	$$x	x$y\\z
-x$y\\z	(a)	x$	x$y\\z
+x$y\\z	(a)	$n	!
+x$y\\z	(a)	${n}x	!
+x$y\\z	(a)	${m2}${n}	!
+x$y\\z	(a)	${1}x	!
+x$y\\z	(a)	${}	!
+x$y\\z	(a)	${n	!
+x$y\\z	(a)	${n$m2}	!
+x$y\\z	(a)	${no}	!
+x$y\\z	(a)	$ {n}	!
+x$y\\z	(a)	$$	!
+x$y\\z	(a)	$$x	!
+x$y\\z	(a)	x$	!
 x$y\\z	(a)	\\$1x	x$y\\z
 x$y\\z	(a)	\\\\	x$y\\z
 x$y\\z	(a)	\\\\$1	x$y\\z
-x$y\\z	(a)	\\	x$y\\z
-x$y\\z	(a)	a\\	x$y\\z
-x$y\\z	(a)	\\n	x$y\\z
-x$y\\z	(a)	[$0]\\[	x$y\\z
-x$y\\z	(a)	$-1	x$y\\z
+x$y\\z	(a)	\\	!
+x$y\\z	(a)	a\\	!
+x$y\\z	(a)	\\n	!
+x$y\\z	(a)	[$0]\\[	!
+x$y\\z	(a)	$-1	!
 x$y\\z	(a)	é$0Ж	x$y\\z
-x$y\\z	(a)	\\é	x$y\\z
+x$y\\z	(a)	\\é	!
 x$y\\z	(a)(b)?		x$y\\z
 x$y\\z	(a)(b)?	-	x$y\\z
 x$y\\z	(a)(b)?	$0	x$y\\z
@@ -3954,28 +3954,28 @@ x$y\\z	(a)(b)?	$2x	x$y\\z
 x$y\\z	(a)(b)?	$01	x$y\\z
 x$y\\z	(a)(b)?	$00	x$y\\z
 x$y\\z	(a)(b)?	$9	x$y\\z
-x$y\\z	(a)(b)?	$n	x$y\\z
-x$y\\z	(a)(b)?	${n}x	x$y\\z
-x$y\\z	(a)(b)?	${m2}${n}	x$y\\z
-x$y\\z	(a)(b)?	${1}x	x$y\\z
-x$y\\z	(a)(b)?	${}	x$y\\z
-x$y\\z	(a)(b)?	${n	x$y\\z
-x$y\\z	(a)(b)?	${n$m2}	x$y\\z
-x$y\\z	(a)(b)?	${no}	x$y\\z
-x$y\\z	(a)(b)?	$ {n}	x$y\\z
-x$y\\z	(a)(b)?	$$	x$y\\z
-x$y\\z	(a)(b)?	$$x	x$y\\z
-x$y\\z	(a)(b)?	x$	x$y\\z
+x$y\\z	(a)(b)?	$n	!
+x$y\\z	(a)(b)?	${n}x	!
+x$y\\z	(a)(b)?	${m2}${n}	!
+x$y\\z	(a)(b)?	${1}x	!
+x$y\\z	(a)(b)?	${}	!
+x$y\\z	(a)(b)?	${n	!
+x$y\\z	(a)(b)?	${n$m2}	!
+x$y\\z	(a)(b)?	${no}	!
+x$y\\z	(a)(b)?	$ {n}	!
+x$y\\z	(a)(b)?	$$	!
+x$y\\z	(a)(b)?	$$x	!
+x$y\\z	(a)(b)?	x$	!
 x$y\\z	(a)(b)?	\\$1x	x$y\\z
 x$y\\z	(a)(b)?	\\\\	x$y\\z
 x$y\\z	(a)(b)?	\\\\$1	x$y\\z
-x$y\\z	(a)(b)?	\\	x$y\\z
-x$y\\z	(a)(b)?	a\\	x$y\\z
-x$y\\z	(a)(b)?	\\n	x$y\\z
-x$y\\z	(a)(b)?	[$0]\\[	x$y\\z
-x$y\\z	(a)(b)?	$-1	x$y\\z
+x$y\\z	(a)(b)?	\\	!
+x$y\\z	(a)(b)?	a\\	!
+x$y\\z	(a)(b)?	\\n	!
+x$y\\z	(a)(b)?	[$0]\\[	!
+x$y\\z	(a)(b)?	$-1	!
 x$y\\z	(a)(b)?	é$0Ж	x$y\\z
-x$y\\z	(a)(b)?	\\é	x$y\\z
+x$y\\z	(a)(b)?	\\é	!
 x$y\\z	(b)|(a)		x$y\\z
 x$y\\z	(b)|(a)	-	x$y\\z
 x$y\\z	(b)|(a)	$0	x$y\\z
@@ -3988,40 +3988,40 @@ x$y\\z	(b)|(a)	$2x	x$y\\z
 x$y\\z	(b)|(a)	$01	x$y\\z
 x$y\\z	(b)|(a)	$00	x$y\\z
 x$y\\z	(b)|(a)	$9	x$y\\z
-x$y\\z	(b)|(a)	$n	x$y\\z
-x$y\\z	(b)|(a)	${n}x	x$y\\z
-x$y\\z	(b)|(a)	${m2}${n}	x$y\\z
-x$y\\z	(b)|(a)	${1}x	x$y\\z
-x$y\\z	(b)|(a)	${}	x$y\\z
-x$y\\z	(b)|(a)	${n	x$y\\z
-x$y\\z	(b)|(a)	${n$m2}	x$y\\z
-x$y\\z	(b)|(a)	${no}	x$y\\z
-x$y\\z	(b)|(a)	$ {n}	x$y\\z
-x$y\\z	(b)|(a)	$$	x$y\\z
-x$y\\z	(b)|(a)	$$x	x$y\\z
-x$y\\z	(b)|(a)	x$	x$y\\z
+x$y\\z	(b)|(a)	$n	!
+x$y\\z	(b)|(a)	${n}x	!
+x$y\\z	(b)|(a)	${m2}${n}	!
+x$y\\z	(b)|(a)	${1}x	!
+x$y\\z	(b)|(a)	${}	!
+x$y\\z	(b)|(a)	${n	!
+x$y\\z	(b)|(a)	${n$m2}	!
+x$y\\z	(b)|(a)	${no}	!
+x$y\\z	(b)|(a)	$ {n}	!
+x$y\\z	(b)|(a)	$$	!
+x$y\\z	(b)|(a)	$$x	!
+x$y\\z	(b)|(a)	x$	!
 x$y\\z	(b)|(a)	\\$1x	x$y\\z
 x$y\\z	(b)|(a)	\\\\	x$y\\z
 x$y\\z	(b)|(a)	\\\\$1	x$y\\z
-x$y\\z	(b)|(a)	\\	x$y\\z
-x$y\\z	(b)|(a)	a\\	x$y\\z
-x$y\\z	(b)|(a)	\\n	x$y\\z
-x$y\\z	(b)|(a)	[$0]\\[	x$y\\z
-x$y\\z	(b)|(a)	$-1	x$y\\z
+x$y\\z	(b)|(a)	\\	!
+x$y\\z	(b)|(a)	a\\	!
+x$y\\z	(b)|(a)	\\n	!
+x$y\\z	(b)|(a)	[$0]\\[	!
+x$y\\z	(b)|(a)	$-1	!
 x$y\\z	(b)|(a)	é$0Ж	x$y\\z
-x$y\\z	(b)|(a)	\\é	x$y\\z
+x$y\\z	(b)|(a)	\\é	!
 x$y\\z			x$y\\z
 x$y\\z		-	-x$y\\z
 x$y\\z		$0	x$y\\z
-x$y\\z		$1	!
-x$y\\z		$1x	!
-x$y\\z		$1$2	!
-x$y\\z		$12	!
-x$y\\z		$123	!
-x$y\\z		$2x	!
+x$y\\z		$1	x$y\\z
+x$y\\z		$1x	xx$y\\z
+x$y\\z		$1$2	x$y\\z
+x$y\\z		$12	2x$y\\z
+x$y\\z		$123	23x$y\\z
+x$y\\z		$2x	xx$y\\z
 x$y\\z		$01	1x$y\\z
 x$y\\z		$00	x$y\\z
-x$y\\z		$9	!
+x$y\\z		$9	x$y\\z
 x$y\\z		$n	!
 x$y\\z		${n}x	!
 x$y\\z		${m2}${n}	!
@@ -4036,26 +4036,26 @@ x$y\\z		$$x	!
 x$y\\z		x$	!
 x$y\\z		\\$1x	$1xx$y\\z
 x$y\\z		\\\\	\\x$y\\z
-x$y\\z		\\\\$1	!
+x$y\\z		\\\\$1	\\x$y\\z
 x$y\\z		\\	!
 x$y\\z		a\\	!
-x$y\\z		\\n	nx$y\\z
-x$y\\z		[$0]\\[	[][x$y\\z
+x$y\\z		\\n	!
+x$y\\z		[$0]\\[	!
 x$y\\z		$-1	!
 x$y\\z		é$0Ж	éЖx$y\\z
-x$y\\z		\\é	éx$y\\z
+x$y\\z		\\é	!
 x$y\\z	a*		x$y\\z
 x$y\\z	a*	-	-x$y\\z
 x$y\\z	a*	$0	x$y\\z
-x$y\\z	a*	$1	!
-x$y\\z	a*	$1x	!
-x$y\\z	a*	$1$2	!
-x$y\\z	a*	$12	!
-x$y\\z	a*	$123	!
-x$y\\z	a*	$2x	!
+x$y\\z	a*	$1	x$y\\z
+x$y\\z	a*	$1x	xx$y\\z
+x$y\\z	a*	$1$2	x$y\\z
+x$y\\z	a*	$12	2x$y\\z
+x$y\\z	a*	$123	23x$y\\z
+x$y\\z	a*	$2x	xx$y\\z
 x$y\\z	a*	$01	1x$y\\z
 x$y\\z	a*	$00	x$y\\z
-x$y\\z	a*	$9	!
+x$y\\z	a*	$9	x$y\\z
 x$y\\z	a*	$n	!
 x$y\\z	a*	${n}x	!
 x$y\\z	a*	${m2}${n}	!
@@ -4070,26 +4070,26 @@ x$y\\z	a*	$$x	!
 x$y\\z	a*	x$	!
 x$y\\z	a*	\\$1x	$1xx$y\\z
 x$y\\z	a*	\\\\	\\x$y\\z
-x$y\\z	a*	\\\\$1	!
+x$y\\z	a*	\\\\$1	\\x$y\\z
 x$y\\z	a*	\\	!
 x$y\\z	a*	a\\	!
-x$y\\z	a*	\\n	nx$y\\z
-x$y\\z	a*	[$0]\\[	[][x$y\\z
+x$y\\z	a*	\\n	!
+x$y\\z	a*	[$0]\\[	!
 x$y\\z	a*	$-1	!
 x$y\\z	a*	é$0Ж	éЖx$y\\z
-x$y\\z	a*	\\é	éx$y\\z
+x$y\\z	a*	\\é	!
 x$y\\z	z*		x$y\\
 x$y\\z	z*	-	-x$y\\-
 x$y\\z	z*	$0	x$y\\z
-x$y\\z	z*	$1	!
-x$y\\z	z*	$1x	!
-x$y\\z	z*	$1$2	!
-x$y\\z	z*	$12	!
-x$y\\z	z*	$123	!
-x$y\\z	z*	$2x	!
+x$y\\z	z*	$1	x$y\\
+x$y\\z	z*	$1x	xx$y\\x
+x$y\\z	z*	$1$2	x$y\\
+x$y\\z	z*	$12	2x$y\\2
+x$y\\z	z*	$123	23x$y\\23
+x$y\\z	z*	$2x	xx$y\\x
 x$y\\z	z*	$01	1x$y\\z1
 x$y\\z	z*	$00	x$y\\z
-x$y\\z	z*	$9	!
+x$y\\z	z*	$9	x$y\\
 x$y\\z	z*	$n	!
 x$y\\z	z*	${n}x	!
 x$y\\z	z*	${m2}${n}	!
@@ -4104,26 +4104,26 @@ x$y\\z	z*	$$x	!
 x$y\\z	z*	x$	!
 x$y\\z	z*	\\$1x	$1xx$y\\$1x
 x$y\\z	z*	\\\\	\\x$y\\\\
-x$y\\z	z*	\\\\$1	!
+x$y\\z	z*	\\\\$1	\\x$y\\\\
 x$y\\z	z*	\\	!
 x$y\\z	z*	a\\	!
-x$y\\z	z*	\\n	nx$y\\n
-x$y\\z	z*	[$0]\\[	[][x$y\\[z][
+x$y\\z	z*	\\n	!
+x$y\\z	z*	[$0]\\[	!
 x$y\\z	z*	$-1	!
 x$y\\z	z*	é$0Ж	éЖx$y\\ézЖ
-x$y\\z	z*	\\é	éx$y\\é
+x$y\\z	z*	\\é	!
 x$y\\z	a*?		x$y\\z
 x$y\\z	a*?	-	-x$y\\z
 x$y\\z	a*?	$0	x$y\\z
-x$y\\z	a*?	$1	!
-x$y\\z	a*?	$1x	!
-x$y\\z	a*?	$1$2	!
-x$y\\z	a*?	$12	!
-x$y\\z	a*?	$123	!
-x$y\\z	a*?	$2x	!
+x$y\\z	a*?	$1	x$y\\z
+x$y\\z	a*?	$1x	xx$y\\z
+x$y\\z	a*?	$1$2	x$y\\z
+x$y\\z	a*?	$12	2x$y\\z
+x$y\\z	a*?	$123	23x$y\\z
+x$y\\z	a*?	$2x	xx$y\\z
 x$y\\z	a*?	$01	1x$y\\z
 x$y\\z	a*?	$00	x$y\\z
-x$y\\z	a*?	$9	!
+x$y\\z	a*?	$9	x$y\\z
 x$y\\z	a*?	$n	!
 x$y\\z	a*?	${n}x	!
 x$y\\z	a*?	${m2}${n}	!
@@ -4138,14 +4138,14 @@ x$y\\z	a*?	$$x	!
 x$y\\z	a*?	x$	!
 x$y\\z	a*?	\\$1x	$1xx$y\\z
 x$y\\z	a*?	\\\\	\\x$y\\z
-x$y\\z	a*?	\\\\$1	!
+x$y\\z	a*?	\\\\$1	\\x$y\\z
 x$y\\z	a*?	\\	!
 x$y\\z	a*?	a\\	!
-x$y\\z	a*?	\\n	nx$y\\z
-x$y\\z	a*?	[$0]\\[	[][x$y\\z
+x$y\\z	a*?	\\n	!
+x$y\\z	a*?	[$0]\\[	!
 x$y\\z	a*?	$-1	!
 x$y\\z	a*?	é$0Ж	éЖx$y\\z
-x$y\\z	a*?	\\é	éx$y\\z
+x$y\\z	a*?	\\é	!
 x$y\\z	(?<n>[a-c])(?<m2>.)		x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	-	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	$0	x$y\\z
@@ -4158,28 +4158,28 @@ x$y\\z	(?<n>[a-c])(?<m2>.)	$2x	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	$01	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	$00	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	$9	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	$n	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${n}x	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${m2}${n}	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${1}x	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${}	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${n	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${n$m2}	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	${no}	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	$ {n}	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	$$	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	$$x	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	x$	x$y\\z
+x$y\\z	(?<n>[a-c])(?<m2>.)	$n	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${n}x	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${1}x	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${}	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${n	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${n$m2}	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	${no}	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	$ {n}	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	$$	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	$$x	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	x$	!
 x$y\\z	(?<n>[a-c])(?<m2>.)	\\$1x	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	\\\\	x$y\\z
 x$y\\z	(?<n>[a-c])(?<m2>.)	\\\\$1	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	\\	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	a\\	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	\\n	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	[$0]\\[	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	$-1	x$y\\z
+x$y\\z	(?<n>[a-c])(?<m2>.)	\\	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	a\\	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	\\n	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
+x$y\\z	(?<n>[a-c])(?<m2>.)	$-1	!
 x$y\\z	(?<n>[a-c])(?<m2>.)	é$0Ж	x$y\\z
-x$y\\z	(?<n>[a-c])(?<m2>.)	\\é	x$y\\z
+x$y\\z	(?<n>[a-c])(?<m2>.)	\\é	!
 x$y\\z	zzz		x$y\\z
 x$y\\z	zzz	-	x$y\\z
 x$y\\z	zzz	$0	x$y\\z
@@ -4192,40 +4192,40 @@ x$y\\z	zzz	$2x	x$y\\z
 x$y\\z	zzz	$01	x$y\\z
 x$y\\z	zzz	$00	x$y\\z
 x$y\\z	zzz	$9	x$y\\z
-x$y\\z	zzz	$n	x$y\\z
-x$y\\z	zzz	${n}x	x$y\\z
-x$y\\z	zzz	${m2}${n}	x$y\\z
-x$y\\z	zzz	${1}x	x$y\\z
-x$y\\z	zzz	${}	x$y\\z
-x$y\\z	zzz	${n	x$y\\z
-x$y\\z	zzz	${n$m2}	x$y\\z
-x$y\\z	zzz	${no}	x$y\\z
-x$y\\z	zzz	$ {n}	x$y\\z
-x$y\\z	zzz	$$	x$y\\z
-x$y\\z	zzz	$$x	x$y\\z
-x$y\\z	zzz	x$	x$y\\z
+x$y\\z	zzz	$n	!
+x$y\\z	zzz	${n}x	!
+x$y\\z	zzz	${m2}${n}	!
+x$y\\z	zzz	${1}x	!
+x$y\\z	zzz	${}	!
+x$y\\z	zzz	${n	!
+x$y\\z	zzz	${n$m2}	!
+x$y\\z	zzz	${no}	!
+x$y\\z	zzz	$ {n}	!
+x$y\\z	zzz	$$	!
+x$y\\z	zzz	$$x	!
+x$y\\z	zzz	x$	!
 x$y\\z	zzz	\\$1x	x$y\\z
 x$y\\z	zzz	\\\\	x$y\\z
 x$y\\z	zzz	\\\\$1	x$y\\z
-x$y\\z	zzz	\\	x$y\\z
-x$y\\z	zzz	a\\	x$y\\z
-x$y\\z	zzz	\\n	x$y\\z
-x$y\\z	zzz	[$0]\\[	x$y\\z
-x$y\\z	zzz	$-1	x$y\\z
+x$y\\z	zzz	\\	!
+x$y\\z	zzz	a\\	!
+x$y\\z	zzz	\\n	!
+x$y\\z	zzz	[$0]\\[	!
+x$y\\z	zzz	$-1	!
 x$y\\z	zzz	é$0Ж	x$y\\z
-x$y\\z	zzz	\\é	x$y\\z
+x$y\\z	zzz	\\é	!
 x$y\\z	^		x$y\\z
 x$y\\z	^	-	-x$y\\z
 x$y\\z	^	$0	x$y\\z
-x$y\\z	^	$1	!
-x$y\\z	^	$1x	!
-x$y\\z	^	$1$2	!
-x$y\\z	^	$12	!
-x$y\\z	^	$123	!
-x$y\\z	^	$2x	!
+x$y\\z	^	$1	x$y\\z
+x$y\\z	^	$1x	xx$y\\z
+x$y\\z	^	$1$2	x$y\\z
+x$y\\z	^	$12	2x$y\\z
+x$y\\z	^	$123	23x$y\\z
+x$y\\z	^	$2x	xx$y\\z
 x$y\\z	^	$01	1x$y\\z
 x$y\\z	^	$00	x$y\\z
-x$y\\z	^	$9	!
+x$y\\z	^	$9	x$y\\z
 x$y\\z	^	$n	!
 x$y\\z	^	${n}x	!
 x$y\\z	^	${m2}${n}	!
@@ -4240,26 +4240,26 @@ x$y\\z	^	$$x	!
 x$y\\z	^	x$	!
 x$y\\z	^	\\$1x	$1xx$y\\z
 x$y\\z	^	\\\\	\\x$y\\z
-x$y\\z	^	\\\\$1	!
+x$y\\z	^	\\\\$1	\\x$y\\z
 x$y\\z	^	\\	!
 x$y\\z	^	a\\	!
-x$y\\z	^	\\n	nx$y\\z
-x$y\\z	^	[$0]\\[	[][x$y\\z
+x$y\\z	^	\\n	!
+x$y\\z	^	[$0]\\[	!
 x$y\\z	^	$-1	!
 x$y\\z	^	é$0Ж	éЖx$y\\z
-x$y\\z	^	\\é	éx$y\\z
+x$y\\z	^	\\é	!
 x$y\\z	$		x$y\\z
 x$y\\z	$	-	x$y\\z-
 x$y\\z	$	$0	x$y\\z
-x$y\\z	$	$1	!
-x$y\\z	$	$1x	!
-x$y\\z	$	$1$2	!
-x$y\\z	$	$12	!
-x$y\\z	$	$123	!
-x$y\\z	$	$2x	!
+x$y\\z	$	$1	x$y\\z
+x$y\\z	$	$1x	x$y\\zx
+x$y\\z	$	$1$2	x$y\\z
+x$y\\z	$	$12	x$y\\z2
+x$y\\z	$	$123	x$y\\z23
+x$y\\z	$	$2x	x$y\\zx
 x$y\\z	$	$01	x$y\\z1
 x$y\\z	$	$00	x$y\\z
-x$y\\z	$	$9	!
+x$y\\z	$	$9	x$y\\z
 x$y\\z	$	$n	!
 x$y\\z	$	${n}x	!
 x$y\\z	$	${m2}${n}	!
@@ -4274,26 +4274,26 @@ x$y\\z	$	$$x	!
 x$y\\z	$	x$	!
 x$y\\z	$	\\$1x	x$y\\z$1x
 x$y\\z	$	\\\\	x$y\\z\\
-x$y\\z	$	\\\\$1	!
+x$y\\z	$	\\\\$1	x$y\\z\\
 x$y\\z	$	\\	!
 x$y\\z	$	a\\	!
-x$y\\z	$	\\n	x$y\\zn
-x$y\\z	$	[$0]\\[	x$y\\z[][
+x$y\\z	$	\\n	!
+x$y\\z	$	[$0]\\[	!
 x$y\\z	$	$-1	!
 x$y\\z	$	é$0Ж	x$y\\zéЖ
-x$y\\z	$	\\é	x$y\\zé
+x$y\\z	$	\\é	!
 x$y\\z	\\$		xy\\z
 x$y\\z	\\$	-	x-y\\z
 x$y\\z	\\$	$0	x$y\\z
-x$y\\z	\\$	$1	!
-x$y\\z	\\$	$1x	!
-x$y\\z	\\$	$1$2	!
-x$y\\z	\\$	$12	!
-x$y\\z	\\$	$123	!
-x$y\\z	\\$	$2x	!
+x$y\\z	\\$	$1	xy\\z
+x$y\\z	\\$	$1x	xxy\\z
+x$y\\z	\\$	$1$2	xy\\z
+x$y\\z	\\$	$12	x2y\\z
+x$y\\z	\\$	$123	x23y\\z
+x$y\\z	\\$	$2x	xxy\\z
 x$y\\z	\\$	$01	x$1y\\z
 x$y\\z	\\$	$00	x$y\\z
-x$y\\z	\\$	$9	!
+x$y\\z	\\$	$9	xy\\z
 x$y\\z	\\$	$n	!
 x$y\\z	\\$	${n}x	!
 x$y\\z	\\$	${m2}${n}	!
@@ -4308,26 +4308,26 @@ x$y\\z	\\$	$$x	!
 x$y\\z	\\$	x$	!
 x$y\\z	\\$	\\$1x	x$1xy\\z
 x$y\\z	\\$	\\\\	x\\y\\z
-x$y\\z	\\$	\\\\$1	!
+x$y\\z	\\$	\\\\$1	x\\y\\z
 x$y\\z	\\$	\\	!
 x$y\\z	\\$	a\\	!
-x$y\\z	\\$	\\n	xny\\z
-x$y\\z	\\$	[$0]\\[	x[$][y\\z
+x$y\\z	\\$	\\n	!
+x$y\\z	\\$	[$0]\\[	!
 x$y\\z	\\$	$-1	!
 x$y\\z	\\$	é$0Ж	xé$Жy\\z
-x$y\\z	\\$	\\é	xéy\\z
+x$y\\z	\\$	\\é	!
 x$y\\z	[^a]*		
 x$y\\z	[^a]*	-	-
 x$y\\z	[^a]*	$0	x$y\\z
-x$y\\z	[^a]*	$1	!
-x$y\\z	[^a]*	$1x	!
-x$y\\z	[^a]*	$1$2	!
-x$y\\z	[^a]*	$12	!
-x$y\\z	[^a]*	$123	!
-x$y\\z	[^a]*	$2x	!
+x$y\\z	[^a]*	$1	
+x$y\\z	[^a]*	$1x	x
+x$y\\z	[^a]*	$1$2	
+x$y\\z	[^a]*	$12	2
+x$y\\z	[^a]*	$123	23
+x$y\\z	[^a]*	$2x	x
 x$y\\z	[^a]*	$01	x$y\\z1
 x$y\\z	[^a]*	$00	x$y\\z
-x$y\\z	[^a]*	$9	!
+x$y\\z	[^a]*	$9	
 x$y\\z	[^a]*	$n	!
 x$y\\z	[^a]*	${n}x	!
 x$y\\z	[^a]*	${m2}${n}	!
@@ -4342,26 +4342,26 @@ x$y\\z	[^a]*	$$x	!
 x$y\\z	[^a]*	x$	!
 x$y\\z	[^a]*	\\$1x	$1x
 x$y\\z	[^a]*	\\\\	\\
-x$y\\z	[^a]*	\\\\$1	!
+x$y\\z	[^a]*	\\\\$1	\\
 x$y\\z	[^a]*	\\	!
 x$y\\z	[^a]*	a\\	!
-x$y\\z	[^a]*	\\n	n
-x$y\\z	[^a]*	[$0]\\[	[x$y\\z][
+x$y\\z	[^a]*	\\n	!
+x$y\\z	[^a]*	[$0]\\[	!
 x$y\\z	[^a]*	$-1	!
 x$y\\z	[^a]*	é$0Ж	éx$y\\zЖ
-x$y\\z	[^a]*	\\é	é
+x$y\\z	[^a]*	\\é	!
 x$y\\z	.*		
 x$y\\z	.*	-	-
 x$y\\z	.*	$0	x$y\\z
-x$y\\z	.*	$1	!
-x$y\\z	.*	$1x	!
-x$y\\z	.*	$1$2	!
-x$y\\z	.*	$12	!
-x$y\\z	.*	$123	!
-x$y\\z	.*	$2x	!
+x$y\\z	.*	$1	
+x$y\\z	.*	$1x	x
+x$y\\z	.*	$1$2	
+x$y\\z	.*	$12	2
+x$y\\z	.*	$123	23
+x$y\\z	.*	$2x	x
 x$y\\z	.*	$01	x$y\\z1
 x$y\\z	.*	$00	x$y\\z
-x$y\\z	.*	$9	!
+x$y\\z	.*	$9	
 x$y\\z	.*	$n	!
 x$y\\z	.*	${n}x	!
 x$y\\z	.*	${m2}${n}	!
@@ -4376,26 +4376,26 @@ x$y\\z	.*	$$x	!
 x$y\\z	.*	x$	!
 x$y\\z	.*	\\$1x	$1x
 x$y\\z	.*	\\\\	\\
-x$y\\z	.*	\\\\$1	!
+x$y\\z	.*	\\\\$1	\\
 x$y\\z	.*	\\	!
 x$y\\z	.*	a\\	!
-x$y\\z	.*	\\n	n
-x$y\\z	.*	[$0]\\[	[x$y\\z][
+x$y\\z	.*	\\n	!
+x$y\\z	.*	[$0]\\[	!
 x$y\\z	.*	$-1	!
 x$y\\z	.*	é$0Ж	éx$y\\zЖ
-x$y\\z	.*	\\é	é
+x$y\\z	.*	\\é	!
 x$y\\z	\\b		x$y\\z
 x$y\\z	\\b	-	-x$y\\z
 x$y\\z	\\b	$0	x$y\\z
-x$y\\z	\\b	$1	!
-x$y\\z	\\b	$1x	!
-x$y\\z	\\b	$1$2	!
-x$y\\z	\\b	$12	!
-x$y\\z	\\b	$123	!
-x$y\\z	\\b	$2x	!
+x$y\\z	\\b	$1	x$y\\z
+x$y\\z	\\b	$1x	xx$y\\z
+x$y\\z	\\b	$1$2	x$y\\z
+x$y\\z	\\b	$12	2x$y\\z
+x$y\\z	\\b	$123	23x$y\\z
+x$y\\z	\\b	$2x	xx$y\\z
 x$y\\z	\\b	$01	1x$y\\z
 x$y\\z	\\b	$00	x$y\\z
-x$y\\z	\\b	$9	!
+x$y\\z	\\b	$9	x$y\\z
 x$y\\z	\\b	$n	!
 x$y\\z	\\b	${n}x	!
 x$y\\z	\\b	${m2}${n}	!
@@ -4410,26 +4410,26 @@ x$y\\z	\\b	$$x	!
 x$y\\z	\\b	x$	!
 x$y\\z	\\b	\\$1x	$1xx$y\\z
 x$y\\z	\\b	\\\\	\\x$y\\z
-x$y\\z	\\b	\\\\$1	!
+x$y\\z	\\b	\\\\$1	\\x$y\\z
 x$y\\z	\\b	\\	!
 x$y\\z	\\b	a\\	!
-x$y\\z	\\b	\\n	nx$y\\z
-x$y\\z	\\b	[$0]\\[	[][x$y\\z
+x$y\\z	\\b	\\n	!
+x$y\\z	\\b	[$0]\\[	!
 x$y\\z	\\b	$-1	!
 x$y\\z	\\b	é$0Ж	éЖx$y\\z
-x$y\\z	\\b	\\é	éx$y\\z
+x$y\\z	\\b	\\é	!
 x$y\\z	(a|b*)		x$y\\z
 x$y\\z	(a|b*)	-	-x$y\\z
 x$y\\z	(a|b*)	$0	x$y\\z
 x$y\\z	(a|b*)	$1	x$y\\z
 x$y\\z	(a|b*)	$1x	xx$y\\z
-x$y\\z	(a|b*)	$1$2	!
+x$y\\z	(a|b*)	$1$2	x$y\\z
 x$y\\z	(a|b*)	$12	2x$y\\z
 x$y\\z	(a|b*)	$123	23x$y\\z
-x$y\\z	(a|b*)	$2x	!
+x$y\\z	(a|b*)	$2x	xx$y\\z
 x$y\\z	(a|b*)	$01	x$y\\z
 x$y\\z	(a|b*)	$00	x$y\\z
-x$y\\z	(a|b*)	$9	!
+x$y\\z	(a|b*)	$9	x$y\\z
 x$y\\z	(a|b*)	$n	!
 x$y\\z	(a|b*)	${n}x	!
 x$y\\z	(a|b*)	${m2}${n}	!
@@ -4447,23 +4447,23 @@ x$y\\z	(a|b*)	\\\\	\\x$y\\z
 x$y\\z	(a|b*)	\\\\$1	\\x$y\\z
 x$y\\z	(a|b*)	\\	!
 x$y\\z	(a|b*)	a\\	!
-x$y\\z	(a|b*)	\\n	nx$y\\z
-x$y\\z	(a|b*)	[$0]\\[	[][x$y\\z
+x$y\\z	(a|b*)	\\n	!
+x$y\\z	(a|b*)	[$0]\\[	!
 x$y\\z	(a|b*)	$-1	!
 x$y\\z	(a|b*)	é$0Ж	éЖx$y\\z
-x$y\\z	(a|b*)	\\é	éx$y\\z
+x$y\\z	(a|b*)	\\é	!
 x$y\\z	()		x$y\\z
 x$y\\z	()	-	-x$y\\z
 x$y\\z	()	$0	x$y\\z
 x$y\\z	()	$1	x$y\\z
 x$y\\z	()	$1x	xx$y\\z
-x$y\\z	()	$1$2	!
+x$y\\z	()	$1$2	x$y\\z
 x$y\\z	()	$12	2x$y\\z
 x$y\\z	()	$123	23x$y\\z
-x$y\\z	()	$2x	!
+x$y\\z	()	$2x	xx$y\\z
 x$y\\z	()	$01	x$y\\z
 x$y\\z	()	$00	x$y\\z
-x$y\\z	()	$9	!
+x$y\\z	()	$9	x$y\\z
 x$y\\z	()	$n	!
 x$y\\z	()	${n}x	!
 x$y\\z	()	${m2}${n}	!
@@ -4481,11 +4481,11 @@ x$y\\z	()	\\\\	\\x$y\\z
 x$y\\z	()	\\\\$1	\\x$y\\z
 x$y\\z	()	\\	!
 x$y\\z	()	a\\	!
-x$y\\z	()	\\n	nx$y\\z
-x$y\\z	()	[$0]\\[	[][x$y\\z
+x$y\\z	()	\\n	!
+x$y\\z	()	[$0]\\[	!
 x$y\\z	()	$-1	!
 x$y\\z	()	é$0Ж	éЖx$y\\z
-x$y\\z	()	\\é	éx$y\\z
+x$y\\z	()	\\é	!
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	x$y\\z
@@ -4498,28 +4498,28 @@ x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	x$y\\z
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	x$y\\z
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	x$y\\z
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	x$y\\z
-x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	x$y\\z
+x$y\\z	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 line\nline	b		line\nline
 line\nline	b	-	line\nline
 line\nline	b	$0	line\nline
@@ -4532,28 +4532,28 @@ line\nline	b	$2x	line\nline
 line\nline	b	$01	line\nline
 line\nline	b	$00	line\nline
 line\nline	b	$9	line\nline
-line\nline	b	$n	line\nline
-line\nline	b	${n}x	line\nline
-line\nline	b	${m2}${n}	line\nline
-line\nline	b	${1}x	line\nline
-line\nline	b	${}	line\nline
-line\nline	b	${n	line\nline
-line\nline	b	${n$m2}	line\nline
-line\nline	b	${no}	line\nline
-line\nline	b	$ {n}	line\nline
-line\nline	b	$$	line\nline
-line\nline	b	$$x	line\nline
-line\nline	b	x$	line\nline
+line\nline	b	$n	!
+line\nline	b	${n}x	!
+line\nline	b	${m2}${n}	!
+line\nline	b	${1}x	!
+line\nline	b	${}	!
+line\nline	b	${n	!
+line\nline	b	${n$m2}	!
+line\nline	b	${no}	!
+line\nline	b	$ {n}	!
+line\nline	b	$$	!
+line\nline	b	$$x	!
+line\nline	b	x$	!
 line\nline	b	\\$1x	line\nline
 line\nline	b	\\\\	line\nline
 line\nline	b	\\\\$1	line\nline
-line\nline	b	\\	line\nline
-line\nline	b	a\\	line\nline
-line\nline	b	\\n	line\nline
-line\nline	b	[$0]\\[	line\nline
-line\nline	b	$-1	line\nline
+line\nline	b	\\	!
+line\nline	b	a\\	!
+line\nline	b	\\n	!
+line\nline	b	[$0]\\[	!
+line\nline	b	$-1	!
 line\nline	b	é$0Ж	line\nline
-line\nline	b	\\é	line\nline
+line\nline	b	\\é	!
 line\nline	(a)		line\nline
 line\nline	(a)	-	line\nline
 line\nline	(a)	$0	line\nline
@@ -4566,28 +4566,28 @@ line\nline	(a)	$2x	line\nline
 line\nline	(a)	$01	line\nline
 line\nline	(a)	$00	line\nline
 line\nline	(a)	$9	line\nline
-line\nline	(a)	$n	line\nline
-line\nline	(a)	${n}x	line\nline
-line\nline	(a)	${m2}${n}	line\nline
-line\nline	(a)	${1}x	line\nline
-line\nline	(a)	${}	line\nline
-line\nline	(a)	${n	line\nline
-line\nline	(a)	${n$m2}	line\nline
-line\nline	(a)	${no}	line\nline
-line\nline	(a)	$ {n}	line\nline
-line\nline	(a)	$$	line\nline
-line\nline	(a)	$$x	line\nline
-line\nline	(a)	x$	line\nline
+line\nline	(a)	$n	!
+line\nline	(a)	${n}x	!
+line\nline	(a)	${m2}${n}	!
+line\nline	(a)	${1}x	!
+line\nline	(a)	${}	!
+line\nline	(a)	${n	!
+line\nline	(a)	${n$m2}	!
+line\nline	(a)	${no}	!
+line\nline	(a)	$ {n}	!
+line\nline	(a)	$$	!
+line\nline	(a)	$$x	!
+line\nline	(a)	x$	!
 line\nline	(a)	\\$1x	line\nline
 line\nline	(a)	\\\\	line\nline
 line\nline	(a)	\\\\$1	line\nline
-line\nline	(a)	\\	line\nline
-line\nline	(a)	a\\	line\nline
-line\nline	(a)	\\n	line\nline
-line\nline	(a)	[$0]\\[	line\nline
-line\nline	(a)	$-1	line\nline
+line\nline	(a)	\\	!
+line\nline	(a)	a\\	!
+line\nline	(a)	\\n	!
+line\nline	(a)	[$0]\\[	!
+line\nline	(a)	$-1	!
 line\nline	(a)	é$0Ж	line\nline
-line\nline	(a)	\\é	line\nline
+line\nline	(a)	\\é	!
 line\nline	(a)(b)?		line\nline
 line\nline	(a)(b)?	-	line\nline
 line\nline	(a)(b)?	$0	line\nline
@@ -4600,28 +4600,28 @@ line\nline	(a)(b)?	$2x	line\nline
 line\nline	(a)(b)?	$01	line\nline
 line\nline	(a)(b)?	$00	line\nline
 line\nline	(a)(b)?	$9	line\nline
-line\nline	(a)(b)?	$n	line\nline
-line\nline	(a)(b)?	${n}x	line\nline
-line\nline	(a)(b)?	${m2}${n}	line\nline
-line\nline	(a)(b)?	${1}x	line\nline
-line\nline	(a)(b)?	${}	line\nline
-line\nline	(a)(b)?	${n	line\nline
-line\nline	(a)(b)?	${n$m2}	line\nline
-line\nline	(a)(b)?	${no}	line\nline
-line\nline	(a)(b)?	$ {n}	line\nline
-line\nline	(a)(b)?	$$	line\nline
-line\nline	(a)(b)?	$$x	line\nline
-line\nline	(a)(b)?	x$	line\nline
+line\nline	(a)(b)?	$n	!
+line\nline	(a)(b)?	${n}x	!
+line\nline	(a)(b)?	${m2}${n}	!
+line\nline	(a)(b)?	${1}x	!
+line\nline	(a)(b)?	${}	!
+line\nline	(a)(b)?	${n	!
+line\nline	(a)(b)?	${n$m2}	!
+line\nline	(a)(b)?	${no}	!
+line\nline	(a)(b)?	$ {n}	!
+line\nline	(a)(b)?	$$	!
+line\nline	(a)(b)?	$$x	!
+line\nline	(a)(b)?	x$	!
 line\nline	(a)(b)?	\\$1x	line\nline
 line\nline	(a)(b)?	\\\\	line\nline
 line\nline	(a)(b)?	\\\\$1	line\nline
-line\nline	(a)(b)?	\\	line\nline
-line\nline	(a)(b)?	a\\	line\nline
-line\nline	(a)(b)?	\\n	line\nline
-line\nline	(a)(b)?	[$0]\\[	line\nline
-line\nline	(a)(b)?	$-1	line\nline
+line\nline	(a)(b)?	\\	!
+line\nline	(a)(b)?	a\\	!
+line\nline	(a)(b)?	\\n	!
+line\nline	(a)(b)?	[$0]\\[	!
+line\nline	(a)(b)?	$-1	!
 line\nline	(a)(b)?	é$0Ж	line\nline
-line\nline	(a)(b)?	\\é	line\nline
+line\nline	(a)(b)?	\\é	!
 line\nline	(b)|(a)		line\nline
 line\nline	(b)|(a)	-	line\nline
 line\nline	(b)|(a)	$0	line\nline
@@ -4634,40 +4634,40 @@ line\nline	(b)|(a)	$2x	line\nline
 line\nline	(b)|(a)	$01	line\nline
 line\nline	(b)|(a)	$00	line\nline
 line\nline	(b)|(a)	$9	line\nline
-line\nline	(b)|(a)	$n	line\nline
-line\nline	(b)|(a)	${n}x	line\nline
-line\nline	(b)|(a)	${m2}${n}	line\nline
-line\nline	(b)|(a)	${1}x	line\nline
-line\nline	(b)|(a)	${}	line\nline
-line\nline	(b)|(a)	${n	line\nline
-line\nline	(b)|(a)	${n$m2}	line\nline
-line\nline	(b)|(a)	${no}	line\nline
-line\nline	(b)|(a)	$ {n}	line\nline
-line\nline	(b)|(a)	$$	line\nline
-line\nline	(b)|(a)	$$x	line\nline
-line\nline	(b)|(a)	x$	line\nline
+line\nline	(b)|(a)	$n	!
+line\nline	(b)|(a)	${n}x	!
+line\nline	(b)|(a)	${m2}${n}	!
+line\nline	(b)|(a)	${1}x	!
+line\nline	(b)|(a)	${}	!
+line\nline	(b)|(a)	${n	!
+line\nline	(b)|(a)	${n$m2}	!
+line\nline	(b)|(a)	${no}	!
+line\nline	(b)|(a)	$ {n}	!
+line\nline	(b)|(a)	$$	!
+line\nline	(b)|(a)	$$x	!
+line\nline	(b)|(a)	x$	!
 line\nline	(b)|(a)	\\$1x	line\nline
 line\nline	(b)|(a)	\\\\	line\nline
 line\nline	(b)|(a)	\\\\$1	line\nline
-line\nline	(b)|(a)	\\	line\nline
-line\nline	(b)|(a)	a\\	line\nline
-line\nline	(b)|(a)	\\n	line\nline
-line\nline	(b)|(a)	[$0]\\[	line\nline
-line\nline	(b)|(a)	$-1	line\nline
+line\nline	(b)|(a)	\\	!
+line\nline	(b)|(a)	a\\	!
+line\nline	(b)|(a)	\\n	!
+line\nline	(b)|(a)	[$0]\\[	!
+line\nline	(b)|(a)	$-1	!
 line\nline	(b)|(a)	é$0Ж	line\nline
-line\nline	(b)|(a)	\\é	line\nline
+line\nline	(b)|(a)	\\é	!
 line\nline			line\nline
 line\nline		-	-line\nline
 line\nline		$0	line\nline
-line\nline		$1	!
-line\nline		$1x	!
-line\nline		$1$2	!
-line\nline		$12	!
-line\nline		$123	!
-line\nline		$2x	!
+line\nline		$1	line\nline
+line\nline		$1x	xline\nline
+line\nline		$1$2	line\nline
+line\nline		$12	2line\nline
+line\nline		$123	23line\nline
+line\nline		$2x	xline\nline
 line\nline		$01	1line\nline
 line\nline		$00	line\nline
-line\nline		$9	!
+line\nline		$9	line\nline
 line\nline		$n	!
 line\nline		${n}x	!
 line\nline		${m2}${n}	!
@@ -4682,26 +4682,26 @@ line\nline		$$x	!
 line\nline		x$	!
 line\nline		\\$1x	$1xline\nline
 line\nline		\\\\	\\line\nline
-line\nline		\\\\$1	!
+line\nline		\\\\$1	\\line\nline
 line\nline		\\	!
 line\nline		a\\	!
-line\nline		\\n	nline\nline
-line\nline		[$0]\\[	[][line\nline
+line\nline		\\n	!
+line\nline		[$0]\\[	!
 line\nline		$-1	!
 line\nline		é$0Ж	éЖline\nline
-line\nline		\\é	éline\nline
+line\nline		\\é	!
 line\nline	a*		line\nline
 line\nline	a*	-	-line\nline
 line\nline	a*	$0	line\nline
-line\nline	a*	$1	!
-line\nline	a*	$1x	!
-line\nline	a*	$1$2	!
-line\nline	a*	$12	!
-line\nline	a*	$123	!
-line\nline	a*	$2x	!
+line\nline	a*	$1	line\nline
+line\nline	a*	$1x	xline\nline
+line\nline	a*	$1$2	line\nline
+line\nline	a*	$12	2line\nline
+line\nline	a*	$123	23line\nline
+line\nline	a*	$2x	xline\nline
 line\nline	a*	$01	1line\nline
 line\nline	a*	$00	line\nline
-line\nline	a*	$9	!
+line\nline	a*	$9	line\nline
 line\nline	a*	$n	!
 line\nline	a*	${n}x	!
 line\nline	a*	${m2}${n}	!
@@ -4716,26 +4716,26 @@ line\nline	a*	$$x	!
 line\nline	a*	x$	!
 line\nline	a*	\\$1x	$1xline\nline
 line\nline	a*	\\\\	\\line\nline
-line\nline	a*	\\\\$1	!
+line\nline	a*	\\\\$1	\\line\nline
 line\nline	a*	\\	!
 line\nline	a*	a\\	!
-line\nline	a*	\\n	nline\nline
-line\nline	a*	[$0]\\[	[][line\nline
+line\nline	a*	\\n	!
+line\nline	a*	[$0]\\[	!
 line\nline	a*	$-1	!
 line\nline	a*	é$0Ж	éЖline\nline
-line\nline	a*	\\é	éline\nline
+line\nline	a*	\\é	!
 line\nline	z*		line\nline
 line\nline	z*	-	-line\nline
 line\nline	z*	$0	line\nline
-line\nline	z*	$1	!
-line\nline	z*	$1x	!
-line\nline	z*	$1$2	!
-line\nline	z*	$12	!
-line\nline	z*	$123	!
-line\nline	z*	$2x	!
+line\nline	z*	$1	line\nline
+line\nline	z*	$1x	xline\nline
+line\nline	z*	$1$2	line\nline
+line\nline	z*	$12	2line\nline
+line\nline	z*	$123	23line\nline
+line\nline	z*	$2x	xline\nline
 line\nline	z*	$01	1line\nline
 line\nline	z*	$00	line\nline
-line\nline	z*	$9	!
+line\nline	z*	$9	line\nline
 line\nline	z*	$n	!
 line\nline	z*	${n}x	!
 line\nline	z*	${m2}${n}	!
@@ -4750,26 +4750,26 @@ line\nline	z*	$$x	!
 line\nline	z*	x$	!
 line\nline	z*	\\$1x	$1xline\nline
 line\nline	z*	\\\\	\\line\nline
-line\nline	z*	\\\\$1	!
+line\nline	z*	\\\\$1	\\line\nline
 line\nline	z*	\\	!
 line\nline	z*	a\\	!
-line\nline	z*	\\n	nline\nline
-line\nline	z*	[$0]\\[	[][line\nline
+line\nline	z*	\\n	!
+line\nline	z*	[$0]\\[	!
 line\nline	z*	$-1	!
 line\nline	z*	é$0Ж	éЖline\nline
-line\nline	z*	\\é	éline\nline
+line\nline	z*	\\é	!
 line\nline	a*?		line\nline
 line\nline	a*?	-	-line\nline
 line\nline	a*?	$0	line\nline
-line\nline	a*?	$1	!
-line\nline	a*?	$1x	!
-line\nline	a*?	$1$2	!
-line\nline	a*?	$12	!
-line\nline	a*?	$123	!
-line\nline	a*?	$2x	!
+line\nline	a*?	$1	line\nline
+line\nline	a*?	$1x	xline\nline
+line\nline	a*?	$1$2	line\nline
+line\nline	a*?	$12	2line\nline
+line\nline	a*?	$123	23line\nline
+line\nline	a*?	$2x	xline\nline
 line\nline	a*?	$01	1line\nline
 line\nline	a*?	$00	line\nline
-line\nline	a*?	$9	!
+line\nline	a*?	$9	line\nline
 line\nline	a*?	$n	!
 line\nline	a*?	${n}x	!
 line\nline	a*?	${m2}${n}	!
@@ -4784,14 +4784,14 @@ line\nline	a*?	$$x	!
 line\nline	a*?	x$	!
 line\nline	a*?	\\$1x	$1xline\nline
 line\nline	a*?	\\\\	\\line\nline
-line\nline	a*?	\\\\$1	!
+line\nline	a*?	\\\\$1	\\line\nline
 line\nline	a*?	\\	!
 line\nline	a*?	a\\	!
-line\nline	a*?	\\n	nline\nline
-line\nline	a*?	[$0]\\[	[][line\nline
+line\nline	a*?	\\n	!
+line\nline	a*?	[$0]\\[	!
 line\nline	a*?	$-1	!
 line\nline	a*?	é$0Ж	éЖline\nline
-line\nline	a*?	\\é	éline\nline
+line\nline	a*?	\\é	!
 line\nline	(?<n>[a-c])(?<m2>.)		line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	-	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	$0	line\nline
@@ -4804,28 +4804,28 @@ line\nline	(?<n>[a-c])(?<m2>.)	$2x	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	$01	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	$00	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	$9	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	$n	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${n}x	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${m2}${n}	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${1}x	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${}	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${n	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${n$m2}	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	${no}	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	$ {n}	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	$$	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	$$x	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	x$	line\nline
+line\nline	(?<n>[a-c])(?<m2>.)	$n	!
+line\nline	(?<n>[a-c])(?<m2>.)	${n}x	!
+line\nline	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
+line\nline	(?<n>[a-c])(?<m2>.)	${1}x	!
+line\nline	(?<n>[a-c])(?<m2>.)	${}	!
+line\nline	(?<n>[a-c])(?<m2>.)	${n	!
+line\nline	(?<n>[a-c])(?<m2>.)	${n$m2}	!
+line\nline	(?<n>[a-c])(?<m2>.)	${no}	!
+line\nline	(?<n>[a-c])(?<m2>.)	$ {n}	!
+line\nline	(?<n>[a-c])(?<m2>.)	$$	!
+line\nline	(?<n>[a-c])(?<m2>.)	$$x	!
+line\nline	(?<n>[a-c])(?<m2>.)	x$	!
 line\nline	(?<n>[a-c])(?<m2>.)	\\$1x	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	\\\\	line\nline
 line\nline	(?<n>[a-c])(?<m2>.)	\\\\$1	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	\\	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	a\\	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	\\n	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	[$0]\\[	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	$-1	line\nline
+line\nline	(?<n>[a-c])(?<m2>.)	\\	!
+line\nline	(?<n>[a-c])(?<m2>.)	a\\	!
+line\nline	(?<n>[a-c])(?<m2>.)	\\n	!
+line\nline	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
+line\nline	(?<n>[a-c])(?<m2>.)	$-1	!
 line\nline	(?<n>[a-c])(?<m2>.)	é$0Ж	line\nline
-line\nline	(?<n>[a-c])(?<m2>.)	\\é	line\nline
+line\nline	(?<n>[a-c])(?<m2>.)	\\é	!
 line\nline	zzz		line\nline
 line\nline	zzz	-	line\nline
 line\nline	zzz	$0	line\nline
@@ -4838,40 +4838,40 @@ line\nline	zzz	$2x	line\nline
 line\nline	zzz	$01	line\nline
 line\nline	zzz	$00	line\nline
 line\nline	zzz	$9	line\nline
-line\nline	zzz	$n	line\nline
-line\nline	zzz	${n}x	line\nline
-line\nline	zzz	${m2}${n}	line\nline
-line\nline	zzz	${1}x	line\nline
-line\nline	zzz	${}	line\nline
-line\nline	zzz	${n	line\nline
-line\nline	zzz	${n$m2}	line\nline
-line\nline	zzz	${no}	line\nline
-line\nline	zzz	$ {n}	line\nline
-line\nline	zzz	$$	line\nline
-line\nline	zzz	$$x	line\nline
-line\nline	zzz	x$	line\nline
+line\nline	zzz	$n	!
+line\nline	zzz	${n}x	!
+line\nline	zzz	${m2}${n}	!
+line\nline	zzz	${1}x	!
+line\nline	zzz	${}	!
+line\nline	zzz	${n	!
+line\nline	zzz	${n$m2}	!
+line\nline	zzz	${no}	!
+line\nline	zzz	$ {n}	!
+line\nline	zzz	$$	!
+line\nline	zzz	$$x	!
+line\nline	zzz	x$	!
 line\nline	zzz	\\$1x	line\nline
 line\nline	zzz	\\\\	line\nline
 line\nline	zzz	\\\\$1	line\nline
-line\nline	zzz	\\	line\nline
-line\nline	zzz	a\\	line\nline
-line\nline	zzz	\\n	line\nline
-line\nline	zzz	[$0]\\[	line\nline
-line\nline	zzz	$-1	line\nline
+line\nline	zzz	\\	!
+line\nline	zzz	a\\	!
+line\nline	zzz	\\n	!
+line\nline	zzz	[$0]\\[	!
+line\nline	zzz	$-1	!
 line\nline	zzz	é$0Ж	line\nline
-line\nline	zzz	\\é	line\nline
+line\nline	zzz	\\é	!
 line\nline	^		line\nline
 line\nline	^	-	-line\nline
 line\nline	^	$0	line\nline
-line\nline	^	$1	!
-line\nline	^	$1x	!
-line\nline	^	$1$2	!
-line\nline	^	$12	!
-line\nline	^	$123	!
-line\nline	^	$2x	!
+line\nline	^	$1	line\nline
+line\nline	^	$1x	xline\nline
+line\nline	^	$1$2	line\nline
+line\nline	^	$12	2line\nline
+line\nline	^	$123	23line\nline
+line\nline	^	$2x	xline\nline
 line\nline	^	$01	1line\nline
 line\nline	^	$00	line\nline
-line\nline	^	$9	!
+line\nline	^	$9	line\nline
 line\nline	^	$n	!
 line\nline	^	${n}x	!
 line\nline	^	${m2}${n}	!
@@ -4886,26 +4886,26 @@ line\nline	^	$$x	!
 line\nline	^	x$	!
 line\nline	^	\\$1x	$1xline\nline
 line\nline	^	\\\\	\\line\nline
-line\nline	^	\\\\$1	!
+line\nline	^	\\\\$1	\\line\nline
 line\nline	^	\\	!
 line\nline	^	a\\	!
-line\nline	^	\\n	nline\nline
-line\nline	^	[$0]\\[	[][line\nline
+line\nline	^	\\n	!
+line\nline	^	[$0]\\[	!
 line\nline	^	$-1	!
 line\nline	^	é$0Ж	éЖline\nline
-line\nline	^	\\é	éline\nline
+line\nline	^	\\é	!
 line\nline	$		line\nline
 line\nline	$	-	line\nline-
 line\nline	$	$0	line\nline
-line\nline	$	$1	!
-line\nline	$	$1x	!
-line\nline	$	$1$2	!
-line\nline	$	$12	!
-line\nline	$	$123	!
-line\nline	$	$2x	!
+line\nline	$	$1	line\nline
+line\nline	$	$1x	line\nlinex
+line\nline	$	$1$2	line\nline
+line\nline	$	$12	line\nline2
+line\nline	$	$123	line\nline23
+line\nline	$	$2x	line\nlinex
 line\nline	$	$01	line\nline1
 line\nline	$	$00	line\nline
-line\nline	$	$9	!
+line\nline	$	$9	line\nline
 line\nline	$	$n	!
 line\nline	$	${n}x	!
 line\nline	$	${m2}${n}	!
@@ -4920,14 +4920,14 @@ line\nline	$	$$x	!
 line\nline	$	x$	!
 line\nline	$	\\$1x	line\nline$1x
 line\nline	$	\\\\	line\nline\\
-line\nline	$	\\\\$1	!
+line\nline	$	\\\\$1	line\nline\\
 line\nline	$	\\	!
 line\nline	$	a\\	!
-line\nline	$	\\n	line\nlinen
-line\nline	$	[$0]\\[	line\nline[][
+line\nline	$	\\n	!
+line\nline	$	[$0]\\[	!
 line\nline	$	$-1	!
 line\nline	$	é$0Ж	line\nlineéЖ
-line\nline	$	\\é	line\nlineé
+line\nline	$	\\é	!
 line\nline	\\$		line\nline
 line\nline	\\$	-	line\nline
 line\nline	\\$	$0	line\nline
@@ -4940,40 +4940,40 @@ line\nline	\\$	$2x	line\nline
 line\nline	\\$	$01	line\nline
 line\nline	\\$	$00	line\nline
 line\nline	\\$	$9	line\nline
-line\nline	\\$	$n	line\nline
-line\nline	\\$	${n}x	line\nline
-line\nline	\\$	${m2}${n}	line\nline
-line\nline	\\$	${1}x	line\nline
-line\nline	\\$	${}	line\nline
-line\nline	\\$	${n	line\nline
-line\nline	\\$	${n$m2}	line\nline
-line\nline	\\$	${no}	line\nline
-line\nline	\\$	$ {n}	line\nline
-line\nline	\\$	$$	line\nline
-line\nline	\\$	$$x	line\nline
-line\nline	\\$	x$	line\nline
+line\nline	\\$	$n	!
+line\nline	\\$	${n}x	!
+line\nline	\\$	${m2}${n}	!
+line\nline	\\$	${1}x	!
+line\nline	\\$	${}	!
+line\nline	\\$	${n	!
+line\nline	\\$	${n$m2}	!
+line\nline	\\$	${no}	!
+line\nline	\\$	$ {n}	!
+line\nline	\\$	$$	!
+line\nline	\\$	$$x	!
+line\nline	\\$	x$	!
 line\nline	\\$	\\$1x	line\nline
 line\nline	\\$	\\\\	line\nline
 line\nline	\\$	\\\\$1	line\nline
-line\nline	\\$	\\	line\nline
-line\nline	\\$	a\\	line\nline
-line\nline	\\$	\\n	line\nline
-line\nline	\\$	[$0]\\[	line\nline
-line\nline	\\$	$-1	line\nline
+line\nline	\\$	\\	!
+line\nline	\\$	a\\	!
+line\nline	\\$	\\n	!
+line\nline	\\$	[$0]\\[	!
+line\nline	\\$	$-1	!
 line\nline	\\$	é$0Ж	line\nline
-line\nline	\\$	\\é	line\nline
+line\nline	\\$	\\é	!
 line\nline	[^a]*		
 line\nline	[^a]*	-	-
 line\nline	[^a]*	$0	line\nline
-line\nline	[^a]*	$1	!
-line\nline	[^a]*	$1x	!
-line\nline	[^a]*	$1$2	!
-line\nline	[^a]*	$12	!
-line\nline	[^a]*	$123	!
-line\nline	[^a]*	$2x	!
+line\nline	[^a]*	$1	
+line\nline	[^a]*	$1x	x
+line\nline	[^a]*	$1$2	
+line\nline	[^a]*	$12	2
+line\nline	[^a]*	$123	23
+line\nline	[^a]*	$2x	x
 line\nline	[^a]*	$01	line\nline1
 line\nline	[^a]*	$00	line\nline
-line\nline	[^a]*	$9	!
+line\nline	[^a]*	$9	
 line\nline	[^a]*	$n	!
 line\nline	[^a]*	${n}x	!
 line\nline	[^a]*	${m2}${n}	!
@@ -4988,26 +4988,26 @@ line\nline	[^a]*	$$x	!
 line\nline	[^a]*	x$	!
 line\nline	[^a]*	\\$1x	$1x
 line\nline	[^a]*	\\\\	\\
-line\nline	[^a]*	\\\\$1	!
+line\nline	[^a]*	\\\\$1	\\
 line\nline	[^a]*	\\	!
 line\nline	[^a]*	a\\	!
-line\nline	[^a]*	\\n	n
-line\nline	[^a]*	[$0]\\[	[line\nline][
+line\nline	[^a]*	\\n	!
+line\nline	[^a]*	[$0]\\[	!
 line\nline	[^a]*	$-1	!
 line\nline	[^a]*	é$0Ж	éline\nlineЖ
-line\nline	[^a]*	\\é	é
+line\nline	[^a]*	\\é	!
 line\nline	.*		\n
 line\nline	.*	-	-\n-
 line\nline	.*	$0	line\nline
-line\nline	.*	$1	!
-line\nline	.*	$1x	!
-line\nline	.*	$1$2	!
-line\nline	.*	$12	!
-line\nline	.*	$123	!
-line\nline	.*	$2x	!
+line\nline	.*	$1	\n
+line\nline	.*	$1x	x\nx
+line\nline	.*	$1$2	\n
+line\nline	.*	$12	2\n2
+line\nline	.*	$123	23\n23
+line\nline	.*	$2x	x\nx
 line\nline	.*	$01	line1\nline1
 line\nline	.*	$00	line\nline
-line\nline	.*	$9	!
+line\nline	.*	$9	\n
 line\nline	.*	$n	!
 line\nline	.*	${n}x	!
 line\nline	.*	${m2}${n}	!
@@ -5022,26 +5022,26 @@ line\nline	.*	$$x	!
 line\nline	.*	x$	!
 line\nline	.*	\\$1x	$1x\n$1x
 line\nline	.*	\\\\	\\\n\\
-line\nline	.*	\\\\$1	!
+line\nline	.*	\\\\$1	\\\n\\
 line\nline	.*	\\	!
 line\nline	.*	a\\	!
-line\nline	.*	\\n	n\nn
-line\nline	.*	[$0]\\[	[line][\n[line][
+line\nline	.*	\\n	!
+line\nline	.*	[$0]\\[	!
 line\nline	.*	$-1	!
 line\nline	.*	é$0Ж	élineЖ\nélineЖ
-line\nline	.*	\\é	é\né
+line\nline	.*	\\é	!
 line\nline	\\b		line\nline
 line\nline	\\b	-	-line\nline
 line\nline	\\b	$0	line\nline
-line\nline	\\b	$1	!
-line\nline	\\b	$1x	!
-line\nline	\\b	$1$2	!
-line\nline	\\b	$12	!
-line\nline	\\b	$123	!
-line\nline	\\b	$2x	!
+line\nline	\\b	$1	line\nline
+line\nline	\\b	$1x	xline\nline
+line\nline	\\b	$1$2	line\nline
+line\nline	\\b	$12	2line\nline
+line\nline	\\b	$123	23line\nline
+line\nline	\\b	$2x	xline\nline
 line\nline	\\b	$01	1line\nline
 line\nline	\\b	$00	line\nline
-line\nline	\\b	$9	!
+line\nline	\\b	$9	line\nline
 line\nline	\\b	$n	!
 line\nline	\\b	${n}x	!
 line\nline	\\b	${m2}${n}	!
@@ -5056,26 +5056,26 @@ line\nline	\\b	$$x	!
 line\nline	\\b	x$	!
 line\nline	\\b	\\$1x	$1xline\nline
 line\nline	\\b	\\\\	\\line\nline
-line\nline	\\b	\\\\$1	!
+line\nline	\\b	\\\\$1	\\line\nline
 line\nline	\\b	\\	!
 line\nline	\\b	a\\	!
-line\nline	\\b	\\n	nline\nline
-line\nline	\\b	[$0]\\[	[][line\nline
+line\nline	\\b	\\n	!
+line\nline	\\b	[$0]\\[	!
 line\nline	\\b	$-1	!
 line\nline	\\b	é$0Ж	éЖline\nline
-line\nline	\\b	\\é	éline\nline
+line\nline	\\b	\\é	!
 line\nline	(a|b*)		line\nline
 line\nline	(a|b*)	-	-line\nline
 line\nline	(a|b*)	$0	line\nline
 line\nline	(a|b*)	$1	line\nline
 line\nline	(a|b*)	$1x	xline\nline
-line\nline	(a|b*)	$1$2	!
+line\nline	(a|b*)	$1$2	line\nline
 line\nline	(a|b*)	$12	2line\nline
 line\nline	(a|b*)	$123	23line\nline
-line\nline	(a|b*)	$2x	!
+line\nline	(a|b*)	$2x	xline\nline
 line\nline	(a|b*)	$01	line\nline
 line\nline	(a|b*)	$00	line\nline
-line\nline	(a|b*)	$9	!
+line\nline	(a|b*)	$9	line\nline
 line\nline	(a|b*)	$n	!
 line\nline	(a|b*)	${n}x	!
 line\nline	(a|b*)	${m2}${n}	!
@@ -5093,23 +5093,23 @@ line\nline	(a|b*)	\\\\	\\line\nline
 line\nline	(a|b*)	\\\\$1	\\line\nline
 line\nline	(a|b*)	\\	!
 line\nline	(a|b*)	a\\	!
-line\nline	(a|b*)	\\n	nline\nline
-line\nline	(a|b*)	[$0]\\[	[][line\nline
+line\nline	(a|b*)	\\n	!
+line\nline	(a|b*)	[$0]\\[	!
 line\nline	(a|b*)	$-1	!
 line\nline	(a|b*)	é$0Ж	éЖline\nline
-line\nline	(a|b*)	\\é	éline\nline
+line\nline	(a|b*)	\\é	!
 line\nline	()		line\nline
 line\nline	()	-	-line\nline
 line\nline	()	$0	line\nline
 line\nline	()	$1	line\nline
 line\nline	()	$1x	xline\nline
-line\nline	()	$1$2	!
+line\nline	()	$1$2	line\nline
 line\nline	()	$12	2line\nline
 line\nline	()	$123	23line\nline
-line\nline	()	$2x	!
+line\nline	()	$2x	xline\nline
 line\nline	()	$01	line\nline
 line\nline	()	$00	line\nline
-line\nline	()	$9	!
+line\nline	()	$9	line\nline
 line\nline	()	$n	!
 line\nline	()	${n}x	!
 line\nline	()	${m2}${n}	!
@@ -5127,11 +5127,11 @@ line\nline	()	\\\\	\\line\nline
 line\nline	()	\\\\$1	\\line\nline
 line\nline	()	\\	!
 line\nline	()	a\\	!
-line\nline	()	\\n	nline\nline
-line\nline	()	[$0]\\[	[][line\nline
+line\nline	()	\\n	!
+line\nline	()	[$0]\\[	!
 line\nline	()	$-1	!
 line\nline	()	é$0Ж	éЖline\nline
-line\nline	()	\\é	éline\nline
+line\nline	()	\\é	!
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	line\nline
@@ -5144,40 +5144,40 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$2x	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$01	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$00	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$9	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	line\nline
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$n	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n}x	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${m2}${n}	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${1}x	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${}	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${n$m2}	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	${no}	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$ {n}	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$$x	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	x$	!
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\$1x	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\	line\nline
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	line\nline
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	line\nline
-line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
+line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!
 0123456789ab	b		0123456789a
 0123456789ab	b	-	0123456789a-
 0123456789ab	b	$0	0123456789ab
-0123456789ab	b	$1	!
-0123456789ab	b	$1x	!
-0123456789ab	b	$1$2	!
-0123456789ab	b	$12	!
-0123456789ab	b	$123	!
-0123456789ab	b	$2x	!
+0123456789ab	b	$1	0123456789a
+0123456789ab	b	$1x	0123456789ax
+0123456789ab	b	$1$2	0123456789a
+0123456789ab	b	$12	0123456789a2
+0123456789ab	b	$123	0123456789a23
+0123456789ab	b	$2x	0123456789ax
 0123456789ab	b	$01	0123456789ab1
 0123456789ab	b	$00	0123456789ab
-0123456789ab	b	$9	!
+0123456789ab	b	$9	0123456789a
 0123456789ab	b	$n	!
 0123456789ab	b	${n}x	!
 0123456789ab	b	${m2}${n}	!
@@ -5192,26 +5192,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	b	x$	!
 0123456789ab	b	\\$1x	0123456789a$1x
 0123456789ab	b	\\\\	0123456789a\\
-0123456789ab	b	\\\\$1	!
+0123456789ab	b	\\\\$1	0123456789a\\
 0123456789ab	b	\\	!
 0123456789ab	b	a\\	!
-0123456789ab	b	\\n	0123456789an
-0123456789ab	b	[$0]\\[	0123456789a[b][
+0123456789ab	b	\\n	!
+0123456789ab	b	[$0]\\[	!
 0123456789ab	b	$-1	!
 0123456789ab	b	é$0Ж	0123456789aébЖ
-0123456789ab	b	\\é	0123456789aé
+0123456789ab	b	\\é	!
 0123456789ab	(a)		0123456789b
 0123456789ab	(a)	-	0123456789-b
 0123456789ab	(a)	$0	0123456789ab
 0123456789ab	(a)	$1	0123456789ab
 0123456789ab	(a)	$1x	0123456789axb
-0123456789ab	(a)	$1$2	!
+0123456789ab	(a)	$1$2	0123456789ab
 0123456789ab	(a)	$12	0123456789a2b
 0123456789ab	(a)	$123	0123456789a23b
-0123456789ab	(a)	$2x	!
+0123456789ab	(a)	$2x	0123456789xb
 0123456789ab	(a)	$01	0123456789ab
 0123456789ab	(a)	$00	0123456789ab
-0123456789ab	(a)	$9	!
+0123456789ab	(a)	$9	0123456789b
 0123456789ab	(a)	$n	!
 0123456789ab	(a)	${n}x	!
 0123456789ab	(a)	${m2}${n}	!
@@ -5229,11 +5229,11 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(a)	\\\\$1	0123456789\\ab
 0123456789ab	(a)	\\	!
 0123456789ab	(a)	a\\	!
-0123456789ab	(a)	\\n	0123456789nb
-0123456789ab	(a)	[$0]\\[	0123456789[a][b
+0123456789ab	(a)	\\n	!
+0123456789ab	(a)	[$0]\\[	!
 0123456789ab	(a)	$-1	!
 0123456789ab	(a)	é$0Ж	0123456789éaЖb
-0123456789ab	(a)	\\é	0123456789éb
+0123456789ab	(a)	\\é	!
 0123456789ab	(a)(b)?		0123456789
 0123456789ab	(a)(b)?	-	0123456789-
 0123456789ab	(a)(b)?	$0	0123456789ab
@@ -5245,7 +5245,7 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(a)(b)?	$2x	0123456789bx
 0123456789ab	(a)(b)?	$01	0123456789a
 0123456789ab	(a)(b)?	$00	0123456789ab
-0123456789ab	(a)(b)?	$9	!
+0123456789ab	(a)(b)?	$9	0123456789
 0123456789ab	(a)(b)?	$n	!
 0123456789ab	(a)(b)?	${n}x	!
 0123456789ab	(a)(b)?	${m2}${n}	!
@@ -5263,11 +5263,11 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(a)(b)?	\\\\$1	0123456789\\a
 0123456789ab	(a)(b)?	\\	!
 0123456789ab	(a)(b)?	a\\	!
-0123456789ab	(a)(b)?	\\n	0123456789n
-0123456789ab	(a)(b)?	[$0]\\[	0123456789[ab][
+0123456789ab	(a)(b)?	\\n	!
+0123456789ab	(a)(b)?	[$0]\\[	!
 0123456789ab	(a)(b)?	$-1	!
 0123456789ab	(a)(b)?	é$0Ж	0123456789éabЖ
-0123456789ab	(a)(b)?	\\é	0123456789é
+0123456789ab	(a)(b)?	\\é	!
 0123456789ab	(b)|(a)		0123456789
 0123456789ab	(b)|(a)	-	0123456789--
 0123456789ab	(b)|(a)	$0	0123456789ab
@@ -5279,7 +5279,7 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(b)|(a)	$2x	0123456789axx
 0123456789ab	(b)|(a)	$01	0123456789b
 0123456789ab	(b)|(a)	$00	0123456789ab
-0123456789ab	(b)|(a)	$9	!
+0123456789ab	(b)|(a)	$9	0123456789
 0123456789ab	(b)|(a)	$n	!
 0123456789ab	(b)|(a)	${n}x	!
 0123456789ab	(b)|(a)	${m2}${n}	!
@@ -5297,23 +5297,23 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(b)|(a)	\\\\$1	0123456789\\\\b
 0123456789ab	(b)|(a)	\\	!
 0123456789ab	(b)|(a)	a\\	!
-0123456789ab	(b)|(a)	\\n	0123456789nn
-0123456789ab	(b)|(a)	[$0]\\[	0123456789[a][[b][
+0123456789ab	(b)|(a)	\\n	!
+0123456789ab	(b)|(a)	[$0]\\[	!
 0123456789ab	(b)|(a)	$-1	!
 0123456789ab	(b)|(a)	é$0Ж	0123456789éaЖébЖ
-0123456789ab	(b)|(a)	\\é	0123456789éé
+0123456789ab	(b)|(a)	\\é	!
 0123456789ab			0123456789ab
 0123456789ab		-	-0123456789ab
 0123456789ab		$0	0123456789ab
-0123456789ab		$1	!
-0123456789ab		$1x	!
-0123456789ab		$1$2	!
-0123456789ab		$12	!
-0123456789ab		$123	!
-0123456789ab		$2x	!
+0123456789ab		$1	0123456789ab
+0123456789ab		$1x	x0123456789ab
+0123456789ab		$1$2	0123456789ab
+0123456789ab		$12	20123456789ab
+0123456789ab		$123	230123456789ab
+0123456789ab		$2x	x0123456789ab
 0123456789ab		$01	10123456789ab
 0123456789ab		$00	0123456789ab
-0123456789ab		$9	!
+0123456789ab		$9	0123456789ab
 0123456789ab		$n	!
 0123456789ab		${n}x	!
 0123456789ab		${m2}${n}	!
@@ -5328,26 +5328,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab		x$	!
 0123456789ab		\\$1x	$1x0123456789ab
 0123456789ab		\\\\	\\0123456789ab
-0123456789ab		\\\\$1	!
+0123456789ab		\\\\$1	\\0123456789ab
 0123456789ab		\\	!
 0123456789ab		a\\	!
-0123456789ab		\\n	n0123456789ab
-0123456789ab		[$0]\\[	[][0123456789ab
+0123456789ab		\\n	!
+0123456789ab		[$0]\\[	!
 0123456789ab		$-1	!
 0123456789ab		é$0Ж	éЖ0123456789ab
-0123456789ab		\\é	é0123456789ab
+0123456789ab		\\é	!
 0123456789ab	a*		0123456789b
 0123456789ab	a*	-	-0123456789-b
 0123456789ab	a*	$0	0123456789ab
-0123456789ab	a*	$1	!
-0123456789ab	a*	$1x	!
-0123456789ab	a*	$1$2	!
-0123456789ab	a*	$12	!
-0123456789ab	a*	$123	!
-0123456789ab	a*	$2x	!
+0123456789ab	a*	$1	0123456789b
+0123456789ab	a*	$1x	x0123456789xb
+0123456789ab	a*	$1$2	0123456789b
+0123456789ab	a*	$12	201234567892b
+0123456789ab	a*	$123	23012345678923b
+0123456789ab	a*	$2x	x0123456789xb
 0123456789ab	a*	$01	10123456789a1b
 0123456789ab	a*	$00	0123456789ab
-0123456789ab	a*	$9	!
+0123456789ab	a*	$9	0123456789b
 0123456789ab	a*	$n	!
 0123456789ab	a*	${n}x	!
 0123456789ab	a*	${m2}${n}	!
@@ -5362,26 +5362,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	a*	x$	!
 0123456789ab	a*	\\$1x	$1x0123456789$1xb
 0123456789ab	a*	\\\\	\\0123456789\\b
-0123456789ab	a*	\\\\$1	!
+0123456789ab	a*	\\\\$1	\\0123456789\\b
 0123456789ab	a*	\\	!
 0123456789ab	a*	a\\	!
-0123456789ab	a*	\\n	n0123456789nb
-0123456789ab	a*	[$0]\\[	[][0123456789[a][b
+0123456789ab	a*	\\n	!
+0123456789ab	a*	[$0]\\[	!
 0123456789ab	a*	$-1	!
 0123456789ab	a*	é$0Ж	éЖ0123456789éaЖb
-0123456789ab	a*	\\é	é0123456789éb
+0123456789ab	a*	\\é	!
 0123456789ab	z*		0123456789ab
 0123456789ab	z*	-	-0123456789ab
 0123456789ab	z*	$0	0123456789ab
-0123456789ab	z*	$1	!
-0123456789ab	z*	$1x	!
-0123456789ab	z*	$1$2	!
-0123456789ab	z*	$12	!
-0123456789ab	z*	$123	!
-0123456789ab	z*	$2x	!
+0123456789ab	z*	$1	0123456789ab
+0123456789ab	z*	$1x	x0123456789ab
+0123456789ab	z*	$1$2	0123456789ab
+0123456789ab	z*	$12	20123456789ab
+0123456789ab	z*	$123	230123456789ab
+0123456789ab	z*	$2x	x0123456789ab
 0123456789ab	z*	$01	10123456789ab
 0123456789ab	z*	$00	0123456789ab
-0123456789ab	z*	$9	!
+0123456789ab	z*	$9	0123456789ab
 0123456789ab	z*	$n	!
 0123456789ab	z*	${n}x	!
 0123456789ab	z*	${m2}${n}	!
@@ -5396,26 +5396,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	z*	x$	!
 0123456789ab	z*	\\$1x	$1x0123456789ab
 0123456789ab	z*	\\\\	\\0123456789ab
-0123456789ab	z*	\\\\$1	!
+0123456789ab	z*	\\\\$1	\\0123456789ab
 0123456789ab	z*	\\	!
 0123456789ab	z*	a\\	!
-0123456789ab	z*	\\n	n0123456789ab
-0123456789ab	z*	[$0]\\[	[][0123456789ab
+0123456789ab	z*	\\n	!
+0123456789ab	z*	[$0]\\[	!
 0123456789ab	z*	$-1	!
 0123456789ab	z*	é$0Ж	éЖ0123456789ab
-0123456789ab	z*	\\é	é0123456789ab
+0123456789ab	z*	\\é	!
 0123456789ab	a*?		0123456789ab
 0123456789ab	a*?	-	-0123456789ab
 0123456789ab	a*?	$0	0123456789ab
-0123456789ab	a*?	$1	!
-0123456789ab	a*?	$1x	!
-0123456789ab	a*?	$1$2	!
-0123456789ab	a*?	$12	!
-0123456789ab	a*?	$123	!
-0123456789ab	a*?	$2x	!
+0123456789ab	a*?	$1	0123456789ab
+0123456789ab	a*?	$1x	x0123456789ab
+0123456789ab	a*?	$1$2	0123456789ab
+0123456789ab	a*?	$12	20123456789ab
+0123456789ab	a*?	$123	230123456789ab
+0123456789ab	a*?	$2x	x0123456789ab
 0123456789ab	a*?	$01	10123456789ab
 0123456789ab	a*?	$00	0123456789ab
-0123456789ab	a*?	$9	!
+0123456789ab	a*?	$9	0123456789ab
 0123456789ab	a*?	$n	!
 0123456789ab	a*?	${n}x	!
 0123456789ab	a*?	${m2}${n}	!
@@ -5430,14 +5430,14 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	a*?	x$	!
 0123456789ab	a*?	\\$1x	$1x0123456789ab
 0123456789ab	a*?	\\\\	\\0123456789ab
-0123456789ab	a*?	\\\\$1	!
+0123456789ab	a*?	\\\\$1	\\0123456789ab
 0123456789ab	a*?	\\	!
 0123456789ab	a*?	a\\	!
-0123456789ab	a*?	\\n	n0123456789ab
-0123456789ab	a*?	[$0]\\[	[][0123456789ab
+0123456789ab	a*?	\\n	!
+0123456789ab	a*?	[$0]\\[	!
 0123456789ab	a*?	$-1	!
 0123456789ab	a*?	é$0Ж	éЖ0123456789ab
-0123456789ab	a*?	\\é	é0123456789ab
+0123456789ab	a*?	\\é	!
 0123456789ab	(?<n>[a-c])(?<m2>.)		0123456789
 0123456789ab	(?<n>[a-c])(?<m2>.)	-	0123456789-
 0123456789ab	(?<n>[a-c])(?<m2>.)	$0	0123456789ab
@@ -5449,10 +5449,10 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(?<n>[a-c])(?<m2>.)	$2x	0123456789bx
 0123456789ab	(?<n>[a-c])(?<m2>.)	$01	0123456789a
 0123456789ab	(?<n>[a-c])(?<m2>.)	$00	0123456789ab
-0123456789ab	(?<n>[a-c])(?<m2>.)	$9	!
+0123456789ab	(?<n>[a-c])(?<m2>.)	$9	0123456789
 0123456789ab	(?<n>[a-c])(?<m2>.)	$n	!
-0123456789ab	(?<n>[a-c])(?<m2>.)	${n}x	0123456789ax
-0123456789ab	(?<n>[a-c])(?<m2>.)	${m2}${n}	0123456789ba
+0123456789ab	(?<n>[a-c])(?<m2>.)	${n}x	!
+0123456789ab	(?<n>[a-c])(?<m2>.)	${m2}${n}	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	${1}x	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	${}	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	${n	!
@@ -5467,11 +5467,11 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(?<n>[a-c])(?<m2>.)	\\\\$1	0123456789\\a
 0123456789ab	(?<n>[a-c])(?<m2>.)	\\	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	a\\	!
-0123456789ab	(?<n>[a-c])(?<m2>.)	\\n	0123456789n
-0123456789ab	(?<n>[a-c])(?<m2>.)	[$0]\\[	0123456789[ab][
+0123456789ab	(?<n>[a-c])(?<m2>.)	\\n	!
+0123456789ab	(?<n>[a-c])(?<m2>.)	[$0]\\[	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	$-1	!
 0123456789ab	(?<n>[a-c])(?<m2>.)	é$0Ж	0123456789éabЖ
-0123456789ab	(?<n>[a-c])(?<m2>.)	\\é	0123456789é
+0123456789ab	(?<n>[a-c])(?<m2>.)	\\é	!
 0123456789ab	zzz		0123456789ab
 0123456789ab	zzz	-	0123456789ab
 0123456789ab	zzz	$0	0123456789ab
@@ -5484,40 +5484,40 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	zzz	$01	0123456789ab
 0123456789ab	zzz	$00	0123456789ab
 0123456789ab	zzz	$9	0123456789ab
-0123456789ab	zzz	$n	0123456789ab
-0123456789ab	zzz	${n}x	0123456789ab
-0123456789ab	zzz	${m2}${n}	0123456789ab
-0123456789ab	zzz	${1}x	0123456789ab
-0123456789ab	zzz	${}	0123456789ab
-0123456789ab	zzz	${n	0123456789ab
-0123456789ab	zzz	${n$m2}	0123456789ab
-0123456789ab	zzz	${no}	0123456789ab
-0123456789ab	zzz	$ {n}	0123456789ab
-0123456789ab	zzz	$$	0123456789ab
-0123456789ab	zzz	$$x	0123456789ab
-0123456789ab	zzz	x$	0123456789ab
+0123456789ab	zzz	$n	!
+0123456789ab	zzz	${n}x	!
+0123456789ab	zzz	${m2}${n}	!
+0123456789ab	zzz	${1}x	!
+0123456789ab	zzz	${}	!
+0123456789ab	zzz	${n	!
+0123456789ab	zzz	${n$m2}	!
+0123456789ab	zzz	${no}	!
+0123456789ab	zzz	$ {n}	!
+0123456789ab	zzz	$$	!
+0123456789ab	zzz	$$x	!
+0123456789ab	zzz	x$	!
 0123456789ab	zzz	\\$1x	0123456789ab
 0123456789ab	zzz	\\\\	0123456789ab
 0123456789ab	zzz	\\\\$1	0123456789ab
-0123456789ab	zzz	\\	0123456789ab
-0123456789ab	zzz	a\\	0123456789ab
-0123456789ab	zzz	\\n	0123456789ab
-0123456789ab	zzz	[$0]\\[	0123456789ab
-0123456789ab	zzz	$-1	0123456789ab
+0123456789ab	zzz	\\	!
+0123456789ab	zzz	a\\	!
+0123456789ab	zzz	\\n	!
+0123456789ab	zzz	[$0]\\[	!
+0123456789ab	zzz	$-1	!
 0123456789ab	zzz	é$0Ж	0123456789ab
-0123456789ab	zzz	\\é	0123456789ab
+0123456789ab	zzz	\\é	!
 0123456789ab	^		0123456789ab
 0123456789ab	^	-	-0123456789ab
 0123456789ab	^	$0	0123456789ab
-0123456789ab	^	$1	!
-0123456789ab	^	$1x	!
-0123456789ab	^	$1$2	!
-0123456789ab	^	$12	!
-0123456789ab	^	$123	!
-0123456789ab	^	$2x	!
+0123456789ab	^	$1	0123456789ab
+0123456789ab	^	$1x	x0123456789ab
+0123456789ab	^	$1$2	0123456789ab
+0123456789ab	^	$12	20123456789ab
+0123456789ab	^	$123	230123456789ab
+0123456789ab	^	$2x	x0123456789ab
 0123456789ab	^	$01	10123456789ab
 0123456789ab	^	$00	0123456789ab
-0123456789ab	^	$9	!
+0123456789ab	^	$9	0123456789ab
 0123456789ab	^	$n	!
 0123456789ab	^	${n}x	!
 0123456789ab	^	${m2}${n}	!
@@ -5532,26 +5532,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	^	x$	!
 0123456789ab	^	\\$1x	$1x0123456789ab
 0123456789ab	^	\\\\	\\0123456789ab
-0123456789ab	^	\\\\$1	!
+0123456789ab	^	\\\\$1	\\0123456789ab
 0123456789ab	^	\\	!
 0123456789ab	^	a\\	!
-0123456789ab	^	\\n	n0123456789ab
-0123456789ab	^	[$0]\\[	[][0123456789ab
+0123456789ab	^	\\n	!
+0123456789ab	^	[$0]\\[	!
 0123456789ab	^	$-1	!
 0123456789ab	^	é$0Ж	éЖ0123456789ab
-0123456789ab	^	\\é	é0123456789ab
+0123456789ab	^	\\é	!
 0123456789ab	$		0123456789ab
 0123456789ab	$	-	0123456789ab-
 0123456789ab	$	$0	0123456789ab
-0123456789ab	$	$1	!
-0123456789ab	$	$1x	!
-0123456789ab	$	$1$2	!
-0123456789ab	$	$12	!
-0123456789ab	$	$123	!
-0123456789ab	$	$2x	!
+0123456789ab	$	$1	0123456789ab
+0123456789ab	$	$1x	0123456789abx
+0123456789ab	$	$1$2	0123456789ab
+0123456789ab	$	$12	0123456789ab2
+0123456789ab	$	$123	0123456789ab23
+0123456789ab	$	$2x	0123456789abx
 0123456789ab	$	$01	0123456789ab1
 0123456789ab	$	$00	0123456789ab
-0123456789ab	$	$9	!
+0123456789ab	$	$9	0123456789ab
 0123456789ab	$	$n	!
 0123456789ab	$	${n}x	!
 0123456789ab	$	${m2}${n}	!
@@ -5566,14 +5566,14 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	$	x$	!
 0123456789ab	$	\\$1x	0123456789ab$1x
 0123456789ab	$	\\\\	0123456789ab\\
-0123456789ab	$	\\\\$1	!
+0123456789ab	$	\\\\$1	0123456789ab\\
 0123456789ab	$	\\	!
 0123456789ab	$	a\\	!
-0123456789ab	$	\\n	0123456789abn
-0123456789ab	$	[$0]\\[	0123456789ab[][
+0123456789ab	$	\\n	!
+0123456789ab	$	[$0]\\[	!
 0123456789ab	$	$-1	!
 0123456789ab	$	é$0Ж	0123456789abéЖ
-0123456789ab	$	\\é	0123456789abé
+0123456789ab	$	\\é	!
 0123456789ab	\\$		0123456789ab
 0123456789ab	\\$	-	0123456789ab
 0123456789ab	\\$	$0	0123456789ab
@@ -5586,40 +5586,40 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	\\$	$01	0123456789ab
 0123456789ab	\\$	$00	0123456789ab
 0123456789ab	\\$	$9	0123456789ab
-0123456789ab	\\$	$n	0123456789ab
-0123456789ab	\\$	${n}x	0123456789ab
-0123456789ab	\\$	${m2}${n}	0123456789ab
-0123456789ab	\\$	${1}x	0123456789ab
-0123456789ab	\\$	${}	0123456789ab
-0123456789ab	\\$	${n	0123456789ab
-0123456789ab	\\$	${n$m2}	0123456789ab
-0123456789ab	\\$	${no}	0123456789ab
-0123456789ab	\\$	$ {n}	0123456789ab
-0123456789ab	\\$	$$	0123456789ab
-0123456789ab	\\$	$$x	0123456789ab
-0123456789ab	\\$	x$	0123456789ab
+0123456789ab	\\$	$n	!
+0123456789ab	\\$	${n}x	!
+0123456789ab	\\$	${m2}${n}	!
+0123456789ab	\\$	${1}x	!
+0123456789ab	\\$	${}	!
+0123456789ab	\\$	${n	!
+0123456789ab	\\$	${n$m2}	!
+0123456789ab	\\$	${no}	!
+0123456789ab	\\$	$ {n}	!
+0123456789ab	\\$	$$	!
+0123456789ab	\\$	$$x	!
+0123456789ab	\\$	x$	!
 0123456789ab	\\$	\\$1x	0123456789ab
 0123456789ab	\\$	\\\\	0123456789ab
 0123456789ab	\\$	\\\\$1	0123456789ab
-0123456789ab	\\$	\\	0123456789ab
-0123456789ab	\\$	a\\	0123456789ab
-0123456789ab	\\$	\\n	0123456789ab
-0123456789ab	\\$	[$0]\\[	0123456789ab
-0123456789ab	\\$	$-1	0123456789ab
+0123456789ab	\\$	\\	!
+0123456789ab	\\$	a\\	!
+0123456789ab	\\$	\\n	!
+0123456789ab	\\$	[$0]\\[	!
+0123456789ab	\\$	$-1	!
 0123456789ab	\\$	é$0Ж	0123456789ab
-0123456789ab	\\$	\\é	0123456789ab
+0123456789ab	\\$	\\é	!
 0123456789ab	[^a]*		a
 0123456789ab	[^a]*	-	-a-
 0123456789ab	[^a]*	$0	0123456789ab
-0123456789ab	[^a]*	$1	!
-0123456789ab	[^a]*	$1x	!
-0123456789ab	[^a]*	$1$2	!
-0123456789ab	[^a]*	$12	!
-0123456789ab	[^a]*	$123	!
-0123456789ab	[^a]*	$2x	!
+0123456789ab	[^a]*	$1	a
+0123456789ab	[^a]*	$1x	xax
+0123456789ab	[^a]*	$1$2	a
+0123456789ab	[^a]*	$12	2a2
+0123456789ab	[^a]*	$123	23a23
+0123456789ab	[^a]*	$2x	xax
 0123456789ab	[^a]*	$01	01234567891ab1
 0123456789ab	[^a]*	$00	0123456789ab
-0123456789ab	[^a]*	$9	!
+0123456789ab	[^a]*	$9	a
 0123456789ab	[^a]*	$n	!
 0123456789ab	[^a]*	${n}x	!
 0123456789ab	[^a]*	${m2}${n}	!
@@ -5634,26 +5634,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	[^a]*	x$	!
 0123456789ab	[^a]*	\\$1x	$1xa$1x
 0123456789ab	[^a]*	\\\\	\\a\\
-0123456789ab	[^a]*	\\\\$1	!
+0123456789ab	[^a]*	\\\\$1	\\a\\
 0123456789ab	[^a]*	\\	!
 0123456789ab	[^a]*	a\\	!
-0123456789ab	[^a]*	\\n	nan
-0123456789ab	[^a]*	[$0]\\[	[0123456789][a[b][
+0123456789ab	[^a]*	\\n	!
+0123456789ab	[^a]*	[$0]\\[	!
 0123456789ab	[^a]*	$-1	!
 0123456789ab	[^a]*	é$0Ж	é0123456789ЖaébЖ
-0123456789ab	[^a]*	\\é	éaé
+0123456789ab	[^a]*	\\é	!
 0123456789ab	.*		
 0123456789ab	.*	-	-
 0123456789ab	.*	$0	0123456789ab
-0123456789ab	.*	$1	!
-0123456789ab	.*	$1x	!
-0123456789ab	.*	$1$2	!
-0123456789ab	.*	$12	!
-0123456789ab	.*	$123	!
-0123456789ab	.*	$2x	!
+0123456789ab	.*	$1	
+0123456789ab	.*	$1x	x
+0123456789ab	.*	$1$2	
+0123456789ab	.*	$12	2
+0123456789ab	.*	$123	23
+0123456789ab	.*	$2x	x
 0123456789ab	.*	$01	0123456789ab1
 0123456789ab	.*	$00	0123456789ab
-0123456789ab	.*	$9	!
+0123456789ab	.*	$9	
 0123456789ab	.*	$n	!
 0123456789ab	.*	${n}x	!
 0123456789ab	.*	${m2}${n}	!
@@ -5668,26 +5668,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	.*	x$	!
 0123456789ab	.*	\\$1x	$1x
 0123456789ab	.*	\\\\	\\
-0123456789ab	.*	\\\\$1	!
+0123456789ab	.*	\\\\$1	\\
 0123456789ab	.*	\\	!
 0123456789ab	.*	a\\	!
-0123456789ab	.*	\\n	n
-0123456789ab	.*	[$0]\\[	[0123456789ab][
+0123456789ab	.*	\\n	!
+0123456789ab	.*	[$0]\\[	!
 0123456789ab	.*	$-1	!
 0123456789ab	.*	é$0Ж	é0123456789abЖ
-0123456789ab	.*	\\é	é
+0123456789ab	.*	\\é	!
 0123456789ab	\\b		0123456789ab
 0123456789ab	\\b	-	-0123456789ab
 0123456789ab	\\b	$0	0123456789ab
-0123456789ab	\\b	$1	!
-0123456789ab	\\b	$1x	!
-0123456789ab	\\b	$1$2	!
-0123456789ab	\\b	$12	!
-0123456789ab	\\b	$123	!
-0123456789ab	\\b	$2x	!
+0123456789ab	\\b	$1	0123456789ab
+0123456789ab	\\b	$1x	x0123456789ab
+0123456789ab	\\b	$1$2	0123456789ab
+0123456789ab	\\b	$12	20123456789ab
+0123456789ab	\\b	$123	230123456789ab
+0123456789ab	\\b	$2x	x0123456789ab
 0123456789ab	\\b	$01	10123456789ab
 0123456789ab	\\b	$00	0123456789ab
-0123456789ab	\\b	$9	!
+0123456789ab	\\b	$9	0123456789ab
 0123456789ab	\\b	$n	!
 0123456789ab	\\b	${n}x	!
 0123456789ab	\\b	${m2}${n}	!
@@ -5702,26 +5702,26 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	\\b	x$	!
 0123456789ab	\\b	\\$1x	$1x0123456789ab
 0123456789ab	\\b	\\\\	\\0123456789ab
-0123456789ab	\\b	\\\\$1	!
+0123456789ab	\\b	\\\\$1	\\0123456789ab
 0123456789ab	\\b	\\	!
 0123456789ab	\\b	a\\	!
-0123456789ab	\\b	\\n	n0123456789ab
-0123456789ab	\\b	[$0]\\[	[][0123456789ab
+0123456789ab	\\b	\\n	!
+0123456789ab	\\b	[$0]\\[	!
 0123456789ab	\\b	$-1	!
 0123456789ab	\\b	é$0Ж	éЖ0123456789ab
-0123456789ab	\\b	\\é	é0123456789ab
+0123456789ab	\\b	\\é	!
 0123456789ab	(a|b*)		0123456789
 0123456789ab	(a|b*)	-	-0123456789--
 0123456789ab	(a|b*)	$0	0123456789ab
 0123456789ab	(a|b*)	$1	0123456789ab
 0123456789ab	(a|b*)	$1x	x0123456789axbx
-0123456789ab	(a|b*)	$1$2	!
+0123456789ab	(a|b*)	$1$2	0123456789ab
 0123456789ab	(a|b*)	$12	20123456789a2b2
 0123456789ab	(a|b*)	$123	230123456789a23b23
-0123456789ab	(a|b*)	$2x	!
+0123456789ab	(a|b*)	$2x	x0123456789xx
 0123456789ab	(a|b*)	$01	0123456789ab
 0123456789ab	(a|b*)	$00	0123456789ab
-0123456789ab	(a|b*)	$9	!
+0123456789ab	(a|b*)	$9	0123456789
 0123456789ab	(a|b*)	$n	!
 0123456789ab	(a|b*)	${n}x	!
 0123456789ab	(a|b*)	${m2}${n}	!
@@ -5739,23 +5739,23 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(a|b*)	\\\\$1	\\0123456789\\a\\b
 0123456789ab	(a|b*)	\\	!
 0123456789ab	(a|b*)	a\\	!
-0123456789ab	(a|b*)	\\n	n0123456789nn
-0123456789ab	(a|b*)	[$0]\\[	[][0123456789[a][[b][
+0123456789ab	(a|b*)	\\n	!
+0123456789ab	(a|b*)	[$0]\\[	!
 0123456789ab	(a|b*)	$-1	!
 0123456789ab	(a|b*)	é$0Ж	éЖ0123456789éaЖébЖ
-0123456789ab	(a|b*)	\\é	é0123456789éé
+0123456789ab	(a|b*)	\\é	!
 0123456789ab	()		0123456789ab
 0123456789ab	()	-	-0123456789ab
 0123456789ab	()	$0	0123456789ab
 0123456789ab	()	$1	0123456789ab
 0123456789ab	()	$1x	x0123456789ab
-0123456789ab	()	$1$2	!
+0123456789ab	()	$1$2	0123456789ab
 0123456789ab	()	$12	20123456789ab
 0123456789ab	()	$123	230123456789ab
-0123456789ab	()	$2x	!
+0123456789ab	()	$2x	x0123456789ab
 0123456789ab	()	$01	0123456789ab
 0123456789ab	()	$00	0123456789ab
-0123456789ab	()	$9	!
+0123456789ab	()	$9	0123456789ab
 0123456789ab	()	$n	!
 0123456789ab	()	${n}x	!
 0123456789ab	()	${m2}${n}	!
@@ -5773,11 +5773,11 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	()	\\\\$1	\\0123456789ab
 0123456789ab	()	\\	!
 0123456789ab	()	a\\	!
-0123456789ab	()	\\n	n0123456789ab
-0123456789ab	()	[$0]\\[	[][0123456789ab
+0123456789ab	()	\\n	!
+0123456789ab	()	[$0]\\[	!
 0123456789ab	()	$-1	!
 0123456789ab	()	é$0Ж	éЖ0123456789ab
-0123456789ab	()	\\é	é0123456789ab
+0123456789ab	()	\\é	!
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)		
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	-	-
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$0	0123456789ab
@@ -5807,8 +5807,8 @@ line\nline	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	line\nline
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\\\$1	\\0
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\	!
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	a\\	!
-0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	n
-0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	[0123456789ab][
+0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\n	!
+0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	[$0]\\[	!
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	$-1	!
 0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	é$0Ж	é0123456789abЖ
-0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	é
+0123456789ab	(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)(a)(b)	\\é	!

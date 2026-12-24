@@ -5,6 +5,7 @@ These come from testing BeakGraph-rs against the Java reference. The defect desc
 
 * **Base:** BeakGraph `master` at `6d58aa2` (0.20.0, format v6, stock Jena 6.2.0), Java 25,
   Maven 3.9, always offline (`mvn -o`).
+* **On `f26edcf` (2026-12-20)** `b` applies as it is; `c` has to be made again.
 * **Each patch is a `git diff` against `6d58aa2` and applies alone.** Every patch includes its JUnit
   test. Every patch was checked by `verify-patch.sh` (in this folder; its first argument a worktree of the
   reference), starting each time from a clean `6d58aa2` with `mvn -o -q clean`:
@@ -17,7 +18,7 @@ These come from testing BeakGraph-rs against the Java reference. The defect desc
 | `a-triple-pattern-five-variables.patch` | fix + test: a triple pattern binding more than four variables |
 | `b-rdf-withholds-file-paths.patch` | fix + test: the directory endpoint's `/rdf` gave out server file paths |
 | `c-one-literal-classification.patch` | fix + test: the writers and the reader classified some literals differently |
-| `d-describe-blank-node-graph.patch` | workaround + test: DESCRIBE in a graph named by a blank node |
+| `d-describe-blank-node-graph.patch` | workaround + test: DESCRIBE in a graph named by a blank node. No longer needed: the reference answers it since it is on stock Jena 6.4.0 |
 | `verify-patch.sh` | the script that ran the before/after checks |
 | `jena-describe-bnode-graph.md` | issue text for Jena (DESCRIBE) |
 | `jena-ntriples-control-chars.md` | issue text for Jena (IRI control characters) |

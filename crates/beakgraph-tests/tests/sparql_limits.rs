@@ -176,8 +176,8 @@ fn a_text_is_no_longer_than_a_term_may_be() {
     }
 }
 
-/// `REPLACE` is ours, for that and for how the reference reads what it puts
-/// in, which is Java's way (`testdata/java/replace.txt` has more).
+/// `REPLACE` is ours, for that and for how what it puts in is read, which is
+/// XPath's way and the reference's (`testdata/java/replace.txt` has more).
 #[test]
 fn replace_answers_as_the_reference_does() {
     let bg = store("replace", "@prefix : <http://e/> . :a :p \"abab\", \"abab\"@en, \"abab\"@en--ltr, 5, :i, \"abab\"^^:t .");
@@ -191,18 +191,26 @@ fn replace_answers_as_the_reference_does() {
     assert_eq!(of("'B', 'X', 'i'"), ["", "", "", "aXaX", "aXaX", "aXaX"]);
     assert_eq!(of("'(a)(b)', '$2$1'")[3..], ["baba", "baba", "baba"]);
     assert_eq!(of("'z', 'X'")[3..], ["abab", "abab", "abab"]);
-    // `$12` is the group 1 and a 2 where there is no twelfth; a backslash takes the next character as it is.
+    // `$12` is the group 1 and a 2 where there is no twelfth, and a group there is none of is nothing.
     assert_eq!(of("'(a)(b)', '$12'")[3..], ["a2a2", "a2a2", "a2a2"]);
-    assert_eq!(of("'(?<x>a)b', '<${x}>'")[3..], ["<a><a>", "<a><a>", "<a><a>"]);
+    assert_eq!(of("'b', '<$1>'")[3..], ["a<>a<>", "a<>a<>", "a<>a<>"]);
     assert_eq!(of("'b', '\\\\$1'")[3..], ["a$1a$1", "a$1a$1", "a$1a$1"]);
-    // A group there is none of, a `$` or a backslash with nothing after it: an error, where the pattern is found.
-    for wrong in ["'b', '$1'", "'b', '$'", "'b', '$x'", "'b', '${x}'", "'b', '\\\\'"] {
+    // With the flag `q` all of it stands for itself.
+    assert_eq!(of("'b', '$1\\\\', 'q'")[3..], ["a$1\\a$1\\", "a$1\\a$1\\", "a$1\\a$1\\"]);
+    // A `$` before no digit, a backslash before neither: an error, whether the pattern is found or not.
+    for wrong in ["'b', '$'", "'b', '$x'", "'(?<x>b)', '${x}'", "'b', '\\\\'", "'b', '\\\\n'", "'z', '$'"] {
         assert_eq!(of(wrong), [""; 6], "{wrong}");
     }
     assert_eq!(of("'z', '$1'")[3..], ["abab", "abab", "abab"]);
     // A pattern, a replacement or flags that are none: an error.
-    for wrong in ["'(', 'X'", "5, 'X'", "'b', 5", "'b', 'X', 'w'", "'b'@en, 'X'"] {
+    for wrong in ["CONCAT('(', ''), 'X'", "5, 'X'", "'b', 5", "'b', 'X', CONCAT('w', '')", "'b'@en, 'X'"] {
         assert_eq!(of(wrong), [""; 6], "{wrong}");
+    }
+    // Written in the query, a pattern or flags that are none are an error of the query, evaluated or not.
+    for wrong in ["REPLACE(?o, '(', 'X')", "REPLACE(?o, 'b', 'X', 'w')", "REGEX(?o, '[')", "false && REGEX(?o, 'b', 'w')"] {
+        let why =
+            answer(&bg, &format!("ASK {{ ?s :none ?o FILTER({wrong}) }}").replace(":none", "<http://e/none>"), &QueryOptions::default());
+        assert!(why.as_ref().is_err_and(|why| why.contains("of REGEX")), "{wrong}: {why:?}");
     }
     let tag = |f: &str| csv(&bg, &format!("SELECT ({f}(REPLACE('ab'@en--ltr, 'b', 'c')) AS ?x) {{}}"));
     assert_eq!((tag("LANG"), tag("LANGDIR"), tag("STR")), ("x\nen\n".into(), "x\nltr\n".into(), "x\nac\n".into()));

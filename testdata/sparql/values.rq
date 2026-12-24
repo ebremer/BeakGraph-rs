@@ -873,3 +873,317 @@ SELECT ?s (xsd:anyURI(?x) AS ?y) { ?s :l ?x } ORDER BY ?s
 ----
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (COUNT(DISTINCT xsd:anyURI(?x)) AS ?n) { ?s :l ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"a"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!""@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!!"a"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF("a"@en, 1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(""@en, 1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a"@en && true AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (""@en || false AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ((1/0) || "a"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE("a"@en, 1) && true AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!STRLANG("a","en") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!STRLANG("","en") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!SUBSTR("abc"@en, 5) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!UCASE("abc"@en) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!CONCAT("a"@en, "b"@en) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!REPLACE("a"@en, "a", "") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!STRLANGDIR("a","en","ltr") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!STRLANGDIR("","en","ltr") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!OBJECT(TRIPLE(:a,:p,"a"@en)) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!:a AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"x"^^:dt AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"2020-01-01"^^xsd:date AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"abc"^^xsd:integer AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"a"^^xsd:token AS ?r) {}
+----
+#known: an xsd:normalizedString is no xsd:string here; there it is one to some functions
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"a"^^xsd:normalizedString AS ?r) {}
+----
+#known: a literal of rdf:langString without a language is ill-typed, and no string; there one
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"a"^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString> AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER("a"@en) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(""@en) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(?x) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?v { ?s :l ?v FILTER(?v) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?v { ?s :l ?v FILTER(!?v) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?v { ?s :l ?v FILTER(!!?v) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (IF(?v, 1, 0) AS ?r) { ?s :l ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (!?v AS ?r) { ?s :l ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v } GROUP BY ?s HAVING(MIN(?v))
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v } GROUP BY ?s HAVING(STRLANG(STR(MIN(?v)), "en"))
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v OPTIONAL { ?s :v ?w FILTER(?v) } FILTER(BOUND(?w)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(UCASE(?v)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(COALESCE(?u, ?v)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(IF(true, ?v, 1)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(?v && STR(?v) != "a") }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" + "c" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("" + "" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a"@en + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a"@en + "b"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (1 + "a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" - "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" * "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" / "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (+"a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (-"a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (+("a"+"b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a"^^xsd:token + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a"^^xsd:normalizedString + "b"^^xsd:token AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" = "ab" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" != "ab" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" = "ab"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" = :ab AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" = 5 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" != 5 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" < "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" > "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" <= "ab" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" >= "a" + "c" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" < 5 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" < "b"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("\U0001F600" + "" < "\uFF5E" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" IN ("ab", 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" IN (1, "ab"@en) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("ab" IN ("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" NOT IN ("ab") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" IN ("a" + "c", "a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!("" + "") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF("a" + "b", 1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isLiteral("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRLEN("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CONCAT("a" + "b", "c") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer("1" + "2") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer("1" + "2") + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm("a" + "b", "ab") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, "a", 1) + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE("a", 1) + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(5) + STR(6) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (LANG("a"@en) + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (ABS("a" + "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("a" + "b" = "a" + "b" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("9" + "9" = 99 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v + "x" AS ?r) { ?s :l ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (STR(?v) + "x" AS ?r) { ?s :l ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(?v + "x" = "ax") }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(STR(?v) + "x" > "5") }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :l ?v FILTER(?v + ?v) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SUM(?x) AS ?r) { VALUES ?x { "a" "b" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (AVG(?x) AS ?r) { VALUES ?x { "a" "b" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (GROUP_CONCAT(?x + "-") AS ?r) { VALUES ?x { "a" "b" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" "b" "c" } } ORDER BY DESC(?x + "a")
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(*) AS ?n) ?y { VALUES ?x { "a" "b" } } GROUP BY (?x + "a" AS ?y)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x ?y { VALUES ?x { "a" "b" } VALUES ?y { "aa" "ba" } FILTER(?x + "a" = ?y) }

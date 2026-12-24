@@ -37,10 +37,11 @@ fn sources() -> Vec<PathBuf> {
     sources
 }
 
-/// A store built here from `source`, with the element index or without; `None`
-/// when the source is one the reference refuses.
-fn build(source: &Path, index: bool, n: usize) -> Option<BeakGraph> {
-    let dest = scratch(&format!("{n}-{index}.h5"));
+/// A store built here from `source`, with the element index or without, in a
+/// file of the `test`'s own: they run at once. `None` when the source is one
+/// the reference refuses.
+fn build(test: &str, source: &Path, index: bool, n: usize) -> Option<BeakGraph> {
+    let dest = scratch(&format!("{test}-{n}-{index}.h5"));
     convert_with(&[source], None, &dest, None, &{
         let mut o = with_sequences();
         o.sequence_index = index;
@@ -54,7 +55,7 @@ fn build(source: &Path, index: bool, n: usize) -> Option<BeakGraph> {
 fn a_sequence_is_found_by_its_elements_ids() {
     let mut checked = 0;
     for (n, source) in sources().iter().enumerate() {
-        let Some(bg) = build(source, false, n) else { continue };
+        let Some(bg) = build("found", source, false, n) else { continue };
         let d = bg.dictionary();
         let first = d.first_sequence_id();
         let all: Vec<(u64, Vec<u64>, Term)> =
@@ -93,8 +94,8 @@ fn a_sequence_is_found_by_its_elements_ids() {
 fn the_element_index_is_the_transpose_of_the_sequences() {
     let mut indexed = 0;
     for (n, source) in sources().iter().enumerate() {
-        let Some(with) = build(source, true, n) else { continue };
-        let without = build(source, false, n).unwrap();
+        let Some(with) = build("transpose", source, true, n) else { continue };
+        let without = build("transpose", source, false, n).unwrap();
         let d = with.dictionary();
         assert!(!without.dictionary().has_sequence_index());
         let all: Vec<Vec<u64>> = (d.first_sequence_id()..=d.num_objects()).map(|id| d.sequence_ids(id).unwrap().unwrap()).collect();
@@ -114,7 +115,7 @@ fn the_element_index_is_the_transpose_of_the_sequences() {
         // The same dataset as without the index.
         let quads = |bg: &BeakGraph| bg.quads_matching(None, None, None, None).unwrap().collect::<beakgraph::Result<Vec<_>>>().unwrap();
         assert_eq!(quads(&with), quads(&without));
-        let verdict = verify(&scratch(&format!("{n}-true.h5")), true);
+        let verdict = verify(&scratch(&format!("transpose-{n}-true.h5")), true);
         assert!(verdict.ok(), "{}: {:?}", source.display(), verdict.problems);
         indexed += 1;
     }

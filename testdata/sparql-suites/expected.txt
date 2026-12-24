@@ -23,6 +23,9 @@ sparql11/csv-tsv-res#csv04                                   FAIL   SAME       #
 
 # Jena's ways, followed here where the suites differ.
 sparql11/cast#cast-bool                                      FAIL   SAME       # a cast to the datatype a literal has is the literal itself, as in Jena: "0"^^xsd:boolean stays "0", where the suite wants "false"
+sparql11/functions#plus-1-corrected                          FAIL   SAME       # + of two strings joins them, an operator SPARQL 1.1 §17.3.1 lets be added where there is a type error
+sparql11/functions#plus-2-corrected                          FAIL   SAME       # + of two strings joins them, an operator SPARQL 1.1 §17.3.1 lets be added where there is a type error
+sparql12/expression#not-not                                  FAIL   SAME       # a language-tagged string has the effective boolean value SPARQL 1.1 §17.2.2 gives it; an error in the draft of SPARQL 1.2
 
 # A Turtle collection is one RDF-array sequence (format v7, SPEC §7.6b), as the v7 reference's parser reads it,
 # and so is a query's ( ... ), a sequence pattern (SPARQL-array): basic#list-1 to list-4 pass so, as the
@@ -32,12 +35,9 @@ sparql11/construct#constructlist                             ARRAY  SAME       #
 # Jena's ways, where ours are the suites'. The reference's answers differ; each is in TODO.md, "Defects found in
 # the reference", or is a value written another way.
 sparql11/aggregates#agg-multiple-having                      PASS   DIFF       # Jena applies the first of two HAVING conditions only
-sparql11/functions#plus-1-corrected                          PASS   DIFF       # + of two strings concatenates them in Jena
-sparql11/functions#plus-2-corrected                          PASS   DIFF       # + of two strings concatenates them in Jena
 sparql11/functions#minutes                                   PASS   DIFF       # Jena keeps the digits the dateTime has: "02"^^xsd:integer
 sparql11/functions#hours                                     PASS   DIFF       # Jena keeps the digits the dateTime has: "01"^^xsd:integer
 sparql11/functions#month                                     PASS   DIFF       # Jena keeps the digits the dateTime has: "06"^^xsd:integer
 sparql11/functions#day                                       PASS   DIFF       # Jena keeps the digits the dateTime has: "01"^^xsd:integer
 sparql11/functions#seconds                                   VALUE  DIFF       # Jena keeps the digits the dateTime has: "01"^^xsd:decimal
-sparql12/expression#not-not                                  PASS   DIFF       # Jena gives a language-tagged string an effective boolean value, an error in SPARQL 1.2
 sparql11/functions#bnode01                                   PASS   DIFF       # Jena gives BNODE(str) a new node in each expression of a solution (E_BNode keys on the binding object, another for each)

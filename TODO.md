@@ -24,7 +24,7 @@ its `-verify -deep`.
   reference's endpoint. The store plans as the reference does: counts, groups and `DISTINCT` read
   off the index, numeric range filters read as ranges of ids, each pattern's triples joined by index
   lookups in the order its counts favour. The W3C SPARQL 1.0, 1.1 and 1.2 query suites run over
-  stores built here, 1,081 of 1,090 tests passing, and the reference endpoint answers 592 of their 602
+  stores built here, 1,079 of 1,090 tests passing, and the reference endpoint answers 595 of their 602
   queries as we do, every other one explained (`testdata/sparql-suites/expected.txt`): spareval's
   semantics are brought to SPARQL's where they differ (`GRAPH` scoping, zero-length paths, `BNODE`,
   `GROUP_CONCAT`, seven parser verdicts), and stored terms kept where Jena keeps them (`MIN`, `MAX`,
@@ -922,7 +922,8 @@ cannot be found.
       `expected.txt`, where ours is the suites' answer and the reference's is not, or is written
       otherwise; it fails none. Of the suites' queries but the CSV tests the reference answers 586 of
       598 as they say, ours 593 of 602. Recorded again on 2026-12-14 with the v7 reference (before, with
-      a v6 build on Jena 6.2.0, which could not read the four datasets with a sequence))
+      a v6 build on Jena 6.2.0, which could not read the four datasets with a sequence). Since 2026-12-24 three
+      of the ten are answered as the reference does, against the suites, which 590 of ours pass)
 
 ## Phase 14 - Statistics and spatial (SPEC §10)
 
@@ -1289,7 +1290,14 @@ cannot be found.
       with a `DISTINCT` or `OFFSET` at the top; `prokn/lincs_kinase_perturbations` (16 s; 2.2 s
       since a block cut by a cross product, the answer's order free, runs each part once, hash-joined -
       it looked its 248,928 compounds up again for each of 68 perturbations, 2026-12-15).
-- [ ] Build and test on Linux, macOS, Windows; a `wasm32` build of the read path
+- [x] Build and test on Linux and Windows. 2026-12-24: the checks run on Linux (WSL), and the whole suite was run
+      on Windows for the first time: 490 passed and 6 failed. Answers an endpoint gave before it had the whole
+      request were lost there (below); a test wrote to a store that was still mapped, one gave a client too little
+      time under load, and two wrote the same file at once (`tests/sequences.rs`, seen only when run again). Of the
+      final tree 499 pass there and none fails, 503 on Linux
+- [ ] Build and test on macOS, for which there is no machine here; a `wasm32` build of the read path. Tried
+      2026-12-24 for `wasm32-wasip2`: it stops in Multara, whose `multara-io` has no files there (`FileSource`,
+      `Folder`), which `multara-hdf5` and `multara-zarr` name whatever the target
 
 ## Phase 17 - Documentation and release
 
@@ -1484,14 +1492,28 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       parts of a second of what one duration is of another, and has no value for a float. How a duration is
       spelled matters to it: it has `"P1Y2D"^^xsd:duration` greater than its own `P0Y0D`, and undecided against
       `PT0S`, as here
-- [ ] `"a" + "b"` of two strings is `"ab"` there and has no value here. SPARQL 1.1 has no such `+`. Found
-      2026-12-24, the same before
-- [ ] The effective boolean value of a string with a language, `FILTER("a"@en)` and `!"a"@en`, is an error here
+- [x] `"a" + "b"` of two strings is `"ab"` there and has no value here. SPARQL 1.1 has no such `+`. Found
+      2026-12-24, the same before. 2026-12-24: decided, `"ab"`, as there: SPARQL 1.1 §17.3.1 lets an
+      implementation add an operator where there would be a type error. What is compared with it, `IN` and a
+      condition too (`sparql/wide.rs`, `joins`; `sparql/numeric.rs`, `joined`). Two tests of the W3C's suite,
+      `plus-1-corrected` and `plus-2-corrected`, want no value, and passed before
+- [x] The effective boolean value of a string with a language, `FILTER("a"@en)` and `!"a"@en`, is an error here
       and that of the string there. SPARQL 1.1 §17.2.2 means the string: a plain literal had a language or not.
-      Found 2026-12-24, the same before
-- [ ] A pattern of `REGEX` or `REPLACE` that is none, `"("`, written in the query, is HTTP 400 there, and an
+      Found 2026-12-24, the same before. 2026-12-24: that of the string, for a constant, a stored value and what
+      a function gives, in a filter, `!`, `&&`, `||`, `IF`, `HAVING` and an `OPTIONAL`'s condition
+      (`sparql/wide.rs`, `Rewriter::condition`). 104 expressions of these two were asked of the reference, and
+      102 are answered as it answers; the two others are a literal of `rdf:langString` without a language and an
+      `xsd:normalizedString`, strings to it and none here. The draft of SPARQL 1.2 (§17.2.3, 2026-12-22) makes
+      it an error, and so wants a test of its suite, `not-not`, which passed before
+- [x] A pattern of `REGEX` or `REPLACE` that is none, `"("`, written in the query, is HTTP 400 there, and an
       error of the expression here, as the function has it: no value, a filter's row left out. Found 2026-12-24,
-      the same before
+      the same before. 2026-12-24: decided, HTTP 400 for a pattern or flags written in the query, evaluated or
+      not, so that a slip is told (`sparql/steps.rs`, `check`). One that is stored or computed is an error of
+      the expression, as before; the reference refuses a query for one it computes from constants, too
+- [x] The reference's `REPLACE` reads its replacement as XPath says, since Jena 6.4.0. Found 2026-12-24, asking a
+      new jar. 2026-12-24: so does ours (`sparql/steps.rs`, `read`): a group there is none of is nothing, not an
+      error; a `\` before anything but `\` and `$` is an error, and so is `${name}`, whether something matches or
+      not; with the flag `q` the replacement stands for itself
 
 **One request ends or stops the server**
 
@@ -1720,10 +1742,50 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [x] `the_reference_answers_as_ours_does`, with `BEAKGRAPH_REF_JAR` set, fails on such a disk at the first
       `ETag`: `cp -p` keeps whole seconds there, and the tags are made of the times. Found 2026-12-24, and the
       copy's times taken for ours since
-- [ ] It fails there too with the jar at hand, of 2026-12-18 11:31: that types HDF files `application/x-hdf5`,
+- [x] It fails there too with the jar at hand, of 2026-12-18 11:31: that types HDF files `application/x-hdf5`,
       as the reference did until its `f26edcf` two days later. With the three classes of that commit put in a
       copy of the jar it passes. A new jar is of a reference on stock Jena 6.4.0: every recorded answer is to be
-      asked of it again. Found 2026-12-24
+      asked of it again. Found 2026-12-24. 2026-12-24: a jar built of a copy of `f26edcf`, and all of it asked
+      again: the test passes, and of the 1,284 answers to the queries of `testdata/sparql` 13 are others - three
+      of `REPLACE` (above), one `DESCRIBE` that no longer fails, and nine of a sequence in a triple term, which
+      it now refuses ("Defects found in the reference"). The same as before: the 602 answers to the W3C suites'
+      queries, with rdf-array on and off, the 155 graph answers and the 8 of pretty Turtle, byte for byte, the
+      order of the 217,470 pairs of literals, the list of functions, the 10,470 patterns, what becomes of the
+      3,628 documents of the syntax suites, with rdf-array on and off, and of the 489 probes. 15 stores of
+      `testdata/` built again hold the same statements, seven of them byte for byte, the others but for the
+      format's version (6 without a sequence, where the older jar wrote 7), the strings' zstd frames and the
+      numbers of VoID's blank nodes
+- [x] A client on Windows can lose the answer to a request it has not sent the end of - 400, 408, 413, 431: the
+      connection was closed with bytes unread or still to come, which resets it, and Windows then drops what
+      the client has not read. Found 2026-12-24, by the first run of the tests on Windows. 2026-12-24: the answer
+      is ended, and the client heard for up to a second more, before the connection is closed (`endpoint/http.rs`,
+      `let_go`; RFC 9112 §9.6)
+- [x] The same of the 503 of an endpoint with as many connections as it serves at once: it is written where
+      connections are accepted, which cannot wait for a client. Found 2026-12-24, by the code. 2026-12-24: what
+      the client sends is heard on a small thread of its own, for up to a second, by no more than 64 at once; one
+      more is closed as before (`endpoint/http.rs`, `turn_away`)
+- [x] With rdf-array on, a filter loses rows whose variable an empty slot left unbound and a later pattern binds. Of
+      `:x :p ( 1 undef 3 ) ; :w 5`, `?s :p (?a ?b ?c) . ?s :w ?b` gives the row with `?b` 5, and none with
+      `FILTER(?b = 5)`, `FILTER(BOUND(?b))`, `FILTER(?b > ?c)` or `FILTER(COALESCE(?b, 0) = 5)`; the same after
+      `UNNEST(?l AS ?m AT ?i) ?t :w ?m`. The filter is applied where the sequence pattern ends, not after the
+      group. The reference on stock Jena 6.4.0 gives the rows. Found 2026-12-24 (seen first on 2026-12-18, and
+      not written down here). 2026-12-24: a filter that reads such a variable, where another part of the group
+      binds it too, waits for the whole group (`reorder.rs`, `bound_late`); any other is applied as early as before
+- [x] With rdf-array on, `VALUES ?m { 3 } ?s :p ?l UNNEST(?l AS ?m AT ?i)`, whose variable has a value already, is
+      refused as a syntax error; the reference gives the elements that are 3. Found 2026-12-24. 2026-12-24: it is
+      joined with the value, an empty slot with any. One the parser took was wrong as well:
+      `?s :p ?l UNNEST(?l AS ?m) ?s :w 3 . VALUES ?m { 1 3 }` gave members that are neither. 18,000 random groups
+      of sequence patterns, `UNNEST`, `OPTIONAL`, `UNION`, `MINUS`, `EXISTS`, `VALUES` and filters were asked here
+      and of the reference; ten answers are others, one right here, and nine by the two items below
+- [ ] A filter that equates a variable with an IRI or a string gives rows that are none where an `OPTIONAL` or one
+      side of a `UNION` has bound the variable to something else. Of `:y :w 3 ; :q :z . :x :w 5`,
+      `?b :w 3 OPTIONAL { ?b :q ?t } ?t :w ?a FILTER(?t = :x)` gives a row with `?t` `:x`, and there is none. The
+      planner sets the term in the triples and binds the variable to it after them, whatever the row has for it
+      (`reorder.rs`, `chain` and `order`: `outer` holds only what every row binds). Found 2026-12-24
+- [ ] `VALUES ?b { UNDEF 5 } ?b :w ?a FILTER(BOUND(?b))` gives no row, and by the definition one for each `:w`: the
+      filter is applied after the `VALUES`, where `?b` may have no value yet. Written after the triple the `VALUES`
+      loses none. The reference gives none for this one either, so decide: the definition's answer, or the
+      reference's. Found 2026-12-24
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
@@ -1925,24 +1987,29 @@ the first, a format v9 whose order puts these kinds on a timeline.
       one that is not: a document nested deeper than a few thousand arrays overflows the stack of the
       thread Jena parses on (`StackOverflowError` at 5,000, not at 1,100); here the processor runs on
       a stack of its own and takes 20,000.
-- [ ] **SPARQL: `DESCRIBE` fails on a resource with statements in a graph named by a blank node.**
+- [x] **SPARQL: `DESCRIBE` fails on a resource with statements in a graph named by a blank node.**
       Jena's `DescribeBNodeClosure` takes each graph's name as a URI (`getURI()`), which is null for a
       blank node, and asks the dataset for the graph named null: `ARQException: null for graph name`,
       HTTP 500. *Here:* the resource is described in that graph too. *For Jena:* the handler would
-      take the graph by its node.
+      take the graph by its node. *Fixed in the reference* on stock Jena 6.4.0, which has a handler of its own
+      (`GraphAnswers`; 2026-12-24).
+- [ ] **SPARQL-array: a sequence in a triple term fails where it is written or ordered.** On stock Jena 6.4.0
+      `STR(TRIPLE(:a, :t, SEQ(1)))` is HTTP 400, `Unknown node type`, and so are `ORDER BY`, `MIN` and `MAX` of
+      such terms, `Compare: ...`; the reference on Jena's `rdf-array` fork answered them, and does so here. An
+      error of the expression would be SPARQL's, and no reason to refuse the query. Found 2026-12-24.
 - [x] **SPARQL: a triple pattern with more than four variables fails.** A nested triple-term pattern,
       `?r ex:says <<( ?s ex:says <<( ?a ?b ?c )>> )>>`, binds five in one pattern; the main line's
       `BindingNodeId` holds four (`IllegalStateException`, HTTP 500). *Fixed in the v7 reference*, which
       answers it as we do (`testdata/sparql/sq.rq`, 2026-12-14).
-- [ ] **SPARQL: where Jena 6.3.0 does not answer as the W3C suites say** (`testdata/sparql-suites/expected.txt`;
-      ours do). `HAVING (COUNT(*) > 1) (COUNT(*) < 3)` applies the first condition only
-      (`agg-multiple-having`). `!!"a"@en` is `true`, where a language-tagged string has no effective
-      boolean value (`not-not`). (Jena 6.2.0 also made a triple term with a literal or a triple term as its
-      subject in `TRIPLE()`, and refused a `VALUES` variable in the `SELECT` of a grouped query: the v7
-      reference, on Jena 6.3.0, does neither.) `"1" + "2"` is `"12"` (ARQ's string `+`,
-      `plus-2-corrected`). `MINUTES`, `HOURS`, `DAY`, `MONTH`, `SECONDS` keep the digits the dateTime
-      has, `"02"^^xsd:integer` - the right value, not the canonical form. *For Jena:* each a test of
-      rdf-tests to run.
+- [ ] **SPARQL: where Jena does not answer as the W3C suites say** (`testdata/sparql-suites/expected.txt`; 6.3.0
+      and 6.4.0). `HAVING (COUNT(*) > 1) (COUNT(*) < 3)` applies the first condition only
+      (`agg-multiple-having`; ours both). `MINUTES`, `HOURS`, `DAY`, `MONTH`, `SECONDS` keep the digits the
+      dateTime has, `"02"^^xsd:integer` - the right value, not the canonical form (ours `2`). Two more are ways of
+      its own, taken here too since 2026-12-24: `"1" + "2"` is `"12"` (ARQ's string `+`, `plus-1-corrected` and
+      `plus-2-corrected`), and `!!"a"@en` is `true` (`not-not`, after the draft of SPARQL 1.2). (Jena 6.2.0 also
+      made a triple term with a literal or a triple term as its subject in `TRIPLE()`, and refused a `VALUES`
+      variable in the `SELECT` of a grouped query: 6.3.0 does neither.) *For Jena:* each a test of rdf-tests to
+      run.
 - [ ] **The directory endpoint's `/rdf` tells every client where the server keeps its files.** The
       metadata model links each resource to its file with `owl:sameAs <file:///C:/...>`, and the servlet
       withholds those - "server-local URIs must never leave the server" - but `/rdf` serves the same model

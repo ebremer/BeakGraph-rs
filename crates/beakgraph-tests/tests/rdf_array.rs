@@ -306,6 +306,80 @@ mod sparql {
         assert!(!e.contains("rdf-array"), "{e}");
     }
 
+    /// The rows of each group over `SLOTS`, as the reference gives them: the values of its
+    /// variables in alphabetical order, `-` for none, the prefix left out.
+    fn holds(name: &str, groups: &[(&str, &[&str])]) {
+        const SLOTS: &str = "@prefix : <http://ex/> .\n:x :p ( 1 undef 3 ) ; :w 5 .\n:y :p ( 5 3 ) ; :w 3 .\n:z :w 2 .\n";
+        let dir = scratch(name);
+        let (source, dest) = (source(&dir, "slots.ttl", SLOTS), dir.join("slots.h5"));
+        convert_with(&[&source], None, &dest, None, &with_sequences()).unwrap();
+        let bg = BeakGraph::open(&dest).unwrap().with_rdf_array(true);
+        for (group, expected) in groups {
+            let mut variables: Vec<&str> = group.split('?').skip(1).map(|v| &v[..1]).filter(|v| *v != "l").collect();
+            variables.sort_unstable();
+            variables.dedup();
+            let head: String = variables.iter().map(|v| format!("?{v} ")).collect();
+            let answer = tsv(&bg, &format!("PREFIX : <http://ex/> SELECT {head}{{ {group} }}"));
+            let value = |v: &str| if v.is_empty() { "-".into() } else { v.replace("<http://ex/", "").replace('>', "") };
+            let mut rows: Vec<String> =
+                answer.lines().skip(1).map(|row| row.split('\t').map(value).collect::<Vec<_>>().join(" ")).collect();
+            rows.sort_unstable();
+            assert_eq!(rows, *expected, "{group}");
+        }
+        drop(bg);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_filter_reads_what_the_group_binds_where_a_sequence_has_an_empty_slot() {
+        holds(
+            "slot-filters",
+            &[
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(?b = 5)", &["1 5 3 x"]),
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(BOUND(?b))", &["1 5 3 x"]),
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(?b > ?c)", &["1 5 3 x"]),
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(COALESCE(?b, 0) = 5)", &["1 5 3 x"]),
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(?a = 1 && ?b = 5)", &["1 5 3 x"]),
+                ("?s :p ( ?a ?b ?c ) . ?s :w ?b FILTER(!BOUND(?b))", &[]),
+                ("?s :p ( ?a ?b ?c ) FILTER(!BOUND(?b))", &["1 - 3 x"]),
+                ("?s :p ( ?a ?b ?c ) OPTIONAL { ?s :w ?b } FILTER(?b = 5)", &["1 5 3 x"]),
+                ("?s :p ( ... ?b ) . { ?t :w ?b } UNION { ?t :p ( ?b ... ) } FILTER(?b = 3)", &["3 x y", "3 y y"]),
+                ("?s :p ?l UNNEST(?l AS ?m AT ?i) ?t :w ?m FILTER(?m = 5)", &["1 5 y x", "2 5 x x"]),
+                ("?s :p ?l UNNEST(?l AS ?m AT ?i) ?t :w ?m FILTER(BOUND(?m) && ?i = 2)", &["2 2 x z", "2 3 x y", "2 3 y y", "2 5 x x"]),
+                // A group that is run for each row of what is before it reads that row's values.
+                ("?t :w ?m { ?s :p ( ?a ?m ?c ) FILTER(BOUND(?m)) }", &["1 3 2 x z", "1 3 3 x y", "1 3 5 x x"]),
+            ],
+        );
+    }
+
+    #[test]
+    fn an_unnest_joins_with_the_value_its_variable_has() {
+        holds(
+            "unnest-joins",
+            &[
+                ("VALUES ?m { 3 } ?s :p ?l UNNEST(?l AS ?m AT ?i)", &["2 3 x", "2 3 y", "3 3 x"]),
+                ("VALUES ?i { 2 } ?s :p ?l UNNEST(?l AS ?m AT ?i)", &["2 - x", "2 3 y"]),
+                ("?t :w ?m . ?s :p ?l UNNEST(?l AS ?m AT ?i)", &["1 5 y x", "2 2 x z", "2 3 x y", "2 3 y y", "2 5 x x", "3 3 x y"]),
+                // The value comes from what is written after it too, which may be run first.
+                ("?s :p ?l UNNEST(?l AS ?m) VALUES ?m { 5 1 }", &["1 x", "1 x", "5 x", "5 y"]),
+                ("?s :p ?l UNNEST(?l AS ?m) ?s :w 3 . VALUES ?m { 1 3 }", &["3 y"]),
+                (
+                    "?s :p ?l UNNEST(?l AS ?m) UNNEST(?l AS ?m AT ?i)",
+                    &["1 1 x", "1 1 x", "1 5 y", "2 - x", "2 1 x", "2 3 x", "2 3 y", "3 3 x", "3 3 x"],
+                ),
+                // The member and its position under one name: where they are the same.
+                ("?s :p ?l UNNEST(?l AS ?m AT ?m)", &["1 x", "2 x", "3 x"]),
+                ("?s :w ?m . ?s :p ?l UNNEST(?l AS ?m AT ?m)", &[]),
+                // In a group of its own, an OPTIONAL, an EXISTS and a MINUS.
+                ("?s :w ?m { ?s :p ?l UNNEST(?l AS ?m) }", &["3 y", "5 x"]),
+                ("?s :w ?m OPTIONAL { ?s :p ?l UNNEST(?l AS ?m AT ?i) }", &["- 2 z", "2 3 y", "2 5 x"]),
+                ("?s :w ?m FILTER EXISTS { ?s :p ?l UNNEST(?l AS ?m) }", &["3 y", "5 x"]),
+                ("?s :w ?m FILTER NOT EXISTS { ?t :p ?l UNNEST(?l AS ?i AT ?m) }", &["- 5 x -"]),
+                ("?s :w ?m MINUS { ?s :p ?l UNNEST(?l AS ?m) }", &["2 z"]),
+            ],
+        );
+    }
+
     #[test]
     fn the_sequences_of_a_store_are_read_either_way() {
         let off = BeakGraph::open(testdata("rich/rich.h5")).unwrap();

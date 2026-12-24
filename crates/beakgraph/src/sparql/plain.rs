@@ -22,7 +22,7 @@ pub(crate) fn evaluate<'a, R>(
     let _watching = limits::within(cancel);
     then(
         crate::remote::caught(|| {
-            let replaces = steps::query(&mut query);
+            let replaces = steps::query(&mut query)?;
             let evaluator = QueryEvaluator::new().with_cancellation_token(cancel.token());
             let evaluator = if replaces { steps::with_functions(evaluator) } else { evaluator };
             evaluator.prepare(&query).execute(Counted(dataset)).map_err(query_error)

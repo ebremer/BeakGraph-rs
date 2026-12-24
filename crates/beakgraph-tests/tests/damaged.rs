@@ -132,6 +132,8 @@ fn the_columns_of_the_element_index_agree() {
     };
     let bg = BeakGraph::open(&store).unwrap();
     assert_eq!(bg.dictionary().sequences_holding(x(&bg)).unwrap().unwrap().len(), 2);
+    // Windows lets no one write to a file that is mapped.
+    drop(bg);
     // A start past the sequences there are, and one before the start before it.
     change(&store, &key, |starts| {
         *starts.last_mut().unwrap() += 1;
@@ -142,6 +144,7 @@ fn the_columns_of_the_element_index_agree() {
     let failed = (1..=d.num_objects()).filter(|&e| d.sequences_holding(e).is_err()).count();
     assert_eq!(failed, 2);
     assert!((1..=d.num_objects()).filter_map(|e| d.sequences_holding(e).err()).all(|e| e.to_string().contains("the element index has")));
+    drop(bg);
     let entries = std::fs::read(store.join("zarr.json")).unwrap();
     let entries: Value = serde_json::from_slice(&entries).unwrap();
     let entries = entries["consolidated_metadata"]["metadata"][&key]["attributes"]["numEntries"].as_u64().unwrap();

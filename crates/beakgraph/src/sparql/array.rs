@@ -13,7 +13,9 @@
 //!   sees their variables in scope; [`finish`] takes the markers out and joins
 //!   the pattern's matches in, a reserved predicate the dataset answers;
 //! - `UNNEST(e AS ?x AT ?i)` becomes `BIND(e AS ?u)` and a `LATERAL` group
-//!   whose one triple, on a reserved predicate, gives the members;
+//!   whose one triple, on a reserved predicate, gives the members, and whose
+//!   marker triples name what they are bound to, which may have a value
+//!   already: the members are then joined with it;
 //! - `SEQ(...)`, `SEQLEN`, `isSEQ`, `s[i]`, `s[m...n]` and `x IN s` become calls
 //!   of the functions of [`super::seq`];
 //! - a sequence in a `CONSTRUCT` template becomes a variable the `WHERE`
@@ -36,6 +38,9 @@ use crate::{Error, Result};
 
 /// The prefix of the variables a translation adds; no result shows them.
 pub(super) const INTERNAL: &str = "__bg_";
+/// The markers of what an `UNNEST` binds, in [`seq::NS`].
+const MEMBER: &str = "member";
+const POSITION: &str = "position";
 
 // ---------------------------------------------------------------------------
 // Tokens
@@ -682,9 +687,9 @@ impl Translator {
         self.changed = true;
         let n = self.fresh();
         let (u, m) = (format!("?{INTERNAL}u{n}"), format!("?{INTERNAL}m{n}"));
-        let mut inner = format!("{u} <{}> {m} . BIND ( {} AS {member} )", seq::UNNEST, call(seq::GET, &[m.clone(), "1".into()]));
+        let mut inner = format!("{u} <{}> {m} . {m} <{}{MEMBER}> {member}", seq::UNNEST, seq::NS);
         if let Some(at) = at {
-            inner.push_str(&format!(" BIND ( {} AS {at} )", call(seq::GET, &[m, "2".into()])));
+            inner.push_str(&format!(" . {m} <{}{POSITION}> {at}", seq::NS));
         }
         Ok(format!("BIND ( {e} AS {u} ) LATERAL {{ {inner} }}"))
     }
@@ -1304,7 +1309,8 @@ impl Translator {
 /// when `sequences` (the store holds some, or the query makes them). Returns
 /// the patterns, by the number their reserved predicate carries.
 pub(super) fn finish(query: &mut Query, sequences: bool) -> Result<Vec<Pattern>> {
-    let mut f = Finisher { patterns: Vec::new(), wrap: sequences, copies: walk::Copies::of_a_query() };
+    let bound = walk::bindings(walk::pattern_of(query));
+    let mut f = Finisher { patterns: Vec::new(), wrap: sequences, copies: walk::Copies::of_a_query(), bound };
     match query {
         Query::Select { pattern, .. } | Query::Ask { pattern, .. } | Query::Describe { pattern, .. } => f.pattern(pattern)?,
         Query::Construct { template, pattern, .. } => {
@@ -1396,6 +1402,11 @@ pub(super) fn is_marker(t: &TriplePattern) -> bool {
         if n.as_str().starts_with(seq::NS) && n.as_str() != seq::UNNEST && !n.as_str().starts_with(seq::MATCH))
 }
 
+/// The triple that gives an `UNNEST`'s members.
+fn is_unnest(t: &TriplePattern) -> bool {
+    matches!(&t.predicate, NamedNodePattern::NamedNode(n) if n.as_str() == seq::UNNEST)
+}
+
 fn is_internal(v: &Variable) -> bool {
     v.as_str().starts_with(INTERNAL)
 }
@@ -1404,6 +1415,8 @@ struct Finisher {
     patterns: Vec<Pattern>,
     wrap: bool,
     copies: walk::Copies,
+    /// How many places in the query bind each variable.
+    bound: HashMap<Variable, usize>,
 }
 
 /// A marker element, before it is resolved.
@@ -1418,7 +1431,9 @@ impl Finisher {
     fn pattern(&mut self, p: &mut GraphPattern) -> Result<()> {
         match p {
             GraphPattern::Bgp { patterns } => {
-                if patterns.iter().any(is_marker) {
+                if patterns.iter().any(is_unnest) {
+                    *p = self.unnest(patterns)?;
+                } else if patterns.iter().any(is_marker) {
                     *p = self.bgp(std::mem::take(patterns))?;
                 }
             }
@@ -1600,6 +1615,52 @@ impl Finisher {
             any = pairs;
         }
         Ok(any.pop().unwrap_or_else(|| Expression::Literal(ox::Literal::from(false))))
+    }
+
+    /// An `UNNEST`'s pattern: a row for each member, what its markers name bound to
+    /// the member - an empty slot leaves it unbound - and to its position. A `BIND`
+    /// sets its variable whatever it has, and the row the pattern is evaluated for,
+    /// from either side of a join or from around an `EXISTS`, may have a value for
+    /// one that is bound elsewhere too: a projection around it joins with that value,
+    /// as every pattern does.
+    fn unnest(&self, patterns: &[TriplePattern]) -> Result<GraphPattern> {
+        let (mut members, mut named) = (None, [None, None]);
+        for t in patterns {
+            let (NamedNodePattern::NamedNode(p), TermPattern::Variable(v)) = (&t.predicate, &t.object) else { return Err(marker_error()) };
+            match p.as_str().strip_prefix(seq::NS) {
+                Some(MEMBER) => named[0] = Some(v.clone()),
+                Some(POSITION) => named[1] = Some(v.clone()),
+                _ => members = Some((t, v)),
+            }
+        }
+        let Some((triple, row)) = members else { return Err(marker_error()) };
+        let TermPattern::Variable(sequence) = &triple.subject else { return Err(marker_error()) };
+        let bind = |inner: GraphPattern, place: usize, variable: &Variable| GraphPattern::Extend {
+            inner: Box::new(inner),
+            variable: variable.clone(),
+            expression: Expression::FunctionCall(
+                Function::Custom(ox::NamedNode::new_unchecked(seq::GET)),
+                vec![Expression::Variable(row.clone()), Expression::Literal(ox::Literal::from(place as i64 + 1))],
+            ),
+        };
+        let project = |inner: GraphPattern, variables: Vec<Variable>| GraphPattern::Project { inner: Box::new(inner), variables };
+        let all = GraphPattern::Bgp { patterns: vec![triple.clone()] };
+        let [Some(member), position] = named else { return Err(marker_error()) };
+        // The member and the position under one name: the rows where they are the same.
+        if position.as_ref() == Some(&member) {
+            let members = project(bind(all, 0, &member), vec![sequence.clone(), row.clone(), member.clone()]);
+            let positions = project(bind(GraphPattern::default(), 1, &member), vec![row.clone(), member]);
+            return Ok(GraphPattern::Lateral { left: Box::new(members), right: Box::new(positions) });
+        }
+        let elsewhere = [Some(&member), position.as_ref()].into_iter().flatten().any(|v| self.bound.get(v).is_some_and(|n| *n > 1));
+        let mut bound = bind(all, 0, &member);
+        if let Some(position) = &position {
+            bound = bind(bound, 1, position);
+        }
+        if !elsewhere {
+            return Ok(bound);
+        }
+        Ok(project(bound, [Some(sequence.clone()), Some(member), position].into_iter().flatten().collect()))
     }
 
     /// A basic graph pattern with markers: its triples, joined with each of

@@ -78,32 +78,39 @@ impl Pattern {
     /// `m`, `s`, `x` or `q`. One the engine cannot take, though it is a
     /// pattern, ends the query.
     pub(super) fn new(pattern: &str, flags: &str) -> Option<Pattern> {
-        let (pattern, flags) = read(pattern, flags)?;
+        match Pattern::compiled(pattern, flags) {
+            Ok(compiled) => compiled,
+            Err(why) => {
+                crate::remote::stop(Error::Query(format!("a pattern of REGEX or REPLACE is not supported: {why}")));
+                None
+            }
+        }
+    }
+
+    /// `pattern` with `flags`: `Ok(None)` where it is none, `Err`, which says why, where the engine cannot take it.
+    fn compiled(pattern: &str, flags: &str) -> Result<Option<Pattern>, String> {
+        let Some((pattern, flags)) = read(pattern, flags) else { return Ok(None) };
         if pattern.fancy {
             let mut builder = fancy_regex::RegexBuilder::new(&pattern.text);
             builder.case_insensitive(flags.contains('i')).multi_line(flags.contains('m')).dot_matches_new_line(flags.contains('s'));
             builder.delegate_size_limit(SIZE).max_prog_size(SIZE).backtrack_limit(TRIES);
             return match builder.build() {
-                Ok(r) => Some(Pattern::Fancy(r)),
+                Ok(r) => Ok(Some(Pattern::Fancy(r))),
                 Err(e) => {
                     use fancy_regex::{Error as Refusal, ParseError};
                     if let Refusal::CompileError(_)
                     | Refusal::ParseError(_, ParseError::TargetNotRepeatable | ParseError::RecursionExceeded) = e
                     {
-                        refused(&e);
+                        return Err(e.to_string());
                     }
-                    None
+                    Ok(None)
                 }
             };
         }
         match plain(&pattern.text, &flags) {
-            Ok(r) => Some(Pattern::Plain(r)),
-            Err(e) => {
-                if matches!(e, regex::Error::CompiledTooBig(_)) {
-                    refused(&e);
-                }
-                None
-            }
+            Ok(r) => Ok(Some(Pattern::Plain(r))),
+            Err(e @ regex::Error::CompiledTooBig(_)) => Err(e.to_string()),
+            Err(_) => Ok(None),
         }
     }
 
@@ -120,14 +127,6 @@ impl Pattern {
         match self {
             Pattern::Plain(r) => Groups::Plain(r.capture_locations()),
             Pattern::Fancy(_) => Groups::Fancy(Vec::new()),
-        }
-    }
-
-    /// Which group is named `name`.
-    pub(super) fn group(&self, name: &str) -> Option<usize> {
-        match self {
-            Pattern::Plain(r) => r.capture_names().position(|n| n == Some(name)),
-            Pattern::Fancy(r) => r.capture_names().position(|n| n == Some(name)),
         }
     }
 
@@ -152,11 +151,6 @@ impl Pattern {
             (Pattern::Fancy(r), _) => tried(|| r.find_from_pos(text, from)).map(|m| m.range()),
         }
     }
-}
-
-/// Ends the query: a pattern is one, but not for the engine here.
-fn refused(why: &dyn std::fmt::Display) {
-    crate::remote::stop(Error::Query(format!("a pattern of REGEX or REPLACE is not supported: {why}")));
 }
 
 /// What a `search` of `fancy-regex` gives. One that went back too often, or keeps
@@ -188,6 +182,21 @@ pub(super) fn native(pattern: &str, flags: &str) -> Option<(String, String)> {
     (!pattern.fancy && plain(&pattern.text, &flags).is_ok()).then_some((pattern.text, flags))
 }
 
+/// An error if `pattern`, written in the query, is no pattern, or `flags` are none.
+pub(super) fn check(pattern: &str, flags: &str) -> crate::Result<()> {
+    if let Some(flag) = flags.chars().find(|f| !is_flag(*f)) {
+        return Err(Error::Query(format!("{flag:?} is no flag of REGEX and REPLACE, which has i, m, s, x and q")));
+    }
+    match Pattern::compiled(pattern, flags) {
+        Ok(None) => {
+            let shown: String = pattern.chars().take(100).collect();
+            Err(Error::Query(format!("a pattern of REGEX or REPLACE is no regular expression: {shown:?}")))
+        }
+        // What the engine cannot take is told where it is evaluated.
+        _ => Ok(()),
+    }
+}
+
 /// The patterns a query has compiled, by their flags and text.
 #[derive(Clone, Default)]
 pub(super) struct Patterns(Arc<Mutex<HashMap<String, Compiled>>>);
@@ -216,9 +225,13 @@ struct Made {
     fancy: bool,
 }
 
+fn is_flag(f: char) -> bool {
+    matches!(f, 'i' | 'm' | 's' | 'x' | 'q')
+}
+
 /// `pattern` made one for the engines here, and those of `flags` it still needs.
 fn read(pattern: &str, flags: &str) -> Option<(Made, String)> {
-    if flags.chars().any(|f| !matches!(f, 'i' | 'm' | 's' | 'x' | 'q')) {
+    if !flags.chars().all(is_flag) {
         return None;
     }
     let has = |f: char| flags.contains(f);

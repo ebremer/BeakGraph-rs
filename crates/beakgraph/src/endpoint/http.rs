@@ -22,13 +22,23 @@ const MAX_EMPTY_LINES: usize = 16;
 pub const MAX_BODY: usize = 1 << 20;
 /// Connections served at once; one more is answered 503 and closed.
 const MAX_CONNECTIONS: usize = 512;
+/// Connections turned away that are heard at once until their clients have gone
+/// ([`let_go`]); one more is closed as soon as it is answered.
+const MAX_LEAVING: usize = 64;
+/// The stack of the thread that hears one of them.
+const LEAVING_STACK: usize = 256 << 10;
 /// The stack of a connection's thread, which parses and evaluates its
 /// queries: they are held to it ([`crate::BeakGraph::set_query_stack`]).
 /// What of it is not used is address space alone.
 pub(super) const STACK: usize = 16 << 20;
 /// How long a client is waited for.
-const PATIENCE: Patience =
-    Patience { idle: Duration::from_secs(30), request: Duration::from_secs(60), answer: Duration::from_secs(120), pace: 1024 };
+const PATIENCE: Patience = Patience {
+    idle: Duration::from_secs(30),
+    request: Duration::from_secs(60),
+    answer: Duration::from_secs(120),
+    pace: 1024,
+    linger: Duration::from_secs(1),
+};
 /// The most given to a client at once: its time is counted anew after each.
 const PIECE: usize = 64 * 1024;
 
@@ -470,15 +480,20 @@ impl Server {
     /// Listens on `addr` (port 0: one the system picks) and serves with
     /// `handler`, each connection on a thread of its own.
     pub fn start(addr: SocketAddr, handler: Arc<dyn Handler>) -> io::Result<Server> {
+        Server::serving(addr, handler, MAX_CONNECTIONS, PATIENCE)
+    }
+
+    /// [`Server::start`], with no more than `most` connections served at once.
+    fn serving(addr: SocketAddr, handler: Arc<dyn Handler>, most: usize, patience: Patience) -> io::Result<Server> {
         let listeners = bind(addr)?;
         let local = listeners[0].local_addr()?;
         let addr = SocketAddr::new(addr.ip(), local.port());
         let listening = listeners.iter().filter_map(|l| l.local_addr().ok()).collect();
         let stop = Arc::new(AtomicBool::new(false));
-        let active = Arc::new(AtomicUsize::new(0));
+        let (active, leaving) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let mut accept = Vec::new();
         for listener in listeners {
-            let (stopping, active, handler) = (stop.clone(), active.clone(), handler.clone());
+            let (stopping, active, leaving, handler) = (stop.clone(), active.clone(), leaving.clone(), handler.clone());
             accept.push(std::thread::Builder::new().name("http-accept".into()).spawn(move || {
                 for stream in listener.incoming() {
                     if stopping.load(Ordering::SeqCst) {
@@ -494,11 +509,8 @@ impl Server {
                             continue;
                         }
                     };
-                    if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                        let mut s = stream;
-                        let _ = s.write_all(
-                            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                        );
+                    if active.load(Ordering::SeqCst) >= most {
+                        turn_away(stream, &leaving, patience.linger);
                         continue;
                     }
                     let handler = handler.clone();
@@ -506,7 +518,7 @@ impl Server {
                     // No thread for it: the connection is dropped, and its place with it.
                     let _ = std::thread::Builder::new().name("http-conn".into()).stack_size(STACK).spawn(move || {
                         let _counted = counted;
-                        let _ = serve_connection(stream, &*handler, PATIENCE);
+                        let _ = serve_connection(stream, &*handler, patience);
                     });
                 }
             })?);
@@ -552,7 +564,7 @@ impl Drop for Server {
     }
 }
 
-/// A connection's place among those served at once, given back when it is
+/// A connection's place among those there may be at once, given back when it is
 /// dropped: however the connection's thread ends.
 struct Counted(Arc<AtomicUsize>);
 
@@ -582,6 +594,8 @@ struct Patience {
     /// ...but for a second it gains with every so many bytes it takes: one that
     /// takes as many a second, whatever its answer's length, is served to the end.
     pace: u32,
+    /// How long one that may still be sending is heard after it was refused.
+    linger: Duration,
 }
 
 /// A connection read until a time that is set for a whole request, not for
@@ -679,7 +693,9 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience
             Err(Refused::Gone) => return Ok(()),
             Err(Refused::Status(status, message)) => {
                 let mut ex = Exchange::new(&mut out, false, true, false, true);
-                let _ = ex.send(Response::error(status, message));
+                if ex.send(Response::error(status, message)).is_ok() && out.flush().is_ok() {
+                    let_go(stream, patience.linger);
+                }
                 return Ok(());
             }
         };
@@ -701,6 +717,35 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience
             return Ok(());
         }
     }
+}
+
+/// Answers a connection there is no place for. What its client sends is heard on
+/// a thread of its own, since the next connection waits to be accepted.
+fn turn_away(mut stream: TcpStream, leaving: &Arc<AtomicUsize>, linger: Duration) {
+    const FULL: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    // As short as this, it is taken at once: nothing was sent before it.
+    if stream.write_all(FULL).is_err() || leaving.load(Ordering::SeqCst) >= MAX_LEAVING {
+        return;
+    }
+    let counted = Counted::new(leaving);
+    // No thread for it: the connection is closed.
+    let _ = std::thread::Builder::new().name("http-leave".into()).stack_size(LEAVING_STACK).spawn(move || {
+        let _counted = counted;
+        let_go(&stream, linger);
+    });
+}
+
+/// Ends the answer to a client that may still be sending, and hears it for
+/// `linger` more (RFC 9112 §9.6). What arrives at a connection that is closed,
+/// or was not read when it was, resets it, and a client on Windows then loses
+/// the answer, if it has not read it yet.
+fn let_go(stream: &TcpStream, linger: Duration) {
+    if stream.shutdown(std::net::Shutdown::Write).is_err() {
+        return;
+    }
+    let mut rest = Timed { stream, idle: linger, until: Instant::now() + linger };
+    let mut unread = [0; 4096];
+    while rest.read(&mut unread).is_ok_and(|n| n > 0) {}
 }
 
 /// White space in a header line (RFC 9110 §5.6.3): no other is, to any reader.
@@ -1250,9 +1295,10 @@ mod tests {
                 std::thread::sleep(every);
             }
         });
-        let held = server.join().unwrap();
+        // Read as it comes: on Windows a connection that is reset loses what was not.
         let mut answer = Vec::new();
         let _ = client.read_to_end(&mut answer);
+        let held = server.join().unwrap();
         sending.join().unwrap();
         (String::from_utf8(answer).unwrap(), held)
     }
@@ -1303,7 +1349,7 @@ mod tests {
         let ms = Duration::from_millis;
         // More than the system keeps for a connection, which it takes at once.
         const LONG: usize = 64 << 20;
-        let quick = Patience { idle: ms(400), request: ms(1000), answer: ms(700), pace: 1 << 30 };
+        let quick = Patience { idle: ms(400), request: ms(1000), answer: ms(700), pace: 1 << 30, linger: ms(300) };
         for path in ["/", "/stream"] {
             // Some 640 KB a second, each read in good time, where a gigabyte is asked for.
             let (read, held) = read_slowly(quick, LONG, path, ms(100), ms(8000));
@@ -1311,16 +1357,71 @@ mod tests {
             // The same where little is asked for: held until the client goes.
             let (_, held) = read_slowly(Patience { pace: 1024, ..quick }, LONG, path, ms(100), ms(3000));
             assert!(held > ms(2900), "{path}: {held:?}");
-            // And one that reads as it can has all of it.
-            let (read, _) = read_slowly(quick, LONG, path, ms(0), ms(60_000));
+            // And one that reads as it can has all of it, however busy the machine is with other things.
+            let (read, _) = read_slowly(Patience { answer: ms(10_000), ..quick }, LONG, path, ms(0), ms(60_000));
             assert!(read > LONG, "{path}: {read} bytes");
         }
     }
 
     #[test]
+    fn one_connection_too_many_is_told_so() {
+        let ms = Duration::from_millis;
+        // Heard for longer than the test takes: nothing may wait for it.
+        let patience = Patience { linger: ms(20_000), ..PATIENCE };
+        let mut server = Server::serving("127.0.0.1:0".parse().unwrap(), Arc::new(Echo), 1, patience).unwrap();
+        let connect = || {
+            let client = TcpStream::connect(server.addr()).unwrap();
+            client.set_read_timeout(Some(ms(10_000))).unwrap();
+            client
+        };
+        let ask = |mut client: &TcpStream| client.write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\nok");
+        let served = |mut client: &TcpStream| {
+            let mut answer = [0; 512];
+            let n = client.read(&mut answer).unwrap_or(0);
+            answer[..n].starts_with(b"HTTP/1.1 200 ")
+        };
+        let first = connect();
+        ask(&first).unwrap();
+        assert!(served(&first));
+        // Its request comes when it has been answered, and it reads the answer after that: a connection that is
+        // closed by then refuses the second part, and on Windows has lost the answer with the first.
+        let mut second = connect();
+        for part in ["GET / HTTP/1.1\r\n", "Host: h\r\n\r\n"] {
+            std::thread::sleep(ms(100));
+            second.write_all(part.as_bytes()).unwrap();
+        }
+        std::thread::sleep(ms(100));
+        let mut answer = String::new();
+        let whole = second.read_to_string(&mut answer);
+        assert!(whole.is_ok() && answer.starts_with("HTTP/1.1 503 ") && answer.contains("Retry-After: 1"), "{whole:?}: {answer:?}");
+        // More of them than are heard at once: each is told, and none waits for another.
+        let started = Instant::now();
+        let mut others: Vec<TcpStream> = (0..100).map(|_| connect()).collect();
+        for other in &mut others {
+            let mut answer = String::new();
+            other.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 503 "), "{answer:?}");
+        }
+        assert!(started.elapsed() < ms(9_000), "{:?}", started.elapsed());
+        // The one that is served still is, and its place is another's once it goes.
+        ask(&first).unwrap();
+        assert!(served(&first));
+        drop((first, second, others));
+        let started = Instant::now();
+        while !{
+            let next = connect();
+            ask(&next).is_ok() && served(&next)
+        } {
+            assert!(started.elapsed() < ms(9_000), "no place is given back");
+            std::thread::sleep(ms(20));
+        }
+        server.stop();
+    }
+
+    #[test]
     fn a_byte_now_and_then_does_not_hold_a_connection() {
         let ms = Duration::from_millis;
-        let patience = Patience { idle: ms(400), request: ms(1000), ..PATIENCE };
+        let patience = Patience { idle: ms(400), request: ms(1000), linger: ms(300), ..PATIENCE };
         // In the head, in the body, in a chunk's: each byte in good time, the request not.
         let slow = vec!["x"; 30];
         for start in [

@@ -14,6 +14,8 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   All others run as before and as fast, whatever the text. `\s` is no longer a no-break space, nor `.` a
   carriage return, as XPath has them and Java; `\w`, `\d` and `\b` stay all of Unicode and `$` the very end, as
   XPath has them (`docs/COMPATIBILITY.md`). A new dependency, `fancy-regex`, with the feature `sparql`.
+- SPARQL: `"a" + "b"` of two strings is `"ab"`, as in the reference. It had no value, which is what two tests of
+  the W3C's suite want.
 - SPARQL: a `dayTimeDuration` times a number, a duration over a number, and one duration over another:
   `"P1D"^^xsd:dayTimeDuration * 1.5` is `P1DT12H`. They had no value.
 - A limit on what a query holds in memory: `-memoryMB <n>`, at an endpoint 4,096 for each query unless
@@ -130,6 +132,22 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- SPARQL: a string with a language is a condition as any string is, true unless it is empty: `FILTER("a"@en)`,
+  `!?label`, `IF(?label, ...)`. It was an error, and a filter left the row out, which is what the draft of SPARQL
+  1.2 and a test of its suite want. With this and the one before, 1,079 of the 1,090 tests of the W3C's SPARQL
+  suites pass, three fewer, and 595 of the 602 queries in them are answered as the reference answers, three more.
+- SPARQL: a pattern of `REGEX` or `REPLACE` written in the query that is none, `"("`, or flags that are none,
+  refuse the query, HTTP 400 at an endpoint, as in the reference. The expression had no value, and a filter with
+  it left every row out without a word.
+- SPARQL with rdf-array on: a filter on a variable that an empty slot of a sequence left without a value, and
+  another part of the group gives one, is applied to the whole group: `?s :p (?a ?b ?c) . ?s :w ?b FILTER(?b = 5)`
+  lost its rows.
+- SPARQL with rdf-array on: `UNNEST(?l AS ?m AT ?i)` whose `?m` or `?i` has a value already gives the members that
+  are that value. It was refused as a syntax error, or, with the value from a `VALUES` or a group beside it, could
+  give members that are not.
+- An endpoint that refuses a request before it has all of it (400, 408, 413, 431), or a connection because it has
+  as many as it serves at once (503), hears the client for up to a second more before it closes the connection: a
+  client on Windows could lose the answer.
 - A `CONSTRUCT` or `DESCRIBE` answer written as RDF/XML or JSON-LD took time with the square of what it holds:
   20,000 values of one subject and property 6 s and more than 18 s, now 0.2 s. Many prefixes in the query cost
   JSON-LD the same way, and so did a large context in a JSON-LD source.
@@ -178,9 +196,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   `-spatial`. RDF/XML and geometries are taken however deep; JSON-LD past 5,000 levels is an error.
 - A literal, IRI or datatype longer than the 256 MiB a reader takes was written, and no query that met it
   answered. The conversion fails and names it.
-- `REPLACE` reads its replacement as Java does, as the reference: `"$1x"` is the group 1 and an `x`,
-  `"$12"` the group 1 and a `2` where there are fewer than twelve, `"\$"` a dollar, a group that is not
-  there an error; and a match of no characters is replaced only where it is the first.
+- `REPLACE` reads its replacement as XPath has it, and the reference since Jena 6.4.0: `"$1x"` is the group 1 and
+  an `x`, `"$12"` the group 1 and a `2` where there are fewer than twelve, a group that is not there nothing,
+  `"\$"` a dollar and `"\\"` a backslash; any other `$` or `\` is an error, and with the flag `q` each stands for
+  itself. A match of no characters is replaced only where it is the first.
 - SPARQL: an expression that computes nothing gives the term it was given or is written with, as the
   reference's does: `+01`, `-01`, `STRDT("01", xsd:integer)`, `xsd:string("01"^^xsd:integer)`, what an
   `IF`, a `COALESCE`, `OBJECT` or `s[i]` passes on, a cast within a cast, and what `STR`, `DATATYPE`,

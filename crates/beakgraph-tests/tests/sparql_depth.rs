@@ -42,8 +42,15 @@ fn each(n: usize, f: impl Fn(usize) -> String) -> String {
 }
 
 /// The shapes a level of which is evaluated in five or six: half as deep where each takes much.
-const MADE_OF_MANY: &[&str] =
-    &["IN ( )", "IN ( ) of a variable", "IF( + ) of a condition", "IF(COALESCE( )) of a condition", "isNumeric(1 + IF( ))"];
+const MADE_OF_MANY: &[&str] = &[
+    "IN ( )",
+    "IN ( ) of a variable",
+    "IF( + ) of a condition",
+    "IF(COALESCE( )) of a condition",
+    "isNumeric(1 + IF( ))",
+    "!UCASE( )",
+    "!( + )",
+];
 
 type Shape = (&'static str, fn(usize) -> String);
 
@@ -102,6 +109,8 @@ const SHAPES: &[Shape] = &[
     ("IF( + ) of a condition", |n| filter(nest("IF(1 + ", "?o", ", ?s, 1)", n))),
     ("IF(COALESCE( )) of a condition", |n| filter(nest("IF(COALESCE(", "?o", ", ?s), ?s, 1)", n))),
     ("|| of sums", |n| filter(chain("(?o + 1)", " || ", n))),
+    ("!UCASE( )", |n| filter(nest("!UCASE(", "?o", ")", n))),
+    ("!( + )", |n| filter(nest("!(?o + ", "?o", ")", n))),
     ("isNumeric(1 + IF( ))", |n| filter(nest("isNumeric(1 + IF(", "?o", ", 1, ?o))", n))),
     ("SELECT (ROUND(COALESCE( )))", |n| select(nest("ROUND(COALESCE(", "?o", ", 1))", n))),
     ("+", |n| filter(chain("1", "+", n))),

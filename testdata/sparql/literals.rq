@@ -800,19 +800,17 @@ SELECT (REGEX("a b", "a (?=b)", "x") AS ?r) {}
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REGEX("a.b", "(?=)", "q") AS ?r) {}
 ----
-#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REGEX("a", "(") AS ?r) {}
 ----
-#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REGEX("a", "a", "z") AS ?r) {}
 ----
-#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+#reference-fails: HTTP 400 for a pattern it computes when it reads the query; here an error of the expression, as one that is not written in it is
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REGEX("a", CONCAT("(", "")) AS ?r) {}
 ----
-#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+#reference-fails: HTTP 400 for a pattern it computes when it reads the query; here an error of the expression, as one that is not written in it is
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (COALESCE(REGEX("a", CONCAT("(", "")), "none") AS ?r) {}
 ----
@@ -861,7 +859,6 @@ SELECT (REPLACE("a  b", "\\s++", " ") AS ?r) {}
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REPLACE("aabb", "(.)\\1", "$2") AS ?r) {}
 ----
-#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (REPLACE("a", "(", "b") AS ?r) {}
 ----
@@ -891,3 +888,192 @@ SELECT ?s ?p (REPLACE(?v, ?w, "[$0]") AS ?r) { ?s :t ?v . ?p :p ?w }
 ----
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT ?s ?p (REPLACE(STR(?v), ?w, "<$1>") AS ?r) { ?s :t ?v . ?p :p ?w }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "(", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "(", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "k") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "I") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "ii") AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern or flags that are no string; here an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", 1) AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern or flags that are no string; here an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "i"@en) AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern or flags that are no string; here an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "("@en) AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern or flags that are no string; here an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "(", ?u) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", ?u, "k") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", IF(true, "(", "a")) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "b", "k") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "(", "b", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "b", 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "(", "b", ?u) AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern it computes when it reads the query; here an error of the expression, as one that is not written in it is
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", CONCAT("(", ""), "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "b", "$") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "b", "\\") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "\\x") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$x") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "(?<n>a)", "${n}") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("ab", "(a)(b)", "$2$1$3") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("ab", "(a)(b)", "$21") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("ab", "(a)(b)", "$02") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("ab", "(a)(b)", "$12", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$1", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "\\", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "\\$1\\\\", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "\\$1\\\\") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "$1", "iq") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a.a", ".", "$0", "q") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a"@en, "a", "$1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a"@en, "b", "$") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE(1, "b", "c") AS ?r) {}
+----
+#known: a replacement with a language is none, as SPARQL has it; there its text is taken
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "a", "b"@en) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } FILTER(REGEX(?x, "(")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } OPTIONAL { ?y :p ?z FILTER(REGEX(?x, "(")) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } FILTER(false && REGEX(?x, "(")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } FILTER(NOT EXISTS { ?y :p ?z FILTER(REGEX(?z, "[")) }) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } } ORDER BY REGEX(?x, "(")
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(REGEX(?x, "(")) AS ?n) { VALUES ?x { "a" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } } GROUP BY ?x HAVING(REGEX(?x, "("))
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES (?x ?p) { ("a" "(") ("a" "a") } FILTER(REGEX(?x, ?p)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { BIND("(" AS ?p) VALUES ?x { "a" } FILTER(REGEX(?x, ?p)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "a" } BIND("(" AS ?p) FILTER(REGEX(?x, ?p)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "a{2,1}")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "[b-a]")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "*a")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "a**")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "\\")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", ")")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "\\p{Foo}")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "[")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "]")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "a{")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK { FILTER(REGEX("a", "a}")) }

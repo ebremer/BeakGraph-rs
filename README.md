@@ -220,8 +220,8 @@ compare against them:
   the reference's; every stored sequence is found again by its elements' ids, and the element index
   of `-seqindex` is the transpose of the sequences it indexes;
 - the W3C SPARQL 1.0, 1.1 and 1.2 query suites (`testdata/sparql-suites`) run over stores built here
-  from their datasets: 1,082 of 1,090 tests pass (1,081 with RDF-array on), and the reference endpoint, over its own stores of
-  the same datasets, answers 582 of their 602 queries as we do. Each other test is listed with the
+  from their datasets: 1,079 of 1,090 tests pass (1,078 with RDF-array on), and the reference endpoint, over its own stores of
+  the same datasets, answers 595 of their 602 queries as we do. Each other test is listed with the
   reason: the store keeps some numbers by value, a collection is a sequence, or Jena's ways;
 - the VoID statistics graph is the reference's, blank nodes aside, for a source of every kind of term
   and for one past the sketch's limit, where the HyperLogLog estimates are equal to the unit

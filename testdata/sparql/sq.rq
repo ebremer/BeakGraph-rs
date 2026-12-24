@@ -104,7 +104,6 @@ PREFIX ex: <http://ex/> DESCRIBE ex:dave
 ----
 PREFIX ex: <http://ex/> DESCRIBE ?x WHERE { ?x a ex:Person }
 ----
-#reference-fails: HTTP 500
 PREFIX ex: <http://ex/> DESCRIBE ex:s
 ----
 PREFIX ex: <http://ex/> DESCRIBE ?x FROM <http://ex/g3> WHERE { ?x ex:about ?a }

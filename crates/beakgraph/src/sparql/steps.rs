@@ -12,14 +12,20 @@
 //!   replacement, 900 MB of 60 KB, in one call. [`REPLACE`] looks at the
 //!   switch as it goes, and stops at the longest text a query may make
 //!   ([`limits::made`]). Its patterns are those of `REGEX` (`pattern`), its
-//!   replacement is read as the reference does, Java's `Matcher.appendReplacement`:
-//!   `$1x` is the group 1 and an `x`, `$12` the group 1 and a `2` where there
-//!   are not twelve, `\$` a dollar sign, and `$$`, or a group that is not
-//!   there, an error. A match of nothing is replaced where it is the first,
-//!   and is left where it is not (`XSDFuncOp.replaceAll`): `REPLACE("abab",
-//!   "z*", "-")` is `-abab`.
+//!   replacement is read as XPath's `fn:replace` does, and the reference since
+//!   Jena 6.4.0: `$1x` is the group 1 and an `x`, `$12` the group 1 and a `2`
+//!   where there are not twelve, `$9` nothing where there are not nine, `\$` a
+//!   dollar sign and `\\` a backslash. Any other `$` or `\` is an error,
+//!   whether something matches or not; with the flag `q` each stands for
+//!   itself. A match of nothing is replaced where it is the first, and is left
+//!   where it is not (`XSDFuncOp.replaceAll`): `REPLACE("abab", "z*", "-")` is
+//!   `-abab`.
 //! - **`REGEX`**, whose pattern is made one `spareval`'s engine reads; [`REGEX`]
 //!   is for one it does not, and for one that is not written in the query.
+//!
+//! A pattern written in the query that is none, `"("`, is an error of the
+//! query, as in the reference, and not of the expression: it is so for every
+//! solution.
 
 use std::collections::HashSet;
 
@@ -42,12 +48,18 @@ pub(super) const REGEX: &str = "urn:x-beakgraph:regex";
 const HIDDEN: &str = "beakgraph step ";
 
 /// Rewrites `query` (see the module's documentation); says whether it now
-/// calls [`REPLACE`] or [`REGEX`].
-pub(super) fn query(query: &mut Query) -> bool {
+/// calls [`REPLACE`] or [`REGEX`]. An error for a pattern written in it that is none.
+pub(super) fn query(query: &mut Query) -> crate::Result<bool> {
     let mut calls = false;
+    let mut checked = Ok(());
     walk::patterns(walk::pattern_of(query), &mut |p| {
         walk::own_expressions(p, &mut |e| {
             walk::expressions(e, &mut |e| {
+                if let Expression::FunctionCall(f @ (Function::Regex | Function::Replace), args) = e
+                    && checked.is_ok()
+                {
+                    checked = check(args, if *f == Function::Regex { 2 } else { 3 });
+                }
                 let own = match e {
                     Expression::FunctionCall(f @ Function::Replace, _) => Some((f, REPLACE)),
                     Expression::FunctionCall(f @ Function::Regex, args) => (!native(args)).then_some((f, REGEX)),
@@ -60,6 +72,7 @@ pub(super) fn query(query: &mut Query) -> bool {
             });
         });
     });
+    checked?;
     let mut hidden = 0;
     let select = matches!(query, Query::Select { .. });
     let top = walk::pattern_of(query);
@@ -76,22 +89,28 @@ pub(super) fn query(query: &mut Query) -> bool {
     if hidden > 0 && select {
         project(top, variables);
     }
-    calls
+    Ok(calls)
+}
+
+/// The string written in the query that `e` is.
+fn written(e: &Expression) -> Option<&str> {
+    match e {
+        Expression::Literal(l) if l.datatype() == ox::vocab::xsd::STRING => Some(l.value()),
+        _ => None,
+    }
+}
+
+/// An error if the second of `args` is written in the query and is no pattern,
+/// or the one at `flags` no flags.
+fn check(args: &[Expression], flags: usize) -> crate::Result<()> {
+    let flags = args.get(flags).map_or(Some(""), written);
+    args.get(1).and_then(written).zip(flags).map_or(Ok(()), |(pattern, flags)| pattern::check(pattern, flags))
 }
 
 /// Whether the pattern of a `REGEX` is written in the query and is one for
 /// `spareval`'s engine: `args` are then as that reads them.
 fn native(args: &mut Vec<Expression>) -> bool {
-    fn written(e: &Expression) -> Option<&str> {
-        match e {
-            Expression::Literal(l) if l.language().is_none() && l.datatype() == ox::vocab::xsd::STRING => Some(l.value()),
-            _ => None,
-        }
-    }
-    let flags = match args.get(2) {
-        Some(flags) => written(flags),
-        None => Some(""),
-    };
+    let flags = args.get(2).map_or(Some(""), written);
     let made = args.get(1).and_then(written).zip(flags).and_then(|(pattern, flags)| pattern::native(pattern, flags));
     let Some((pattern, flags)) = made else { return false };
     args.truncate(1);
@@ -323,7 +342,8 @@ pub(super) fn with_functions(evaluator: QueryEvaluator) -> QueryEvaluator {
             return None;
         }
         let pattern = of_replace.get(pattern, flags)?;
-        let Some(replaced) = replace(&pattern, text.value(), replacement).ok()? else { return Some(args[0].clone()) };
+        let replacement = if flags.contains('q') { vec![Piece::Text(replacement)] } else { read(replacement, pattern.len())? };
+        let Some(replaced) = replace(&pattern, text.value(), &replacement) else { return Some(args[0].clone()) };
         Some(
             match (text.language(), text.direction()) {
                 (Some(language), Some(direction)) => {
@@ -346,29 +366,27 @@ fn simple(t: &ox::Term) -> Option<&str> {
 }
 
 /// `text` with what `pattern` matches in it made `replacement`, as Jena does it
-/// (see the module's documentation): `Ok(None)` where nothing matches, `Err`
-/// where the replacement is none Java reads, which only a match brings up.
-fn replace(pattern: &Pattern, text: &str, replacement: &str) -> Result<Option<String>, ()> {
+/// (see the module's documentation); `None` where nothing matches.
+fn replace(pattern: &Pattern, text: &str, replacement: &[Piece<'_>]) -> Option<String> {
     let mut groups = pattern.groups();
-    let mut pieces: Option<Vec<Piece<'_>>> = None;
+    let grouped = replacement.iter().any(|p| matches!(p, Piece::Group(_)));
+    // As long as it is written, whatever its groups hold.
+    let written = replacement.iter().map(|p| if let Piece::Text(text) = p { text.len() } else { 2 }).sum();
     let mut out = String::new();
     // What is copied so far, and where the next match is looked for.
-    let (mut copied, mut from) = (0, 0);
+    let (mut copied, mut from, mut matched) = (0, 0, false);
     while from <= text.len() {
         limits::step();
-        let grouped = pieces.as_ref().is_none_or(|p| p.iter().any(|p| matches!(p, Piece::Group(_))));
         let Some(found) = pattern.find(text, from, grouped.then_some(&mut groups)) else { break };
         // Past a match of nothing, the next begins at least a character on.
         from = if found.is_empty() { found.end + text[found.end..].chars().next().map_or(1, char::len_utf8) } else { found.end };
-        if found.is_empty() && pieces.is_some() {
+        if found.is_empty() && matched {
             continue;
         }
-        if pieces.is_none() {
-            pieces = Some(read(replacement, pattern).ok_or(())?);
-        }
+        matched = true;
         out.push_str(&text[copied..found.start]);
-        limits::text(replacement.len());
-        for piece in pieces.iter().flatten() {
+        limits::text(written);
+        for piece in replacement {
             let piece = match piece {
                 Piece::Text(text) => text,
                 // One that is no part of the match gives nothing.
@@ -380,7 +398,7 @@ fn replace(pattern: &Pattern, text: &str, replacement: &str) -> Result<Option<St
         }
         copied = found.end;
     }
-    Ok(pieces.is_some().then(|| out + &text[copied..]))
+    matched.then(|| out + &text[copied..])
 }
 
 /// A part of a replacement: text, or what a group of the match holds.
@@ -389,10 +407,10 @@ enum Piece<'r> {
     Group(usize),
 }
 
-/// `replacement` as Java's `Matcher.appendReplacement` reads it for a match of
-/// `pattern`; `None` where it throws: a `\` or a `$` at the end, a `$` before
-/// what is no digit and no `{name}`, a group that is not there.
-fn read<'r>(replacement: &'r str, pattern: &Pattern) -> Option<Vec<Piece<'r>>> {
+/// `replacement` as XPath's `fn:replace` reads it for a pattern of `groups`
+/// groups, the match itself the first; `None` where it is none: a `\` before
+/// anything but a `\` or a `$`, a `$` before what is no digit.
+fn read(replacement: &str, groups: usize) -> Option<Vec<Piece<'_>>> {
     let mut pieces = Vec::new();
     let mut rest = replacement;
     while !rest.is_empty() {
@@ -401,26 +419,27 @@ fn read<'r>(replacement: &'r str, pattern: &Pattern) -> Option<Vec<Piece<'r>>> {
             pieces.push(Piece::Text(&rest[..next]));
             rest = &rest[next..];
         } else if let Some(escaped) = rest.strip_prefix('\\') {
-            let end = escaped.chars().next()?.len_utf8();
-            pieces.push(Piece::Text(&escaped[..end]));
-            rest = &escaped[end..];
-        } else if let Some(name) = rest.strip_prefix("${") {
-            let (name, after) = name.split_once('}')?;
-            let named = !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|b| b.is_ascii_alphanumeric());
-            pieces.push(Piece::Group(pattern.group(name).filter(|_| named)?));
-            rest = after;
+            if !escaped.starts_with(['\\', '$']) {
+                return None;
+            }
+            pieces.push(Piece::Text(&escaped[..1]));
+            rest = &escaped[1..];
         } else {
             // The first digit is a group's; one more is its number's as long as there is such a group.
             let digits = rest[1..].bytes().take_while(u8::is_ascii_digit).map(|b| usize::from(b - b'0'));
             let (mut group, mut taken) = (None, 0);
             for digit in digits {
                 let number = group.unwrap_or(0) * 10 + digit;
-                if group.is_some() && number >= pattern.len() {
+                if group.is_some() && number >= groups {
                     break;
                 }
                 (group, taken) = (Some(number), taken + 1);
+                if number >= groups {
+                    break;
+                }
             }
-            pieces.push(Piece::Group(group.filter(|&n| n < pattern.len())?));
+            // A group there is not holds nothing.
+            pieces.extend(Some(group?).filter(|&n| n < groups).map(Piece::Group));
             rest = &rest[1 + taken..];
         }
     }
@@ -449,6 +468,11 @@ mod tests {
         out
     }
 
+    /// `text` with `replacement` as a query has it; `None` for an error.
+    fn made(pattern: &Pattern, text: &str, replacement: &str) -> Option<String> {
+        Some(replace(pattern, text, &read(replacement, pattern.len())?).unwrap_or_else(|| text.to_owned()))
+    }
+
     /// As the reference's own does (`testdata/java/Replace.java`), whatever
     /// the replacement names and wherever a match is empty.
     #[test]
@@ -458,9 +482,9 @@ mod tests {
         for line in table.lines() {
             let [text, pattern, replacement, expected] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
             let (text, pattern, replacement) = (plain(text), plain(pattern), plain(replacement));
-            let ours = replace(&Pattern::new(&pattern, "").unwrap(), &text, &replacement).map(|made| made.unwrap_or(text));
-            errors += usize::from(ours.is_err());
-            assert_eq!(ours, if expected == "!" { Err(()) } else { Ok(plain(expected)) }, "{line}");
+            let ours = made(&Pattern::new(&pattern, "").unwrap(), &text, &replacement);
+            errors += usize::from(ours.is_none());
+            assert_eq!(ours, (expected != "!").then(|| plain(expected)), "{line}");
         }
         assert!(table.lines().count() > 5_000 && errors > 1_000, "{errors}");
     }
@@ -475,10 +499,7 @@ mod tests {
         for line in table.lines() {
             let [text, pattern, flags, expected] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
             let text = plain(text);
-            let ours = Pattern::new(&plain(pattern), flags).and_then(|p| {
-                let made = replace(&p, &text, "[$0|$1]").or_else(|()| replace(&p, &text, "[$0]")).ok()?;
-                Some(made.unwrap_or_else(|| text.clone()))
-            });
+            let ours = Pattern::new(&plain(pattern), flags).and_then(|p| made(&p, &text, "[$0|$1]"));
             errors += usize::from(expected == "!");
             if ours != (expected != "!").then(|| plain(expected)) {
                 wrong.push(format!("{line}\t{ours:?}"));
@@ -491,8 +512,8 @@ mod tests {
     #[test]
     fn flags_and_patterns_that_are_none() {
         assert!(Pattern::new("a", "z").is_none() && Pattern::new("(", "").is_none());
-        assert_eq!(replace(&Pattern::new("A.", "iq").unwrap(), "xa.y", "-"), Ok(Some("x-y".into())));
+        assert_eq!(made(&Pattern::new("A.", "iq").unwrap(), "xa.y", "-").unwrap(), "x-y");
         // Characters of more than one byte, a match of nothing before each.
-        assert_eq!(replace(&Pattern::new("x*", "").unwrap(), "\u{1f600}\u{1f600}x", "-"), Ok(Some("-\u{1f600}\u{1f600}-".into())));
+        assert_eq!(made(&Pattern::new("x*", "").unwrap(), "\u{1f600}\u{1f600}x", "-").unwrap(), "-\u{1f600}\u{1f600}-");
     }
 }

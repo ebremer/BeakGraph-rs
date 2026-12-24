@@ -638,10 +638,17 @@ impl<'d, 'a> Planner<'d, 'a> {
                 merge_bgps(inner);
                 if !matches!(**inner, GraphPattern::Bgp { .. }) {
                     // The conjuncts where Jena's `TransformFilterPlacement` puts them, the
-                    // rest over the pattern.
+                    // rest over the pattern: with them one that has to wait for all of it.
                     let mut conjuncts = Vec::new();
                     conjuncts_of(expr, &mut conjuncts);
-                    let (placed, unplaced) = place(conjuncts, std::mem::take(&mut **inner));
+                    let late = bound_late(inner);
+                    let (waiting, conjuncts): (Vec<Expression>, Vec<Expression>) = conjuncts.into_iter().partition(|e| {
+                        let mut read = HashSet::new();
+                        expression_vars(e, true, &mut read);
+                        !read.is_disjoint(&late)
+                    });
+                    let (placed, mut unplaced) = place(conjuncts, std::mem::take(&mut **inner));
+                    unplaced.extend(waiting);
                     // What stays here: the conjuncts not placed, and those placed over the
                     // pattern itself (over a `BIND`, a `VALUES`), placed already.
                     let (here, below) = match placed {
@@ -1415,6 +1422,75 @@ fn place(conjuncts: Vec<Expression>, p: GraphPattern) -> (GraphPattern, Vec<Expr
         }
         other => (other, conjuncts),
     }
+}
+
+/// Whether a `BIND` of `e` may leave its variable unbound where the row it is
+/// taken from has a place for it: an empty slot of a sequence, met by a
+/// sequence pattern or an `UNNEST` ([`super::seq::GET`]).
+fn may_be_slot(e: &Expression) -> bool {
+    matches!(e, Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == super::seq::GET)
+}
+
+/// The variables an empty slot in `p` may leave unbound for another part of
+/// `p` to bind. A filter that reads one is of the row all of `p` gives
+/// (rdf-undef §3): placed after the part with the slot, it would read the
+/// variable unbound.
+fn bound_late(p: &GraphPattern) -> HashSet<Variable> {
+    /// How many parts of `p` bind each variable seen outside it, and whether one is a slot.
+    fn count(p: &GraphPattern, parts: &mut HashMap<Variable, (u32, bool)>) {
+        super::limits::step();
+        let mut one = |v: &Variable| parts.entry(v.clone()).or_default().0 += 1;
+        match p {
+            GraphPattern::Bgp { patterns } => {
+                let mut bound = HashSet::new();
+                patterns.iter().for_each(|t| bind_all(t, &mut bound));
+                bound.iter().for_each(one);
+            }
+            GraphPattern::Path { .. } => with_fixed(&HashSet::new(), p).iter().for_each(one),
+            GraphPattern::Values { variables, .. } => variables.iter().for_each(one),
+            GraphPattern::Join { left, right }
+            | GraphPattern::Lateral { left, right }
+            | GraphPattern::Union { left, right }
+            | GraphPattern::LeftJoin { left, right, .. } => {
+                count(left, parts);
+                count(right, parts);
+            }
+            GraphPattern::Minus { left, .. } => count(left, parts),
+            GraphPattern::Filter { inner, .. }
+            | GraphPattern::Distinct { inner }
+            | GraphPattern::Reduced { inner }
+            | GraphPattern::Slice { inner, .. }
+            | GraphPattern::OrderBy { inner, .. }
+            | GraphPattern::Service { inner, .. } => count(inner, parts),
+            GraphPattern::Graph { name, inner } => {
+                if let NamedNodePattern::Variable(v) = name {
+                    one(v);
+                }
+                count(inner, parts);
+            }
+            GraphPattern::Extend { inner, variable, expression } => {
+                one(variable);
+                if may_be_slot(expression) {
+                    parts.entry(variable.clone()).or_default().1 = true;
+                }
+                count(inner, parts);
+            }
+            GraphPattern::Project { inner, variables } => {
+                let mut within = HashMap::new();
+                count(inner, &mut within);
+                for v in variables {
+                    if let Some((n, slot)) = within.remove(v) {
+                        let whole = parts.entry(v.clone()).or_default();
+                        *whole = (whole.0 + n, whole.1 || slot);
+                    }
+                }
+            }
+            GraphPattern::Group { variables, aggregates, .. } => variables.iter().chain(aggregates.iter().map(|(v, _)| v)).for_each(one),
+        }
+    }
+    let mut parts = HashMap::new();
+    count(p, &mut parts);
+    parts.into_iter().filter(|(_, (n, slot))| *n > 1 && *slot).map(|(v, _)| v).collect()
 }
 
 /// `p` with `conjuncts` placed into it, and those left over around it
