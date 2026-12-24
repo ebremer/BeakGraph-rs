@@ -32,6 +32,7 @@ use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, Fun
 use super::stored::Kept;
 use super::{ExactSlot, exact_term, walk};
 use crate::order::number;
+use crate::order::temporal::{Duration, DurationClass};
 
 /// `a + b`, Jena's.
 pub(super) const ADD: &str = "urn:x-beakgraph:add";
@@ -72,9 +73,16 @@ const DIVIDE_PRECISION: u32 = 24;
 /// them neither has a value.
 const MOST_BITS: u64 = 3_321_928;
 
-/// Whether the function `name` is one of those that compute a number.
+/// Whether the function `name` is one of those that compute a number, and
+/// nothing else, whatever they are given.
 pub(super) fn computes(name: &str) -> bool {
-    [ADD, SUBTRACT, MULTIPLY, DIVIDE, NEGATE, PLUS, ABS, CEIL, FLOOR, ROUND].contains(&name)
+    [NEGATE, PLUS, ABS, CEIL, FLOOR, ROUND].contains(&name)
+}
+
+/// Whether the function `name` is one of those that compute a number of two,
+/// or a date, a time or a duration of what is one ([`moved`], [`scaled`]).
+pub(super) fn computes_of_two(name: &str) -> bool {
+    [ADD, SUBTRACT, MULTIPLY, DIVIDE].contains(&name)
 }
 
 /// What [`query`] made of a query.
@@ -209,16 +217,24 @@ pub(super) fn with_arithmetic(evaluator: QueryEvaluator) -> QueryEvaluator {
         }
         Number::of(t)
     };
-    let binary = |evaluator: QueryEvaluator, name: &str, op: fn(Number, Number) -> Option<Number>| {
+    type Binary = fn(Number, Number) -> Option<Number>;
+    type Other = fn(&ox::Literal, &ox::Literal) -> Option<ox::Term>;
+    let binary = |evaluator: QueryEvaluator, name: &str, op: Binary, other: Other| {
         evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| {
             let [a, b] = args else { return None };
-            Some(op(read(a)?, read(b)?)?.literal().into())
+            match (read(a), b) {
+                (Some(n), _) => Some(op(n, read(b)?)?.literal().into()),
+                (None, ox::Term::Literal(l)) if let ox::Term::Literal(a) = a => other(a, l),
+                _ => None,
+            }
         })
     };
-    let evaluator = binary(evaluator, ADD, |a, b| Some(arithmetic(a, b, |x, y| x + y, |x, y| x + y, Decimal::add, |x, y| x + y)));
-    let evaluator = binary(evaluator, SUBTRACT, |a, b| Some(arithmetic(a, b, |x, y| x - y, |x, y| x - y, Decimal::subtract, |x, y| x - y)));
-    let evaluator = binary(evaluator, MULTIPLY, multiply);
-    let evaluator = binary(evaluator, DIVIDE, divide);
+    let add: Binary = |a, b| Some(arithmetic(a, b, |x, y| x + y, |x, y| x + y, Decimal::add, |x, y| x + y));
+    let subtract: Binary = |a, b| Some(arithmetic(a, b, |x, y| x - y, |x, y| x - y, Decimal::subtract, |x, y| x - y));
+    let evaluator = binary(evaluator, ADD, add, |a, b| moved(a, b, false));
+    let evaluator = binary(evaluator, SUBTRACT, subtract, |a, b| moved(a, b, true));
+    let evaluator = binary(evaluator, MULTIPLY, multiply, |a, b| scaled(a, b, false));
+    let evaluator = binary(evaluator, DIVIDE, divide, |a, b| scaled(a, b, true));
     type Unary = fn(Number) -> Number;
     let unary: [(&str, Unary); 5] = [
         (NEGATE, |n| n.map(|i| -i, |d| Decimal { unscaled: -d.unscaled, scale: d.scale }, |v| -v)),
@@ -316,16 +332,22 @@ pub(super) enum Whole {
     Round,
 }
 
+/// Whether `l` is of a type derived from `xsd:integer` and not one of it, as
+/// `"300"^^xsd:byte`: no number, where `spareval` reads the integer.
+pub(super) fn is_misfit(l: &ox::Literal) -> bool {
+    l.datatype()
+        .as_str()
+        .strip_prefix(XSD)
+        .is_some_and(|local| local != "integer" && number::is_integer_type(local) && number::parse_integer_of(local, l.value()).is_none())
+}
+
 /// The value `spareval` reads of `term`. A decimal past its 18 digits after the
 /// point (a stored one, or a division's) is none, but where those past them
 /// are zeros: `wide` has it compared and computed with. An integer that is not
-/// one of its datatype, as `"300"^^xsd:byte`, is no number.
+/// one of its datatype is none either ([`is_misfit`]).
 pub(super) fn read(term: ox::Term) -> ExpressionTerm {
     if let ox::Term::Literal(l) = &term
-        && let Some(local) = l.datatype().as_str().strip_prefix(XSD)
-        && local != "integer"
-        && number::is_integer_type(local)
-        && number::parse_integer_of(local, l.value()).is_none()
+        && is_misfit(l)
     {
         return ExpressionTerm::OtherTypedLiteral { value: l.value().to_owned(), datatype: l.datatype().into_owned() };
     }
@@ -581,6 +603,75 @@ fn divide(a: Number, b: Number) -> Option<Number> {
         (Number::Float(_), _) | (_, Number::Float(_)) => Number::Float(a.float() / b.float()),
         _ => Number::Decimal(a.decimal()?.divide(&b.decimal()?)?),
     })
+}
+
+/// `a + b`, or `a - b` where `less`, of dates, times and durations, as
+/// `spareval` has them: asked where one of them is computed here ([`scaled`]).
+fn moved(a: &ox::Literal, b: &ox::Literal, less: bool) -> Option<ox::Term> {
+    use ExpressionTerm::{
+        DateLiteral as Date, DateTimeLiteral as DateTime, DayTimeDurationLiteral as DayTime, DurationLiteral as Both, TimeLiteral as Time,
+        YearMonthDurationLiteral as YearMonth,
+    };
+    let duration = |t: ExpressionTerm| -> Option<oxsdatatypes::Duration> {
+        match t {
+            Both(d) => Some(d),
+            DayTime(d) => Some(d.into()),
+            YearMonth(d) => Some(d.into()),
+            _ => None,
+        }
+    };
+    let value = |l: &ox::Literal| ExpressionTerm::from(ox::Term::from(l.clone()));
+    let made = match (value(a), value(b)) {
+        (DateTime(a), DateTime(b)) if less => DayTime(a.checked_sub(b)?),
+        (Date(a), Date(b)) if less => DayTime(a.checked_sub(b)?),
+        (Time(a), Time(b)) if less => DayTime(a.checked_sub(b)?),
+        (DayTime(a), DayTime(b)) => DayTime(if less { a.checked_sub(b)? } else { a.checked_add(b)? }),
+        (YearMonth(a), YearMonth(b)) => YearMonth(if less { a.checked_sub(b)? } else { a.checked_add(b)? }),
+        (Time(_), YearMonth(_)) => return None,
+        (a, b) => {
+            let b = duration(b)?;
+            match a {
+                DateTime(a) => DateTime(if less { a.checked_sub_duration(b)? } else { a.checked_add_duration(b)? }),
+                Date(a) => Date(if less { a.checked_sub_duration(b)? } else { a.checked_add_duration(b)? }),
+                Time(a) => Time(if less { a.checked_sub_duration(b)? } else { a.checked_add_duration(b)? }),
+                a => {
+                    let a = duration(a)?;
+                    Both(if less { a.checked_sub(b)? } else { a.checked_add(b)? })
+                }
+            }
+        }
+    };
+    Some(made.into())
+}
+
+/// `a * b`, or `a / b` where `over`, `a` a duration, as Jena computes them
+/// (`NodeValueOps`): a duration times a number, one of days and times only, and
+/// over a number; and how many times one duration another is. The result
+/// is of the datatype `a` is of and in its least form, as `+` gives it here.
+fn scaled(a: &ox::Literal, b: &ox::Literal, over: bool) -> Option<ox::Term> {
+    let read = |l: &ox::Literal| {
+        l.datatype().as_str().strip_prefix(XSD).filter(|local| local.ends_with("uration"))?;
+        super::limits::text(l.value().len());
+        match super::temporal::Temporal::of(&l.clone().into())? {
+            super::temporal::Temporal::Duration(d) if d.valued() => Some(d),
+            _ => None,
+        }
+    };
+    let duration: Duration = read(a)?;
+    let Some(by) = Number::of(&b.clone().into()) else {
+        let ratio = if over { duration.ratio(&read(b)?)? } else { return None };
+        return Some(ox::Literal::new_typed_literal(Number::Double(ratio).decimal_lexical()?, ox::vocab::xsd::DECIMAL).into());
+    };
+    if (!over && duration.class() != DurationClass::DayTime) || by.bits() > MOST_BITS {
+        return None;
+    }
+    let by = match by.decimal() {
+        Some(exact) => exact,
+        None => Decimal::parse(&by.decimal_lexical()?)?,
+    };
+    let one = ten_to(by.scale);
+    let lexical = if over { duration.times(&one, &by.unscaled) } else { duration.times(&by.unscaled, &one) }?;
+    Some(ox::Literal::new_typed_literal(lexical, a.datatype().into_owned()).into())
 }
 
 /// A `BigDecimal`: `unscaled / 10^scale`.

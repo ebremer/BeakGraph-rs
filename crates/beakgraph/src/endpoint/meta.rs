@@ -292,7 +292,7 @@ fn excluded(root: &Path, path: &Path, meta: &std::fs::Metadata, directory: bool)
 }
 
 fn relative(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root).unwrap_or(path).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+    path.strip_prefix(root).unwrap_or(path).components().map(|c| super::names::of(c.as_os_str())).collect::<Vec<_>>().join("/")
 }
 
 /// What the resource at `path` is named in the model of the tree at `root`.
@@ -302,7 +302,7 @@ pub(super) fn http_uri(root: &Path, path: &Path) -> String {
 
 /// The `owl:sameAs` of a resource: its file, as the reference spells it.
 fn file_uri(path: &Path) -> String {
-    format!("file:///{}", path.to_string_lossy().replace('\\', "/"))
+    format!("file:///{}", super::names::of(path.as_os_str()).replace('\\', "/"))
 }
 
 /// What a tree walk meets: a file or a directory, with its attributes.

@@ -1,0 +1,14 @@
+@prefix : <http://e/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Numbers that are none of their type, and what they may be taken for.
+:b1 :v "300"^^xsd:byte . :b2 :v "0300"^^xsd:byte . :b3 :v 300 . :b4 :v "-1"^^xsd:unsignedInt . :b5 :v "7"^^xsd:byte .
+# Floats and doubles of one form and not of one value.
+:f1 :v "0.1"^^xsd:float . :f2 :v "1.10"^^xsd:float . :f3 :v 0.1 . :f4 :v 0.1e0 .
+:f5 :v "3.4028235E38"^^xsd:float . :f6 :v "16777217"^^xsd:float . :f7 :v "0.5"^^xsd:float .
+:d1 :v "P1D"^^xsd:dayTimeDuration . :d2 :v "PT1H30M"^^xsd:duration . :d3 :v "P1Y2M"^^xsd:yearMonthDuration .
+:d4 :v "P1Y2D"^^xsd:duration . :d5 :v "-PT0.5S"^^xsd:dayTimeDuration . :d6 :v "PT36H"^^xsd:dayTimeDuration .
+:s1 :v "x" . :s2 :v "x"@en . :s3 :v :i . :s4 :v "2020-01-01"^^xsd:date . :s5 :v true .
+# Texts, and patterns for them.
+:t1 :t "abcabc" . :t2 :t "xyzzy, xyzzy" . :t3 :t "a.b*c" . :t4 :t "line one\nline two" . :t5 :t "aab"@en . :t6 :t 12 .
+:p1 :p "(.)\\1" . :p2 :p "(?<=a)b" . :p3 :p "\\Qa.b\\E" . :p4 :p "^line (?!one)" . :p5 :p "a++b" . :p6 :p "b.*c" . :p7 :p "(" . :p8 :p "" .

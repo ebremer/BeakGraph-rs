@@ -736,6 +736,19 @@ impl Dictionary {
         })
     }
 
+    /// Whether a literal of the store may be of the XSD type with the local
+    /// name `datatype`, `float` or `double`: some are kept by value, some by a
+    /// lexical form of their own, and those only the arrays have are not
+    /// looked for.
+    #[cfg(feature = "sparql")]
+    pub(crate) fn may_hold(&self, datatype: &str) -> bool {
+        self.arrays_only()
+            || [&self.entities, &self.literals].into_iter().flatten().any(|s| {
+                let values = if datatype == "float" { &s.floats } else { &s.doubles };
+                values.as_ref().is_some_and(|v| !v.is_empty()) || s.datatype_iris.iter().any(|iri| iri.strip_prefix(XSD) == Some(datatype))
+            })
+    }
+
     /// How many RDF-array sequences the store holds (format v7, SPEC §7.6b):
     /// the last rows of the literals section, after the triple terms.
     pub fn num_sequences(&self) -> u64 {

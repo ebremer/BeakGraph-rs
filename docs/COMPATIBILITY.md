@@ -61,10 +61,26 @@ every store they write. The stores come out smaller than the reference's where l
 
 | | Tested |
 |---|---|
-| SPARQL 1.1 and 1.2 over a store | `sparql.rs` (239 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order; 58 more whose rows come in the reference's order - its join order with and without VoID statistics, a pattern ordered against the first row before it, a disjunction of equalities a branch a term; 209 more, with rdf-array on, on the terms expressions give and sequences in triple terms, 5 of them known to differ, and 285 on which values are equal, `DISTINCT` in aggregates, casts and the fields of dates and durations, 11 of them, and 147 on numbers past 64 bits and past 18 digits after the point, 4 of them), `sparql_suites.rs` (the W3C suites: 1,082 of 1,090 pass, 1,081 with rdf-array on), `sparql_plans.rs` (the store's planning against spareval's, joins Jena runs once a row run so) |
+| SPARQL 1.1 and 1.2 over a store | `sparql.rs` (239 queries of our own, the reference endpoint's answers, among them top-N sorts Jena's comparator does not order; 58 more whose rows come in the reference's order - its join order with and without VoID statistics, a pattern ordered against the first row before it, a disjunction of equalities a branch a term; 209 more, with rdf-array on, on the terms expressions give and sequences in triple terms, 5 of them known to differ, and 285 on which values are equal, `DISTINCT` in aggregates, casts and the fields of dates and durations, 11 of them, 147 on numbers past 64 bits and past 18 digits after the point, 2 of them, and 280 on numbers that are none of their type, casts of floats, durations and patterns, 34 of them), `sparql_suites.rs` (the W3C suites: 1,082 of 1,090 pass, 1,081 with rdf-array on), `sparql_plans.rs` (the store's planning against spareval's, joins Jena runs once a row run so) |
 | SPARQL-array, with `-rdfarray true` | `sparql_array.rs`: the rdf-array contrib suite's 197 tests, and its 91 evaluation tests again over stores that hold their numeric sequences only in the arrays (v8), with and without the element index |
 | `CONSTRUCT` / `DESCRIBE` answers | `graph_answers.rs`, `turtle_pretty.rs`: Jena's writers' bytes; and the JSON-LD `user-profile` profile, framed as the reference frames it (Titanium's framing and compaction), byte for byte |
 | `-endpoint`: one store, or a directory as Linked Web Storage | `endpoint.rs` (*ref*): request for request the reference's statuses, media types, tags and listings |
+
+What a query computes that is not the reference's, on purpose:
+
+- **Patterns of `REGEX` and `REPLACE`.** The reference reads them as Java does. Here XPath, from which SPARQL
+  has them, comes first: `\w`, `\d` and `\b` are of all of Unicode (`é` is a word character, `٣` a digit; in
+  Java neither), `$` is the very end of the text (in Java also the place before a last line feed), and with the
+  flag `m` a line ends with a line feed only. An `(?i)` in the pattern is of all of Unicode, as the flag `i` is.
+  `[[:alpha:]]` is the class of letters. What XPath has nothing of is Java's. A pattern that is none, `"("`, is
+  an error of the expression, not of the query. Not taken: a quantifier on something of no width, `(?=a)+`; it
+  ends the query with an error, and so does a pattern that goes back more than 20 million times on one text.
+- **Durations** computed are in the datatype they had and in their least form, `"PT12H"^^xsd:dayTimeDuration`
+  where the reference has `"P0DT12H"^^xsd:duration`; one duration over another has its sign and the parts of its
+  seconds.
+- **Sequences** are ordered by the values of their elements, `SEQ(9)` before `SEQ(10)`, as a store's ids are;
+  the reference sorts them by the lexical forms.
+- **Fields of dates**: `MONTH` is `5`, not `05`.
 
 Where the reference departs from the specifications it implements, this implementation reproduces it
 when a store depends on it, and [`TODO.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/TODO.md) lists each case under "Defects found in the

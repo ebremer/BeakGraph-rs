@@ -550,6 +550,71 @@ fn weights_that_are_not_numbers_are_as_none() {
     endpoint.stop();
 }
 
+/// A file is listed and served by the bytes of its name, UTF-8 or not, the
+/// store and the directory too, and two that read alike are two.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    // Where the disk keeps such names: a Windows disk under WSL has another for each.
+    let named = format!("beakgraph-names-{}", std::process::id());
+    let places = [std::env::temp_dir(), PathBuf::from("/dev/shm")].map(|d| d.join(&named));
+    let keeps = |dir: &PathBuf| {
+        let name = OsStr::from_bytes(b"d\xe9");
+        let kept =
+            std::fs::create_dir_all(dir.join(name)).is_ok() && std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name() == name);
+        if !kept {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        kept
+    };
+    let Some(dir) = places.into_iter().find(keeps) else {
+        eprintln!("skipped: no disk here keeps names that are not UTF-8");
+        return;
+    };
+    let at = |name: &[u8]| dir.join(OsStr::from_bytes(name));
+    let files: [(&[u8], &str); 5] = [
+        (b"a\xff.txt", "a%FF.txt"),
+        (b"a\xfe.txt", "a%FE.txt"),
+        ("a\u{fffd}.txt".as_bytes(), "a%EF%BF%BD.txt"),
+        (b"d\xe9/x.txt", "d%E9/x.txt"),
+        (b"\xe9.h5", "%E9.h5"),
+    ];
+    for (name, _) in &files[..4] {
+        std::fs::write(at(name), name).unwrap();
+    }
+    std::fs::copy(testdata("sparql/sq.h5"), at(files[4].0)).unwrap();
+    // As it is started, and as it finds the directory described from before.
+    for _ in 0..2 {
+        let (endpoint, port) = start(config(&dir));
+        let base = format!("http://127.0.0.1:{port}/");
+        let listed = |path: &str| -> Vec<String> {
+            let listing = get(port, path, "application/lws+json").json();
+            listing["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_owned()).collect()
+        };
+        let mut found = [listed("/"), listed("/d%E9")].concat();
+        let mut expected: Vec<String> = files.iter().map(|(_, href)| format!("{base}{href}")).chain([format!("{base}d%E9")]).collect();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected);
+        for (name, href) in &files[..4] {
+            let a = get(port, &format!("/{href}"), "*/*");
+            assert_eq!((a.status, &a.body[..]), (200, *name), "{href}");
+            assert!(get(port, &format!("/{href}.meta"), "*/*").text().contains(&format!("{base}{href}")), "{href}");
+        }
+        assert!(get(port, "/d%E9", "text/html").text().contains("<a href=\"/d%E9/x.txt\">/d\u{fffd}/x.txt</a>"));
+        let a = get(port, "/a%FF.txt?format=turtle", "*/*");
+        assert!(a.status == 200 && a.text().contains(&format!("<{base}a%FF.txt>")), "{}", a.text());
+        assert_eq!(get(port, "/a%FD.txt", "*/*").status, 404);
+        // The store is asked by its own.
+        let a = get(port, &format!("/%E9.h5?query={}", q("SELECT (COUNT(*) AS ?n) { ?s ?p ?o }")), "application/sparql-results+json");
+        assert!(a.status == 200 && first(&a, "n").parse::<u64>().unwrap() > 0);
+        endpoint.stop();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A directory to serve: stores in every container, files, directories, and what is not published.
 fn storage(name: &str) -> PathBuf {
     let dir = scratch(name);

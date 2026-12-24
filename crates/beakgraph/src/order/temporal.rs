@@ -13,6 +13,8 @@
 use std::cmp::Ordering;
 
 use num_bigint::BigInt;
+#[cfg(feature = "sparql")]
+use num_bigint::{BigUint, Sign};
 use num_integer::Integer;
 
 /// A point (or a recurring point) on the timeline: any of XSD's seven
@@ -727,6 +729,78 @@ impl Duration {
     /// Whether the reference gives the literal a value; see [`Calendar::valued`].
     pub fn valued(&self) -> bool {
         !self.refused
+    }
+
+    /// The lexical form of it `over / under` times, in its least form, its
+    /// seconds to 18 digits after the point. Months alone are made whole, half
+    /// of one a month more; `None` where a part of one is left beside days or
+    /// a time, as no month has a length of its own, or `under` is zero.
+    #[cfg(feature = "sparql")]
+    pub(crate) fn times(&self, over: &BigInt, under: &BigInt) -> Option<String> {
+        const DIGITS: u32 = 18;
+        if under.sign() == Sign::NoSign {
+            return None;
+        }
+        let negative = (over.sign() == Sign::Minus) != (under.sign() == Sign::Minus);
+        let (over, under) = (over.magnitude(), under.magnitude());
+        let nearest = |n: BigUint, d: &BigUint| (n * 2u32 + d) / (d * 2u32);
+        let months = self.months.magnitude() * over;
+        if self.class() == DurationClass::Mixed && (&months % under).bits() > 0 {
+            return None;
+        }
+        let months = nearest(months, under);
+        let one = BigUint::from(10u32).pow(DIGITS);
+        let seconds = nearest(self.seconds.magnitude() * over * &one, &(under * BigUint::from(10u32).pow(self.scale)));
+        if months.bits() == 0 && seconds.bits() == 0 {
+            return Some(if self.class() == DurationClass::YearMonth { "P0M" } else { "PT0S" }.to_owned());
+        }
+        let mut out = String::from(if self.negative != negative { "-P" } else { "P" });
+        let mut field = |n: BigUint, designator: &str| {
+            if n.bits() > 0 {
+                out.push_str(&format!("{n}{designator}"));
+            }
+        };
+        field(&months / 12u32, "Y");
+        field(months % 12u32, "M");
+        let (whole, part) = (&seconds / &one, seconds % &one);
+        field(&whole / 86_400u32, "D");
+        let time = whole % 86_400u32;
+        if time.bits() > 0 || part.bits() > 0 {
+            out.push('T');
+            let mut field = |n: BigUint, designator: &str| {
+                if n.bits() > 0 {
+                    out.push_str(&format!("{n}{designator}"));
+                }
+            };
+            field(&time / 3_600u32, "H");
+            field(&time / 60u32 % 60u32, "M");
+            let seconds = time % 60u32;
+            if part.bits() > 0 {
+                let part = format!("{part:0>width$}", width = DIGITS as usize);
+                out.push_str(&format!("{seconds}.{}S", part.trim_end_matches('0')));
+            } else {
+                field(seconds, "S");
+            }
+        }
+        Some(out)
+    }
+
+    /// How many times `other` it is, two durations of days and times or two of
+    /// years and months; `None` of any others, or where `other` is none.
+    #[cfg(feature = "sparql")]
+    pub(crate) fn ratio(&self, other: &Duration) -> Option<f64> {
+        let ten = BigInt::from(10u32);
+        let (over, under) = match (self.class(), other.class()) {
+            (DurationClass::DayTime, DurationClass::DayTime) => {
+                (&self.seconds * ten.pow(other.scale), &other.seconds * ten.pow(self.scale))
+            }
+            (DurationClass::YearMonth, DurationClass::YearMonth) => (self.months.clone(), other.months.clone()),
+            _ => return None,
+        };
+        if under.sign() == Sign::NoSign {
+            return None;
+        }
+        Some(over.to_string().parse::<f64>().ok()? / under.to_string().parse::<f64>().ok()?)
     }
 
     /// By months, then by seconds (SPEC §6.2, rule 3): value-equal durations compare `Equal`.

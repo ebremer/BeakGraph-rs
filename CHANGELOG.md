@@ -7,6 +7,15 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- SPARQL: `REGEX` and `REPLACE` take what the reference's do of a pattern: look-ahead and look-behind,
+  back-references, atomic groups and possessive quantifiers, `\Q...\E`, `\h`, `\v`, `\R`, `\Z`, `\e`, `\cA`,
+  `\0101`, `\p{Punct}` and the like, which were errors: a filter left every row out. Such a pattern may go back
+  and try again 20 million times on a text, a second or two; one that would longer ends the query with an error.
+  All others run as before and as fast, whatever the text. `\s` is no longer a no-break space, nor `.` a
+  carriage return, as XPath has them and Java; `\w`, `\d` and `\b` stay all of Unicode and `$` the very end, as
+  XPath has them (`docs/COMPATIBILITY.md`). A new dependency, `fancy-regex`, with the feature `sparql`.
+- SPARQL: a `dayTimeDuration` times a number, a duration over a number, and one duration over another:
+  `"P1D"^^xsd:dayTimeDuration * 1.5` is `P1DT12H`. They had no value.
 - A limit on what a query holds in memory: `-memoryMB <n>`, at an endpoint 4,096 for each query unless
   told (0 for none; `Config::memory_bytes`, none unless set), for `-query` none unless given. A query over
   it is answered 503, as one over its time. `sparql::Cancellation::with_memory` and `is_over_memory` in the
@@ -121,6 +130,15 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- A `CONSTRUCT` or `DESCRIBE` answer written as RDF/XML or JSON-LD took time with the square of what it holds:
+  20,000 values of one subject and property 6 s and more than 18 s, now 0.2 s. Many prefixes in the query cost
+  JSON-LD the same way, and so did a large context in a JSON-LD source.
+- An endpoint over a directory lists and serves a file whose name is not UTF-8 by its bytes, `a%FF.txt`; it was
+  listed as `a%EF%BF%BD.txt`, and found by neither.
+- SPARQL: a number written in a query that is none of its datatype, `"300"^^xsd:byte`, is no number, as a stored
+  one is not: `+ 1` was 301. `xsd:double` and `xsd:decimal` of a float or a double have one value where they are
+  given and where they are compared: `xsd:double("0.1"^^xsd:float) = 0.1e0` and `xsd:decimal(0.1e0) = 0.1` were
+  false.
 - A store that is damaged or made to harm is an error where it filled memory or panicked: chunks its metadata
   declares and its file never had, sequences that each hold the one before twice, an element index or a
   class's arrays that do not fit one another, a count no directory has blocks for. `-verify` says FAIL.

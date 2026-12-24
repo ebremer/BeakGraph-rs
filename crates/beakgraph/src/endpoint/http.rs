@@ -128,7 +128,8 @@ pub fn percent_decode_lossy(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Strict percent-decoding of a path: `None` for a malformed escape.
+/// Strict percent-decoding of a path: `None` for a malformed escape. Bytes
+/// that are not UTF-8 are as the module `names` has them.
 pub fn percent_decode_strict(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -144,7 +145,7 @@ pub fn percent_decode_strict(s: &str) -> Option<String> {
             i += 1;
         }
     }
-    Some(String::from_utf8_lossy(&out).into_owned())
+    Some(super::names::text(&out))
 }
 
 fn hex(b: u8) -> Option<u8> {

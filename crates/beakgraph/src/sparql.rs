@@ -104,6 +104,7 @@ pub(crate) mod limits;
 mod numeric;
 mod order;
 mod parallel;
+mod pattern;
 #[cfg(feature = "endpoint")]
 pub(crate) mod plain;
 mod product;
@@ -593,7 +594,7 @@ impl BeakGraph {
         let mut query = query.clone();
         // Where spareval and Jena differ: before the rewrites below, which make the STR and DATATYPE these add exact.
         let bnode = scope::query(&mut query);
-        let keeps = stored::query(&mut query);
+        let keeps = stored::query(&mut query, |datatype| self.dictionary().may_hold(datatype));
         let numeric = numeric::query(&mut query);
         let mut reads = rewrite::query(&mut query);
         reads.exact |= keeps.reads || numeric.sum;

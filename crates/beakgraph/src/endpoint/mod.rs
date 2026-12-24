@@ -37,6 +37,7 @@ pub mod http;
 mod lws;
 #[doc(hidden)]
 pub mod meta;
+mod names;
 mod page;
 mod rdfwrite;
 mod service;

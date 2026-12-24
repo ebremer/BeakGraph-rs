@@ -185,3 +185,63 @@ fn user_profile_frames_through_the_store() {
         }
     }
 }
+
+/// A graph of many triples is written in no more than its share of time,
+/// whatever its shape. Each of these took time with the square of them: here
+/// from a minute to hours, and now less than a second.
+#[test]
+fn large_graphs_are_written_in_time() {
+    const N: usize = 60_000;
+    const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let iri = |s: &str| Term::iri(format!("http://e/{s}"));
+    let rdf = |s: &str| Term::iri(format!("{RDF}{s}"));
+    let blank = |i: usize| Term::Blank(format!("b{i}").into());
+    let number = |i: usize| Term::Literal(beakgraph::term::Literal::typed(i.to_string(), "http://www.w3.org/2001/XMLSchema#integer"));
+    let list = |last: Term| {
+        let mut cells = vec![(iri("s"), iri("p"), blank(0))];
+        for i in 0..N / 2 {
+            let (first, rest) = if i + 1 < N / 2 { (iri(&format!("o{i}")), blank(i + 1)) } else { (last.clone(), rdf("nil")) };
+            cells.extend([(blank(i), rdf("first"), first), (blank(i), rdf("rest"), rest)]);
+        }
+        cells
+    };
+    type Triples = Vec<(Term, Term, Term)>;
+    let shapes: [(&str, Triples); 8] = [
+        ("many values", (0..N).map(|i| (iri("s"), iri("p"), number(i))).collect()),
+        (
+            "many values of JSON",
+            (0..N)
+                .map(|i| {
+                    (iri("s"), iri("p"), Term::Literal(beakgraph::term::Literal::typed(format!("{{\"a\":{i}}}"), format!("{RDF}JSON"))))
+                })
+                .collect(),
+        ),
+        (
+            "a hub",
+            (0..N)
+                .map(|i| if i % 2 == 0 { (iri(&format!("s{i}")), iri("p"), blank(0)) } else { (blank(0), iri("q"), number(i)) })
+                .collect(),
+        ),
+        ("a cycle", (0..N).map(|i| (blank(i), iri("p"), blank((i + 1) % N))).collect()),
+        ("a list", list(iri("o"))),
+        ("a list that ends in what RDF/XML has none of", list(number(1))),
+        ("many properties", (0..N).map(|i| (iri("s"), iri(&format!("p{i}")), number(i))).collect()),
+        ("many namespaces", (0..N).map(|i| (iri("s"), iri(&format!("n{i}/p")), number(i))).collect()),
+    ];
+    let prefixes: Vec<(String, String)> = (0..N).map(|i| (format!("p{i}"), format!("http://p/{i}/"))).collect();
+    std::thread::scope(|scope| {
+        for (name, triples) in &shapes {
+            for (prefixes, with) in [(&prefixes[..1], ""), (&prefixes[..], ", many prefixes")] {
+                scope.spawn(move || {
+                    let start = std::time::Instant::now();
+                    let mut out = Vec::new();
+                    write_graph_rdfxml(triples, prefixes, &mut out).unwrap();
+                    write_graph_jsonld(triples, prefixes, &mut out).unwrap();
+                    let took = start.elapsed();
+                    eprintln!("{name}{with}: {took:.1?}, {} bytes", out.len());
+                    assert!(out.len() > N && took < std::time::Duration::from_secs(60), "{name}{with}: {took:?}");
+                });
+            }
+        }
+    });
+}

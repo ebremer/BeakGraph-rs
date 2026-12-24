@@ -16,7 +16,12 @@
 //!
 //! Anywhere else - compared, added to, a condition - only its value counts, and
 //! the expression is left as it is, but for a cast `spareval` does not have or
-//! makes another way ([`CAST_OF`], [`VALUE`]). `COUNT` of an expression passes
+//! makes another way ([`CAST_OF`], [`VALUE`]). Jena casts a float to `xsd:double`
+//! by its lexical form and a double to `xsd:decimal` by its shortest, so that
+//! `xsd:double("0.1"^^xsd:float) = 0.1e0` and `xsd:decimal(0.1e0) = 0.1`, and
+//! `spareval` by the values, `0.10000000149011612` and `0.100000000000000006`:
+//! those casts are made here where they may be given a float or a double, the
+//! store's or one the query makes ([`binary`]). `COUNT` of an expression passes
 //! over the rows where it is an error, as in Jena ([`valued`]).
 //!
 //! In such a place an expression is made to give a stand-in of the term it is
@@ -270,9 +275,98 @@ pub(super) struct Uses {
     pub(super) concats: Vec<String>,
 }
 
-/// Rewrites `query` (see the module's documentation).
-pub(super) fn query(query: &mut Query) -> Uses {
-    let mut rewriter = Rewriter::default();
+/// The casts of a query `spareval` would make by the value, where Jena makes
+/// them by the lexical form, and which may be given such a value.
+#[derive(Clone, Copy, Default)]
+struct Binary {
+    /// To `xsd:double`, of a float.
+    double: bool,
+    /// To `xsd:decimal`, of a float or a double.
+    decimal: bool,
+}
+
+/// Those of `query`: of a value the store has, `holds` saying whether it may
+/// have one of a type, or of one the query is written with, casts to, computes
+/// or types a string as.
+fn binary(query: &mut Query, holds: impl Fn(&str) -> bool) -> Binary {
+    /// Which of the two types a datatype is, a float or a double.
+    fn kinds(datatype: &str) -> (bool, bool) {
+        (datatype.ends_with("XMLSchema#float"), datatype.ends_with("XMLSchema#double"))
+    }
+    fn of_term(term: &spargebra::term::GroundTerm) -> (bool, bool) {
+        match term {
+            spargebra::term::GroundTerm::NamedNode(n) => kinds(n.as_str()),
+            spargebra::term::GroundTerm::Literal(l) => kinds(l.datatype().as_str()),
+            spargebra::term::GroundTerm::Triple(t) => of_term(&t.object),
+        }
+    }
+    let mut casts = Binary::default();
+    let (mut float, mut double) = (false, false);
+    let mut see = |(f, d): (bool, bool)| {
+        float |= f;
+        double |= d;
+    };
+    walk::patterns(walk::pattern_of(query), &mut |p| {
+        walk::own_expressions(p, &mut |e| {
+            walk::expressions(e, &mut |e| match e {
+                Expression::NamedNode(n) => see(kinds(n.as_str())),
+                Expression::Literal(l) => see(kinds(l.datatype().as_str())),
+                Expression::FunctionCall(f, args) => {
+                    match cast_to(f).map(|t| t.as_str()) {
+                        Some(super::XSD_DOUBLE) => casts.double = true,
+                        Some(super::XSD_DECIMAL) => casts.decimal = true,
+                        _ => {}
+                    }
+                    see(match f {
+                        // Of a type that may be read or computed.
+                        Function::StrDt if !matches!(args.get(1), Some(Expression::NamedNode(_))) => (true, true),
+                        Function::Rand => (false, true),
+                        Function::Custom(name) if name.as_str().starts_with(XSD) => kinds(name.as_str()),
+                        // Another's, which may give any number.
+                        Function::Custom(name) if !name.as_str().starts_with("urn:x-beakgraph:") => (true, true),
+                        _ => (false, false),
+                    });
+                }
+                _ => {}
+            })
+        });
+        if let GraphPattern::Values { bindings, .. } = p {
+            bindings.iter().flatten().flatten().for_each(|term| see(of_term(term)));
+        }
+    });
+    let any_float = (casts.double || casts.decimal) && (float || holds("float"));
+    Binary { double: casts.double && any_float, decimal: casts.decimal && (any_float || double || holds("double")) }
+}
+
+/// Whether `e` may give an `xsd:float`, or where `double` an `xsd:double`, if there is one.
+fn may_be_binary(e: &Expression, double: bool) -> bool {
+    let of = |e: &Expression| may_be_binary(e, double);
+    let is = |datatype: &str| datatype == super::XSD_FLOAT || (double && datatype == super::XSD_DOUBLE);
+    match e {
+        Expression::Variable(_) => true,
+        Expression::Literal(l) => is(l.datatype().as_str()),
+        Expression::Add(a, b) | Expression::Subtract(a, b) | Expression::Multiply(a, b) | Expression::Divide(a, b) => of(a) || of(b),
+        Expression::If(_, a, b) => of(a) || of(b),
+        Expression::Coalesce(list) => list.iter().any(of),
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) => of(a),
+        Expression::FunctionCall(f, args) => match f {
+            Function::Abs | Function::Ceil | Function::Floor | Function::Round => args.iter().any(of),
+            Function::StrDt | Function::Object => true,
+            Function::Rand => double,
+            Function::Custom(name) => match cast_to(f) {
+                Some(to) => is(to.as_str()),
+                None => !gives_plain(name.as_str()),
+            },
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Rewrites `query` (see the module's documentation), `holds` saying whether
+/// the store may have a literal of the XSD type with a local name.
+pub(super) fn query(query: &mut Query, holds: impl Fn(&str) -> bool) -> Uses {
+    let mut rewriter = Rewriter { binary: binary(query, holds), ..Rewriter::default() };
     walk::patterns(walk::pattern_of(query), &mut |p| {
         walk::own_expressions(p, &mut |e| {
             walk::expressions(e, &mut |e| {
@@ -362,6 +456,8 @@ fn says_its_term(l: &ox::Literal) -> bool {
 struct Rewriter {
     places: usize,
     uses: Uses,
+    /// The casts to be made here though `spareval` has them ([`binary`]).
+    binary: Binary,
 }
 
 impl Rewriter {
@@ -387,7 +483,12 @@ impl Rewriter {
         let own = match e {
             Expression::FunctionCall(f, args) if args.len() == 1 && cast_to(f).is_some() => {
                 let target = cast_to(f).expect("a cast").clone();
-                if target.as_str().strip_prefix(XSD).is_some_and(cast_by_value) {
+                let of_binary = match target.as_str() {
+                    super::XSD_DOUBLE => self.binary.double && may_be_binary(&args[0], false),
+                    super::XSD_DECIMAL => self.binary.decimal && may_be_binary(&args[0], true),
+                    _ => false,
+                };
+                if !of_binary && target.as_str().strip_prefix(XSD).is_some_and(cast_by_value) {
                     return;
                 }
                 if matches!(args[0], Expression::Variable(_)) {
@@ -625,9 +726,21 @@ fn write(e: &mut Expression) -> bool {
     if says_its_term(l) {
         return false;
     }
-    let datatype = ox::NamedNode::new_unchecked(format!("{WRITTEN}{}", l.datatype().as_str()));
-    *l = ox::Literal::new_typed_literal(l.value(), datatype);
+    *l = unread(l);
     true
+}
+
+/// `l`, a literal whose value `spareval` would read and should not, made to say its own datatype ([`WRITTEN`]).
+pub(super) fn unread(l: &ox::Literal) -> ox::Literal {
+    ox::Literal::new_typed_literal(l.value(), ox::NamedNode::new_unchecked(format!("{WRITTEN}{}", l.datatype().as_str())))
+}
+
+/// `term`, or the literal it is where it is one made by [`unread`].
+pub(super) fn as_written(term: &ox::Term) -> std::borrow::Cow<'_, ox::Term> {
+    match term {
+        ox::Term::Literal(l) if let Some(l) = read(l) => std::borrow::Cow::Owned(l.into()),
+        _ => std::borrow::Cow::Borrowed(term),
+    }
 }
 
 /// The literal `l` stands in for, if it is a [`WRITTEN`] one.
@@ -798,6 +911,14 @@ impl Kept {
     }
 }
 
+/// `term` as a function gives it to be computed with: `spareval` reads its value of it.
+fn value_of(term: ox::Term) -> ox::Term {
+    match &term {
+        ox::Term::Literal(l) if super::numeric::is_misfit(l) => unread(l).into(),
+        _ => super::numeric::read(term).into(),
+    }
+}
+
 /// `evaluator` with the functions and the aggregates of this module, `concats`
 /// among them ([`Uses::concats`]), reading stored terms from `slot`.
 pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &Kept, concats: &[String]) -> QueryEvaluator {
@@ -882,11 +1003,11 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
     let evaluator = function(evaluator, READ, |kept, args| {
         let [place] = args else { return None };
         let left = kept.held().left.get_mut(place_of(place)?)?.take()?;
-        Some(super::numeric::read(left).into())
+        Some(value_of(left))
     });
     let evaluator = function(evaluator, VALUE, |kept, args| {
         let [arg] = args else { return None };
-        Some(super::numeric::read(kept.given(arg)).into())
+        Some(value_of(kept.given(arg)))
     });
     let evaluator = function(evaluator, STR, |kept, args| {
         let [arg] = args else { return None };

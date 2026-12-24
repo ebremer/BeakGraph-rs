@@ -10,8 +10,6 @@
 //! context of an `@id` or `@type` map is the previous one only without
 //! `@set`.
 
-use std::rc::Rc;
-
 use super::context::{ActiveContext, Dir, Processing, Runtime, error, expand_iri, json_contains, process};
 use super::json::{Json, Object};
 use super::nodemap::{is_graph_object, is_keyword, is_list_object, is_node_object, is_value_object};
@@ -158,7 +156,8 @@ impl Expander<'_> {
             ctx = std::borrow::Cow::Owned(process(self.rt, &ctx, context, self.base_url.as_ref(), Processing::default())?);
         }
         // The contexts of the types, each in the order of its name; terms are looked up in the context before them.
-        let type_ctx: Rc<ActiveContext> = Rc::new(ctx.clone().into_owned());
+        let type_ctx = ctx;
+        let mut ctx = std::borrow::Cow::Borrowed(&*type_ctx);
         let mut type_key: Option<&String> = None;
         for key in sorted_keys(element) {
             if expand_iri(&ctx, key, true, false).as_deref() != Some("@type") {

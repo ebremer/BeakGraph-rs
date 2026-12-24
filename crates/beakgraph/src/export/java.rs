@@ -65,12 +65,14 @@ pub(super) fn concurrent_hash_map_order(hashes: &[i32]) -> Vec<usize> {
 /// (as Java 19 and later size one).
 /// So by the copy's bucket, and within one in the first map's order.
 pub(super) fn prefix_map(prefixes: &[(String, String)]) -> Vec<(String, String)> {
-    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut entries: Vec<(&str, &str)> = Vec::new();
+    let mut places = std::collections::HashMap::new();
     for (name, iri) in prefixes {
-        match entries.iter_mut().find(|(n, _)| n == name) {
-            Some(entry) => entry.1 = iri.clone(),
-            None => entries.push((name.clone(), iri.clone())),
+        let place = *places.entry(name.as_str()).or_insert(entries.len());
+        if place == entries.len() {
+            entries.push((name, iri));
         }
+        entries[place].1 = iri;
     }
     let hashes: Vec<i32> = entries.iter().map(|(name, _)| string_hash(name)).collect();
     let mut order = concurrent_hash_map_order(&hashes);
@@ -79,7 +81,7 @@ pub(super) fn prefix_map(prefixes: &[(String, String)]) -> Vec<(String, String)>
     let capacity = (entries.len() as f64 / 0.75).ceil().max(1.0) as usize;
     let capacity = capacity.next_power_of_two();
     order.sort_by_key(|&i| bucket(hashes[i], capacity));
-    order.into_iter().map(|i| entries[i].clone()).collect()
+    order.into_iter().map(|i| (entries[i].0.to_owned(), entries[i].1.to_owned())).collect()
 }
 
 #[cfg(test)]

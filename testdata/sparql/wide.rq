@@ -263,7 +263,6 @@ SELECT ?s (?v = ?w AS ?a) (?v != ?w AS ?b) (?v + 1 AS ?c) { ?s :n ?v . :n1 :n ?w
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT ?s (?v < ?w AS ?a) (?v >= ?w AS ?b) { ?s :n ?v . :n1 :n ?w FILTER(?s != :n4 && ?s != :n5) } ORDER BY ?s
 ----
-#known: a constant out of the range of its datatype is a number to the evaluator
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (isNumeric("300"^^xsd:byte) AS ?a) {}
 ----
@@ -271,7 +270,6 @@ SELECT (isNumeric("300"^^xsd:byte) AS ?a) {}
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (ROUND(1e30) AS ?a) {}
 ----
-#known: a float compared as a double has the value it has; there the one its lexical form has as a double
 PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 SELECT (xsd:double("0.1"^^xsd:float) = 0.1e0 AS ?a) {}
 ----

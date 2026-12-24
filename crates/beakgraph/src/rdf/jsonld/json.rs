@@ -336,6 +336,42 @@ impl Number {
     }
 }
 
+impl Json {
+    /// Appends a text of the value that is another's if the two are equal, and
+    /// no other's: to find a value among many by.
+    pub(crate) fn same(&self, out: &mut String) {
+        let string = |s: &str, out: &mut String| {
+            out.push_str(&s.len().to_string());
+            out.push('"');
+            out.push_str(s);
+        };
+        match self {
+            Json::Null => out.push('n'),
+            Json::Bool(b) => out.push(if *b { 't' } else { 'f' }),
+            Json::Number(n) => {
+                let (digits, scale) = n.decimal();
+                out.push_str(&format!("({digits}/{scale})"));
+            }
+            Json::String(s) => string(s, out),
+            Json::Array(items) => {
+                out.push('[');
+                items.iter().for_each(|i| i.same(out));
+                out.push(']');
+            }
+            Json::Object(o) => {
+                out.push('{');
+                let mut members: Vec<(&String, &Json)> = o.iter().collect();
+                members.sort_by_key(|(key, _)| *key);
+                for (key, value) in members {
+                    string(key, out);
+                    value.same(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
 impl PartialEq for Number {
     /// As Java's `BigDecimal.equals`: the same digits at the same scale. `1.0` is not `1.00`.
     fn eq(&self, other: &Self) -> bool {

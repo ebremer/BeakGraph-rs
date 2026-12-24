@@ -119,8 +119,7 @@ pub fn encode_href(path: &str) -> String {
         if c.is_ascii_alphanumeric() || "_-!.~'()*,;:$&+=/@".contains(c) {
             out.push(c);
         } else {
-            let mut buf = [0u8; 4];
-            for b in c.encode_utf8(&mut buf).bytes() {
+            for b in super::names::bytes(c.encode_utf8(&mut [0u8; 4])) {
                 out.push_str(&format!("%{b:02X}"));
             }
         }
@@ -266,7 +265,7 @@ pub fn resolve_within(root: &Path, rel: &str) -> Option<PathBuf> {
             "" | "." => {}
             ".." => return None,
             p if p.contains(':') => return None,
-            p => resolved.push(p),
+            p => resolved.push(super::names::file_name(p)),
         }
     }
     if resolved.exists() {
@@ -815,7 +814,7 @@ fn container_get(
     }
     let live_self = to_live_uri(uri, base);
     if chosen == "text/html" {
-        let safe_path = escape_html(path);
+        let safe_path = escape_html(&super::names::shown(path));
         let mut out = String::new();
         out.push_str(&format!("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>LWS Storage – /{safe_path}</title>\n"));
         out.push_str(
@@ -838,7 +837,11 @@ fn container_get(
                     name = "(root)".into();
                 }
                 let link = if name.starts_with('/') { name.clone() } else { format!("/{name}") };
-                out.push_str(&format!("<li><a href=\"{}\">{}</a></li>\n", escape_html(&encode_href(&link)), escape_html(&name)));
+                out.push_str(&format!(
+                    "<li><a href=\"{}\">{}</a></li>\n",
+                    escape_html(&encode_href(&link)),
+                    escape_html(&super::names::shown(&name))
+                ));
             }
             out.push_str("</ul>\n");
         }

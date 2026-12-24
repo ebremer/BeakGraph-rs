@@ -1307,7 +1307,8 @@ cannot be found.
       page's YASGUI most of it), without
       `tests/`, whose fixtures stay in the repository; `repository` set, so crates.io resolves the
       README's relative links; the license in each crate; docs.rs with every feature. They need Rust
-      1.97 (D10). Not checked offline: whether the names are free)
+      1.97 (D10). Not checked offline: whether the names are free. Waits for Multara, a dependency by its path
+      here, to be published first)
 
 ## Phase 18 - What the review of 2026-12-22 found
 
@@ -1367,10 +1368,23 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       one node to `DISTINCT`, `GROUP BY` and a join, and is a sequence again in an expression
       (`sparql/seq.rs`, `Values::term` and `value`). `STR` of such a triple term is Jena's, `isLiteral` of
       a sequence is false, `STR`, `LANG`, `DATATYPE` and `xsd:string` of one an error
-- [ ] `REGEX` and `REPLACE` read a pattern as Rust's `regex` does, the reference as Java's. Found 2026-12-23,
-      the same before: `c$` before a last line end is true there and false here; `\w`, `\d` and `\s` are
-      ASCII there and all of Unicode here (`é`, `٣`, a no-break space), `\b` with them; `.` takes a `\r` or a
-      U+0085 here only; back-references, look-ahead and `\Q...\E` work there and are errors here
+- [x] `REGEX` and `REPLACE` read a pattern as Rust's `regex` does, the reference as Java's. Found 2026-12-23,
+      the same before: `c$` before a last line end is true there and false here; `\w`, `\d` and `\s` are ASCII
+      there and all of Unicode here (`é`, `٣`, a no-break space), `\b` with them; `.` takes a `\r` or a U+0085
+      here only; back-references, look-ahead and `\Q...\E` work there and are errors here. 2026-12-24: decided.
+      What XPath says is kept, from which SPARQL has them: `\w`, `\d` and `\b` are of all of Unicode, and `$` is
+      the very end. `\s` is the white space of ASCII and `.` no line feed and no carriage return, as XPath and
+      Java agree. All that Java alone has is taken as Java has it (`sparql/pattern.rs`): look-around,
+      back-references, atomic groups and possessive quantifiers by `fancy-regex`, `\Q...\E`, `\h`, `\R`, `\Z`,
+      `\p{Punct}` and the like made into what `regex` has, which still runs every pattern it can, as fast as
+      before. 10,470 patterns, texts and flags are answered as Java answers them (`testdata/java/Regex.java`). A
+      pattern that goes back more than 20 million times on one text ends the query with an error, a second or
+      two
+- [ ] What is left of the patterns, found with 400,000 made at random, of which 6,100 differ. All but some 750
+      of them are a quantifier on something of no width, `(?=a)+`, which `fancy-regex` does not take: an error
+      of the query that says so. The rest are oddities: what a group holds after a last turn that matched
+      nothing, `{1,2}` with nothing before it under the flag `x`, a back-reference to a group not yet set within
+      a repeated one. Found 2026-12-24
 - [x] Two sequences are the same by `=` if their elements are equal in value here, if they are the same
       terms there: `SEQ(1.0) = SEQ(1)` is true here, false there. Found 2026-12-23, the same before.
       2026-12-23: only if they are the same terms, in a triple term too (`sparql/seq.rs`, `equal`). Worse, and
@@ -1380,9 +1394,12 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [x] `?x IN (SEQ(1, 2, 3))`, `1 IN (?x)` with a sequence `?x`, and `IN` with a triple term that holds one are
       errors here, true or false there. Found 2026-12-23, the same before. 2026-12-23: as `=` has it, item by
       item (`sparql/array.rs`, `one_of`); in `x IN s` what cannot be compared with `x` is not equal to it
-- [ ] Sequences come in another order: here the store's (SPEC §7.6b), by their elements' values, there by
-      their lexical forms (`NodeCmp.compareRDFTerms`): `ORDER BY`, `MIN` and `MAX` have `SEQ(9)` before
-      `SEQ(10)`, the reference after it. Which is meant is the specification's to say. Found 2026-12-23
+- [x] Sequences come in another order: here the store's (SPEC §7.6b), by their elements' values, there by their
+      lexical forms (`NodeCmp.compareRDFTerms`): `ORDER BY`, `MIN` and `MAX` have `SEQ(9)` before `SEQ(10)`, the
+      reference after it. Which is meant is the specification's to say. Found 2026-12-23. 2026-12-24: decided,
+      ours stays. The reference's own design says so (`RDFARRY.md`, D3 and §3.3): two sequences compare element
+      by element as terms do, and the order of the ids is the one of `ORDER BY`. The reference's `ORDER BY` is a
+      defect of it, listed below
 - [x] `DISTINCT` in an aggregate: over `"01"^^xsd:integer`, `1`, `"1"^^xsd:int`, `1.0` and `1.00`,
       `SUM(DISTINCT ?v)` is 2.0 here and 5.0 there, `GROUP_CONCAT(DISTINCT ?v)` `01 1 1.0 1.00` and
       `01 1 1 1.0 1.00`, `COUNT(DISTINCT STRDT(STR(?v), xsd:integer))` 3 and 4: values or strings are told
@@ -1418,18 +1435,24 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       value; a stored `"300"^^xsd:byte` is no number; of a number and NaN `<`, `<=`, `>` and `>=` are false, as in
       XPath, and had no value (there NaN is greater than any). 990 expressions made at random over 27 such
       values, 302,000 answers, are the reference's, but for one it fails on, dividing by a zero it takes for
-      none. Not taken over: `ROUND` of a double past a Java long, there the greatest long; `SUBSTR` from a
+      none. Not taken over: `ROUND` of a double past a Java long, there the greatest long, and of a float past a
+      Java int, there `2.1474836E9`; `SUBSTR` from a
       position past 64 bits, there an overflow. A product or a quotient of more than a million digits has no
       value: squared again and again, a number would fill the memory. An operator is evaluated in up to six for
       one, by what is wanted of it, and `sparql/depth.rs` counts it so
-- [ ] A constant out of the range of its datatype, `"300"^^xsd:byte` written in a query, is a number:
+- [x] A constant out of the range of its datatype, `"300"^^xsd:byte` written in a query, is a number:
       `isNumeric` is true, `+ 1` is 301. A stored one is none, as in the reference (`numeric::read`); a constant
-      goes to `spareval` without passing there. Found 2026-12-24, the same before
-- [ ] `xsd:double` of a float is one number where it is compared or computed with and another where it is given:
-      `xsd:double("0.1"^^xsd:float)` is `"0.1"^^xsd:double`, as in the reference, which casts by the lexical form,
-      but `= 0.1e0` is false of it, `spareval`'s cast being by the value (`stored.rs`, `cast_by_value`). To cast
-      each `xsd:double(?v)` of a filter by the form would cost where no float is; only once one was met, as
-      `wide::notice` does, would not. Found 2026-12-24, the same before
+      goes to `spareval` without passing there. Found 2026-12-24, the same before. 2026-12-24: such a constant
+      is read as a stored one is, and so is one `STRDT` makes (`sparql/wide.rs`): no number to `+`, `<`,
+      `isNumeric`, `SUM` or a condition, still the term it is to `=`, `sameTerm`, `STR` and the casts
+- [x] `xsd:double` of a float is one number where it is compared or computed with and another where it is given:
+      `xsd:double("0.1"^^xsd:float)` is `"0.1"^^xsd:double`, as in the reference, which casts by the lexical
+      form, but `= 0.1e0` is false of it, `spareval`'s cast being by the value (`stored.rs`, `cast_by_value`).
+      To cast each `xsd:double(?v)` of a filter by the form would cost where no float is; only once one was met,
+      as `wide::notice` does, would not. Found 2026-12-24, the same before. 2026-12-24: the cast is by the form
+      wherever a float may be, which the store tells before the query runs (`Dictionary::may_hold`), so that a
+      store without one pays nothing. The same fault, found on the way: `xsd:decimal(0.1e0) = 0.1` was false. A
+      cast of a stored double to a decimal takes a microsecond more, 1.0 s for 0.7 s over 300,000 of them
 - [x] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
       where it writes it `1` elsewhere and the reference `( 1 2 3 )`; CSV does so in a triple term's
       sequence. The same terms. Found 2026-12-23. 2026-12-23: both are the reference's, byte for byte, and
@@ -1449,11 +1472,26 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       gives the literal's own digits, `"05"^^xsd:integer` and `"30"^^xsd:decimal`. The same values, but
       `CONCAT(STR(YEAR(?d)), "-", STR(MONTH(?d)))` is `2020-5` here, `2020-05` there. Found 2026-12-24.
       2026-12-24: decided, it stays `5`, the number, as XPath has it
-- [ ] Durations and times computed otherwise than there, none of it SPARQL's to say: a sum is in its least
-      form, `PT2H` for `PT1H60M`, and one date-time less another a `dayTimeDuration`, there an
-      `xsd:duration`, `P1DT1H0M0.000S` - the same values; a duration times or over a number, and a time and a
+- [x] Durations and times computed otherwise than there, none of it SPARQL's to say: a sum is in its least form,
+      `PT2H` for `PT1H60M`, and one date-time less another a `dayTimeDuration`, there an `xsd:duration`,
+      `P1DT1H0M0.000S` - the same values; a duration times or over a number, and a time and a
       `yearMonthDuration`, have no value here; many sums of two signs or of years and hours, and `-` of a
-      duration, have none there. Found 2026-12-24
+      duration, have none there. Found 2026-12-24. 2026-12-24: decided, the spelling and the datatypes stay. A
+      `dayTimeDuration` times a number, a duration over a number and one duration over another have a value now,
+      as there, but exact and in the datatype the duration had: `"P1D"^^xsd:dayTimeDuration * 0.5` is `PT12H`, a
+      `dayTimeDuration`, there `P0DT12H`, an `xsd:duration`. The reference answers HTTP 500 where a quotient
+      does not end (`/ 3`), a number is 0, INF or NaN, or half a month is left, leaves out the sign and the
+      parts of a second of what one duration is of another, and has no value for a float. How a duration is
+      spelled matters to it: it has `"P1Y2D"^^xsd:duration` greater than its own `P0Y0D`, and undecided against
+      `PT0S`, as here
+- [ ] `"a" + "b"` of two strings is `"ab"` there and has no value here. SPARQL 1.1 has no such `+`. Found
+      2026-12-24, the same before
+- [ ] The effective boolean value of a string with a language, `FILTER("a"@en)` and `!"a"@en`, is an error here
+      and that of the string there. SPARQL 1.1 §17.2.2 means the string: a plain literal had a language or not.
+      Found 2026-12-24, the same before
+- [ ] A pattern of `REGEX` or `REPLACE` that is none, `"("`, written in the query, is HTTP 400 there, and an
+      error of the expression here, as the function has it: no value, a filter's row left out. Found 2026-12-24,
+      the same before
 
 **One request ends or stops the server**
 
@@ -1585,13 +1623,18 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       `"${1}x"` are errors there and text here. A pattern that matches nothing, `"z*"` by `"-"`: `-abab`
       there, `-a-b-a-b-` here. `sparql/steps.rs`, `replace`, is ours now and can do as Java does.
       2026-12-23: it does: 5,814 of them answer as Jena's own code (`testdata/java/Replace.java`)
-- [ ] A graph answer with many values on one subject and predicate is quadratic, after the time limit
-      has ended: 10,000 and 20,000 values 2.3 and 6.2 s as RDF/XML (`export/rdfxml.rs`, `next_property`,
-      `infinite`), 8.4 s and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples.
-      2026-12-23: the time limit now stops these two too; quadratic they are still
-- [ ] JSON-LD is quadratic in the nodes of its lists too: each is taken out of the graph by moving those after
-      it (`export/jsonld.rs`, `into_json_ld`, `shift_remove`). 30,000 lists in one another took 4 s, only to
-      be refused as too deep. Found 2026-12-23, the same before
+- [x] A graph answer with many values on one subject and predicate is quadratic, after the time limit has ended:
+      10,000 and 20,000 values 2.3 and 6.2 s as RDF/XML (`export/rdfxml.rs`, `next_property`, `infinite`), 8.4 s
+      and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples. 2026-12-23: the time limit now
+      stops these two too; quadratic they are still. 2026-12-24: neither is, in any of 26 shapes tried - values,
+      hubs, cycles, lists whole and broken, namespaces: 32,000 values take 0.4 s either way. The bytes are those
+      they were, for these and for 144,000 graphs made at random under 65 sets of prefixes. A query's prefixes
+      cost JSON-LD their number for each IRI and value, 8,000 of each 11 s, now 0.1 s; so did a JSON-LD source
+      with a large context (`rdf/jsonld/expand.rs`)
+- [x] JSON-LD is quadratic in the nodes of its lists too: each is taken out of the graph by moving those after
+      it (`export/jsonld.rs`, `into_json_ld`, `shift_remove`). 30,000 lists in one another took 4 s, only to be
+      refused as too deep. Found 2026-12-23, the same before. 2026-12-24: they are marked, and taken out at once
+      (`tests/graph_answers.rs`)
 - [x] By the code, no limit looked at or none there: a grouped count off the index (`sparql/fast.rs`,
       `Tally`); a `SELECT` asked for with the user profile, held whole (`endpoint/mod.rs`, `framed`).
       2026-12-23, with the limit on memory: a step each 4,096 rows counted and each new value; an answer
@@ -1688,9 +1731,11 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       whole processor; it waits 100 ms, and a connection is one file, not two. Page 3,689,348,814,741,910,325
       had an item in a release build; it is 404. Dropping an `Endpoint` ends the scans. The limit counts from
       the request; opening and parsing are not cut short, but what follows them past the limit is 503
-- [ ] A directory's file whose name is not UTF-8 is listed, as `a%EF%BF%BD.txt` for the bytes `a\xff.txt`, and
+- [x] A directory's file whose name is not UTF-8 is listed, as `a%EF%BF%BD.txt` for the bytes `a\xff.txt`, and
       is 404 by that name and by `a%FF.txt` (`endpoint/meta.rs:295`, `to_string_lossy`). List it by its bytes
-      and find it by them, or leave it out. Found 2026-12-24, by hand
+      and find it by them, or leave it out. Found 2026-12-24, by hand. 2026-12-24: it is `a%FF.txt`, listed,
+      served and queried by its bytes, beside an `a%FE.txt` and an `a%EF%BF%BD.txt` (`endpoint/names.rs`). In
+      the directory's metadata a byte that is not UTF-8 is a character for private use, `U+10FF00` and the byte
 
 **Damaged or hostile files**
 
@@ -1903,6 +1948,10 @@ the first, a format v9 whose order puts these kinds on a timeline.
       withholds those - "server-local URIs must never leave the server" - but `/rdf` serves the same model
       to SPARQL whole: `SELECT ?f { ?r owl:sameAs ?f }` lists the absolute paths. Ours leaves those
       statements out of `/rdf`. *For BeakGraph:* filter them there too.
+- [ ] **SPARQL-array: `ORDER BY` sorts sequences by the lexical forms of their elements.** By
+      `NodeCmp.compareRDFTerms` `SEQ(10)` is before `SEQ(9)`, for `MIN` and `MAX` too. The design says
+      element by element, as terms, so that the order of a store's ids is the one of `ORDER BY`
+      (`RDFARRY.md`, D3 and §3.3); it is not. *Here:* by value, as the ids are.
 - [ ] **SPARQL: `BNODE(str)` is a new node in each expression of a solution.** SPARQL gives one node
       for one string within a solution; Jena's `E_BNode` keys its map on the identity of the binding
       it is given, and each expression of `SELECT (BNODE(?s) AS ?a) (BNODE(?s) AS ?b)` is given another.

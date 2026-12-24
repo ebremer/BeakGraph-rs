@@ -232,7 +232,7 @@ impl Temporal {
     }
 
     /// `NVCompare.sameValueAs`: `None` where Jena raises an error.
-    fn same_value(&self, other: &Temporal) -> Option<bool> {
+    pub(super) fn same_value(&self, other: &Temporal) -> Option<bool> {
         match (self, other) {
             (Temporal::Calendar { space: s1, value: a, .. }, Temporal::Calendar { space: s2, value: b, .. }) => {
                 if s1 != s2 {
@@ -307,13 +307,14 @@ fn never_temporal(e: &Expression) -> bool {
         // A comparison rewritten is one of these, of comparisons.
         Expression::If(_, then, otherwise) => never_temporal(then) && never_temporal(otherwise),
         Expression::Coalesce(list) => list.iter().all(never_temporal),
-        Expression::FunctionCall(Function::Custom(f), _) => {
+        Expression::FunctionCall(Function::Custom(f), args) => {
             let name = f.as_str();
             name.starts_with(TEMPORAL)
                 || super::seq::gives_plain(name)
                 || super::stored::gives_plain(name)
                 || super::stored::gives_field(name)
                 || super::wide::gives_plain(name)
+                || (super::numeric::computes_of_two(name) && args.first().is_none_or(never_temporal))
         }
         Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,

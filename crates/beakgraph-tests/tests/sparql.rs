@@ -217,6 +217,76 @@ fn numbers_past_those_the_evaluator_holds_are_computed_with_as_in_the_reference(
     against_reference("wide", "sparql/wide.h5", true);
 }
 
+/// What a query computes with a literal written in it: numbers that are none of
+/// their type, floats as doubles, durations with numbers, and patterns of
+/// `REGEX` and `REPLACE` that look around and back.
+#[test]
+fn literals_are_computed_with_as_in_the_reference() {
+    against_reference("literals", "sparql/literals.h5", true);
+}
+
+/// Durations times and by numbers, and by one another: exact, in the datatype
+/// they were and in their least form, where the reference has an `xsd:duration`
+/// as Java writes it, or fails.
+#[test]
+fn durations_are_computed_with() {
+    let bg = BeakGraph::open(testdata("sparql/literals.h5")).unwrap();
+    let day_time =
+        |s: &str, expression: &str| (format!("\"{s}\"^^http://www.w3.org/2001/XMLSchema#dayTimeDuration@--"), expression.to_owned());
+    let year_month =
+        |s: &str, expression: &str| (format!("\"{s}\"^^http://www.w3.org/2001/XMLSchema#yearMonthDuration@--"), expression.to_owned());
+    let decimal = |s: &str, expression: &str| (format!("\"{s}\"^^http://www.w3.org/2001/XMLSchema#decimal@--"), expression.to_owned());
+    let none = |expression: &str| (String::new(), expression.to_owned());
+    for (expected, expression) in [
+        day_time("P2D", "'P1D'^^xsd:dayTimeDuration * 2"),
+        day_time("P1DT12H", "'P1D'^^xsd:dayTimeDuration * 1.5"),
+        day_time("P1DT12H", "'P1D'^^xsd:dayTimeDuration * '1.5'^^xsd:float"),
+        day_time("-P1D", "'P1D'^^xsd:dayTimeDuration * -1"),
+        day_time("PT0S", "'P1D'^^xsd:dayTimeDuration * 0"),
+        day_time("PT8H", "'P1D'^^xsd:dayTimeDuration / 3"),
+        day_time("PT3H25M42.857142857142857143S", "'P1D'^^xsd:dayTimeDuration / 7"),
+        day_time("PT2H24M", "'P1D'^^xsd:dayTimeDuration * 0.1e0"),
+        day_time("P1D", "('2020-01-03T00:00:00Z'^^xsd:dateTime - '2020-01-01T00:00:00Z'^^xsd:dateTime) / 2"),
+        day_time("P1DT23H", "'P1D'^^xsd:dayTimeDuration * 2 - 'PT1H'^^xsd:dayTimeDuration"),
+        year_month("P6M", "'P1Y'^^xsd:yearMonthDuration / 2"),
+        // Half a month is one more.
+        year_month("P7M", "'P1Y1M'^^xsd:yearMonthDuration / 2"),
+        decimal("2.0", "'P2D'^^xsd:dayTimeDuration / 'P1D'^^xsd:dayTimeDuration"),
+        decimal("-2.0", "'-P1D'^^xsd:dayTimeDuration / 'PT12H'^^xsd:dayTimeDuration"),
+        decimal("1.5", "'PT1.5S'^^xsd:dayTimeDuration / 'PT1S'^^xsd:dayTimeDuration"),
+        decimal("12.0", "'P1Y'^^xsd:yearMonthDuration / 'P1M'^^xsd:yearMonthDuration"),
+        none("'P1D'^^xsd:dayTimeDuration / 0"),
+        none("'P1D'^^xsd:dayTimeDuration * 'INF'^^xsd:double"),
+        none("'P1D'^^xsd:dayTimeDuration * 'NaN'^^xsd:double"),
+        none("'P1D'^^xsd:dayTimeDuration * '300'^^xsd:byte"),
+        none("'P1D'^^xsd:dayTimeDuration / 'PT0S'^^xsd:dayTimeDuration"),
+        none("'P1Y'^^xsd:yearMonthDuration / 'P1D'^^xsd:dayTimeDuration"),
+        // A part of a month beside days has no length.
+        none("'P1M1D'^^xsd:duration / 2"),
+    ] {
+        let query = format!("PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> SELECT ({expression} AS ?r) {{}}");
+        assert_eq!(rows(&bg, &query), [[expected]], "{expression}");
+    }
+}
+
+/// A pattern that would go back for as good as ever ends the query with an
+/// error that says so, and so does one the engine cannot take: no row is left
+/// out for it.
+#[test]
+fn a_pattern_that_takes_too_long_ends_the_query() {
+    let bg = BeakGraph::open(testdata("sparql/literals.h5")).unwrap();
+    let failed = |query: &str| {
+        let mut out = Vec::new();
+        let answer = bg.query(query).and_then(|a| write_results(a, QueryResultsFormat::Json, &mut out));
+        answer.err().unwrap_or_else(|| panic!("{query}: {}", String::from_utf8_lossy(&out))).to_string()
+    };
+    let text = "a".repeat(60);
+    let why = failed(&format!("SELECT (REGEX('{text}', '(a|aa)+(?!a|$)b') AS ?r) {{}}"));
+    assert!(why.contains("a pattern of REGEX or REPLACE is too much for a text"), "{why}");
+    let why = failed("ASK { ?s ?p ?o FILTER(REGEX(STR(?o), '(?=a)+a')) }");
+    assert!(why.contains("a pattern of REGEX or REPLACE is not supported"), "{why}");
+}
+
 #[test]
 fn relative_iris_as_the_reference_serves_them() {
     against_reference("relative", "export/quads.h5", false);

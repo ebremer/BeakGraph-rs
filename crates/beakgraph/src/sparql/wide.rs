@@ -21,15 +21,23 @@
 //! ([`MET`], [`notice`]): where its operands are variables, and constants that
 //! `spareval` holds.
 //!
-//! What `spareval` rounds is not asked first. A quotient, and a double made a
-//! decimal, have 18 digits after the point there and 24 or more in Jena
-//! (`1/3 > 0.333333333333333333` is true): two such are in the order their
-//! rounded values are, unless those are equal, and are computed again if they
+//! What `spareval` rounds is not asked first. A quotient has 18 digits after
+//! the point there and 24 or more in Jena (`1/3 > 0.333333333333333333` is
+//! true): two such are in the order their rounded values are, unless those are equal, and are computed again if they
 //! are; where a rounded number is computed with, all of it is computed here,
 //! and by `spareval` what has no value here ([`Exactness`]).
 //!
 //! NaN is less than nothing and greater than nothing, as XPath has it, where
 //! `spareval` finds no value and Jena puts it after all others.
+//!
+//! What else is computed here, as it is where `spareval` has no value or
+//! another:
+//!
+//! - A constant that is not one of its datatype, as `"300"^^xsd:byte`, is no
+//!   number. `spareval` reads one, so it is given a datatype `spareval` does
+//!   not read ([`stored::unread`]), and so is what `STRDT` makes of one.
+//! - A duration times or over a number, and over another duration, for which
+//!   `spareval` has no value ([`numeric`]).
 //!
 //! What a rewrite copies is bounded ([`COPIED`]): of a query with very many
 //! operations within one another, each holding the one before in what is not
@@ -44,6 +52,7 @@ use spargebra::Query;
 use spargebra::algebra::{Expression, Function, GraphPattern};
 
 use super::numeric::{self, Number};
+use super::temporal::Temporal;
 use super::{stored, walk};
 use crate::order::{Value, typed_value_of};
 
@@ -62,6 +71,8 @@ const TRUTH: &str = "urn:x-beakgraph:wide:truth";
 const NUMERIC: &str = "urn:x-beakgraph:wide:numeric";
 /// `CAST(e, T)`: Jena's cast of a value to a type of numbers.
 const CAST: &str = "urn:x-beakgraph:wide:cast";
+/// `STRDT` with an integer type, of what is none of it a literal [`stored::unread`] makes.
+const TYPED: &str = "urn:x-beakgraph:wide:typed";
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 
@@ -92,8 +103,8 @@ fn unheld(value: &ExpressionTerm) -> bool {
     }
 }
 
-/// Whether the function `name` is one of those here or of `numeric`'s: it
-/// gives a number or a boolean.
+/// Whether the function `name` is one of those here or of `numeric`'s that
+/// give a number or a boolean.
 pub(super) fn gives_plain(name: &str) -> bool {
     name.starts_with(PREFIX) || numeric::computes(name)
 }
@@ -223,6 +234,8 @@ fn own(e: &Expression) -> Expression {
 /// Where a number `spareval` does not hold may come from in what `e` gives.
 fn width(e: &Expression) -> Width {
     match e {
+        // Its value is asked here, where it is known to be none.
+        Expression::Literal(l) if is_unread(l) => Width::Written,
         Expression::Literal(l) => {
             let term = ox::Term::from(l.clone());
             if Number::of(&term).is_some() && unheld(&term.into()) { Width::Written } else { Width::Held }
@@ -257,13 +270,52 @@ fn gives_text(name: &str) -> bool {
         || super::seq::gives_plain(name)
         || [super::EXACT_STR, super::EXACT_DATATYPE].contains(&name)
         // Those here, but for the one that casts.
-        || (name.starts_with(PREFIX) && name != CAST)
+        || (name.starts_with(PREFIX) && ![CAST, TYPED].contains(&name))
+}
+
+/// Whether `l` is a constant [`Rewriter::constant`] has made no number.
+fn is_unread(l: &ox::Literal) -> bool {
+    l.datatype().as_str().starts_with("urn:")
+        && matches!(&*stored::as_written(&l.clone().into()), ox::Term::Literal(l) if numeric::is_misfit(l))
+}
+
+/// Whether `e` computes with a product or a quotient that may be a duration's.
+fn scales(e: &Expression) -> bool {
+    match e {
+        Expression::Multiply(a, b) | Expression::Divide(a, b) => may_be_duration(a) || scales(b),
+        Expression::Add(a, b) | Expression::Subtract(a, b) => scales(a) || scales(b),
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) => scales(a),
+        Expression::If(_, a, b) => scales(a) || scales(b),
+        Expression::FunctionCall(_, args) if computes(e) => scales(&args[0]),
+        _ => false,
+    }
+}
+
+/// Whether `e` may give a duration, or be computed of one.
+fn may_be_duration(e: &Expression) -> bool {
+    match e {
+        Expression::Variable(_) => true,
+        // Of two dates too, or two times.
+        Expression::Literal(l) => Number::of(&l.clone().into()).is_none(),
+        Expression::Add(a, b) | Expression::Subtract(a, b) => may_be_duration(a) || may_be_duration(b),
+        Expression::Multiply(a, b) | Expression::Divide(a, b) => may_be_duration(a) || scales(b),
+        Expression::UnaryPlus(a) | Expression::UnaryMinus(a) => may_be_duration(a),
+        Expression::If(_, a, b) => may_be_duration(a) || may_be_duration(b),
+        Expression::Coalesce(list) => list.iter().any(may_be_duration),
+        Expression::FunctionCall(f, args) => match f {
+            Function::Timezone | Function::Adjust | Function::StrDt | Function::Object | Function::Now => true,
+            _ if computes(e) => scales(&args[0]),
+            Function::Custom(name) => !gives_text(name.as_str()),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Whether `e` may give a number.
 fn may_be_number(e: &Expression) -> bool {
     match e {
-        Expression::Literal(l) => Number::of(&l.clone().into()).is_some(),
+        Expression::Literal(l) => is_unread(l) || Number::of(&l.clone().into()).is_some(),
         Expression::If(_, a, b) => may_be_number(a) || may_be_number(b),
         Expression::Coalesce(list) => list.iter().any(may_be_number),
         Expression::FunctionCall(f, _) => match f {
@@ -303,9 +355,8 @@ fn exactness(e: &Expression) -> Exactness {
         Expression::Divide(a, b) => of(&[a, b], Exactness::Rounded),
         Expression::UnaryMinus(a) | Expression::UnaryPlus(a) => of(&[a], Exactness::Same),
         Expression::If(_, a, b) => exactness(a).max(exactness(b)),
-        Expression::FunctionCall(f, args) if computes(e) => {
-            of(&[&args[0]], if cast_to_number(f) == Some("decimal") { Exactness::Rounded } else { Exactness::Same })
-        }
+        // Of a float or a double, whose cast to a decimal is not the one Jena makes, `stored` has made it.
+        Expression::FunctionCall(_, args) if computes(e) => of(&[&args[0]], Exactness::Same),
         _ => Exactness::Same,
     }
 }
@@ -421,7 +472,30 @@ impl Rewriter {
                 };
                 self.any = true;
             }
+            Expression::Literal(_) => self.constant(e),
+            Expression::FunctionCall(Function::StrDt, args) if matches!(&args[..], [_, Expression::NamedNode(t)] if types_integers(t.as_str())) =>
+            {
+                self.value(&mut args[0]);
+                *e = call(TYPED, std::mem::take(args));
+                self.any = true;
+            }
+            // Of a function that is not of this crate, nor a cast, a constant is what it is written.
+            Expression::FunctionCall(Function::Custom(f), args)
+                if !f.as_str().starts_with("urn:x-beakgraph:") && !f.as_str().starts_with(XSD) =>
+            {
+                args.iter_mut().filter(|a| !matches!(a, Expression::Literal(_))).for_each(|a| self.value(a));
+            }
             e => walk::children(e, &mut |c| self.value(c)),
+        }
+    }
+
+    /// Makes `e` no number to `spareval`, if it is a constant that is not one of its datatype.
+    fn constant(&mut self, e: &mut Expression) {
+        if let Expression::Literal(l) = e
+            && numeric::is_misfit(l)
+        {
+            *l = stored::unread(l);
+            self.any = true;
         }
     }
 
@@ -439,6 +513,8 @@ impl Rewriter {
         let width = width(a).max(width(b));
         let numbers = [&**a, &**b].map(may_be_number);
         let needed = if equal { !known(a) && !known(b) && numbers.contains(&true) } else { !numbers.contains(&false) };
+        // What `spareval` compares with it is any other, too.
+        let needed = needed || scales(a) || scales(b);
         if width == Width::Held || !needed || !self.copies.take(a) || !self.copies.take(b) {
             return;
         }
@@ -509,13 +585,30 @@ impl Rewriter {
     }
 }
 
-/// The order of two numbers: `None` if one is none.
+/// Whether `datatype` is one derived from `xsd:integer`.
+fn types_integers(datatype: &str) -> bool {
+    datatype.strip_prefix(XSD).is_some_and(|local| local != "integer" && crate::order::number::is_integer_type(local))
+}
+
+/// The order of two numbers, or of two dates, times or durations computed
+/// here: `None` if one is neither.
 fn compared(a: &ox::Term, b: &ox::Term, accept: fn(std::cmp::Ordering) -> bool) -> Option<bool> {
     if let (ox::Term::Triple(a), ox::Term::Triple(b)) = (a, b) {
         return if a.subject == b.subject && a.predicate == b.predicate { compared(&a.object, &b.object, accept) } else { None };
     }
-    let (a, b) = (Number::of(a)?, Number::of(b)?);
-    Some(!a.is_nan() && !b.is_nan() && accept(a.compare(&b)))
+    match (Number::of(a), Number::of(b)) {
+        (Some(a), Some(b)) => Some(!a.is_nan() && !b.is_nan() && accept(a.compare(&b))),
+        (None, None) => {
+            // A constant that is no number is the same as itself.
+            let unread = [a, b].into_iter().any(|t| matches!(t, ox::Term::Literal(l) if is_unread(l)));
+            if unread && stored::as_written(a) == stored::as_written(b) {
+                Some(accept(std::cmp::Ordering::Equal))
+            } else {
+                Temporal::of(a)?.compare(&Temporal::of(b)?).map(accept)
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Whether two terms are equal, one of them a number: another literal of a
@@ -528,9 +621,27 @@ fn equal(a: &ox::Term, b: &ox::Term) -> Option<bool> {
         (Some(a), Some(b)) => return Some(a.equals(&b)),
         (Some(_), None) => b,
         (None, Some(_)) => a,
-        // Equal in a triple term, or no comparison of this module.
-        (None, None) => return (a == b).then_some(true),
+        // Equal in a triple term, or a constant that is no number, or a duration computed here.
+        (None, None) => {
+            let (a, b) = (stored::as_written(a), stored::as_written(b));
+            if a == b {
+                return Some(true);
+            }
+            if ![&a, &b].into_iter().all(|t| matches!(&**t, ox::Term::Literal(l) if l.language().is_none())) {
+                return Some(false);
+            }
+            return match (Temporal::of(&a), Temporal::of(&b)) {
+                (Some(a), Some(b)) => a.same_value(&b),
+                _ => apart(&a).and(apart(&b)),
+            };
+        }
     };
+    apart(other)
+}
+
+/// `false` where `other`, compared with a value of another kind, is known to
+/// be another; `None` of a literal that has no value Jena knows.
+fn apart(other: &ox::Term) -> Option<bool> {
     match other {
         ox::Term::Literal(l) if l.language().is_none() => {
             (!matches!(typed_value_of(l.datatype().as_str(), l.value()), Value::Unknown)).then_some(false)
@@ -550,8 +661,17 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, met: &Met) -> QueryEvalu
     let evaluator = numeric::with_arithmetic(evaluator)
         .with_custom_function(ox::NamedNode::new_unchecked(MET), move |_| met.load(Ordering::Relaxed).then(|| truth(true)))
         .with_custom_function(ox::NamedNode::new_unchecked(CAST), |args| {
-            let [ox::Term::Literal(l), ox::Term::NamedNode(target)] = args else { return None };
+            let [a, ox::Term::NamedNode(target)] = args else { return None };
+            let ox::Term::Literal(l) = &*stored::as_written(a) else { return None };
             stored::cast_or_computed(l, target.as_str())?.map(Into::into)
+        })
+        .with_custom_function(ox::NamedNode::new_unchecked(TYPED), |args| {
+            let [ox::Term::Literal(l), ox::Term::NamedNode(datatype)] = args else { return None };
+            if l.datatype() != ox::vocab::xsd::STRING {
+                return None;
+            }
+            let made = ox::Literal::new_typed_literal(l.value(), datatype.clone());
+            Some(if numeric::is_misfit(&made) { stored::unread(&made) } else { made }.into())
         });
     let evaluator = function(evaluator, EQUAL, |args| equal(args.first()?, args.get(1)?));
     let evaluator = function(evaluator, LESS, |args| compared(args.first()?, args.get(1)?, std::cmp::Ordering::is_lt));

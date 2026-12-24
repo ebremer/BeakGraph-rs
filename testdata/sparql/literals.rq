@@ -1,0 +1,893 @@
+# Queries over literals.h5 (built from literals.ttl by the reference), answered
+# by the reference's endpoint with rdf-array on in literals.expected.json: what a
+# query computes with a literal that is written in it.
+# See sq.rq for the lines that open a block.
+# Numbers that are none of their type: a value of no kind, as they are where they are stored.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (-"300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (+"300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (ABS("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = "300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = "0300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = 300 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = :a AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = "a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = "a"@en AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte != :a AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte < 400 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte <= "300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte IN (1, "300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte IN (1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte IN (:a, :b) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (1 IN ("300"^^xsd:byte, 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (2 IN ("300"^^xsd:byte, 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF("300"^^xsd:byte, 1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (!"300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte || true AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR("0300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (LANG("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:int("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:float("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:boolean("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:byte("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer("300"^^xsd:byte) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal("300"^^xsd:byte) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("300"^^xsd:byte) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:int("300"^^xsd:byte) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CONCAT("300"^^xsd:byte, "a") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRLEN("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isLiteral("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE("300"^^xsd:byte + 1, "none") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, "300"^^xsd:byte, 1) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, "300"^^xsd:byte, 1) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric(IF(true, "300"^^xsd:byte, 1)) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm("300"^^xsd:byte, "300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm("300"^^xsd:byte, 300) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :b, "300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :b, "300"^^xsd:byte) = TRIPLE(:a, :b, "300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :b, "300"^^xsd:byte) = TRIPLE(:a, :b, 300) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT("300", xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT("300", xsd:byte) + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric(STRDT("300", xsd:byte)) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT("300", xsd:byte) = 300 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (ROUND("300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("-1"^^xsd:unsignedInt + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("0"^^xsd:positiveInteger < 5 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("7"^^xsd:byte + 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric("99999999999"^^xsd:int) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (isNumeric(?v) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v + 1 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v = "300"^^xsd:byte AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v != "300"^^xsd:byte AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ("300"^^xsd:byte = ?v AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v < "300"^^xsd:byte AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v >= "300"^^xsd:byte AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v IN ("300"^^xsd:byte, 7) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v IN (7, "300"^^xsd:byte, "-1"^^xsd:unsignedInt) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v NOT IN (7, "300"^^xsd:byte) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ("300"^^xsd:byte IN (?v, 7) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (sameTerm(?v, "300"^^xsd:byte) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (TRIPLE(:a, :b, ?v) = TRIPLE(:a, :b, "300"^^xsd:byte) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (IF(?v = "300"^^xsd:byte, "y", "n") AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (COALESCE(?v, 1) = "300"^^xsd:byte AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v = "300"^^xsd:byte) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v != "300"^^xsd:byte) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v < "300"^^xsd:byte) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER("300"^^xsd:byte) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(!("300"^^xsd:byte)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v = "300"^^xsd:byte || ?v = 0.1) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SUM("300"^^xsd:byte) AS ?r) (MAX("300"^^xsd:byte) AS ?m) (AVG("300"^^xsd:byte) AS ?a) (GROUP_CONCAT("300"^^xsd:byte) AS ?g) (COUNT("300"^^xsd:byte) AS ?c) {?s :v ?v}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s {?s :v ?v} ORDER BY "300"^^xsd:byte ?s
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?x {?s :v ?v BIND("300"^^xsd:byte AS ?x) FILTER(?v = ?x)}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?x {?s :v ?v VALUES ?x {"300"^^xsd:byte} FILTER(?v = ?x)}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s {?s :v "300"^^xsd:byte}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+ASK {?s :v ?v FILTER EXISTS {?s :v ?w FILTER(?w = "300"^^xsd:byte)}}
+----
+# Floats as doubles and as decimals: by the form they are written in.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) = 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) = "0.1"^^xsd:float AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) + 0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) * 3 = 0.3e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float * 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float * 2) = 0.2e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) > 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) IN (0.1e0) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double(xsd:float(0.1)) = 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double(STRDT("0.1", xsd:float)) = 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("INF"^^xsd:float) = "INF"^^xsd:double AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("NaN"^^xsd:float) = "NaN"^^xsd:double AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal("0.1"^^xsd:float) = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(xsd:double("0.1"^^xsd:float)) = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("0.1"^^xsd:float + 0e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("0.1"^^xsd:float = 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("0.1"^^xsd:float = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(xsd:double("0.1"^^xsd:float) = 0.1e0, 1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (-xsd:double("0.1"^^xsd:float) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (ROUND(xsd:double("0.1"^^xsd:float) * 10e0) = 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE(xsd:double("0.1"^^xsd:float), 1) = 0.1e0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:boolean(xsd:double("0"^^xsd:float)) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:float(0.1e0) = "0.1"^^xsd:float AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:float(xsd:double("0.1"^^xsd:float)) = "0.1"^^xsd:float AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:double(?v) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:double(?v) + 0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:double(?v) = 0.1e0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:double(?v) * 3 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:double(?v) > 0.1e0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:integer(?v) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:decimal(?v) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:float(?v) AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:integer(?v) + 0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:decimal(?v) + 0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:float(?v) + 0 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(xsd:double(?v) = 0.1e0) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(xsd:double(?v) IN (0.1e0, 1.1e0)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(xsd:double(?v) >= 1.1e0) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SUM(xsd:double(?v)) AS ?r) (MAX(xsd:double(?v)) AS ?m) (AVG(xsd:double(?v)) AS ?a) {VALUES ?v {"0.1"^^xsd:float "0.2"^^xsd:float}}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s {?s :v ?v FILTER(isNumeric(?v))} ORDER BY xsd:double(?v) ?s
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(0.1e0) = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(1.1e0) = 1.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(xsd:double("0.1"^^xsd:float)) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(xsd:double("0.1"^^xsd:float)) + 0 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:double("0.1"^^xsd:float) = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(COALESCE(0.1e0, 1)) = 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:decimal(?v) = 0.1 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:decimal(xsd:double(?v)) = 0.1 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (xsd:decimal(xsd:double(?v)) + 0 AS ?r) { ?s :v ?v }
+----
+# Durations and numbers, durations and durations.
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (2 * "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 0.5 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 1.5e0 AS ?r) {}
+----
+#known: a float is a number to a duration too; there it has no value
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "1.5"^^xsd:float AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * -1 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 0 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("PT0.1S"^^xsd:dayTimeDuration * 0.1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:duration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:duration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y1D"^^xsd:duration * 2 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 2 AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 3 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 0 AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 0.0 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 0.5 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 2e0 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration / 2 AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y1M"^^xsd:yearMonthDuration / 2 AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration / 5 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y1D"^^xsd:duration / 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P2D"^^xsd:dayTimeDuration / "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("PT1S"^^xsd:dayTimeDuration / "PT3S"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: the sign and the parts of a second count; there neither
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("PT1.5S"^^xsd:dayTimeDuration / "PT1S"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: the sign and the parts of a second count; there neither
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("-P1D"^^xsd:dayTimeDuration / "PT12H"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration / "P1M"^^xsd:yearMonthDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration / "P0M"^^xsd:yearMonthDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1Y"^^xsd:yearMonthDuration / "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration + "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 + "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (("P1D"^^xsd:dayTimeDuration + "P1D"^^xsd:dayTimeDuration) * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("2020-01-01"^^xsd:date + "P1D"^^xsd:dayTimeDuration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("2020-01-01T00:00:00Z"^^xsd:dateTime + "PT1H"^^xsd:dayTimeDuration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("2020-01-01T00:00:00Z"^^xsd:dateTime - "PT1H"^^xsd:dayTimeDuration * 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("2020-01-01"^^xsd:date + "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (("2020-01-03T00:00:00Z"^^xsd:dateTime - "2020-01-01T00:00:00Z"^^xsd:dateTime) / 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (("2020-01-03T00:00:00Z"^^xsd:dateTime - "2020-01-01T00:00:00Z"^^xsd:dateTime) / "PT1H"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 = "P2D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 = "PT48H"^^xsd:duration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 > "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 < "P1D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 <= "P2D"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 != 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 = 2 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 = :a AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 = "a" AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 IN (1, "P2D"^^xsd:dayTimeDuration) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 IN (1, "P3D"^^xsd:dayTimeDuration) AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 * 3 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isNumeric("P1D"^^xsd:dayTimeDuration * 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DAY("P1D"^^xsd:dayTimeDuration * 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (HOURS("P1D"^^xsd:dayTimeDuration / 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR("P1D"^^xsd:dayTimeDuration * 2) AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE("P1D"^^xsd:dayTimeDuration * 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (-("P1D"^^xsd:dayTimeDuration * 2) AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 1000000000000 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 0.123456789012345678901234 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF("P1D"^^xsd:dayTimeDuration * 2, 1, 2) AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("PT36H"^^xsd:dayTimeDuration * 1 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * (1 + 1) AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE("P1D"^^xsd:dayTimeDuration * 2, "none") AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v * 2 AS ?r) { ?s :v ?v }
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v / 2 AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v * 2 > "P1D"^^xsd:dayTimeDuration AS ?r) { ?s :v ?v }
+----
+#known: the sign and the parts of a second count; there neither
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v / "PT1H"^^xsd:dayTimeDuration AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v * 2 > "P1D"^^xsd:dayTimeDuration) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :v ?v FILTER(?v * 2 > 1) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SUM(?v * 2) AS ?r) {VALUES ?v {"P1D"^^xsd:dayTimeDuration}}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?v * 2) AS ?r) {VALUES ?v {"P1D"^^xsd:dayTimeDuration "P3D"^^xsd:dayTimeDuration}}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?v {?s :v ?v FILTER(isLiteral(?v))} ORDER BY (?v * 2) ?s
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 0.1e0 AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 0.1e0 AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "INF"^^xsd:double AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "NaN"^^xsd:double AS ?r) {}
+----
+#known: a float is a number to a duration too; there it has no value
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / "2"^^xsd:float AS ?r) {}
+----
+#known: the sign and the parts of a second count; there neither
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / "PT0.5S"^^xsd:dayTimeDuration AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "2"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * "300"^^xsd:byte AS ?r) {}
+----
+#reference-fails: HTTP 500 for a quotient that does not end, a zero, half an odd number of months, INF and NaN
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration / 7 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 + "2020-01-01"^^xsd:date AS ?r) {}
+----
+#known: a duration computed is of the datatype it was, in its least form; there an xsd:duration, written as Java has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1D"^^xsd:dayTimeDuration * 2 - "PT1H"^^xsd:dayTimeDuration AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(1, 2) = "300"^^xsd:byte AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("300"^^xsd:byte = SEQ(1, 2) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("x"^^:dt <= "x"^^:dt AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v <= ?v AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s (?v = ?v AS ?r) { ?s :v ?v }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("abc"^^xsd:integer <= "abc"^^xsd:integer AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("abc"^^xsd:integer = "abc"^^xsd:integer AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("abc"^^xsd:integer = 1 AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm(299 + 1, "300"^^xsd:byte) AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x ("300"^^xsd:byte AS ?y) (?y + 1 AS ?z) {VALUES ?x {"300"^^xsd:byte} FILTER(isNumeric(?x) = false)}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (COUNT(*) AS ?n) {?s :v ?v} GROUP BY (?v = "300"^^xsd:byte AS ?x)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s {?s :v ?v MINUS {?s :v ?w FILTER(?w = "300"^^xsd:byte)}}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?w {?s :v ?v OPTIONAL {?s :v ?w FILTER(?w = "300"^^xsd:byte)}}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT {?s :w ?x} {?s :v ?v BIND("300"^^xsd:byte AS ?x) FILTER(?v = ?x)}
+----
+# Patterns: look-around, back-references, what is quoted, atomic groups, possessive quantifiers.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("abcabc", "(abc)\\1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("abcab", "(abc)\\1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("foobar", "foo(?=bar)") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("foobaz", "foo(?!baz)") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("price 10", "(?<=price )\\d+") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a.b", "\\Qa.b\\E") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("axb", "\\Qa.b\\E") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("aaa", "a++a") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("aab", "(?>a+)b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("A B", "a\\hb", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a\nb", "a.b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a\nb", "a.b", "s") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a\rb", "a.b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a\nb", "^b", "m") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("AbC", "(b)(?=c)", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a b", "a (?=b)", "x") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a.b", "(?=)", "q") AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "(") AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", "a", "z") AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("a", CONCAT("(", "")) AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE(REGEX("a", CONCAT("(", "")), "none") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("aa"@en, "(a)\\1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX(11, "(1)\\1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX(STR(11), "(1)\\1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("aa", "(a)\\1", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REGEX("aA", "(a)\\1", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("abcabc", "(abc)\\1", "$1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("foobar foobaz", "foo(?=bar)", "X") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("1234567", "(?<=\\d)(?=(\\d{3})+$)", ",") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("abab", "(?!a)b", "[$0]") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a.b.c", "\\Q.\\E", "-") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("aabb", "(.)\\1", "$1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("aabb"@en, "(.)\\1", "$1") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("aabb", "(?<c>.)\\k<c>", "${c}") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a  b", "\\s++", " ") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("aabb", "(.)\\1", "$2") AS ?r) {}
+----
+#reference-fails: HTTP 400 for a pattern that is none; here it is an error of the expression, as SPARQL has it
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("a", "(", "b") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("AABB", "(a)\\1", "x", "i") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (REPLACE("x", CONCAT("(?=x", ")"), "-") AS ?r) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :t ?v FILTER(REGEX(?v, "(.)\\1")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :t ?v FILTER(REGEX(STR(?v), "(.)\\1|(?<=1)2")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?s :t ?v FILTER(!REGEX(?v, "a(?=b)")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?p { ?s :t ?v . ?p :p ?w FILTER(REGEX(?v, ?w)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?p { ?s :t ?v . ?p :p ?w FILTER(REGEX(STR(?v), ?w, "i")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?p (REPLACE(?v, ?w, "[$0]") AS ?r) { ?s :t ?v . ?p :p ?w }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s ?p (REPLACE(STR(?v), ?w, "<$1>") AS ?r) { ?s :t ?v . ?p :p ?w }

@@ -32,7 +32,7 @@
 //! prefixes - in the order of the `java.util.HashMap` Jena copies them into,
 //! the empty prefix as `@vocab` - written after the graph.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use indexmap::IndexMap;
@@ -120,11 +120,26 @@ fn document(array: Vec<Json>, context: &Context) -> Result<String> {
 /// and Titanium holds it.
 #[derive(Default)]
 struct Context {
-    /// Each prefix and its IRI, in the order the context lists them, with
-    /// whether Titanium makes compact IRIs with it (its "prefix flag").
-    terms: Vec<(String, String, bool)>,
+    /// Each prefix and its IRI, in the order the context lists them.
+    terms: Vec<(String, String)>,
+    /// Each prefix, with whether Titanium makes compact IRIs with it (its "prefix flag").
+    names: HashMap<String, bool>,
+    /// The prefixes of each IRI.
+    iris: HashMap<String, Names>,
+    /// How long those IRIs are, each length once.
+    lengths: Vec<usize>,
     /// The empty prefix's IRI.
     vocab: Option<String>,
+}
+
+/// The prefixes that name one IRI.
+#[derive(Default)]
+struct Names {
+    /// The term for the IRI itself: the shortest, then the least (the inverse context's choice).
+    term: Option<String>,
+    /// Those that make compact IRIs, the least first. None has a `:` in it, so that what follows theirs
+    /// changes nothing in their order.
+    compact: Vec<String>,
 }
 
 impl Context {
@@ -141,15 +156,31 @@ impl Context {
             // TermDefinitionBuilder 14.2.5: a simple term, its IRI ending with a gen-delim.
             let delimited = iri.ends_with([':', '/', '?', '#', '[', ']', '@']) && JavaUri::parse(&iri[..iri.len() - 1]).is_some();
             let prefix = !name.contains(':') && !name.contains('/') && (delimited || iri.starts_with("_:"));
-            context.terms.push((name.clone(), iri.clone(), prefix));
+            context.terms.push((name.clone(), iri.clone()));
+            context.names.insert(name.clone(), prefix);
+            let names = context.iris.entry(iri.clone()).or_default();
+            let shorter =
+                |a: &str, b: &str| a.encode_utf16().count().cmp(&b.encode_utf16().count()).then_with(|| java_compare(a, b)).is_lt();
+            if names.term.as_ref().is_none_or(|term| shorter(name, term)) {
+                names.term = Some(name.clone());
+            }
+            if prefix {
+                names.compact.push(name.clone());
+            }
         }
+        for names in context.iris.values_mut() {
+            names.compact.sort_by(|a, b| java_compare(&format!("{a}:"), &format!("{b}:")));
+        }
+        context.lengths = context.iris.keys().map(String::len).collect();
+        context.lengths.sort_unstable();
+        context.lengths.dedup();
         context
     }
 
     /// The context as the document holds it: the prefixes, then `@vocab`.
     fn json(&self) -> Object {
         let mut o = Object::new();
-        for (name, iri, _) in &self.terms {
+        for (name, iri) in &self.terms {
             o.insert(name.clone(), Json::string(iri.clone()));
         }
         if let Some(vocab) = &self.vocab {
@@ -163,7 +194,7 @@ impl Context {
     }
 
     fn has_term(&self, name: &str) -> bool {
-        self.terms.iter().any(|(n, _, _)| n == name)
+        self.names.contains_key(name)
     }
 
     /// Titanium's IRI compaction (`UriCompaction`) against prefixes: a term
@@ -174,14 +205,7 @@ impl Context {
             return Ok(iri.to_owned());
         }
         if vocab {
-            // The term of the IRI itself: the shortest, then the least (the inverse context's choice).
-            let term = self
-                .terms
-                .iter()
-                .filter(|(_, i, _)| i == iri)
-                .map(|(n, _, _)| n)
-                .min_by(|a, b| a.encode_utf16().count().cmp(&b.encode_utf16().count()).then_with(|| java_compare(a, b)));
-            if let Some(term) = term {
+            if let Some(term) = self.iris.get(iri).and_then(|names| names.term.as_ref()) {
                 return Ok(term.clone());
             }
             if let Some(v) = &self.vocab
@@ -193,12 +217,12 @@ impl Context {
             }
         }
         let mut compact: Option<String> = None;
-        for (name, mapping, prefix) in &self.terms {
-            if iri == mapping || !iri.starts_with(mapping.as_str()) || !prefix {
-                continue;
-            }
-            let candidate = format!("{name}:{}", &iri[mapping.len()..]);
-            if compact.as_ref().is_none_or(|c| java_compare(&candidate, c).is_lt()) && !self.has_term(&candidate) {
+        for &length in self.lengths.iter().take_while(|&&length| length < iri.len()) {
+            let Some(names) = iri.get(..length).and_then(|start| self.iris.get(start)) else { continue };
+            let candidate = names.compact.iter().map(|name| format!("{name}:{}", &iri[length..])).find(|c| !self.has_term(c));
+            if let Some(candidate) = candidate
+                && compact.as_ref().is_none_or(|c| java_compare(&candidate, c).is_lt())
+            {
                 compact = Some(candidate);
             }
         }
@@ -209,7 +233,7 @@ impl Context {
         if let Some((scheme, rest)) = iri.split_once(':') {
             let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
                 && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-            if is_scheme && !rest.starts_with("//") && self.terms.iter().any(|(n, _, prefix)| n == scheme && *prefix) {
+            if is_scheme && !rest.starts_with("//") && self.names.get(scheme) == Some(&true) {
                 return Err(Error::invalid(format!(
                     "JSON-LD: the IRI <{iri}> is confused with the prefix {scheme}: (IRI_CONFUSED_WITH_PREFIX)"
                 )));
@@ -629,7 +653,6 @@ pub(super) fn java_node_hash(t: &Term) -> i32 {
 
 /// A use of a node from another node's property, as Titanium remembers it:
 /// `value` is the one object both hold, which Titanium changes in place.
-#[derive(Clone)]
 struct Reference {
     graph: String,
     subject: String,
@@ -639,18 +662,64 @@ struct Reference {
 
 /// A value Titanium holds by reference: a node reference or a value object,
 /// or what a list's head becomes - shared by every array it was put in.
-#[derive(Clone)]
 enum Val {
     Object(Object),
     List(Vec<usize>),
 }
 
 /// A member of a node: its id, its types, or a property's values.
-#[derive(Clone)]
 enum Field {
     Id(String),
     Types(Vec<String>),
-    Values(Vec<usize>),
+    Values(Values),
+}
+
+/// The values of a property of a node, no two equal.
+#[derive(Default)]
+struct Values {
+    ids: Vec<usize>,
+    /// What tells each from the others ([`Json::same`]), once there are [`Values::MANY`].
+    texts: HashSet<String>,
+}
+
+impl Values {
+    /// As many as are compared one by one.
+    const MANY: usize = 16;
+
+    fn text(value: &Object) -> String {
+        let mut text = String::new();
+        // As `Json::Object(value)` has it, whose object is not `value` itself.
+        for key in ["@id", "@language", "@type", "@value"] {
+            match value.get(key) {
+                Some(v) => v.same(&mut text),
+                None => text.push('-'),
+            }
+        }
+        text
+    }
+
+    /// Adds `value`, which is `id` among `values`, unless there is one equal to
+    /// it: a property may have as many values as the graph has statements.
+    fn add(&mut self, value: &Object, id: usize, values: &[Val]) {
+        // No list is one yet (`into_json_ld`).
+        let object = |i: usize| match &values[i] {
+            Val::Object(o) => Some(o),
+            Val::List(_) => None,
+        };
+        if self.ids.len() < Self::MANY {
+            if self.ids.iter().any(|&i| object(i) == Some(value)) {
+                return;
+            }
+        } else {
+            if self.texts.is_empty() {
+                self.texts.extend(self.ids.iter().filter_map(|&i| object(i)).map(Self::text));
+            }
+            if !self.texts.insert(Self::text(value)) {
+                return;
+            }
+        }
+        self.ids.push(id);
+    }
 }
 
 type Node = IndexMap<String, Field>;
@@ -680,6 +749,12 @@ impl FromRdf {
             n.insert("@id".into(), Field::Id(subject.to_owned()));
             n
         })
+    }
+
+    /// The node `usage` is of, unless a list has taken it: one that has been
+    /// left without a member until its graph's lists are all made.
+    fn user(&self, usage: &Reference) -> Option<&Node> {
+        self.graphs.get(&usage.graph)?.get(&usage.subject).filter(|node| !node.is_empty())
     }
 
     fn contains(&self, graph: &str, subject: &str) -> bool {
@@ -754,25 +829,16 @@ impl FromRdf {
         }
         let value = to_object(&object, datatype.as_deref(), language.as_deref())?;
         let id = self.values.len();
-        self.values.push(Val::Object(value.clone()));
-        let present = match self.graphs.get(&graph_name).and_then(|g| g.get(&subject)).and_then(|n| n.get(&predicate)) {
-            // No list is one yet (`into_json_ld`).
-            Some(Field::Values(ids)) => ids.iter().any(|&i| matches!(&self.values[i], Val::Object(o) if *o == value)),
-            _ => false,
-        };
-        {
-            let node = self.node(&graph_name, &subject);
-            match node.get_mut(&predicate) {
-                Some(Field::Values(ids)) => {
-                    if !present {
-                        ids.push(id);
-                    }
-                }
-                _ => {
-                    node.insert(predicate.clone(), Field::Values(vec![id]));
-                }
+        let held = {
+            let node = self.graphs.get_mut(&graph_name).and_then(|g| g.get_mut(&subject)).expect("put in above");
+            if !matches!(node.get(&predicate), Some(Field::Values(_))) {
+                node.insert(predicate.clone(), Field::Values(Values::default()));
             }
-        }
+            let Some(Field::Values(held)) = node.get_mut(&predicate) else { unreachable!("put in above") };
+            held
+        };
+        held.add(&value, id, &self.values);
+        self.values.push(Val::Object(value));
         let reference = Reference { graph: graph_name.clone(), subject, property: predicate, value: id };
         if object == RDF_NIL {
             self.usages.entry(graph_name).or_default().entry(object).or_default().push(reference);
@@ -788,17 +854,27 @@ impl FromRdf {
         if self.graphs.is_empty() {
             self.graphs.insert("@default".into(), IndexMap::new());
         }
-        let single = |node: &Node, key: &str| matches!(node.get(key), Some(Field::Values(v)) if v.len() == 1);
+        let single = |node: &Node, key: &str| match node.get(key) {
+            Some(Field::Values(v)) if v.ids.len() == 1 => Some(v.ids[0]),
+            _ => None,
+        };
+        fn id(node: &Node) -> Option<&str> {
+            match node.get("@id") {
+                Some(Field::Id(i)) => Some(i),
+                _ => None,
+            }
+        }
         let names: Vec<String> = self.graphs.keys().cloned().collect();
         for graph_name in &names {
             if !self.contains(graph_name, RDF_NIL) {
                 continue;
             }
-            let usages = self.usages.get(graph_name).and_then(|u| u.get(RDF_NIL)).cloned().unwrap_or_default();
-            for first_usage in usages {
+            let usages = self.usages.get_mut(graph_name).and_then(|u| u.get_mut(RDF_NIL)).map(std::mem::take).unwrap_or_default();
+            for first_usage in &usages {
+                crate::par::step();
                 let mut usage = first_usage;
                 // A list node taken into a list before: Titanium asks it for its id, and fails.
-                let Some(mut node) = self.graphs.get(&usage.graph).and_then(|g| g.get(&usage.subject)).cloned() else {
+                let Some(mut node) = self.user(usage) else {
                     return Err(Error::invalid(format!(
                         "Exception while writing JSON-LD 1.1: Titanium's fromRdf cannot write the list that ends at {}: its node is part of another list (a NullPointerException in the reference)",
                         usage.subject
@@ -806,43 +882,45 @@ impl FromRdf {
                 };
                 let mut list: Vec<usize> = Vec::new();
                 let mut list_nodes: Vec<String> = Vec::new();
-                let id = |n: &Node| match n.get("@id") {
-                    Some(Field::Id(i)) => Some(i.clone()),
-                    _ => None,
-                };
-                let mut node_id = id(&node).unwrap_or_default();
+                let mut node_id = id(node).unwrap_or_default();
                 while usage.property == RDF_REST
-                    && blank_well_formed(&node_id)
-                    && self.referenced_once.get(&node_id).is_some_and(Option::is_some)
-                    && single(&node, RDF_FIRST)
-                    && single(&node, RDF_REST)
+                    && blank_well_formed(node_id)
+                    && let Some(Some(user)) = self.referenced_once.get(node_id)
+                    && let Some(first) = single(node, RDF_FIRST)
+                    && single(node, RDF_REST).is_some()
                     && (node.len() == 3
                         || (node.len() == 4 && matches!(node.get("@type"), Some(Field::Types(t)) if t == &[RDF_LIST.to_owned()])))
                 {
-                    let Some(Field::Values(first)) = node.get(RDF_FIRST) else { unreachable!("tested") };
-                    list.insert(0, first[0]);
-                    list_nodes.push(node_id.clone());
-                    usage = self.referenced_once[&node_id].clone().expect("tested");
-                    let Some(next) = self.graphs.get(&usage.graph).and_then(|g| g.get(&usage.subject)).cloned() else { break };
+                    crate::par::step();
+                    list.push(first);
+                    list_nodes.push(node_id.to_owned());
+                    usage = user;
+                    let Some(next) = self.user(usage) else { break };
                     node = next;
-                    let Some(next_id) = id(&node) else { break };
+                    let Some(next_id) = id(node) else { break };
                     node_id = next_id;
-                    if is_absolute(&node_id) {
+                    if is_absolute(node_id) {
                         break;
                     }
                 }
+                // Gone through from its end.
+                list.reverse();
                 // The use of the list's head becomes the list, wherever that object is.
                 self.values[usage.value] = Val::List(list);
                 if let Some(g) = self.graphs.get_mut(graph_name) {
                     for n in &list_nodes {
-                        g.shift_remove(n);
+                        if let Some(node) = g.get_mut(n) {
+                            *node = Node::new();
+                        }
                     }
                 }
             }
+            if let Some(g) = self.graphs.get_mut(graph_name) {
+                g.retain(|_, node| !node.is_empty());
+            }
         }
         let mut result = Vec::new();
-        let default = self.graphs.get("@default").cloned().unwrap_or_default();
-        for (subject, node) in &default {
+        for (subject, node) in self.graphs.get("@default").into_iter().flatten() {
             let mut out = self.node_json(node)?;
             if let Some(graph) = self.graphs.get(subject) {
                 let entries: Vec<Json> = graph
@@ -865,7 +943,7 @@ impl FromRdf {
             let v = match field {
                 Field::Id(i) => Json::string(i.clone()),
                 Field::Types(t) => Json::Array(t.iter().map(|s| Json::string(s.clone())).collect()),
-                Field::Values(ids) => Json::Array(ids.iter().map(|&i| self.materialize(i, 0)).collect::<Result<_>>()?),
+                Field::Values(v) => Json::Array(v.ids.iter().map(|&i| self.materialize(i, 0)).collect::<Result<_>>()?),
             };
             o.insert(key.clone(), v);
         }
