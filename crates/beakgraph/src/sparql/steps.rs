@@ -9,15 +9,21 @@
 //!   constant ([`HIDDEN`]): no query can name it, nothing reads it, and each
 //!   of the join's solutions is a copy of it.
 //! - **`REPLACE`**, which makes a text as long as its matches times its
-//!   replacement, 900 MB of 60 KB, in one call. [`REPLACE`] answers as
-//!   `spareval`'s does, looks at the switch as it goes, and stops at the
-//!   longest text a query may make ([`limits::made`]).
+//!   replacement, 900 MB of 60 KB, in one call. [`REPLACE`] looks at the
+//!   switch as it goes, and stops at the longest text a query may make
+//!   ([`limits::made`]). Its patterns are read as `spareval` reads them, its
+//!   replacement as the reference does, Java's `Matcher.appendReplacement`:
+//!   `$1x` is the group 1 and an `x`, `$12` the group 1 and a `2` where there
+//!   are not twelve, `\$` a dollar sign, and `$$`, or a group that is not
+//!   there, an error. A match of nothing is replaced where it is the first,
+//!   and is left where it is not (`XSDFuncOp.replaceAll`): `REPLACE("abab",
+//!   "z*", "-")` is `-abab`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use oxrdf as ox;
-use regex::{Captures, Regex, RegexBuilder};
+use regex::{Regex, RegexBuilder};
 use spareval::QueryEvaluator;
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, Expression, Function, GraphPattern};
@@ -297,7 +303,7 @@ pub(super) fn with_functions(evaluator: QueryEvaluator) -> QueryEvaluator {
                 }
             }
         }?;
-        let Some(replaced) = replace(&regex, text.value(), replacement) else { return Some(args[0].clone()) };
+        let Some(replaced) = replace(&regex, text.value(), replacement).ok()? else { return Some(args[0].clone()) };
         Some(
             match (text.language(), text.direction()) {
                 (Some(language), Some(direction)) => {
@@ -337,86 +343,129 @@ fn compile(pattern: &str, flags: &str) -> Option<Regex> {
     builder.build().ok()
 }
 
-/// `Regex::replace_all`, which this is but for the steps it takes and the
-/// length it stops at; `None` where nothing matches.
-fn replace(regex: &Regex, text: &str, replacement: &str) -> Option<String> {
-    let pieces = pieces(replacement);
+/// `text` with what `regex` matches in it made `replacement`, as Jena does it
+/// (see the module's documentation): `Ok(None)` where nothing matches, `Err`
+/// where the replacement is none Java reads, which only a match brings up.
+fn replace(regex: &Regex, text: &str, replacement: &str) -> Result<Option<String>, ()> {
+    let mut groups = regex.capture_locations();
+    let mut pieces: Option<Vec<Piece<'_>>> = None;
     let mut out = String::new();
-    let (mut at, mut any) = (0, false);
-    let mut add = |found: std::ops::Range<usize>, groups: Option<&Captures<'_>>| {
+    // What is copied so far, and where the next match is looked for.
+    let (mut copied, mut from) = (0, 0);
+    while from <= text.len() {
         limits::step();
-        if groups.is_some() {
-            limits::text(replacement.len());
+        let grouped = pieces.as_ref().is_none_or(|p| p.iter().any(|p| matches!(p, Piece::Group(_))));
+        let found = if grouped { regex.captures_read_at(&mut groups, text, from) } else { regex.find_at(text, from) };
+        let Some(found) = found.map(|m| m.range()) else { break };
+        // Past a match of nothing, the next begins at least a character on.
+        from = if found.is_empty() { found.end + text[found.end..].chars().next().map_or(1, char::len_utf8) } else { found.end };
+        if found.is_empty() && pieces.is_some() {
+            continue;
         }
-        any = true;
-        out.push_str(&text[at..found.start]);
-        for piece in &pieces {
-            let before = out.len();
-            match groups {
-                Some(groups) if piece.starts_with('$') => groups.expand(piece, &mut out),
-                _ => out.push_str(piece),
-            }
-            limits::text(out.len() - before);
+        if pieces.is_none() {
+            pieces = Some(read(replacement, regex).ok_or(())?);
+        }
+        out.push_str(&text[copied..found.start]);
+        limits::text(replacement.len());
+        for piece in pieces.iter().flatten() {
+            let piece = match piece {
+                Piece::Text(text) => text,
+                // One that is no part of the match gives nothing.
+                Piece::Group(n) => groups.get(*n).map_or("", |(start, end)| &text[start..end]),
+            };
+            out.push_str(piece);
+            limits::text(piece.len());
             limits::made(out.len());
         }
-        at = found.end;
-    };
-    if replacement.contains('$') {
-        regex.captures_iter(text).for_each(|c| add(c.get_match().range(), Some(&c)));
-    } else {
-        regex.find_iter(text).for_each(|m| add(m.range(), None));
+        copied = found.end;
     }
-    any.then(|| out + &text[at..])
+    Ok(pieces.is_some().then(|| out + &text[copied..]))
 }
 
-/// `replacement` cut before each `$` that begins a group's name or `$$`: a
-/// piece makes no more than one group's text and itself.
-fn pieces(replacement: &str) -> Vec<&str> {
+/// A part of a replacement: text, or what a group of the match holds.
+enum Piece<'r> {
+    Text(&'r str),
+    Group(usize),
+}
+
+/// `replacement` as Java's `Matcher.appendReplacement` reads it for a match of
+/// `regex`; `None` where it throws: a `\` or a `$` at the end, a `$` before
+/// what is no digit and no `{name}`, a group that is not there.
+fn read<'r>(replacement: &'r str, regex: &Regex) -> Option<Vec<Piece<'r>>> {
     let mut pieces = Vec::new();
     let mut rest = replacement;
     while !rest.is_empty() {
-        // The name of a group in braces may hold a `$`.
-        let named = if rest.starts_with("$$") {
-            2
-        } else if rest.starts_with("${") {
-            rest.find('}').map_or(1, |end| end + 1)
+        let next = rest.find(['\\', '$']).unwrap_or(rest.len());
+        if next > 0 {
+            pieces.push(Piece::Text(&rest[..next]));
+            rest = &rest[next..];
+        } else if let Some(escaped) = rest.strip_prefix('\\') {
+            let end = escaped.chars().next()?.len_utf8();
+            pieces.push(Piece::Text(&escaped[..end]));
+            rest = &escaped[end..];
+        } else if let Some(name) = rest.strip_prefix("${") {
+            let (name, after) = name.split_once('}')?;
+            let named = !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|b| b.is_ascii_alphanumeric());
+            pieces.push(Piece::Group(regex.capture_names().position(|n| named && n == Some(name))?));
+            rest = after;
         } else {
-            usize::from(rest.starts_with('$'))
-        };
-        let end = rest[named..].find('$').map_or(rest.len(), |next| named + next);
-        let (piece, after) = rest.split_at(end);
-        pieces.push(piece);
-        rest = after;
+            // The first digit is a group's; one more is its number's as long as there is such a group.
+            let digits = rest[1..].bytes().take_while(u8::is_ascii_digit).map(|b| usize::from(b - b'0'));
+            let (mut group, mut taken) = (None, 0);
+            for digit in digits {
+                let number = group.unwrap_or(0) * 10 + digit;
+                if group.is_some() && number >= regex.captures_len() {
+                    break;
+                }
+                (group, taken) = (Some(number), taken + 1);
+            }
+            pieces.push(Piece::Group(group.filter(|&n| n < regex.captures_len())?));
+            rest = &rest[1 + taken..];
+        }
     }
-    pieces
+    Some(pieces)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// As the library's own does, whatever the replacement names.
+    /// As the reference's own does (`testdata/java/Replace.java`), whatever
+    /// the replacement names and wherever a match is empty.
     #[test]
-    fn replaces_as_the_library_does() {
-        let texts = ["", "abcabc", "aaa", "caf\u{e9} \u{1f600}\u{1f600}", "x$y", "line\nline"];
-        let patterns = ["b", "(b)(c)?", "", "a*", "(?<n>[a-c])(?<m>.)", "zzz", "^", "$", "\\$", ".", "(?m)^l"];
-        let replacements =
-            ["", "-", "$0", "$1", "$1$2", "$n", "${n}x", "$nx", "$$", "$$$0$$", "a$", "${", "${n$m}", "$ {n}", "[$9]", "${1}${2}$", "$$$"];
-        for pattern in patterns {
-            let regex = compile(pattern, "").unwrap();
-            for text in texts {
-                for replacement in replacements {
-                    let ours = replace(&regex, text, replacement);
-                    assert_eq!(ours.is_none(), regex.find(text).is_none(), "{pattern} in {text:?}");
-                    assert_eq!(
-                        ours.as_deref().unwrap_or(text),
-                        regex.replace_all(text, replacement),
-                        "{pattern} in {text:?} by {replacement}"
-                    );
-                }
+    fn replaces_as_the_reference_does() {
+        let table = include_str!("../../../../testdata/java/replace.txt");
+        let plain = |s: &str| {
+            let mut out = String::new();
+            let mut chars = s.chars();
+            while let Some(c) = chars.next() {
+                out.push(match c {
+                    '\\' => match chars.next().unwrap() {
+                        't' => '\t',
+                        'n' => '\n',
+                        c => c,
+                    },
+                    c => c,
+                });
             }
+            out
+        };
+        let mut errors = 0;
+        for line in table.lines() {
+            let [text, pattern, replacement, expected] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let (text, pattern, replacement) = (plain(text), plain(pattern), plain(replacement));
+            let ours = replace(&compile(&pattern, "").unwrap(), &text, &replacement).map(|made| made.unwrap_or(text));
+            errors += usize::from(ours.is_err());
+            assert_eq!(ours, if expected == "!" { Err(()) } else { Ok(plain(expected)) }, "{line}");
         }
+        assert!(table.lines().count() > 5_000 && errors > 1_000, "{errors}");
+    }
+
+    #[test]
+    fn flags_and_patterns_that_are_none() {
         assert!(compile("a", "z").is_none() && compile("(", "").is_none());
-        assert_eq!(replace(&compile("A.", "iq").unwrap(), "xa.y", "-").as_deref(), Some("x-y"));
+        assert_eq!(replace(&compile("A.", "iq").unwrap(), "xa.y", "-"), Ok(Some("x-y".into())));
+        // Characters of more than one byte, a match of nothing before each.
+        assert_eq!(replace(&compile("x*", "").unwrap(), "\u{1f600}\u{1f600}x", "-"), Ok(Some("-\u{1f600}\u{1f600}-".into())));
     }
 }

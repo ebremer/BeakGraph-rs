@@ -22,6 +22,13 @@ use beakgraph::verify::{find_stores, is_zarr_store, verify};
 use beakgraph::void::VoidMode;
 use beakgraph::writer::DiskOptions;
 
+/// Counts what each query holds, for `-memoryMB`.
+#[global_allocator]
+static ALLOCATOR: beakgraph::memory::Metered<std::alloc::System> = beakgraph::memory::Metered(std::alloc::System);
+
+/// The megabytes of memory a query to an endpoint may hold, unless `-memoryMB` says.
+const MEMORY_MB: u64 = 4096;
+
 const USAGE: &str = "\
 Usage: beakgraph [options]
 
@@ -124,6 +131,8 @@ Usage: beakgraph [options]
                        instead of the results
     -timeout <s>       Stop the query after this many seconds (default: none); with
                        -explain, the plan is printed as far as it got
+    -memoryMB <n>      Stop the query once it holds more than this many megabytes of memory,
+                       on all its threads together (default: no limit)
     -plain             Plan as spareval alone does: no count or DISTINCT off the index,
                        no range filter read as a range, no join order from the counts
     -base <url>        Resolve the store's relative IRIs, and the query's, against this URL
@@ -136,6 +145,9 @@ Usage: beakgraph [options]
     -port <n>          HTTP port (default 8888; 0 picks a free port)
     -timeout <s>       Seconds a query may take (default 30; 0 = unlimited); a query over the
                        limit is answered with HTTP 503
+    -memoryMB <n>      Megabytes of memory each query may hold, what the store keeps for all
+                       of them aside (default 4096; 0 = unlimited); a query over the limit is
+                       answered with HTTP 503
     -base <url>        The public base URL clients reach the endpoint on, behind a proxy that
                        sends no Forwarded/X-Forwarded-* headers
 
@@ -161,6 +173,7 @@ struct Options {
     endpoint: Option<PathBuf>,
     port: Option<String>,
     timeout: Option<String>,
+    memory_mb: Option<String>,
     base: Option<String>,
     merge: bool,
     force: bool,
@@ -250,6 +263,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "-endpoint" => o.endpoint = Some(value(&mut i, arg)?.into()),
             "-port" => o.port = Some(value(&mut i, arg)?),
             "-timeout" => o.timeout = Some(value(&mut i, arg)?),
+            "-memoryMB" => o.memory_mb = Some(value(&mut i, arg)?),
             "-base" => o.base = Some(value(&mut i, arg)?),
             "-merge" => o.merge = true,
             "-explain" => o.explain = true,
@@ -362,6 +376,15 @@ fn run() -> ExitCode {
     ExitCode::from(code)
 }
 
+/// What `-memoryMB` allows a query, in bytes; 0 for no limit.
+fn memory_bytes(options: &Options, unless_given: u64) -> Result<u64, String> {
+    let megabytes = match &options.memory_mb {
+        None => unless_given,
+        Some(given) => given.trim().parse().map_err(|_| format!("-memoryMB must be a number of megabytes (got {given})"))?,
+    };
+    megabytes.checked_mul(1 << 20).ok_or_else(|| format!("-memoryMB is too large (got {megabytes})"))
+}
+
 fn run_endpoint(options: &Options, path: &Path) -> u8 {
     if !path.exists() {
         eprintln!("Error: -endpoint does not exist: {}", path.display());
@@ -385,6 +408,13 @@ fn run_endpoint(options: &Options, path: &Path) -> u8 {
                 eprintln!("Error: -timeout must be a number of seconds (got {timeout})");
                 return 1;
             }
+        }
+    }
+    match memory_bytes(options, MEMORY_MB) {
+        Ok(bytes) => config.memory_bytes = bytes,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return 1;
         }
     }
     match beakgraph::endpoint::public_base(options.base.as_deref()) {
@@ -477,6 +507,13 @@ fn run_query(options: &Options, query: &str) -> u8 {
             return 1;
         }
     };
+    let memory = match memory_bytes(options, 0) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return 1;
+        }
+    };
     if let Some(dest) = &options.dest
         && remote_url(src).is_none()
         && is_within(dest, src)
@@ -493,6 +530,10 @@ fn run_query(options: &Options, query: &str) -> u8 {
             return 1;
         }
     };
+    let mut switch = beakgraph::sparql::Cancellation::new();
+    if memory > 0 {
+        switch = switch.with_memory(memory);
+    }
     let result = (|| -> beakgraph::Result<u64> {
         let mut bg = BeakGraph::open(src)?;
         if options.base.is_some() {
@@ -505,9 +546,11 @@ fn run_query(options: &Options, query: &str) -> u8 {
             o.plain = options.plain;
             o
         };
-        if let Some(limit) = limit {
-            let switch = beakgraph::sparql::Cancellation::new();
+        if limit.is_some() || memory > 0 {
             query_options.cancellation = Some(switch.clone());
+        }
+        if let Some(limit) = limit {
+            let switch = switch.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(limit);
                 switch.cancel();
@@ -532,7 +575,11 @@ fn run_query(options: &Options, query: &str) -> u8 {
     match result {
         Ok(_) => 0,
         Err(e) => {
-            eprintln!("Query failed on {}: {e}", src.display());
+            if switch.is_over_memory() {
+                eprintln!("Query failed on {}: it held more than {} MB of memory (-memoryMB)", src.display(), memory >> 20);
+            } else {
+                eprintln!("Query failed on {}: {e}", src.display());
+            }
             2
         }
     }

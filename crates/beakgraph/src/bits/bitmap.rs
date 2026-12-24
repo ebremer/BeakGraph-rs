@@ -140,7 +140,8 @@ impl Bitmap {
                 // in a directory that is not damaged; in one that is, no answer): first among
                 // the samples, then among the SAMPLE entries after the last sample below rank.
                 let supers = 1 + self.len / SUPERBLOCK_BITS;
-                let samples = self.sampled.get_or_init(|| (0..supers).step_by(SAMPLE as usize).map(|j| sb.get(j)).collect());
+                let read = || (0..supers).step_by(SAMPLE as usize).map(|j| sb.get(j)).collect();
+                let samples = self.sampled.get_or_init(|| crate::memory::uncounted(read));
                 let i = samples.partition_point(|&ones| ones < rank) as u64;
                 let lo = i.checked_sub(1)? * SAMPLE;
                 let j = partition_point(lo, (i * SAMPLE).min(supers), |j| sb.get(j) < rank).checked_sub(1)?;
@@ -196,7 +197,7 @@ impl Bitmap {
     }
 
     fn built(&self) -> &[u64] {
-        self.built.get_or_init(|| {
+        let count = || {
             let mut sb = Vec::with_capacity((1 + self.len / SUPERBLOCK_BITS) as usize);
             let mut ones = 0u64;
             sb.push(0);
@@ -207,7 +208,8 @@ impl Bitmap {
                 }
             }
             sb
-        })
+        };
+        self.built.get_or_init(|| crate::memory::uncounted(count))
     }
 }
 

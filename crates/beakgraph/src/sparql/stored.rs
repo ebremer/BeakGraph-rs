@@ -27,8 +27,12 @@
 //!   STR(T(e)))`: [`LEXICAL`] is the lexical form [`CAST`] keeps
 //!   (`STR(xsd:double("+33.3300"))` is `"+33.3300"`). Elsewhere inside a larger
 //!   expression a cast is left as it is: only its value counts there;
-//! - a variable given to `SEQ` (SPARQL-array) goes as the term it holds
-//!   ([`KEEP`]): a sequence holds terms, and `"42"^^xsd:int` stays one.
+//! - what is given to `SEQ` (SPARQL-array) goes as the term it is: a sequence
+//!   holds terms, and `"42"^^xsd:int` stays one. So does the object of a triple
+//!   term that is such an argument, or the value of a `BIND` or a `SELECT`. A
+//!   variable's term is kept ([`KEEP`]), as a cast's is, and a literal written
+//!   in the query is given a datatype that says its own ([`WRITTEN`]);
+//!   an `IF` or a `COALESCE` gives what its branches do.
 //!
 //! A term kept goes back to the evaluator as a literal of the datatype
 //! [`KEPT`], which nothing in it reads, and the dataset makes it the term
@@ -62,11 +66,15 @@ pub(super) const KEEPS: &str = "urn:x-beakgraph:keeps";
 pub(super) const CAST: &str = "urn:x-beakgraph:cast";
 /// `LEXICAL(e, T)`: the lexical form of [`CAST`]'s literal, a string.
 pub(super) const LEXICAL: &str = "urn:x-beakgraph:lexical";
-/// `KEEP(e, n)`: the term `e` was given as, kept in the place `n` (`SEQ`'s arguments).
+/// `KEEP(e, n)`: the term `e` was given as, kept in the place `n` ([`kept`]).
 pub(super) const KEEP: &str = "urn:x-beakgraph:keep";
 /// The datatype of a kept term's stand-in: its lexical form is the number or
 /// the place [`Kept`] holds it by.
 pub(super) const KEPT: &str = "urn:x-beakgraph:kept";
+/// What begins the datatype of a literal written in the query where its term
+/// counts and not its value: its own datatype follows, for `spareval` reads
+/// `"01"^^xsd:integer` as 1.
+const WRITTEN: &str = "urn:x-beakgraph:written:";
 /// The datatype of what stands for no value in [`SAMPLE`]'s argument.
 const NONE: &str = "urn:x-beakgraph:none";
 
@@ -144,7 +152,7 @@ pub(super) fn query(query: &mut Query) -> bool {
                     exact = true;
                 }
             }
-            GraphPattern::Extend { expression, .. } => exact |= result_casts(expression),
+            GraphPattern::Extend { expression, .. } => exact |= result_casts(expression) | result_triples(expression, &mut places),
             _ => {}
         }
     });
@@ -182,7 +190,8 @@ fn result_casts(e: &mut Expression) -> bool {
             true
         }
         _ => {
-            let Some((arg, t)) = as_cast(e) else { return false };
+            let Some((mut arg, t)) = as_cast(e) else { return false };
+            write(&mut arg);
             let target = Expression::NamedNode(t);
             let cast = std::mem::replace(e, Expression::Bound(Variable::new_unchecked("_")));
             *e = Expression::If(
@@ -223,27 +232,74 @@ fn lexical_reads(e: &mut Expression) -> bool {
     true
 }
 
-/// `SEQ(..., ?v, ...)` made into `SEQ(..., KEEP(?v, n), ...)`, `n` a place of
-/// its own among the query's (`places`, those taken); says whether it was one.
+/// The arguments of `e`, if it is a `SEQ`, made to give the terms they are
+/// ([`kept`]); says whether it was one that had to be.
 fn seq_arguments(e: &mut Expression, places: &mut u64) -> bool {
     let Expression::FunctionCall(Function::Custom(f), args) = e else { return false };
     if f.as_str() != super::seq::MAKE {
         return false;
     }
-    let mut any = false;
-    for a in args.iter_mut() {
-        // A variable alone is written COALESCE(?v, <undef>): unbound, a slot.
-        let a = match a {
-            Expression::Coalesce(list) if list.len() == 2 => &mut list[0],
-            a => a,
-        };
-        if matches!(a, Expression::Variable(_)) {
-            *a = call(KEEP, vec![a.clone(), Expression::Literal(ox::Literal::from(*places))]);
-            *places += 1;
-            any = true;
-        }
+    args.iter_mut().fold(false, |any, a| kept(a, places) | any)
+}
+
+/// The triple terms that are the result `e` gives - `e`, or an `IF` or
+/// `COALESCE` branch that leads to it - made of the terms they are written
+/// with ([`kept`]); says whether there was one.
+fn result_triples(e: &mut Expression, places: &mut u64) -> bool {
+    match e {
+        Expression::If(_, then, otherwise) => result_triples(then, places) | result_triples(otherwise, places),
+        Expression::Coalesce(list) => list.iter_mut().fold(false, |any, e| result_triples(e, places) | any),
+        Expression::FunctionCall(Function::Triple, _) => kept(e, places),
+        _ => false,
     }
-    any
+}
+
+/// Makes `e` give a stand-in of the term it is, not that term's value: a
+/// variable or a cast is kept in a place of its own among the query's
+/// (`places`, those taken), a literal is [`WRITTEN`]. Says whether it changed.
+fn kept(e: &mut Expression, places: &mut u64) -> bool {
+    let casts = result_casts(e);
+    kept_leaves(e, places) | casts
+}
+
+/// [`kept`] of `e`, whose casts are made already.
+fn kept_leaves(e: &mut Expression, places: &mut u64) -> bool {
+    match e {
+        Expression::If(_, then, otherwise) => kept_leaves(then, places) | kept_leaves(otherwise, places),
+        // A variable alone is written COALESCE(?v, <undef>): unbound, a slot.
+        Expression::Coalesce(list) => list.iter_mut().fold(false, |any, e| kept_leaves(e, places) | any),
+        Expression::Literal(_) => write(e),
+        // Its subject and its predicate are no literals.
+        Expression::FunctionCall(Function::Triple, args) => args.get_mut(2).is_some_and(|object| kept(object, places)),
+        Expression::Variable(_) => keep(e, places),
+        Expression::FunctionCall(Function::Custom(f), _) if f.as_str() == CAST => keep(e, places),
+        _ => false,
+    }
+}
+
+/// `e` made into `KEEP(e, n)`.
+fn keep(e: &mut Expression, places: &mut u64) -> bool {
+    *e = call(KEEP, vec![e.clone(), Expression::Literal(ox::Literal::from(*places))]);
+    *places += 1;
+    true
+}
+
+/// `e`, if it is a literal whose value may be another's too, made to say its
+/// own datatype ([`WRITTEN`]); says whether it was one.
+fn write(e: &mut Expression) -> bool {
+    let Expression::Literal(l) = e else { return false };
+    if l.language().is_some() || l.datatype() == ox::vocab::xsd::STRING || l.datatype().as_str().starts_with("urn:x-beakgraph:") {
+        return false;
+    }
+    let datatype = ox::NamedNode::new_unchecked(format!("{WRITTEN}{}", l.datatype().as_str()));
+    *l = ox::Literal::new_typed_literal(l.value(), datatype);
+    true
+}
+
+/// The literal `l` stands in for, if it is a [`WRITTEN`] one.
+fn read(l: &ox::Literal) -> Option<ox::Literal> {
+    let datatype = l.datatype().as_str().strip_prefix(WRITTEN)?;
+    Some(ox::Literal::new_typed_literal(l.value(), ox::NamedNode::new_unchecked(datatype)))
 }
 
 /// `+e` of a variable or a constant made into `IF(isNumeric(e), e, ?none)`,
@@ -308,10 +364,17 @@ impl Kept {
         ox::Literal::new_typed_literal(name, ox::NamedNode::new_unchecked(KEPT)).into()
     }
 
-    /// The term `t` stands in for, if it is a stand-in, else `t`.
+    /// The term `t` stands in for, if it is a stand-in, else `t`; a triple
+    /// term of what its parts stand in for.
     pub(super) fn unkept(&self, t: &ox::Term) -> ox::Term {
         match t {
             ox::Term::Literal(l) if l.datatype().as_str() == KEPT => self.get(l.value()).unwrap_or_else(|| t.clone()),
+            ox::Term::Literal(l) => read(l).map_or_else(|| t.clone(), Into::into),
+            ox::Term::Triple(t) => {
+                let mut t = t.clone();
+                t.object = self.unkept(&t.object);
+                ox::Term::Triple(t)
+            }
             _ => t.clone(),
         }
     }
@@ -369,13 +432,22 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: 
     let (last, kept) = (Arc::clone(slot), kept.clone());
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(KEEP), move |args| {
         let [arg, ox::Term::Literal(place)] = args else { return None };
-        Some(kept.keep_in(place.value(), exact_term(&last, arg).unwrap_or_else(|| arg.clone())))
+        let term = match kept.unkept(arg) {
+            t if t != *arg => t, // a cast's
+            _ => exact_term(&last, arg).unwrap_or_else(|| arg.clone()),
+        };
+        Some(kept.keep_in(place.value(), term))
     })
 }
 
-/// The literal `arg` was given as: the stored one if it is the value of the
-/// last a variable gave, else `arg` itself.
+/// The literal `arg` was given as: the one written, the stored one if it is
+/// the value of the last a variable gave, else `arg` itself.
 fn given(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
+    if let ox::Term::Literal(l) = arg
+        && let Some(written) = read(l)
+    {
+        return Some(written);
+    }
     match (exact_literal(slot, arg), arg) {
         (Some(stored), _) => Some(stored),
         (None, ox::Term::Literal(l)) => Some(l.clone()),

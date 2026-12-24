@@ -7,8 +7,10 @@
 //! within a document, in the order they are met; objects typed `xsd:int`,
 //! `xsd:long`, `xsd:float` or `xsd:double` whose lexical form is in the
 //! type's space are replaced by the term of their value. What the data model
-//! does not allow is refused, loudly (§9.5).
+//! does not allow is refused, loudly (§9.5), and so is a text longer than a
+//! reader takes (`fits`).
 
+use crate::bits::fcd::MAX_FRAGMENT_BYTES;
 use crate::dict::MAX_NESTING;
 use crate::iri::storage_form;
 use crate::javafmt;
@@ -34,6 +36,20 @@ pub fn canonical_numeric(literal: &Literal) -> Option<Literal> {
         _ => return None,
     };
     (lexical != literal.lexical()).then(|| Literal::typed(lexical, literal.datatype()))
+}
+
+/// `text`, one of a term, is an error where it is longer than a reader takes
+/// ([`MAX_FRAGMENT_BYTES`]): written, it would come back from no lookup, nor
+/// would the fifteen terms of its block.
+pub(crate) fn fits(text: &str) -> Result<()> {
+    if text.len() > MAX_FRAGMENT_BYTES as usize {
+        let begins: String = text.chars().take(40).collect();
+        return Err(Error::invalid(format!(
+            "a text of {} bytes, more than the {MAX_FRAGMENT_BYTES} a term of a store may take, so that no reader would read it: \"{begins}...\"",
+            text.len()
+        )));
+    }
+    Ok(())
 }
 
 /// Normalizes the quads of a build: one for all the documents of a merge, so
@@ -82,10 +98,10 @@ impl Normalizer {
             return Err(Error::invalid(format!("a predicate must be an IRI (SPECIFICATIONS.md §9.5): {predicate}")));
         }
         // Blank nodes in the order the reference meets them: graph, subject, object.
-        let graph = self.relabel(stored(graph))?;
-        let subject = self.relabel(stored(subject))?;
+        let graph = self.relabel(stored(graph)?)?;
+        let subject = self.relabel(stored(subject)?)?;
         let object = self.object(object, 0)?;
-        Ok(Quad { graph, subject, predicate: stored(predicate), object })
+        Ok(Quad { graph, subject, predicate: stored(predicate)?, object })
     }
 
     fn relabel(&mut self, term: Term) -> Result<Term> {
@@ -102,7 +118,7 @@ impl Normalizer {
         }
         Ok(match term {
             Term::Blank(_) => self.relabel(term)?,
-            Term::Iri(_) => stored(term),
+            Term::Iri(_) => stored(term)?,
             Term::Literal(l) => {
                 // A datatype written as a relative reference is stored as one too.
                 let l = match storage_form(l.datatype()).filter(|_| l.language().is_none()) {
@@ -135,7 +151,10 @@ impl Normalizer {
                         Ok(_) => {}
                     }
                 }
-                Term::Literal(canonical_numeric(&l).unwrap_or(l))
+                let l = canonical_numeric(&l).unwrap_or(l);
+                fits(l.lexical())?;
+                fits(l.datatype())?;
+                Term::Literal(l)
             }
             Term::Triple(t) => {
                 let t = *t;
@@ -147,8 +166,8 @@ impl Normalizer {
                 if matches!(t.object, Term::Sequence(_)) {
                     return Err(Error::invalid("a sequence inside a triple term cannot be stored (SPECIFICATIONS.md §9.5)"));
                 }
-                let subject = self.relabel(stored(t.subject))?;
-                Term::triple(subject, stored(t.predicate), self.object(t.object, depth + 1)?)
+                let subject = self.relabel(stored(t.subject)?)?;
+                Term::triple(subject, stored(t.predicate)?, self.object(t.object, depth + 1)?)
             }
             Term::Sequence(elements) => {
                 Term::Sequence(elements.into_iter().map(|e| e.map(|t| self.object(t, depth + 1)).transpose()).collect::<Result<_>>()?)
@@ -159,14 +178,17 @@ impl Normalizer {
 
 /// An IRI in the form it is stored in: the relative reference it was, when a
 /// parser resolved it against the sentinel base (SPEC §9.2).
-fn stored(term: Term) -> Term {
-    match &term {
+fn stored(term: Term) -> Result<Term> {
+    Ok(match &term {
         Term::Iri(iri) => match storage_form(iri) {
             Some(relative) => Term::Iri(relative.into()),
-            None => term,
+            None => {
+                fits(iri)?;
+                term
+            }
         },
         _ => term,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -207,6 +229,26 @@ mod tests {
             let canonical = canonical_numeric(&lit(written, datatype));
             assert_eq!(canonical.as_ref().map(Literal::lexical), stored, "\"{written}\"^^xsd:{datatype}");
         }
+    }
+
+    /// What a reader refuses is not written; a number stored by its value is as long as that.
+    #[test]
+    fn a_text_longer_than_a_reader_takes_is_refused() {
+        let object = |o: Term| Normalizer::new().quad(None, Term::iri("http://e/s"), Term::iri("http://e/p"), o).map(|q| q.object);
+        let most = "x".repeat(MAX_FRAGMENT_BYTES as usize);
+        assert!(object(Term::Literal(Literal::simple(most.as_str()))).is_ok());
+        let more = most + "x";
+        let refused = [
+            object(Term::Literal(Literal::simple(more.as_str()))),
+            object(Term::Sequence(vec![Some(Term::Literal(lit(&more, "decimal")))])),
+            object(Term::iri(format!("http://e/{more}"))),
+        ];
+        for made in refused {
+            let why = made.unwrap_err().to_string();
+            assert!(why.contains("more than the 268435456 a term of a store may take") && why.len() < 300, "{why}");
+        }
+        let number = "0".repeat(more.len()) + "7";
+        assert_eq!(object(Term::Literal(lit(&number, "int"))).unwrap(), Term::Literal(lit("7", "int")));
     }
 
     #[test]

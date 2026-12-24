@@ -14,6 +14,44 @@ pub fn threads(requested: usize) -> usize {
     if requested > 0 { requested } else { std::thread::available_parallelism().map_or(1, |n| n.get()) }
 }
 
+/// What a thread's work runs under, for the threads it is spread over: the
+/// limits of the query it is part of, if it is part of one, and whether a
+/// read that fails is caught.
+#[derive(Clone)]
+pub(crate) struct Here {
+    catching: bool,
+    #[cfg(feature = "sparql")]
+    watched: Option<crate::sparql::limits::Here>,
+}
+
+impl Here {
+    /// What this thread runs under.
+    pub(crate) fn now() -> Here {
+        Here {
+            catching: crate::remote::is_catching(),
+            #[cfg(feature = "sparql")]
+            watched: crate::sparql::limits::here(),
+        }
+    }
+
+    /// Runs `f`, on another thread, under the same: its panics given back,
+    /// those of a query stopped and of a read that failed too, to be raised
+    /// again where its result is waited for.
+    pub(crate) fn run<T>(&self, f: impl FnOnce() -> T) -> std::thread::Result<T> {
+        #[cfg(feature = "sparql")]
+        let _watching = self.watched.as_ref().map(crate::sparql::limits::Here::within);
+        crate::remote::given_back(self.catching, f)
+    }
+}
+
+/// A step of long work that is not the evaluator's, such as an answer's
+/// writing: a query past its limits stops there.
+#[inline]
+pub(crate) fn step() {
+    #[cfg(feature = "sparql")]
+    crate::sparql::limits::step();
+}
+
 /// Runs `a` and `b`, on two threads when `threads` allows.
 pub(crate) fn join<A, B, RA, RB>(threads: usize, a: A, b: B) -> (RA, RB)
 where
@@ -33,7 +71,8 @@ where
 }
 
 /// Runs each of `jobs` once, on up to `threads` threads, and gives back their
-/// results in the order of the jobs.
+/// results in the order of the jobs. They run under what this thread does
+/// ([`Here`]); one that panics is the last begun, and its panic this thread's.
 pub(crate) fn run_all<R: Send>(threads: usize, jobs: Vec<Box<dyn FnOnce() -> R + Send + '_>>) -> Vec<R> {
     run_all_on(threads, std::thread::Builder::new, jobs)
 }
@@ -49,12 +88,14 @@ pub(crate) fn run_all_on<R: Send>(
     }
     let n = jobs.len();
     let queue = std::sync::Mutex::new(jobs.into_iter().enumerate().collect::<Vec<_>>().into_iter());
-    let results: Vec<std::sync::Mutex<Option<R>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+    let results: Vec<std::sync::Mutex<Option<std::thread::Result<R>>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+    let (here, failed) = (Here::now(), std::sync::atomic::AtomicBool::new(false));
     let work = || {
         loop {
             let next = queue.lock().unwrap_or_else(|e| e.into_inner()).next();
-            let Some((i, job)) = next else { break };
-            let r = job();
+            let Some((i, job)) = next.filter(|_| !failed.load(std::sync::atomic::Ordering::Relaxed)) else { break };
+            let r = here.run(job);
+            failed.fetch_or(r.is_err(), std::sync::atomic::Ordering::Relaxed);
             *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
         }
     };
@@ -64,7 +105,12 @@ pub(crate) fn run_all_on<R: Send>(
             work(); // no thread to be had but this one
         }
     });
-    results.into_iter().map(|r| r.into_inner().unwrap_or_else(|e| e.into_inner()).expect("each job ran")).collect()
+    let results: Vec<_> = results.into_iter().map(|r| r.into_inner().unwrap_or_else(|e| e.into_inner())).collect();
+    if failed.into_inner() {
+        let payload = results.into_iter().flatten().find_map(std::thread::Result::err).expect("one failed");
+        std::panic::resume_unwind(payload);
+    }
+    results.into_iter().map(|r| r.and_then(std::thread::Result::ok).expect("each job ran")).collect()
 }
 
 /// `f` over each of `items`, in order, on up to `threads` threads.

@@ -120,7 +120,7 @@ pub(super) fn query(
     let pattern = walk::pattern_of(query);
     prepare(pattern);
     let planned = planner.pattern(pattern, &default, &HashSet::new());
-    let mut kept = dataset.bg.planning.counts.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kept = dataset.bg.planning().counts.lock().unwrap_or_else(|e| e.into_inner());
     if kept.len() < MEMO_GRAPH_SETS {
         for (graphs, counts) in planner.counts {
             kept.insert(graphs, counts);
@@ -317,7 +317,7 @@ impl std::fmt::Debug for Planning {
 /// resource that is a `void:property` partition, a literal read as a whole
 /// number. More than none, and the reference plans by counts (`usable`).
 fn statistics(bg: &BeakGraph) -> crate::Result<i64> {
-    if let Some(total) = bg.planning.statistics.get() {
+    if let Some(total) = bg.planning().statistics.get() {
         return Ok(*total);
     }
     let d = bg.dictionary();
@@ -343,7 +343,7 @@ fn statistics(bg: &BeakGraph) -> crate::Result<i64> {
         }
         _ => 0,
     };
-    let _ = bg.planning.statistics.set(total);
+    let _ = bg.planning().statistics.set(total);
     Ok(total)
 }
 
@@ -1102,7 +1102,7 @@ impl<'d, 'a> Planner<'d, 'a> {
 
     fn counted(&mut self, triples: &[TriplePattern], graphs: &[u64], outer: &HashSet<Variable>) -> crate::Result<Vec<usize>> {
         if !self.counts.contains_key(graphs) {
-            let kept = self.dataset.bg.planning.counts.lock().unwrap_or_else(|e| e.into_inner()).get(graphs).cloned();
+            let kept = self.dataset.bg.planning().counts.lock().unwrap_or_else(|e| e.into_inner()).get(graphs).cloned();
             let counts = match kept {
                 Some(counts) => counts,
                 None => Counts::new(self.dataset, graphs, self.statistics)?,

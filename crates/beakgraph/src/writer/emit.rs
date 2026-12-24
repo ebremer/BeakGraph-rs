@@ -106,6 +106,8 @@ impl FcdStream {
     }
 
     pub(crate) fn push(&mut self, s: &str) -> Result<()> {
+        // A quad that came by no `Normalizer`.
+        crate::ingest::fits(s)?;
         self.pending.push(s.to_owned());
         if self.pending.len() >= FCD_BATCH {
             // Whole blocks only: what is left starts the next batch.

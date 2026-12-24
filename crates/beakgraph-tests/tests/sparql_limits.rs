@@ -167,7 +167,7 @@ fn a_text_is_no_longer_than_a_term_may_be() {
 
     let replaced = |n: usize, with: &str| format!("SELECT (STRLEN(REPLACE(\"{}\", \"x\", \"{with}\")) AS ?n) {{}}", "x".repeat(n));
     assert_eq!(csv(&bg, &replaced(300, &"y".repeat(300))), "n\n90000\n");
-    for with in ["y".repeat(30_000), "${0}yy".repeat(15_000), "$0".repeat(30_000)] {
+    for with in ["y".repeat(30_000), "$0yy".repeat(15_000), "$0".repeat(30_000)] {
         let query = replaced(30_000, &with).replace("\"x\"", if with.ends_with("$0") { "\"x+\"" } else { "\"x\"" });
         let why = answer(&bg, &query, &QueryOptions::default()).unwrap_err();
         assert!(why.contains("more than the 268435456 a term may take"), "{with:.20}: {why}");
@@ -176,9 +176,10 @@ fn a_text_is_no_longer_than_a_term_may_be() {
     }
 }
 
-/// `REPLACE` is ours, for that: its answers are not.
+/// `REPLACE` is ours, for that and for how the reference reads what it puts
+/// in, which is Java's way (`testdata/java/replace.txt` has more).
 #[test]
-fn replace_answers_as_ever() {
+fn replace_answers_as_the_reference_does() {
     let bg = store("replace", "@prefix : <http://e/> . :a :p \"abab\", \"abab\"@en, \"abab\"@en--ltr, 5, :i, \"abab\"^^:t .");
     let of = |arguments: &str| {
         let all = csv(&bg, &format!("SELECT ?o ?r {{ ?s ?p ?o BIND(REPLACE(?o, {arguments}) AS ?r) }}"));
@@ -190,6 +191,15 @@ fn replace_answers_as_ever() {
     assert_eq!(of("'B', 'X', 'i'"), ["", "", "", "aXaX", "aXaX", "aXaX"]);
     assert_eq!(of("'(a)(b)', '$2$1'")[3..], ["baba", "baba", "baba"]);
     assert_eq!(of("'z', 'X'")[3..], ["abab", "abab", "abab"]);
+    // `$12` is the group 1 and a 2 where there is no twelfth; a backslash takes the next character as it is.
+    assert_eq!(of("'(a)(b)', '$12'")[3..], ["a2a2", "a2a2", "a2a2"]);
+    assert_eq!(of("'(?<x>a)b', '<${x}>'")[3..], ["<a><a>", "<a><a>", "<a><a>"]);
+    assert_eq!(of("'b', '\\\\$1'")[3..], ["a$1a$1", "a$1a$1", "a$1a$1"]);
+    // A group there is none of, a `$` or a backslash with nothing after it: an error, where the pattern is found.
+    for wrong in ["'b', '$1'", "'b', '$'", "'b', '$x'", "'b', '${x}'", "'b', '\\\\'"] {
+        assert_eq!(of(wrong), [""; 6], "{wrong}");
+    }
+    assert_eq!(of("'z', '$1'")[3..], ["abab", "abab", "abab"]);
     // A pattern, a replacement or flags that are none: an error.
     for wrong in ["'(', 'X'", "5, 'X'", "'b', 5", "'b', 'X', 'w'", "'b'@en, 'X'"] {
         assert_eq!(of(wrong), [""; 6], "{wrong}");
@@ -365,12 +375,11 @@ fn a_containers_far_member_is_written() {
 #[test]
 fn a_large_description_is_made_and_stopped() {
     let resources = |n: usize| each(n, "\n", |i| format!("<http://e/{i}> <http://e/p> \"{i}\" ."));
+    let told = |e: spareval::QueryEvaluationError| beakgraph::Error::Query(e.to_string());
     let count = |bg: &BeakGraph, query: &str, options: &QueryOptions| {
         bg.evaluate_then(&bg.parse_query(query).unwrap(), options, None, |a| match a? {
-            Answer::Results(QueryResults::Graph(triples)) => Ok(triples.map(Result::unwrap).count()),
-            Answer::Results(QueryResults::Solutions(rows)) => {
-                rows.map(|row| row.map_err(|e| beakgraph::Error::Query(e.to_string()))).try_fold(0, |n, row| row.map(|_| n + 1))
-            }
+            Answer::Results(QueryResults::Graph(mut triples)) => triples.try_fold(0, |n, triple| triple.map(|_| n + 1)).map_err(told),
+            Answer::Results(QueryResults::Solutions(mut rows)) => rows.try_fold(0, |n, row| row.map(|_| n + 1)).map_err(told),
             _ => panic!("triples or solutions"),
         })
         .map_err(|e: beakgraph::Error| e.to_string())
@@ -392,4 +401,57 @@ fn a_large_description_is_made_and_stopped() {
     };
     let (described, selected) = (steps(describe), steps(select));
     assert!((selected + 6_000..selected + 40_000).contains(&described), "{described} {selected}");
+}
+
+/// A sort is made before the evaluator has an explanation to give: stopped in
+/// it, a query is told by its plan all the same.
+#[test]
+fn a_query_stopped_is_explained() {
+    let bg = store("explained", &each(2_000, "\n", |i| format!("<http://e/{i}> <http://e/p> \"{i}\" .")));
+    let explained = |query: &str, most: u64| {
+        let began = Instant::now();
+        let plan = bg.explain(&bg.parse_query(query).unwrap(), &stopped_by(Cancellation::after(most))).map_err(|e| e.to_string());
+        assert!(began.elapsed() < Duration::from_secs(10), "{query}: {:?}", began.elapsed());
+        plan
+    };
+    let sorted = "SELECT ?a ?b { ?a ?p ?x . ?b ?q ?y } ORDER BY ?x ?y";
+    let plan = explained(sorted, 100_000).unwrap();
+    assert!(plan.contains("Sort(") && plan.contains("stopped before its first row") && plan.contains("cancelled"), "{plan}");
+    assert!(plan.contains("number of results: 0") && !plan.contains("number of results: 2000"), "{plan}");
+    let plan = explained("SELECT ?a ?b { ?a ?p ?x . ?b ?q ?y }", 100_000).unwrap();
+    assert!(plan.contains("number of results") && plan.contains("\nstopped: "), "{plan}");
+    let plan = explained("SELECT ?a { ?a ?p ?x } ORDER BY ?x", 1 << 30).unwrap();
+    assert!(plan.contains("Sort(") && !plan.contains("stopped"), "{plan}");
+    // One that reads nothing.
+    let rows = "0 ".repeat(300);
+    let computes = format!("SELECT * {{ VALUES ?a {{ {rows} }} VALUES ?b {{ {rows} }} VALUES ?c {{ {rows} }} }} ORDER BY ?a");
+    let plan = explained(&computes, 100_000).unwrap();
+    assert!(plan.contains("Sort(") && plan.contains("stopped before its first row"), "{plan}");
+}
+
+/// A geometry collection within a geometry collection, and so on for as long
+/// as its text goes: 50,000 ended the process, in a query and in a build.
+#[test]
+fn nested_geometry_collections_are_read() {
+    const DEEP: usize = 100_000;
+    let nested = |point: &str| format!("{}{point}{}", "GEOMETRYCOLLECTION(".repeat(DEEP), ")".repeat(DEEP));
+    let prefixes = "PREFIX geo: <http://www.opengis.net/ont/geosparql#> PREFIX geof: <http://www.opengis.net/def/function/geosparql/> ";
+    let meets = |point: &str, other: &str| {
+        let query =
+            format!("{prefixes} SELECT (geof:sfIntersects(\"{}\"^^geo:wktLiteral, \"{other}\"^^geo:wktLiteral) AS ?x) {{}}", nested(point));
+        csv(&open("sparql/sq.h5"), &query)
+    };
+    let square = "POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))";
+    assert_eq!((meets("POINT(5 5)", square), meets("POINT(50 5)", square)), ("x\ntrue\n".into(), "x\nfalse\n".into()));
+    let dir = scratch("nested-wkt");
+    let feature = |n: usize, wkt: &str| format!("<http://e/f{n}> geo:asWKT \"{wkt}\"^^geo:wktLiteral .\n");
+    let source = format!("@prefix geo: <http://www.opengis.net/ont/geosparql#> .\n{}{}", feature(1, &nested(square)), feature(2, square));
+    std::fs::write(dir.join("a.ttl"), source).unwrap();
+    let mut options = beakgraph::convert::BuildOptions::default();
+    options.spatial = true;
+    beakgraph::convert::convert_with(&[&dir.join("a.ttl")], None, &dir.join("a.h5"), None, &options).unwrap();
+    let bg = BeakGraph::open(dir.join("a.h5")).unwrap().with_query_stack(STACK);
+    let found =
+        format!("{prefixes} SELECT ?f {{ ?f geo:asWKT ?w FILTER(geof:sfIntersects(?w, \"POINT(5 5)\"^^geo:wktLiteral)) }} ORDER BY ?f");
+    assert_eq!(csv(&bg, &found), "f\nhttp://e/f1\nhttp://e/f2\n");
 }

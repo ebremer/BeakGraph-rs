@@ -272,20 +272,39 @@ fn document(bytes: &[u8]) -> Result<Json> {
 /// more, for each level of the document; JSON nests as deep as it is written.
 const STACK: usize = 1 << 30;
 
+/// How deep the JSON written may nest: a list within a list within a list, a
+/// node framed within the node that names it. Each level is indented further,
+/// so that a document grows as the square of its depth, to 100 MB of a chain
+/// this long. The reference's processor, which has a thread's stack, gets
+/// through some hundreds of nodes and fails before a thousand.
+pub(crate) const DEEPEST: usize = 5_000;
+
+/// The error of a document that would nest deeper than [`DEEPEST`].
+pub(crate) fn too_deep() -> Error {
+    Error::invalid(format!("JSON-LD: the document would nest deeper than {DEEPEST} levels"))
+}
+
+/// Runs `f` on a thread of its own, with a stack for documents that nest
+/// ([`STACK`]), under what this thread runs under.
+pub(crate) fn on_a_stack<T: Send>(f: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    let here = crate::par::Here::now();
+    std::thread::scope(|scope| {
+        let run = || here.run(|| crate::remote::caught(f));
+        let running = std::thread::Builder::new().name("json-ld".into()).stack_size(STACK).spawn_scoped(scope, run);
+        match running.map(|r| r.join()) {
+            Ok(Ok(Ok(made))) => made,
+            Ok(Ok(Err(_)) | Err(_)) => Err(Error::invalid("JSON-LD: the processor failed")),
+            Err(e) => Err(Error::Io(e)),
+        }
+    })
+}
+
 /// Parses a JSON-LD document - its bytes - that is at `source` and whose IRIs
 /// are resolved against `base`, and hands each statement to `sink` in the
 /// order the reference's processor states them.
 pub fn parse(bytes: &[u8], base: &str, source: &Path, mut sink: impl FnMut(Statement) -> Result<()>) -> Result<()> {
-    // On a thread of its own, for its stack: a document is in memory whole in any case, and so are its statements.
-    let statements = std::thread::scope(|scope| {
-        let processor =
-            std::thread::Builder::new().name("json-ld".into()).stack_size(STACK).spawn_scoped(scope, || statements(bytes, base, source));
-        match processor.map(|p| p.join()) {
-            Ok(Ok(statements)) => statements,
-            Ok(Err(_)) => Err(Error::invalid("JSON-LD: the processor failed")),
-            Err(e) => Err(Error::Io(e)),
-        }
-    })?;
+    // A document is in memory whole in any case, and so are its statements.
+    let statements = on_a_stack(|| statements(bytes, base, source))?;
     statements.into_iter().try_for_each(&mut sink)
 }
 

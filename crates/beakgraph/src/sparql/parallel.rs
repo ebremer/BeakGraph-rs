@@ -127,6 +127,7 @@ pub(super) fn run<'a>(
         .collect::<Option<Vec<_>>>()?;
     // The top: an OFFSET, a DISTINCT, taken of all the runs.
     let mut split = query.clone();
+    limits::now();
     let Query::Select { pattern, .. } = &mut split else { return None };
     let mut p = pattern;
     let mut offset = 0;
@@ -511,6 +512,7 @@ pub(super) fn group<'a>(
         })
         .collect::<Option<Vec<_>>>()?;
     let mut split = (**inner).clone();
+    limits::now();
     let mut set = Vec::new();
     let ones = one_rows_bound(&mut split, false, dataset)?;
     if !split_in_order(inner, &split, &ones) {
@@ -619,6 +621,7 @@ fn grouped_values(evaluator: &spareval::QueryEvaluator, dataset: &Dataset<'_>, g
             Ok(s) => s,
             Err(e) => return Some(Err(query_error(e))),
         };
+        limits::step();
         let row = variables.iter().map(|v| match solution.get(v) {
             None => Some(None),
             Some(ox::Term::NamedNode(n)) => Some(Some(GroundTerm::NamedNode(n.clone()))),
@@ -817,6 +820,7 @@ pub(super) fn stream<'s, 'e>(
         })
         .collect::<Option<Vec<_>>>()?;
     let mut split = query.clone();
+    limits::now();
     let Query::Select { pattern, .. } = &mut split else { return None };
     let GraphPattern::Project { variables, .. } = &*pattern else { return None };
     let variables: Arc<[ox::Variable]> = variables.clone().into();
@@ -1092,6 +1096,7 @@ fn split_in_order(whole: &GraphPattern, split: &GraphPattern, ones: &[TriplePatt
     let (t, ones) = (sparopt(&t), ones.iter().map(sparopt).collect::<Vec<_>>());
     [whole, split].into_iter().all(|p| {
         let planned = sparopt::Optimizer::optimize_graph_pattern(SparoptPattern::from(p));
+        limits::now();
         occurrences(&planned, &t) == 1 && probed(&planned, &t, &ones)
     })
 }

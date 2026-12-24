@@ -88,6 +88,7 @@ use crate::dict::IdSpace;
 use crate::index::Bound;
 use crate::interop::Mode;
 use crate::javafmt;
+use crate::memory::Meter;
 use crate::rdf::format_language_tag;
 use crate::store::{BeakGraph, QuadIds};
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
@@ -97,7 +98,7 @@ mod array;
 mod depth;
 mod fast;
 mod group;
-mod limits;
+pub(crate) mod limits;
 mod numeric;
 mod order;
 mod parallel;
@@ -156,6 +157,7 @@ struct Steps {
     most: Option<u64>,
     spent: std::sync::atomic::AtomicBool,
     check: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    memory: Option<Arc<Meter>>,
 }
 
 impl Cancellation {
@@ -179,18 +181,46 @@ impl Cancellation {
     /// bound only who evaluates can tell, such as the memory a thread has
     /// taken. A clone made before does not ask.
     pub fn with_check(self, check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        let steps = Steps { most: self.2.most, spent: self.is_spent().into(), check: Some(Arc::new(check)) };
+        let steps = Steps { check: Some(Arc::new(check)), ..self.asks() };
         Cancellation(self.0, self.1, Arc::new(steps))
     }
 
-    /// Whether it has a check to ask ([`Cancellation::with_check`]).
+    /// The switch, throwing itself once the evaluation
+    /// ([`BeakGraph::evaluate_then`]) holds more than `most` bytes of memory,
+    /// on all the threads it runs on: what is counted by the binary's
+    /// allocator, a [`Metered`](crate::memory::Metered) - without one
+    /// ([`is_metered`](crate::memory::is_metered)) nothing is. It is looked at
+    /// as the evaluation goes, which may be over by the last growth of one
+    /// table. What the store keeps for other queries is not counted. A clone
+    /// made before does not ask.
+    pub fn with_memory(self, most: u64) -> Self {
+        let steps = Steps { memory: Some(Meter::new(most)), ..self.asks() };
+        Cancellation(self.0, self.1, Arc::new(steps))
+    }
+
+    /// What it asks, to be asked with more.
+    fn asks(&self) -> Steps {
+        Steps { most: self.2.most, spent: self.is_spent().into(), check: self.2.check.clone(), memory: self.2.memory.clone() }
+    }
+
+    /// Whether it has a check to ask ([`Cancellation::with_check`], [`Cancellation::with_memory`]).
     fn checks(&self) -> bool {
-        self.2.check.is_some()
+        self.2.check.is_some() || self.2.memory.is_some()
     }
 
     /// What its check says: `false` without one.
     fn check(&self) -> bool {
-        self.2.check.as_ref().is_some_and(|check| check())
+        self.is_over_memory() || self.2.check.as_ref().is_some_and(|check| check())
+    }
+
+    /// What counts the memory of what it stops, if it is limited.
+    fn meter(&self) -> Option<&Arc<Meter>> {
+        self.2.memory.as_ref()
+    }
+
+    /// Whether more memory was held than it allows ([`Cancellation::with_memory`]).
+    pub fn is_over_memory(&self) -> bool {
+        self.2.memory.as_ref().is_some_and(|m| m.is_over())
     }
 
     /// Whether it threw itself, its steps used up ([`Cancellation::after`]).
@@ -298,6 +328,10 @@ pub(crate) fn parse_plain(query: &str, stack: usize) -> Result<Query> {
 /// The stack a store's queries have unless it is told otherwise
 /// ([`BeakGraph::set_query_stack`]): what Rust gives a thread.
 pub const QUERY_STACK: usize = 2 << 20;
+
+/// The steps a stopped query may take again for its plan alone
+/// ([`BeakGraph::explain`]): a moment's, where it computes without reading.
+const PLAN_STEPS: u64 = 1 << 20;
 
 /// What the endpoint keeps an answer to `query` under: the query spelled one
 /// way whatever its comments and spacing, as the reference keeps it under
@@ -456,6 +490,7 @@ impl BeakGraph {
         let (query, dataset, evaluator, recipe) = self.plan(&query, options, escaped, sorting)?;
         // Parts of it in workers, where it can be split; the rows in their order, as one thread gives
         // them: streamed where they are read within the call and not sorted after, else gathered.
+        limits::now();
         if let (Some((scope, format)), None) = (streaming, &top)
             && let Some(streamed) = parallel::stream(scope, self, &query, &dataset, &recipe, options, format)
         {
@@ -468,6 +503,7 @@ impl BeakGraph {
             }
             .map(Answer::Results);
         }
+        limits::now();
         let mut prepared = evaluator.prepare(&query);
         // The dataset applies the clauses, by the reference's rules; spareval
         // would read a FROM list without removing what its graphs share.
@@ -484,8 +520,11 @@ impl BeakGraph {
     /// `spareval` ran, each step with the rows it gave and the time it took.
     /// For a `DESCRIBE`, the plan of its pattern. An evaluation that stops -
     /// cancelled, or an error - is described as far as it got, and why it
-    /// stopped.
+    /// stopped; one cancelled before its first row, as in a sort, by its plan
+    /// alone. One cancelled while it is planned, which may take a few seconds
+    /// of a large store, has no plan, and is the error.
     pub fn explain(&self, query: &Query, options: &QueryOptions) -> Result<String> {
+        let _watching = options.cancellation.as_ref().map(limits::within);
         crate::remote::caught(|| self.explain_unguarded(query, options))
     }
 
@@ -499,18 +538,38 @@ impl BeakGraph {
         };
         let (query, dataset, evaluator, _) = self.plan(&query, options, Vec::new(), None)?;
         let evaluator = evaluator.compute_statistics();
-        let mut prepared = evaluator.prepare(&query);
-        *prepared.dataset_mut() = QueryDatasetSpecification::new();
-        let (results, explanation) = prepared.explain(dataset);
-        let stopped = match results {
-            Ok(QueryResults::Solutions(mut solutions)) => solutions.find_map(std::result::Result::err),
-            Ok(QueryResults::Graph(mut triples)) => triples.find_map(std::result::Result::err),
-            Ok(QueryResults::Boolean(_)) => None,
-            Err(e) => Some(e),
+        let explain = || {
+            let mut prepared = evaluator.prepare(&query);
+            *prepared.dataset_mut() = QueryDatasetSpecification::new();
+            Ok(prepared.explain(dataset.clone()))
         };
+        let (results, explanation) = match crate::remote::caught(explain) {
+            Ok(begun) => begun,
+            // A sort, or a join's table, is made before there is an explanation: it is asked for again
+            // of a query that finds nothing to read. Should it compute on, it is stopped again.
+            Err(e) if options.cancellation.as_ref().is_some_and(Cancellation::is_cancelled) => {
+                dataset.state.reads_nothing.set(true);
+                let _watching = limits::within(&Cancellation::after(PLAN_STEPS));
+                return match crate::remote::caught(explain) {
+                    Ok((_, plan)) => Ok(format!("{plan:?}\nstopped before its first row, its steps not counted: {e}")),
+                    Err(_) => Err(e),
+                };
+            }
+            Err(e) => return Err(e),
+        };
+        // What it computes may be stopped too, not only what it reads: the plan is told all the same.
+        let stopped = crate::remote::caught(|| {
+            match results {
+                Ok(QueryResults::Solutions(mut solutions)) => solutions.find_map(std::result::Result::err),
+                Ok(QueryResults::Graph(mut triples)) => triples.find_map(std::result::Result::err),
+                Ok(QueryResults::Boolean(_)) => None,
+                Err(e) => Some(e),
+            }
+            .map_or(Ok(()), |e| Err(query_error(e)))
+        });
         Ok(match stopped {
-            None => format!("{explanation:?}"),
-            Some(e) => format!("{explanation:?}\nstopped: {e}"),
+            Ok(()) => format!("{explanation:?}"),
+            Err(e) => format!("{explanation:?}\nstopped: {e}"),
         })
     }
 
@@ -922,7 +981,11 @@ impl<T, I: Iterator<Item = std::result::Result<T, QueryEvaluationError>>> Iterat
 
     fn next(&mut self) -> Option<Self::Item> {
         let inner = self.0.as_mut()?;
-        match crate::remote::caught(|| Ok(inner.next())) {
+        let next = || {
+            limits::step();
+            Ok(inner.next())
+        };
+        match crate::remote::caught(next) {
             Ok(item) => item,
             Err(e) => {
                 self.0 = None;
@@ -1586,6 +1649,8 @@ struct State {
     send_ids: bool,
     /// While a group takes the rows of the workers, an id they send is read as the node it is.
     take_ids: std::cell::Cell<bool>,
+    /// Whether no pattern finds anything, for a plan alone ([`BeakGraph::explain`]).
+    reads_nothing: std::cell::Cell<bool>,
     /// The rows the next scan of one graph is to pass over unread, set for a
     /// worker's run ([`parallel::Part`]), and how many it did.
     skip: std::cell::Cell<usize>,
@@ -1705,6 +1770,7 @@ impl<'a> Dataset<'a> {
             part: None,
             send_ids: false,
             take_ids: std::cell::Cell::new(false),
+            reads_nothing: std::cell::Cell::new(false),
             skip: std::cell::Cell::new(0),
             skipped: std::cell::Cell::new(0),
         };
@@ -1809,6 +1875,9 @@ impl<'a> Dataset<'a> {
         object: Option<&Node>,
         graph: Option<Option<&Node>>,
     ) -> Box<dyn Iterator<Item = Result<InternalQuad<Node>>> + 'a> {
+        if self.state.reads_nothing.get() {
+            return Box::new(std::iter::empty());
+        }
         if let Some(n) = predicate.and_then(fast::index_of) {
             return self.fast(n, subject, predicate, object, graph);
         }
@@ -2148,6 +2217,7 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
     }
 
     fn internalize_term(&self, term: ox::Term) -> Result<Node> {
+        limits::step();
         if let (true, ox::Term::BlankNode(b)) = (self.state.take_ids.get(), &term)
             && let Some(n) = b.as_ref().unique_id()
         {
@@ -2317,7 +2387,12 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             parts.clear();
         }
         let term = match term {
-            ExpressionTerm::Triple(_) => self.exact(term)?,
+            ExpressionTerm::Triple(_) => {
+                // Written in the query, or as it was given to an expression.
+                let made = ox::Term::from(term.clone());
+                let kept = self.state.kept.unkept(&made);
+                if kept == made { self.exact(term)? } else { kept }
+            }
             ExpressionTerm::DoubleLiteral(v) => {
                 ox::Literal::new_typed_literal(javafmt::jena_double(f64::from(v)), ox::NamedNode::new_unchecked(XSD_DOUBLE)).into()
             }

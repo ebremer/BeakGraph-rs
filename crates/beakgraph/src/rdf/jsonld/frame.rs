@@ -53,10 +53,14 @@ pub const USER_PROFILE_FRAME: &str = r#"{
 
 /// `document`, JSON-LD, framed with [`USER_PROFILE_FRAME`] and written as the
 /// reference's endpoint writes it: pretty-printed, no line break at the end.
+/// A node is framed within the node that names it, so a chain of them nests:
+/// past 5,000 levels (`DEEPEST`) that is an error.
 pub fn frame_user_profile(document: &[u8]) -> Result<Vec<u8>> {
-    let input = json::parse(&json::decode(document))?;
-    let frame = json::parse(USER_PROFILE_FRAME)?;
-    Ok(json::pretty(&frame_document(&input, &frame)?).into_bytes())
+    super::on_a_stack(|| {
+        let input = json::parse(&json::decode(document))?;
+        let frame = json::parse(USER_PROFILE_FRAME)?;
+        Ok(json::pretty(&frame_document(&input, &frame)?)?.into_bytes())
+    })
 }
 
 /// No context is ever loaded while framing: the reference's loader refuses every reference.
@@ -73,7 +77,7 @@ fn invalid_frame(what: &str) -> Error {
 }
 
 /// `input` framed with `frame`: Titanium's `FramingProcessor.frame`.
-pub fn frame_document(input: &Json, frame: &Json) -> Result<Json> {
+fn frame_document(input: &Json, frame: &Json) -> Result<Json> {
     let Some(frame_object) = frame.as_object() else {
         return Err(invalid_frame("not a JSON object"));
     };
@@ -218,17 +222,27 @@ struct MapBuilder {
 }
 
 impl Entry {
-    fn build(&self) -> Json {
+    fn build(self) -> Json {
         match self {
-            Entry::Value(v) => v.clone(),
-            Entry::Array(a) => Json::Array(a.clone()),
+            Entry::Value(v) => v,
+            Entry::Array(a) => Json::Array(a),
+        }
+    }
+
+    /// What it holds as the items of an array, taken from it.
+    fn items(&mut self) -> Vec<Json> {
+        match std::mem::replace(self, Entry::Array(Vec::new())) {
+            Entry::Array(a) | Entry::Value(Json::Array(a)) => a,
+            Entry::Value(v) => vec![v],
         }
     }
 }
 
+/// What is built is moved, never copied: a value may hold all that is framed
+/// within it, and is put in what it is framed within in turn.
 impl MapBuilder {
-    fn build(&self) -> Json {
-        Json::Object(self.map.iter().map(|(k, e)| (k.clone(), e.build())).collect())
+    fn build(self) -> Json {
+        Json::Object(self.map.into_iter().map(|(k, e)| (k, e.build())).collect())
     }
 
     fn put(&mut self, key: &str, value: Json) {
@@ -239,12 +253,12 @@ impl MapBuilder {
         self.map.contains_key(key)
     }
 
-    fn get(&self, key: &str) -> Option<Json> {
-        self.map.get(key).map(Entry::build)
+    fn take(&mut self, key: &str) -> Option<Json> {
+        self.map.shift_remove(key).map(Entry::build)
     }
 
-    fn values_to_array(&self) -> Vec<Json> {
-        self.map.values().map(Entry::build).collect()
+    fn values_to_array(self) -> Vec<Json> {
+        self.map.into_values().map(Entry::build).collect()
     }
 
     /// Adds `value` to `key`: as an array when `as_array`, each item of an array value in turn.
@@ -258,30 +272,18 @@ impl MapBuilder {
             }
             return;
         }
-        let replacement = match self.map.get_mut(key) {
-            None => Entry::Value(value),
-            Some(Entry::Array(a)) => {
-                a.push(value);
-                return;
-            }
-            Some(Entry::Value(Json::Array(a))) => {
-                let mut a = a.clone();
-                a.push(value);
-                Entry::Array(a)
-            }
-            Some(Entry::Value(original)) => Entry::Array(vec![original.clone(), value]),
+        let Some(entry) = self.map.get_mut(key) else {
+            self.map.insert(key.to_owned(), Entry::Value(value));
+            return;
         };
-        self.map.insert(key.to_owned(), replacement);
+        let mut items = entry.items();
+        items.push(value);
+        *entry = Entry::Array(items);
     }
 
     fn make_array(&mut self, key: &str) {
-        let replacement = match self.map.get(key) {
-            None => Entry::Array(Vec::new()),
-            Some(Entry::Array(_)) => return,
-            Some(Entry::Value(Json::Array(a))) => Entry::Array(a.clone()),
-            Some(Entry::Value(v)) => Entry::Array(vec![v.clone()]),
-        };
-        self.map.insert(key.to_owned(), replacement);
+        let items = self.map.get_mut(key).map(Entry::items).unwrap_or_default();
+        self.map.insert(key.to_owned(), Entry::Array(items));
     }
 }
 
@@ -736,6 +738,10 @@ fn framing(
             add_to_result(parent, active_property, output.build());
             continue;
         }
+        crate::par::step();
+        if shared.parents.len() >= super::DEEPEST {
+            return Err(super::too_deep());
+        }
         shared.done.entry(flags.graph.clone()).or_default().insert(id.clone());
         shared.parents.push(format!("{}@@@{node_id}", flags.graph));
         // 4.5.
@@ -787,12 +793,8 @@ fn framing(
                             let mut list_result = MapBuilder::default();
                             let subject = list_item.get("@id").and_then(Json::as_str).unwrap_or("").to_owned();
                             framing(shared, &list_flags, &[subject], &list_frame, &mut list_result, Some("@list"))?;
-                            if list_result.contains_key("@list") {
-                                // As Titanium does: the framed node's array, one item of the list.
-                                if let Some(v) = list_result.get("@list") {
-                                    list.push(v);
-                                }
-                            }
+                            // As Titanium does: the framed node's array, one item of the list.
+                            list.extend(list_result.take("@list"));
                         } else {
                             list.push(list_item.clone());
                         }
@@ -1306,6 +1308,7 @@ impl<'c> Compactor<'c> {
 
     /// `Compaction.compact`.
     fn compact(&self, active_property: Option<&str>, element: &Json) -> Result<Json> {
+        crate::par::step();
         // 2.
         if element.is_scalar() {
             return Ok(element.clone());
@@ -1332,8 +1335,13 @@ impl<'c> Compactor<'c> {
             Json::Object(o) => o,
             _ => unreachable!("not a scalar"),
         };
-        // 7.
-        if object.contains_key("@value") || object.contains_key("@id") {
+        // 7. A node that says more than its name is given back whole, and goes on below: what is within it is not to be
+        // copied for each node it is within.
+        let named = object.contains_key("@id")
+            && (object.len() == 1
+                || object.len() == 2 && object.contains_key("@index")
+                || def.is_some_and(|d| d.type_mapping.as_deref() == Some("@json")));
+        if object.contains_key("@value") || named {
             let result = self.value(object, active_property)?;
             if let Some(r) = &result
                 && (r.is_scalar() || def.is_some_and(|d| d.type_mapping.as_deref() == Some("@json")))
@@ -1423,7 +1431,7 @@ impl<'c> Compactor<'c> {
                 };
                 let mut compacted = self.compact(Some(&item_property), inner)?;
                 if is_list_object(item) {
-                    compacted = Json::Array(compacted.items().to_vec());
+                    compacted = Json::Array(compacted.into_array());
                     if !has_container("@list") {
                         let key = self.iri("@list", None, true, false)?;
                         let mut o = Object::new();
@@ -1493,8 +1501,8 @@ mod scratch {
         .unwrap();
         let rt = Runtime { loader: &NoLoading, context_cache: Default::default() };
         let expanded = expand_document(&rt, &doc, None).unwrap();
-        eprintln!("EXPANDED {}", json::pretty(&expanded));
+        eprintln!("EXPANDED {}", json::pretty(&expanded).unwrap());
         let map = NodeMap::of(&expanded).unwrap();
-        eprintln!("NODE {}", json::pretty(&Json::Object(map.node("@default", "http://ex/c").unwrap().clone())));
+        eprintln!("NODE {}", json::pretty(&Json::Object(map.node("@default", "http://ex/c").unwrap().clone())).unwrap());
     }
 }

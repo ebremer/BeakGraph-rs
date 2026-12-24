@@ -442,14 +442,29 @@ fn space_no(space: IdSpace) -> usize {
     }
 }
 
-/// The weight of a term kept in a cache.
+/// The weight of a term kept in a cache: a sequence may hold thousands.
 fn term_weight(t: &Term) -> u32 {
     let text = match t {
         Term::Iri(s) | Term::Blank(s) => s.len(),
         Term::Literal(l) => l.lexical().len(),
-        Term::Triple(_) | Term::Sequence(_) => 512,
+        Term::Triple(_) | Term::Sequence(_) => term_bytes(t) as usize,
     };
     crate::cache::weight_of_text(text)
+}
+
+/// What a term holds, or near it: a copy of one shares it.
+fn term_bytes(t: &Term) -> u32 {
+    fn bytes(t: &Term) -> usize {
+        // A text, and the counts of what shares it.
+        const TEXT: usize = 32;
+        match t {
+            Term::Iri(s) | Term::Blank(s) => s.len() + TEXT,
+            Term::Literal(l) => l.lexical().len() + l.datatype().len() + 2 * TEXT,
+            Term::Triple(t) => bytes(&t.subject) + bytes(&t.predicate) + bytes(&t.object),
+            Term::Sequence(elements) => elements.iter().map(|e| std::mem::size_of::<Term>() + e.as_ref().map_or(0, bytes)).sum(),
+        }
+    }
+    u32::try_from(bytes(t)).unwrap_or(u32::MAX)
 }
 
 /// Which id space an id is in.
@@ -602,9 +617,9 @@ impl Dictionary {
     }
 
     /// See [`crate::BeakGraph::set_cached_terms`].
-    pub(crate) fn set_cached_terms(&mut self, terms: u64) {
-        self.located = std::array::from_fn(|_| Cache::new(terms));
-        self.extracted = std::array::from_fn(|_| Cache::new(terms));
+    pub(crate) fn set_cached_terms(&self, terms: u64) {
+        self.located.iter().for_each(|c| c.set_capacity(terms));
+        self.extracted.iter().for_each(|c| c.set_capacity(terms));
     }
 
     /// The term with id `id` in `space` (SPEC §7.7).
@@ -648,7 +663,7 @@ impl Dictionary {
             return Ok(found);
         }
         let found = self.search(space, term)?;
-        cache.insert(term.clone(), found, term_weight(term));
+        cache.insert(term.clone(), found, term_weight(term), term_bytes(term));
         Ok(found)
     }
 

@@ -612,14 +612,19 @@ pub fn parse(text: &str) -> Result<Json> {
 
 /// `value` as Parsson's pretty printer writes it (the Jakarta JSON writer with
 /// `PRETTY_PRINTING`): four spaces an indent, a space after a colon, no line
-/// break after the last bracket.
-pub fn pretty(value: &Json) -> String {
+/// break after the last bracket. One that nests deeper than
+/// `DEEPEST` is an error.
+pub fn pretty(value: &Json) -> Result<String> {
     let mut out = String::new();
-    pretty_into(value, 0, &mut out);
-    out
+    pretty_into(value, 0, &mut out)?;
+    Ok(out)
 }
 
-fn pretty_into(value: &Json, indent: usize, out: &mut String) {
+fn pretty_into(value: &Json, indent: usize, out: &mut String) -> Result<()> {
+    if indent > super::DEEPEST {
+        return Err(super::too_deep());
+    }
+    crate::par::step();
     let pad = |n: usize, out: &mut String| {
         for _ in 0..n {
             out.push_str("    ");
@@ -638,7 +643,7 @@ fn pretty_into(value: &Json, indent: usize, out: &mut String) {
                 }
                 out.push('\n');
                 pad(indent + 1, out);
-                pretty_into(item, indent + 1, out);
+                pretty_into(item, indent + 1, out)?;
             }
             out.push('\n');
             pad(indent, out);
@@ -654,13 +659,14 @@ fn pretty_into(value: &Json, indent: usize, out: &mut String) {
                 pad(indent + 1, out);
                 escaped(key, out);
                 out.push_str(": ");
-                pretty_into(item, indent + 1, out);
+                pretty_into(item, indent + 1, out)?;
             }
             out.push('\n');
             pad(indent, out);
             out.push('}');
         }
     }
+    Ok(())
 }
 
 /// A string as Parsson writes one.

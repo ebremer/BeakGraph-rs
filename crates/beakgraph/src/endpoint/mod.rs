@@ -63,6 +63,11 @@ pub struct Config {
     pub base: Option<String>,
     /// The time a query may take; zero for no limit.
     pub timeout: Duration,
+    /// The memory a query may hold, in bytes, on all its threads together; 0
+    /// for no limit, as it is unless set. It is counted by the binary's
+    /// allocator, which is to be a [`crate::memory::Metered`]: with a limit and
+    /// without one, the endpoint does not start.
+    pub memory_bytes: u64,
     /// How often a directory's metadata is checked against its files; zero for never (but on demand).
     pub refresh: Duration,
     /// Bytes of answers kept for queries asked again; 0 keeps none.
@@ -91,6 +96,7 @@ impl Config {
             port: 8888,
             base: None,
             timeout: Duration::from_secs(30),
+            memory_bytes: 0,
             refresh: Duration::from_secs(env_u64("BEAKGRAPH_LWS_REFRESH_SECONDS").unwrap_or(30)),
             cache_bytes: total,
             cache_entry_bytes: entry,
@@ -125,6 +131,7 @@ pub struct State {
     mode: Mode,
     base: Option<String>,
     timeout: Duration,
+    memory: u64,
     stores: service::Stores,
     cache: service::ResultCache,
     views: Mutex<HashMap<(u64, String), Arc<lws::ContainerView>>>,
@@ -213,9 +220,15 @@ impl State {
         };
         let json_ld = headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("Content-Type") && v.to_ascii_lowercase().contains("ld+json"));
         if status < 300 && json_ld && !body.is_empty() {
-            body = match crate::rdf::jsonld::frame::frame_user_profile(&body) {
+            // As much time and memory again as the query had.
+            let watchdog = service::Watchdog::start(self);
+            let framed = watchdog.over(|| crate::rdf::jsonld::frame::frame_user_profile(&body));
+            body = match framed {
                 Ok(framed) => framed,
                 Err(e) => {
+                    if let Some(stopped) = watchdog.stopped(req) {
+                        return ex.send(stopped);
+                    }
                     eprintln!("Failed to apply JSON-LD Frame: {e}");
                     return ex.send(service::send_error(req, 500, "Failed to apply JSON-LD Frame"));
                 }
@@ -278,6 +291,11 @@ impl Endpoint {
             return Err(Error::invalid(format!("-endpoint does not exist: {}", config.path.display())));
         }
         let base = public_base(config.base.as_deref())?;
+        if config.memory_bytes > 0 && !crate::memory::is_metered() {
+            return Err(Error::invalid(
+                "a limit on a query's memory needs an allocator that counts it: make beakgraph::memory::Metered this program's #[global_allocator]",
+            ));
+        }
         let directory = path.is_dir() && !meta::is_zarr_store_dir(&path);
         let (mode, refresher) = if directory {
             let model = meta::load_or_generate(&path);
@@ -296,6 +314,7 @@ impl Endpoint {
             mode,
             base,
             timeout: config.timeout,
+            memory: config.memory_bytes,
             stores: service::Stores::new(config.rdf_array),
             cache: service::ResultCache::new(config.cache_bytes, config.cache_entry_bytes),
             views: Mutex::new(HashMap::new()),

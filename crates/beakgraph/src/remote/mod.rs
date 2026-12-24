@@ -76,6 +76,20 @@ pub fn caught<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     }
 }
 
+/// Whether a read that fails on this thread is caught.
+pub(crate) fn is_catching() -> bool {
+    CATCHING.with(Cell::get) > 0
+}
+
+/// Runs `f`, its panics given back; with `catching`, those of a read that
+/// fails too, for whoever waits for it to raise again.
+pub(crate) fn given_back<T>(catching: bool, f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    CATCHING.with(|c| c.set(c.get() + u32::from(catching)));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+    CATCHING.with(|c| c.set(c.get() - u32::from(catching)));
+    result
+}
+
 /// Fails a read: unwinds with `e` to the nearest [`caught`].
 pub(crate) fn fail(e: Error) -> ! {
     std::panic::panic_any(ReadFailure(e))
@@ -171,10 +185,15 @@ impl BlockCache {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.tick += 1;
         let tick = inner.tick;
-        inner.blocks.insert(key, (block, tick));
+        crate::memory::kept(block.len());
+        if let Some((again, _)) = inner.blocks.insert(key, (block, tick)) {
+            crate::memory::dropped(again.len());
+        }
         while inner.blocks.len() > self.capacity {
             let oldest = inner.blocks.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| *k).expect("not empty");
-            inner.blocks.remove(&oldest);
+            if let Some((block, _)) = inner.blocks.remove(&oldest) {
+                crate::memory::dropped(block.len());
+            }
         }
     }
 }

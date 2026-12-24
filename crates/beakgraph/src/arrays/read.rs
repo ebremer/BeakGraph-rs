@@ -191,7 +191,7 @@ impl PackedSequences {
         }
         let i = c as usize - 1;
         self.opened[i]
-            .get_or_init(|| PackedClass::open(&self.names[i], &self.groups[i]).map_err(|e| e.to_string()))
+            .get_or_init(|| crate::memory::uncounted(|| PackedClass::open(&self.names[i], &self.groups[i]).map_err(|e| e.to_string())))
             .as_ref()
             .map(Option::as_ref)
             .map_err(|e| Error::format(e.clone()))
@@ -226,7 +226,7 @@ impl PackedSequences {
     /// The object ids of the sequences a tensor or ragged class holds,
     /// ascending: from `sequenceArrays` and each class's `kind`, read once.
     pub(crate) fn numeric_ids(&self) -> &[u64] {
-        self.numeric.get_or_init(|| {
+        let read = || {
             let numeric: Vec<bool> = self.groups.iter().map(|g| g.str_attr("kind").is_some_and(|k| k != "record")).collect();
             (0..self.class_of.len())
                 .filter(|&k| {
@@ -235,7 +235,8 @@ impl PackedSequences {
                 })
                 .map(|k| self.first + k)
                 .collect()
-        })
+        };
+        self.numeric.get_or_init(|| crate::memory::uncounted(read))
     }
 }
 

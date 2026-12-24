@@ -2,7 +2,10 @@
 //! reader): what it takes, the geometry it makes, and what it refuses -
 //! an unclosed ring, a ring of fewer than three points, a line of one, a
 //! point of two - so that a store indexes the geometries the reference's
-//! does and passes over the others.
+//! does and passes over the others. A collection may be written within one
+//! as deep as a text is long; what is in it is read as a part of the
+//! outermost one, so that neither reading a geometry nor going over it takes
+//! stack for each: 50,000 of them ended the process.
 
 /// A point.
 pub type Coord = (f64, f64);
@@ -16,7 +19,9 @@ pub enum Geometry {
     Line(Vec<Coord>),
     /// A polygon: its shell, then its holes; none when empty.
     Polygon(Vec<Vec<Coord>>),
-    /// A multi-point, multi-line string, multi-polygon or geometry collection.
+    /// A multi-point, multi-line string, multi-polygon or geometry
+    /// collection: its parts, and those of the collections within it, none of
+    /// which is one.
     Collection(Vec<Geometry>),
 }
 
@@ -200,10 +205,41 @@ fn java_double(w: &str) -> Option<f64> {
 /// Reads `text` as JTS's `WKTReader` reads it; `None` where it throws.
 pub fn read(text: &str) -> Option<Geometry> {
     let mut r = Reader { chars: text.chars().peekable(), back: None };
-    tagged(&mut r).ok()
+    whole(&mut r).ok()
 }
 
-fn tagged(r: &mut Reader<'_>) -> Result<Geometry, ()> {
+/// A geometry, the geometry collections within it opened into one.
+fn whole(r: &mut Reader<'_>) -> Result<Geometry, ()> {
+    let mut parts = match tagged(r)? {
+        Tagged::Whole(g) => return Ok(g),
+        Tagged::Opened => Vec::new(),
+    };
+    // The collections open, the outermost first.
+    let mut open = 1usize;
+    while open > 0 {
+        match tagged(r)? {
+            Tagged::Opened => {
+                open += 1;
+                continue;
+            }
+            Tagged::Whole(Geometry::Collection(within)) => parts.extend(within),
+            Tagged::Whole(g) => parts.push(g),
+        }
+        while open > 0 && !r.closer_or_comma()? {
+            open -= 1;
+        }
+    }
+    Ok(Geometry::Collection(parts))
+}
+
+/// What a type's name begins.
+enum Tagged {
+    Whole(Geometry),
+    /// A geometry collection that is not empty: its parts follow.
+    Opened,
+}
+
+fn tagged(r: &mut Reader<'_>) -> Result<Tagged, ()> {
     let kind = r.word()?.to_uppercase();
     let mut o = Ordinates { z: false, m: false };
     if kind.ends_with("ZM") {
@@ -236,63 +272,68 @@ fn tagged(r: &mut Reader<'_>) -> Result<Geometry, ()> {
         let Some(modifiers) = kind.strip_prefix(name) else { return Ok(false) };
         if matches!(modifiers, "" | "Z" | "M" | "ZM") { Ok(true) } else { Err(()) }
     };
+    if is("GEOMETRYCOLLECTION")? {
+        return Ok(if r.empty_or_opener()? { Tagged::Whole(Geometry::Collection(Vec::new())) } else { Tagged::Opened });
+    }
     if is("POINT")? {
         let mut points = sequence(r, o)?;
         return match points.len() {
             0 => Ok(Geometry::Point(None)),
             1 => Ok(Geometry::Point(points.pop())),
             _ => Err(()), // "Point coordinate list must contain a single element"
-        };
+        }
+        .map(Tagged::Whole);
     }
     if is("LINESTRING")? {
-        return line(sequence(r, o)?);
+        return line(sequence(r, o)?).map(Tagged::Whole);
     }
     if is("LINEARRING")? {
-        return ring(sequence(r, o)?).map(Geometry::Line);
+        return ring(sequence(r, o)?).map(|points| Tagged::Whole(Geometry::Line(points)));
     }
     if is("POLYGON")? {
-        return polygon(r, o);
+        return polygon(r, o).map(Tagged::Whole);
     }
     if is("MULTIPOINT")? {
-        if r.empty_or_opener()? {
-            return Ok(Geometry::Collection(Vec::new()));
-        }
-        // The old JTS form, coordinates without their own parentheses.
-        let next = r.look_ahead_word()?;
-        if next != "(" && next != "EMPTY" {
-            let mut points = Vec::new();
-            loop {
-                points.push(Geometry::Point(Some(coordinate(r, o, true)?)));
-                if !r.closer_or_comma()? {
-                    break;
-                }
-            }
-            return Ok(Geometry::Collection(points));
-        }
+        return multipoint(r, o).map(Tagged::Whole);
+    }
+    if is("MULTILINESTRING")? {
+        return collection(r, |r| line(sequence(r, o)?)).map(Tagged::Whole);
+    }
+    if is("MULTIPOLYGON")? {
+        return collection(r, |r| polygon(r, o)).map(Tagged::Whole);
+    }
+    Err(()) // "Unknown geometry type"
+}
+
+fn multipoint(r: &mut Reader<'_>, o: Ordinates) -> Result<Geometry, ()> {
+    if r.empty_or_opener()? {
+        return Ok(Geometry::Collection(Vec::new()));
+    }
+    // The old JTS form, coordinates without their own parentheses.
+    let next = r.look_ahead_word()?;
+    if next != "(" && next != "EMPTY" {
         let mut points = Vec::new();
         loop {
-            let mut seq = sequence(r, o)?;
-            points.push(match seq.len() {
-                0 => Geometry::Point(None),
-                1 => Geometry::Point(seq.pop()),
-                _ => return Err(()),
-            });
+            points.push(Geometry::Point(Some(coordinate(r, o, true)?)));
             if !r.closer_or_comma()? {
                 break;
             }
         }
         return Ok(Geometry::Collection(points));
     }
-    if is("MULTILINESTRING")? {
-        return collection(r, |r| line(sequence(r, o)?));
+    let mut points = Vec::new();
+    loop {
+        let mut seq = sequence(r, o)?;
+        points.push(match seq.len() {
+            0 => Geometry::Point(None),
+            1 => Geometry::Point(seq.pop()),
+            _ => return Err(()),
+        });
+        if !r.closer_or_comma()? {
+            break;
+        }
     }
-    if is("MULTIPOLYGON")? {
-        return collection(r, |r| polygon(r, o));
-    }
-    if is("GEOMETRYCOLLECTION")? {
-        return collection(r, tagged);
-    }
-    Err(()) // "Unknown geometry type"
+    Ok(Geometry::Collection(points))
 }
 
 fn collection(r: &mut Reader<'_>, mut part: impl FnMut(&mut Reader<'_>) -> Result<Geometry, ()>) -> Result<Geometry, ()> {
@@ -409,5 +450,30 @@ mod tests {
         let gc = read("GEOMETRYCOLLECTION (POINT (1 1), MULTIPOLYGON (((0 0, 2 0, 2 2, 0 0)), EMPTY))").unwrap();
         assert!(!gc.is_empty());
         assert!(read("GEOMETRYCOLLECTION EMPTY").unwrap().is_empty());
+    }
+
+    /// A collection in a collection, whatever is around it, and as deep as a text may write one.
+    #[test]
+    fn collections_within_one_another() {
+        let point = |x: f64| Geometry::Point(Some((x, x)));
+        let nested =
+            "GEOMETRYCOLLECTION (POINT (1 1), geometrycollection z (MULTIPOINT ((2 2), EMPTY), GEOMETRYCOLLECTION EMPTY), POINT (3 3))";
+        assert_eq!(read(nested), Some(Geometry::Collection(vec![point(1.0), point(2.0), Geometry::Point(None), point(3.0)])));
+        for refused in [
+            "GEOMETRYCOLLECTION (POINT (1 1)",
+            "GEOMETRYCOLLECTION ()",
+            "GEOMETRYCOLLECTION (POINT (1 1), )",
+            "GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINT (1 1))",
+            "GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINT (1 1)) POINT (1 1))",
+            "GEOMETRYCOLLECTIONS (POINT (1 1))",
+        ] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+        const DEEP: usize = 1_000_000;
+        let deep = "GEOMETRYCOLLECTION(".repeat(DEEP) + "POINT(1 1)" + &")".repeat(DEEP);
+        assert_eq!(read(&deep), Some(Geometry::Collection(vec![point(1.0)])));
+        assert_eq!(read(&deep[..deep.len() - 1]), None, "one left open");
+        let empty = "GEOMETRYCOLLECTION(".repeat(DEEP) + "GEOMETRYCOLLECTION EMPTY" + &")".repeat(DEEP);
+        assert!(read(&empty).unwrap().is_empty());
     }
 }

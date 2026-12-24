@@ -92,6 +92,7 @@ impl Expander<'_> {
 
     /// The expansion algorithm: `element`, the value of `active_property` in `ctx`.
     pub fn expand(&self, ctx: &ActiveContext, element: &Json, active_property: Option<&str>, from_map: bool) -> Result<Json> {
+        crate::par::step();
         match element {
             Json::Null => Ok(Json::Null),
             Json::Array(items) => {

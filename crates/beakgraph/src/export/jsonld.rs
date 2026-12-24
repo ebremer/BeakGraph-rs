@@ -45,6 +45,7 @@ use crate::rdf::jsonld::expand::expand_document;
 use crate::rdf::jsonld::json::{self, Json, Object};
 use crate::rdf::jsonld::nodemap::blank_well_formed;
 use crate::rdf::jsonld::uri::{JavaUri, is_absolute};
+use crate::rdf::jsonld::{DEEPEST, on_a_stack, too_deep};
 use crate::store::BeakGraph;
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Literal, RDF_FIRST, RDF_NIL, RDF_REST, Term, UNION_GRAPH, XSD_STRING};
 use crate::{Error, Result};
@@ -57,18 +58,18 @@ const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
 /// Writes the store as JSON-LD, its relative IRIs resolved against `base`
 /// when there is one and written as stored when not.
 pub fn write_jsonld(bg: &BeakGraph, out: impl Write, base: Option<&str>) -> Result<Exported> {
-    crate::remote::caught(|| jsonld(bg, out, base))
-}
-
-fn jsonld(bg: &BeakGraph, mut out: impl Write, base: Option<&str>) -> Result<Exported> {
-    let resolver = Resolver::new(base);
-    let (dataset, exported) = copy(bg, &resolver)?;
-    let mut from_rdf = FromRdf::default();
-    for (graph, s, p, o) in dataset.stream() {
-        from_rdf.quad(graph, s, p, o)?;
-    }
-    write_document(from_rdf.into_json_ld()?, &Context::default(), &mut out)?;
-    Ok(Exported { relative_iris: resolver.unresolved.get(), ..exported })
+    let (text, exported) = on_a_stack(|| {
+        let resolver = Resolver::new(base);
+        let (dataset, exported) = copy(bg, &resolver)?;
+        let mut from_rdf = FromRdf::default();
+        for (graph, s, p, o) in dataset.stream() {
+            from_rdf.quad(graph, s, p, o)?;
+        }
+        let text = document(from_rdf.into_json_ld()?, &Context::default())?;
+        Ok((text, Exported { relative_iris: resolver.unresolved.get(), ..exported }))
+    })?;
+    write_document(&text, out)?;
+    Ok(exported)
 }
 
 /// Writes a graph - the answer of a `CONSTRUCT` or a `DESCRIBE`, its triples
@@ -76,36 +77,43 @@ fn jsonld(bg: &BeakGraph, mut out: impl Write, base: Option<&str>) -> Result<Exp
 /// (`RDFDataMgr.write(out, model, RDFFormat.JSONLD)`, the model's prefixes the
 /// query's): compacted against a context of `prefixes`, the query's `PREFIX`
 /// declarations in their order. A triple term or a sequence is refused.
-pub fn write_graph_jsonld(triples: &[(Term, Term, Term)], prefixes: &[(String, String)], mut out: impl Write) -> Result<()> {
-    let mut graph = ValueGraph::default();
-    for (s, p, o) in triples {
-        let refuse = |t: &Term| matches!(t, Term::Triple(_) | Term::Sequence(_));
-        if refuse(s) || refuse(o) {
-            return Err(Error::unsupported("JSON-LD cannot represent RDF 1.2 triple terms or RDF-array sequences"));
+pub fn write_graph_jsonld(triples: &[(Term, Term, Term)], prefixes: &[(String, String)], out: impl Write) -> Result<()> {
+    let text = on_a_stack(|| {
+        let mut graph = ValueGraph::default();
+        for (s, p, o) in triples {
+            let refuse = |t: &Term| matches!(t, Term::Triple(_) | Term::Sequence(_));
+            if refuse(s) || refuse(o) {
+                return Err(Error::unsupported("JSON-LD cannot represent RDF 1.2 triple terms or RDF-array sequences"));
+            }
+            graph.add(s, p, o);
         }
-        graph.add(s, p, o);
-    }
-    let mut from_rdf = FromRdf::default();
-    for (s, p, o) in graph.triples() {
-        from_rdf.quad(None, s, p, o)?;
-    }
-    write_document(from_rdf.into_json_ld()?, &Context::of(prefixes), &mut out)
+        let mut from_rdf = FromRdf::default();
+        for (s, p, o) in graph.triples() {
+            from_rdf.quad(None, s, p, o)?;
+        }
+        document(from_rdf.into_json_ld()?, &Context::of(prefixes))
+    })?;
+    write_document(&text, out)
+}
+
+fn write_document(text: &str, mut out: impl Write) -> Result<()> {
+    out.write_all(text.as_bytes())?;
+    out.flush()?;
+    Ok(())
 }
 
 /// The steps after `fromRdf`: the JSON-LD expanded with `context`, compacted
 /// against it, printed.
-fn write_document(array: Vec<Json>, context: &Context, out: &mut impl Write) -> Result<()> {
+fn document(array: Vec<Json>, context: &Context) -> Result<String> {
     let mut document = Object::new();
     document.insert("@context".into(), Json::Object(context.json()));
     document.insert("@graph".into(), Json::Array(array));
     let runtime = Runtime { loader: &NoContexts, context_cache: Default::default() };
     let expanded = expand_document(&runtime, &Json::Object(document), None::<JavaUri>)?;
     let compacted = compact_document(expanded.into_array(), context)?;
-    let mut text = crate::rdf::jsonld::json::pretty(&compacted);
+    let mut text = crate::rdf::jsonld::json::pretty(&compacted)?;
     text.push('\n');
-    out.write_all(text.as_bytes())?;
-    out.flush()?;
-    Ok(())
+    Ok(text)
 }
 
 /// A context of prefixes, as Jena's JSON-LD writer makes one of a prefix map
@@ -678,16 +686,21 @@ impl FromRdf {
         self.graphs.get(graph).is_some_and(|g| g.contains_key(subject))
     }
 
-    /// A value as JSON, what it is now.
-    fn materialize(&self, id: usize) -> Json {
-        match &self.values[id] {
+    /// A value as JSON, what it is now; `within` that many lists.
+    fn materialize(&self, id: usize, within: usize) -> Result<Json> {
+        // Each is an array in an object.
+        if within > DEEPEST / 2 {
+            return Err(too_deep());
+        }
+        Ok(match &self.values[id] {
             Val::Object(o) => Json::Object(o.clone()),
             Val::List(items) => {
                 let mut o = Object::new();
-                o.insert("@list".into(), Json::Array(items.iter().map(|&i| self.materialize(i)).collect()));
+                let items = items.iter().map(|&i| self.materialize(i, within + 1)).collect::<Result<_>>()?;
+                o.insert("@list".into(), Json::Array(items));
                 Json::Object(o)
             }
-        }
+        })
     }
 
     fn quad(&mut self, graph: Option<&Term>, s: &Term, p: &Term, o: &Term) -> Result<()> {
@@ -697,6 +710,7 @@ impl FromRdf {
         let graph_name = graph.map_or_else(|| "@default".to_owned(), id_of);
         let subject = id_of(s);
         let predicate = id_of(p);
+        crate::par::step();
         // What Jena hands over: an IRI or blank node, or a literal's lexical form, datatype, language, direction.
         let (object, mut datatype, mut language, direction) = match o {
             Term::Literal(l) => (
@@ -742,7 +756,8 @@ impl FromRdf {
         let id = self.values.len();
         self.values.push(Val::Object(value.clone()));
         let present = match self.graphs.get(&graph_name).and_then(|g| g.get(&subject)).and_then(|n| n.get(&predicate)) {
-            Some(Field::Values(ids)) => ids.iter().any(|&i| self.materialize(i) == Json::Object(value.clone())),
+            // No list is one yet (`into_json_ld`).
+            Some(Field::Values(ids)) => ids.iter().any(|&i| matches!(&self.values[i], Val::Object(o) if *o == value)),
             _ => false,
         };
         {
@@ -828,10 +843,13 @@ impl FromRdf {
         let mut result = Vec::new();
         let default = self.graphs.get("@default").cloned().unwrap_or_default();
         for (subject, node) in &default {
-            let mut out = self.node_json(node);
+            let mut out = self.node_json(node)?;
             if let Some(graph) = self.graphs.get(subject) {
-                let entries: Vec<Json> =
-                    graph.values().filter(|e| e.len() > 1 || !e.contains_key("@id")).map(|e| Json::Object(self.node_json(e))).collect();
+                let entries: Vec<Json> = graph
+                    .values()
+                    .filter(|e| e.len() > 1 || !e.contains_key("@id"))
+                    .map(|e| self.node_json(e).map(Json::Object))
+                    .collect::<Result<_>>()?;
                 out.insert("@graph".into(), Json::Array(entries));
             }
             if out.len() > 1 || !out.contains_key("@id") {
@@ -841,17 +859,17 @@ impl FromRdf {
         Ok(result)
     }
 
-    fn node_json(&self, node: &Node) -> Object {
+    fn node_json(&self, node: &Node) -> Result<Object> {
         let mut o = Object::new();
         for (key, field) in node {
             let v = match field {
                 Field::Id(i) => Json::string(i.clone()),
                 Field::Types(t) => Json::Array(t.iter().map(|s| Json::string(s.clone())).collect()),
-                Field::Values(ids) => Json::Array(ids.iter().map(|&i| self.materialize(i)).collect()),
+                Field::Values(ids) => Json::Array(ids.iter().map(|&i| self.materialize(i, 0)).collect::<Result<_>>()?),
             };
             o.insert(key.clone(), v);
         }
-        o
+        Ok(o)
     }
 }
 
@@ -953,6 +971,7 @@ fn blank(s: &str) -> bool {
 }
 
 fn compact(element: &Json, active_property: Option<&str>, context: &Context) -> Result<Json> {
+    crate::par::step();
     Ok(match element {
         Json::Array(items) => {
             let mut result = Vec::new();

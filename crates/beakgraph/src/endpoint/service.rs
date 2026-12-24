@@ -380,17 +380,23 @@ impl Write for Committer<'_, '_> {
     }
 }
 
-/// A time limit on a query: its switch is thrown when `limit` passes first.
-struct Watchdog {
+/// The limits of a query, on its time and its memory: its switch is thrown past either.
+pub struct Watchdog {
     cancel: Cancellation,
     done: Option<mpsc::Sender<()>>,
     started: Instant,
     limit: Duration,
+    memory: u64,
 }
 
 impl Watchdog {
-    fn start(limit: Duration) -> Watchdog {
-        let cancel = Cancellation::new();
+    /// The limits `state` has, from now on.
+    pub fn start(state: &State) -> Watchdog {
+        let (limit, memory) = (state.timeout, state.memory);
+        let mut cancel = Cancellation::new();
+        if memory > 0 {
+            cancel = cancel.with_memory(memory);
+        }
         let (tx, rx) = mpsc::channel::<()>();
         if !limit.is_zero() {
             let switch = cancel.clone();
@@ -400,11 +406,26 @@ impl Watchdog {
                 }
             });
         }
-        Watchdog { cancel, done: Some(tx), started: Instant::now(), limit }
+        Watchdog { cancel, done: Some(tx), started: Instant::now(), limit, memory }
     }
 
-    fn fired(&self) -> bool {
-        self.cancel.is_cancelled()
+    /// Runs `f`, no query but work on its answer, within the limits.
+    pub fn over<T>(&self, f: impl FnOnce() -> crate::Result<T>) -> crate::Result<T> {
+        let _watching = crate::sparql::limits::within(&self.cancel);
+        crate::remote::caught(f)
+    }
+
+    /// The answer of a query stopped at a limit, if this one was.
+    pub fn stopped(&self, req: &Request) -> Option<Response> {
+        let why = if self.cancel.is_over_memory() {
+            let most = self.memory.div_ceil(1 << 20);
+            format!("Query stopped: it held more than {most} MB of memory (server limit; adjustable with -memoryMB)")
+        } else if self.cancel.is_cancelled() {
+            format!("Query timed out after {}s (server limit; adjustable with -timeout)", self.limit.as_secs())
+        } else {
+            return None;
+        };
+        Some(send_error(req, 503, &why))
     }
 
     fn within_limit(&self) -> bool {
@@ -416,10 +437,6 @@ impl Drop for Watchdog {
     fn drop(&mut self) {
         drop(self.done.take());
     }
-}
-
-fn timed_out(req: &Request, limit: Duration) -> Response {
-    send_error(req, 503, &format!("Query timed out after {}s (server limit; adjustable with -timeout)", limit.as_secs()))
 }
 
 /// Answers a SPARQL request to the store at `path`, its relative IRIs resolved against `base`.
@@ -479,17 +496,17 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     let mut headers = ex.extra.to_vec();
     headers.push((CACHE_HEADER.to_owned(), cached.to_owned()));
     headers.push(("Content-Type".to_owned(), content_type(format).to_owned()));
-    let watchdog = Watchdog::start(state.timeout);
+    let watchdog = Watchdog::start(state);
     let options = QueryOptions { default_graphs, named_graphs, cancellation: Some(watchdog.cancel.clone()), ..Default::default() };
     // Within the call, so that an answer split among workers is written as their rows come.
     bg.evaluate_then(&query, &options, Some(results_format(format)), |results| {
         let results = match results {
             Ok(r) => r,
-            Err(e) => return ex.send(evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached)),
+            Err(e) => return ex.send(evaluation_error(req, &e, &watchdog).header(CACHE_HEADER, cached)),
         };
         let extra = ex.extra.to_vec();
         let mut out = Committer::new(ex.ex, headers, key.is_some().then(|| state.cache.entry_limit()));
-        let written = write_buffered(req, results, format, &text, &mut out);
+        let written = write_buffered(req, results, format, &text, &watchdog, &mut out);
         match written {
             Ok(None) => {
                 let kept = out.finish()?;
@@ -506,7 +523,7 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
                     return Ok(()); // the client went away: nothing more to say
                 }
                 let committed = out.committed();
-                let response = prepend(extra, evaluation_error(req, &e, &watchdog, state.timeout).header(CACHE_HEADER, cached));
+                let response = prepend(extra, evaluation_error(req, &e, &watchdog).header(CACHE_HEADER, cached));
                 if !committed && response.status == 500 {
                     eprintln!("SPARQL query execution failed: {e}");
                 }
@@ -522,9 +539,9 @@ fn prepend(mut headers: Vec<(String, String)>, mut r: Response) -> Response {
     r
 }
 
-fn evaluation_error(req: &Request, e: &Error, watchdog: &Watchdog, limit: Duration) -> Response {
-    if watchdog.fired() {
-        return timed_out(req, limit);
+fn evaluation_error(req: &Request, e: &Error, watchdog: &Watchdog) -> Response {
+    if let Some(stopped) = watchdog.stopped(req) {
+        return stopped;
     }
     match e {
         Error::Query(m) | Error::Invalid(m) | Error::Unsupported(m) => send_error(req, 400, &format!("Query error: {m}")),
@@ -544,10 +561,11 @@ fn write_buffered(
     results: Answer<'_>,
     format: &str,
     text: &str,
+    watchdog: &Watchdog,
     out: &mut Committer<'_, '_>,
 ) -> crate::Result<Option<Response>> {
     let mut buffered = io::BufWriter::with_capacity(COMMIT_THRESHOLD, out);
-    match write_answer(req, results, format, text, &mut buffered) {
+    match write_answer(req, results, format, text, watchdog, &mut buffered) {
         Ok(None) => {
             buffered.flush()?;
             Ok(None)
@@ -560,7 +578,14 @@ fn write_buffered(
 }
 
 /// Writes an answer; `Ok(Some(response))` when it is refused instead.
-fn write_answer(req: &Request, answer: Answer<'_>, format: &str, text: &str, out: &mut dyn Write) -> crate::Result<Option<Response>> {
+fn write_answer(
+    req: &Request,
+    answer: Answer<'_>,
+    format: &str,
+    text: &str,
+    watchdog: &Watchdog,
+    out: &mut dyn Write,
+) -> crate::Result<Option<Response>> {
     let results = match answer {
         // Solutions the workers wrote already, in the format asked for.
         Answer::Written(written) => {
@@ -578,7 +603,7 @@ fn write_answer(req: &Request, answer: Answer<'_>, format: &str, text: &str, out
                 })
                 .map_err(|e| io::Error::other(Error::Query(e.to_string())))
             });
-            write_graph(req, &mut triples, format, &rdfwrite::query_prefixes(text), out)
+            write_graph(req, &mut triples, format, &rdfwrite::query_prefixes(text), watchdog, out)
         }
         QueryResults::Boolean(b) if format == "csv" || format == "tsv" => {
             // Jena's form: a header of its own, then the value.
@@ -599,6 +624,7 @@ fn write_graph(
     triples: &mut dyn Iterator<Item = io::Result<Triple>>,
     format: &str,
     prefixes: &[(String, String)],
+    watchdog: &Watchdog,
     out: &mut dyn Write,
 ) -> crate::Result<Option<Response>> {
     let unwrap = |e: io::Error| -> Error {
@@ -642,7 +668,10 @@ fn write_graph(
                 body
             } else {
                 let mut body = Vec::new();
-                if crate::export::write_graph_rdfxml(&held, prefixes, &mut body).is_err() {
+                if let Err(e) = crate::remote::caught(|| crate::export::write_graph_rdfxml(&held, prefixes, &mut body)) {
+                    if watchdog.stopped(req).is_some() {
+                        return Err(e);
+                    }
                     // What Jena's writer throws on: a bare 500, as the reference's endpoint sends it.
                     return Ok(Some(Response::new(500).header("Cache-Control", "must-revalidate,no-cache,no-store")));
                 }
@@ -769,29 +798,21 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
         Err(e) => return ex.send(send_error(req, 400, &format!("Parse error: {e}"))),
     };
     let (format, content_type) = metadata_format(&query, req);
-    let watchdog = Watchdog::start(state.timeout);
+    let watchdog = Watchdog::start(state);
     crate::sparql::plain::evaluate(&dataset.dataset, query, &watchdog.cancel, |results| {
         let results = match results {
             Ok(r) => r,
             Err(e) => {
-                return ex.send(if watchdog.fired() {
-                    timed_out(req, state.timeout)
-                } else {
-                    send_error(req, 400, &format!("Query error: {e}"))
-                });
+                return ex.send(watchdog.stopped(req).unwrap_or_else(|| send_error(req, 400, &format!("Query error: {e}"))));
             }
         };
         let headers = vec![("Vary".to_owned(), FUSEKI_VARY.to_owned()), ("Content-Type".to_owned(), content_type.to_owned())];
         let mut out = Committer::new(ex, headers, None);
-        match write_buffered(req, Answer::Results(results), format, &text, &mut out) {
+        match write_buffered(req, Answer::Results(results), format, &text, &watchdog, &mut out) {
             Ok(None) => out.finish().map(|_| ()),
             Ok(Some(refusal)) => out.fail(refusal),
             Err(_) if out.client_failed => Ok(()),
-            Err(e) => {
-                let response =
-                    if watchdog.fired() { timed_out(req, state.timeout) } else { send_error(req, 400, &format!("Query error: {e}")) };
-                out.fail(response)
-            }
+            Err(e) => out.fail(watchdog.stopped(req).unwrap_or_else(|| send_error(req, 400, &format!("Query error: {e}")))),
         }
     })
 }
@@ -817,16 +838,18 @@ fn graph_store_read(req: &Request, ex: &mut Exchange<'_>, dataset: &oxrdf::Datas
     ex.send(Response::new(200).header("Vary", FUSEKI_VARY).bytes(content_type, body))
 }
 
-/// Opened stores, one an instance a base, reopened when their file changes.
+/// Opened stores, each opened once whatever the bases it is asked with, and
+/// again when its file changes.
 pub struct Stores {
-    open: Mutex<std::collections::HashMap<(std::path::PathBuf, String), Opened>>,
+    open: Mutex<std::collections::HashMap<std::path::PathBuf, Opened>>,
     next_id: std::sync::atomic::AtomicU64,
     /// Whether their queries are read as SPARQL-array.
     rdf_array: bool,
 }
 
 struct Opened {
-    bg: Arc<BeakGraph>,
+    /// Without a base: a client names a host as it likes, and each name is another base.
+    bg: BeakGraph,
     id: u64,
     signature: Option<(u64, std::time::SystemTime)>,
     used: Instant,
@@ -849,28 +872,68 @@ impl Stores {
     }
 
     /// The store at `path` with `base`, and the number of this opening of it.
-    pub fn get(&self, path: &Path, base: &str) -> crate::Result<(Arc<BeakGraph>, u64)> {
-        let key = (path.to_owned(), base.to_owned());
+    pub fn get(&self, path: &Path, base: &str) -> crate::Result<(BeakGraph, u64)> {
+        let (bg, id) = self.opened(path)?;
+        Ok((bg.with_base(base)?, id))
+    }
+
+    fn opened(&self, path: &Path) -> crate::Result<(BeakGraph, u64)> {
         let now = signature(path);
-        {
-            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(o) = open.get_mut(&key)
-                && o.signature == now
-            {
-                o.used = Instant::now();
-                return Ok((o.bg.clone(), o.id));
-            }
+        let kept = |open: &mut std::collections::HashMap<std::path::PathBuf, Opened>| {
+            let o = open.get_mut(path).filter(|o| o.signature == now)?;
+            o.used = Instant::now();
+            Some((o.bg.clone(), o.id))
+        };
+        if let Some(found) = kept(&mut self.open.lock().unwrap_or_else(|e| e.into_inner())) {
+            return Ok(found);
         }
-        let bg = Arc::new(BeakGraph::open(path)?.with_base(base)?.with_rdf_array(self.rdf_array).with_query_stack(STACK));
-        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let bg = BeakGraph::open(path)?.with_rdf_array(self.rdf_array).with_query_stack(STACK);
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+        // Opened by another request in the meantime.
+        if let Some(found) = kept(&mut open) {
+            return Ok(found);
+        }
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if open.len() >= MAX_OPEN
-            && !open.contains_key(&key)
+            && !open.contains_key(path)
             && let Some(oldest) = open.iter().min_by_key(|(_, o)| o.used).map(|(k, _)| k.clone())
         {
             open.remove(&oldest);
         }
-        open.insert(key, Opened { bg: bg.clone(), id, signature: now, used: Instant::now() });
+        open.insert(path.to_owned(), Opened { bg: bg.clone(), id, signature: now, used: Instant::now() });
         Ok((bg, id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A client names a host as it likes: each name opened the store again, with caches of its own.
+    #[test]
+    fn a_store_is_opened_once_whatever_its_bases() {
+        let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+        let dir = std::env::temp_dir().join("beakgraph-tests").join(format!("stores-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.h5");
+        std::fs::copy(testdata.join("export/quads.h5"), &path).unwrap();
+        let stores = Stores::new(false);
+        let (first, id) = stores.get(&path, "http://h0/a.h5").unwrap();
+        for i in 1..200 {
+            let base = format!("http://h{i}/a.h5");
+            let (bg, again) = stores.get(&path, &base).unwrap();
+            assert_eq!((again, bg.base()), (id, Some(base.as_str())));
+            assert!(std::ptr::eq(bg.dictionary(), first.dictionary()), "{base}");
+        }
+        assert_eq!((first.base(), stores.open.lock().unwrap().len()), (Some("http://h0/a.h5"), 1));
+        assert!(stores.get(&path, "no base").is_err());
+        // A file replaced, as its time tells, is another store.
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1)).unwrap();
+        let (bg, replaced) = stores.get(&path, "http://h0/a.h5").unwrap();
+        assert!(replaced != id && !std::ptr::eq(bg.dictionary(), first.dictionary()));
+        assert_eq!(stores.open.lock().unwrap().len(), 1);
+        drop((first, bg, stores));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

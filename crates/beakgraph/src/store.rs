@@ -42,8 +42,38 @@ pub struct QuadIds {
 }
 
 /// A BeakGraph store, open for reading.
-#[derive(Debug)]
+///
+/// A clone is the same open store, which it costs next to nothing to make:
+/// what was read of it and is kept for the next one that asks is shared,
+/// while the base ([`BeakGraph::set_base`]) and how queries are read
+/// ([`BeakGraph::set_rdf_array`], `set_query_stack`) are each one's own.
+///
+/// ```
+/// use beakgraph::BeakGraph;
+///
+/// let here = BeakGraph::open("../../testdata/appendix_a/appendixA.h5")?;
+/// let there = here.clone().with_base("http://example.org/doc")?;
+/// assert_eq!((here.base(), there.base()), (None, Some("http://example.org/doc")));
+/// assert_eq!(here.num_quads(), there.num_quads());
+/// # Ok::<_, beakgraph::Error>(())
+/// ```
+#[derive(Clone, Debug)]
 pub struct BeakGraph {
+    /// What its clones share.
+    open: Arc<Open>,
+    /// The URL the store is served from, against which its document-relative
+    /// IRIs are resolved on the way out (and named on the way in).
+    base: Option<Box<str>>,
+    /// Whether a query may spell sequences (SPARQL-array).
+    rdf_array: bool,
+    /// The stack a query has, in bytes.
+    #[cfg(feature = "sparql")]
+    query_stack: usize,
+}
+
+/// A store's own parts, and what was read of it: the same whatever its base.
+#[derive(Debug)]
+struct Open {
     container: Container,
     format_version: u32,
     num_quads: i64,
@@ -53,21 +83,13 @@ pub struct BeakGraph {
     graphs: Option<IdSeq>,
     subjects: Option<IdSeq>,
     objects: Option<IdSeq>,
-    /// The URL the store is served from, against which its document-relative
-    /// IRIs are resolved on the way out (and named on the way in).
-    base: Option<Box<str>>,
-    /// Whether a query may spell sequences (SPARQL-array).
-    rdf_array: bool,
-    /// The stack a query has, in bytes.
-    #[cfg(feature = "sparql")]
-    query_stack: usize,
     /// The graphs each predicate is in, and each predicate with an object: where a read of
     /// several graphs looks.
     holders: Holders,
     /// What the query planner read of the store's counts, kept for the next
     /// query, as the reference keeps its `PredicateFigures`.
     #[cfg(feature = "sparql")]
-    pub(crate) planning: crate::sparql::Planning,
+    planning: crate::sparql::Planning,
 }
 
 impl BeakGraph {
@@ -144,9 +166,10 @@ impl BeakGraph {
     }
 
     /// How many terms each of the dictionary's caches keeps (1,048,576 unless
-    /// set): fewer where many stores are open at once. What they hold is dropped.
+    /// set): fewer where many stores are open at once. What they hold is
+    /// dropped. A store's clones share them.
     pub fn set_cached_terms(&mut self, terms: u64) {
-        self.dictionary.set_cached_terms(terms);
+        self.open.dictionary.set_cached_terms(terms);
     }
 
     /// Opens the store in `bg`, the `.BG` group of an open container.
@@ -184,7 +207,7 @@ impl BeakGraph {
         if !dictionary.is_empty() && (gspo.levels().is_none() != gpos.levels().is_none()) {
             return Err(Error::format("one of the indexes GSPO and GPOS has rows and the other has none (SPECIFICATIONS.md §8)"));
         }
-        Ok(BeakGraph {
+        let open = Open {
             container,
             format_version,
             num_quads,
@@ -194,13 +217,16 @@ impl BeakGraph {
             dictionary,
             gspo,
             gpos,
+            holders: Holders::default(),
+            #[cfg(feature = "sparql")]
+            planning: Default::default(),
+        };
+        Ok(BeakGraph {
+            open: Arc::new(open),
             base: None,
             rdf_array: false,
             #[cfg(feature = "sparql")]
             query_stack: crate::sparql::QUERY_STACK,
-            holders: Holders::default(),
-            #[cfg(feature = "sparql")]
-            planning: Default::default(),
         })
     }
 
@@ -290,40 +316,46 @@ impl BeakGraph {
 
     /// The container the store was opened from.
     pub fn container(&self) -> Container {
-        self.container
+        self.open.container
     }
 
     /// The store's format version (SPEC §4.1).
     pub fn format_version(&self) -> u32 {
-        self.format_version
+        self.open.format_version
     }
 
     /// The count of source quads the writer recorded: before deduplication,
     /// and without any injected metadata (SPEC §9.6). Informational.
     pub fn num_quads(&self) -> i64 {
-        self.num_quads
+        self.open.num_quads
     }
 
     /// Whether the store holds nothing (SPEC §7.9).
     pub fn is_empty(&self) -> bool {
-        self.dictionary.is_empty()
+        self.open.dictionary.is_empty()
+    }
+
+    /// What the query planner read of the store's counts.
+    #[cfg(feature = "sparql")]
+    pub(crate) fn planning(&self) -> &crate::sparql::Planning {
+        &self.open.planning
     }
 
     /// The dictionary.
     pub fn dictionary(&self) -> &Dictionary {
-        &self.dictionary
+        &self.open.dictionary
     }
 
     /// The `GSPO` index.
     #[doc(hidden)]
     pub fn gspo(&self) -> &Index {
-        &self.gspo
+        &self.open.gspo
     }
 
     /// The `GPOS` index.
     #[doc(hidden)]
     pub fn gpos(&self) -> &Index {
-        &self.gpos
+        &self.open.gpos
     }
 
     /// The entity ids used as a graph name, ascending (SPEC §7.8). The default
@@ -334,13 +366,13 @@ impl BeakGraph {
 
     /// [`BeakGraph::graph_ids`], a failed remote read a panic ([`crate::remote`]).
     pub(crate) fn graph_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
-        self.graphs.iter().flat_map(IdSeq::iter)
+        self.open.graphs.iter().flat_map(IdSeq::iter)
     }
 
     /// The entity id of the default graph's name, [`DEFAULT_GRAPH`], if the
     /// store holds that name.
     pub fn default_graph_id(&self) -> Result<Option<u64>> {
-        self.dictionary.locate(IdSpace::Entity, &Term::iri(DEFAULT_GRAPH))
+        self.open.dictionary.locate(IdSpace::Entity, &Term::iri(DEFAULT_GRAPH))
     }
 
     /// The ids of the named graphs, ascending: every graph but the default
@@ -351,7 +383,7 @@ impl BeakGraph {
         crate::remote::caught(|| {
             let mut sentinels = Vec::with_capacity(3);
             for name in [DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, UNION_GRAPH] {
-                sentinels.extend(self.dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
+                sentinels.extend(self.open.dictionary.locate(IdSpace::Entity, &Term::iri(name))?);
             }
             Ok(self.graph_ids_raw().filter(|g| !sentinels.contains(g)).collect())
         })
@@ -363,12 +395,12 @@ impl BeakGraph {
     }
 
     pub(crate) fn subject_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
-        self.subjects.iter().flat_map(IdSeq::iter)
+        self.open.subjects.iter().flat_map(IdSeq::iter)
     }
 
     /// How many distinct terms the store uses as an object, in any graph.
     pub fn distinct_objects(&self) -> u64 {
-        self.objects.as_ref().map_or(0, IdSeq::len)
+        self.open.objects.as_ref().map_or(0, IdSeq::len)
     }
 
     /// The object-space ids used as an object, ascending.
@@ -377,12 +409,12 @@ impl BeakGraph {
     }
 
     pub(crate) fn object_ids_raw(&self) -> impl Iterator<Item = u64> + '_ {
-        self.objects.iter().flat_map(IdSeq::iter)
+        self.open.objects.iter().flat_map(IdSeq::iter)
     }
 
     /// The graph names, in id order, resolved against the base if there is one.
     pub fn graphs(&self) -> impl Iterator<Item = Result<Term>> + '_ {
-        self.graph_ids().map(|id| id.and_then(|id| self.dictionary.entity(id)).map(|t| self.to_absolute(t)))
+        self.graph_ids().map(|id| id.and_then(|id| self.open.dictionary.entity(id)).map(|t| self.to_absolute(t)))
     }
 
     /// The quads of graph `graph` whose subject, predicate and object are the
@@ -412,9 +444,9 @@ impl BeakGraph {
     pub(crate) fn quad_ids_within_raw(&self, graph: u64, subject: Option<u64>, predicate: Option<u64>, object: Bound) -> QuadIdIter<'_> {
         let through_gpos = subject.is_none() && (predicate.is_some() || object != Bound::Any);
         let scan = if through_gpos {
-            self.gpos.scan_within(graph, [predicate.into(), object, Bound::Any])
+            self.open.gpos.scan_within(graph, [predicate.into(), object, Bound::Any])
         } else {
-            self.gspo.scan_within(graph, [subject.into(), predicate.into(), object])
+            self.open.gspo.scan_within(graph, [subject.into(), predicate.into(), object])
         };
         QuadIdIter { graph, through_gpos, scan }
     }
@@ -422,20 +454,20 @@ impl BeakGraph {
     /// The `GSPO` first-level rows of graph `graph`: its subjects' rows.
     #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
     pub(crate) fn gspo_run(&self, graph: u64) -> std::ops::Range<u64> {
-        self.gspo.graph_run(graph)
+        self.open.gspo.graph_run(graph)
     }
 
     /// The quads of graph `graph` under the `GSPO` first-level rows `rows`
     /// (a part of [`BeakGraph::gspo_run`]), nothing bound.
     #[cfg_attr(not(feature = "sparql"), allow(dead_code))]
     pub(crate) fn quad_ids_rows(&self, graph: u64, rows: std::ops::Range<u64>) -> QuadIdIter<'_> {
-        QuadIdIter { graph, through_gpos: false, scan: self.gspo.scan_rows(rows) }
+        QuadIdIter { graph, through_gpos: false, scan: self.open.gspo.scan_rows(rows) }
     }
 
     /// The terms of a quad of ids, resolved against the base if there is one.
     pub fn quad(&self, ids: QuadIds) -> Result<Quad> {
         // Each term is read inside `caught` (`Dictionary::term`).
-        let term = |space, id| self.dictionary.term(space, id).map(|t| self.to_absolute(t));
+        let term = |space, id| self.open.dictionary.term(space, id).map(|t| self.to_absolute(t));
         Ok(Quad {
             graph: term(IdSpace::Entity, ids.graph)?,
             subject: term(IdSpace::Entity, ids.subject)?,
@@ -492,7 +524,7 @@ impl BeakGraph {
         // Only the graphs that hold the predicate - with the object, when it is one id: a graph
         // without it matches nothing, and the others keep their order. A store without a `GPOS`
         // or a list of its graphs tells none apart.
-        let told = self.gpos.levels().is_some() && self.graphs.is_some();
+        let told = self.open.gpos.levels().is_some() && self.open.graphs.is_some();
         if let (true, Some(p)) = (told && graphs.len() > 1, predicate) {
             let holders = match object {
                 Bound::Is(o) => self.graphs_with_predicate_object(p, o),
@@ -516,13 +548,15 @@ impl BeakGraph {
     /// binary search a graph, once a predicate for the store's lifetime
     /// (`HDF5Reader.graphsWithPredicate`).
     fn graphs_with_predicate(&self, p: u64) -> Arc<[u64]> {
-        if let Some(kept) = self.holders.predicates.read().unwrap_or_else(|e| e.into_inner()).get(&p) {
+        if let Some(kept) = self.open.holders.predicates.read().unwrap_or_else(|e| e.into_inner()).get(&p) {
             return Arc::clone(kept);
         }
-        let mut graphs: Vec<u64> = self.graph_ids_raw().filter(|&g| self.gpos.count(g, [Some(p), None, None]) > 0).collect();
-        graphs.sort_unstable();
-        let graphs: Arc<[u64]> = graphs.into();
-        self.holders.predicates.write().unwrap_or_else(|e| e.into_inner()).insert(p, Arc::clone(&graphs));
+        let graphs: Arc<[u64]> = crate::memory::uncounted(|| {
+            let mut graphs: Vec<u64> = self.graph_ids_raw().filter(|&g| self.open.gpos.count(g, [Some(p), None, None]) > 0).collect();
+            graphs.sort_unstable();
+            graphs.into()
+        });
+        self.open.holders.predicates.write().unwrap_or_else(|e| e.into_inner()).insert(p, Arc::clone(&graphs));
         graphs
     }
 
@@ -531,12 +565,13 @@ impl BeakGraph {
     /// (`HDF5Reader.graphsWithPredicateObject`): OKN's `rdf:type` is in all its
     /// graphs, a type in one.
     fn graphs_with_predicate_object(&self, p: u64, o: u64) -> Arc<[u64]> {
-        if let Some(kept) = self.holders.pairs.read().unwrap_or_else(|e| e.into_inner()).get(&(p, o)) {
+        if let Some(kept) = self.open.holders.pairs.read().unwrap_or_else(|e| e.into_inner()).get(&(p, o)) {
             return Arc::clone(kept);
         }
         let holders = self.graphs_with_predicate(p);
-        let graphs: Arc<[u64]> = holders.iter().copied().filter(|&g| self.gpos.count(g, [Some(p), Some(o), None]) > 0).collect();
-        let mut pairs = self.holders.pairs.write().unwrap_or_else(|e| e.into_inner());
+        let holds = |&g: &u64| self.open.gpos.count(g, [Some(p), Some(o), None]) > 0;
+        let graphs: Arc<[u64]> = crate::memory::uncounted(|| holders.iter().copied().filter(holds).collect());
+        let mut pairs = self.open.holders.pairs.write().unwrap_or_else(|e| e.into_inner());
         if pairs.len() < HOLDER_PAIRS {
             pairs.insert((p, o), Arc::clone(&graphs));
         }

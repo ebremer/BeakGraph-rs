@@ -82,6 +82,7 @@ pub fn write_graph_rdfxml(triples: &[(Term, Term, Term)], prefixes: &[(String, S
         if refuse(s) || refuse(o) {
             return Err(Error::unsupported("RDF/XML cannot represent RDF 1.2 triple terms or RDF-array sequences here"));
         }
+        crate::par::step();
         graph.add(s, p, o);
     }
     let mut w = Xml::new(&graph);
@@ -151,6 +152,24 @@ enum WType {
     Name,
 }
 
+/// What is left to write of an element begun, the next last: `Unparser` goes
+/// down a call or more for each node in a node, and an answer may be a chain of
+/// as many blank nodes as it has statements.
+enum Step {
+    /// The statements given, an element each, named `rdf:li`.
+    Items(std::vec::IntoIter<Stmt>),
+    /// The resource's own statements, from the one at the index on.
+    Properties(Term, usize),
+    /// A collection's elements, a node each.
+    Nodes(std::vec::IntoIter<Term>),
+    /// A node within a statement.
+    Node(Term),
+    /// The end of an element named so, its content indented.
+    End(WType, Term),
+    /// The resource is written.
+    Written(Term),
+}
+
 struct Xml<'g> {
     graph: &'g ValueGraph,
     // BaseXMLWriter: the namespace relation, IRI to prefix and back (`Relation`, one to one).
@@ -166,6 +185,7 @@ struct Xml<'g> {
     object_table: HashMap<Term, u32>,
     doing: HashSet<Term>,
     done: HashSet<Stmt>,
+    left: Vec<Step>,
     pleasing: Vec<String>,
     directions: bool,
     its_prefix: String,
@@ -189,6 +209,7 @@ impl<'g> Xml<'g> {
             object_table: HashMap::new(),
             doing: HashSet::new(),
             done: HashSet::new(),
+            left: Vec::new(),
             pleasing: pleasing_types(),
             directions: false,
             its_prefix: String::new(),
@@ -723,42 +744,80 @@ impl<'g> Xml<'g> {
             {
                 *self.object_table.entry(r.clone()).or_insert(0) += 1;
                 self.w_obj(&r, true)?;
+                self.w_left()?;
             }
         }
     }
 
-    fn w_obj(&mut self, r: &Term, top: bool) -> Result<bool> {
-        self.doing.insert(r.clone());
-        let result = self.w_obj_inner(r, top);
-        self.doing.remove(r);
-        result
+    /// Writes what is left of the elements begun, to the end of the outermost.
+    fn w_left(&mut self) -> Result<()> {
+        let li = Term::iri(format!("{RDF}li"));
+        while let Some(step) = self.left.pop() {
+            crate::par::step();
+            match step {
+                Step::Items(mut items) => {
+                    if let Some(s) = items.next() {
+                        self.left.push(Step::Items(items));
+                        self.w_property_elt(WType::Rdf, &li, &s)?;
+                    }
+                }
+                Step::Properties(r, mut index) => {
+                    if let Some(s) = self.next_property(&r, &mut index) {
+                        self.left.push(Step::Properties(r, index));
+                        let p = s.1.clone();
+                        self.w_property_elt(WType::Name, &p, &s)?;
+                    }
+                }
+                Step::Nodes(mut nodes) => {
+                    if let Some(r) = nodes.next() {
+                        self.left.push(Step::Nodes(nodes));
+                        self.w_obj(&r, false)?;
+                    }
+                }
+                Step::Node(r) => self.w_obj(&r, false)?,
+                Step::End(wt, ty) => {
+                    self.indent -= 1;
+                    self.tab();
+                    self.print("</");
+                    self.w_type_end(wt, &ty)?;
+                    self.print(">");
+                }
+                Step::Written(r) => {
+                    self.doing.remove(&r);
+                }
+            }
+        }
+        Ok(())
     }
 
-    fn w_obj_inner(&mut self, r: &Term, top: bool) -> Result<bool> {
+    /// Begins `r`, a node: what is in it is left to write ([`Xml::w_left`]).
+    fn w_obj(&mut self, r: &Term, top: bool) -> Result<()> {
+        self.doing.insert(r.clone());
+        self.left.push(Step::Written(r.clone()));
         if let Some((_, _, t)) = self.get_type(r) {
             let pleasing = t.as_iri().is_some_and(|t| self.pleasing.iter().any(|p| p == t));
             if !top && pleasing && !self.is_genuine_anon(r) {
                 return self.w_typed_node_no_properties(r);
             }
             if self.w_typed_node(r)? {
-                return Ok(true);
+                return Ok(());
             }
-            return self.w_description(r);
         }
         self.w_description(r)
     }
 
-    fn w_description(&mut self, r: &Term) -> Result<bool> {
+    fn w_description(&mut self, r: &Term) -> Result<()> {
         self.w_typed_node_or_description(WType::Rdf, &Term::iri(format!("{RDF}Description")), r)
     }
 
     fn w_typed_node(&mut self, r: &Term) -> Result<bool> {
         let Some(st) = self.get_type(r) else { return Ok(false) };
         self.done(&st);
-        self.w_typed_node_or_description(WType::Name, &st.2, r)
+        self.w_typed_node_or_description(WType::Name, &st.2, r)?;
+        Ok(true)
     }
 
-    fn w_typed_node_or_description(&mut self, wt: WType, ty: &Term, r: &Term) -> Result<bool> {
+    fn w_typed_node_or_description(&mut self, wt: WType, ty: &Term, r: &Term) -> Result<()> {
         // Those of rdf:_1, rdf:_2 and on, as far as there is one of each; the last of two with one number.
         let mut found: BTreeMap<usize, Stmt> = BTreeMap::new();
         for s in self.properties(r) {
@@ -777,7 +836,7 @@ impl<'g> Xml<'g> {
             self.w_id_about_attr_opt(r)?;
             self.print("/>");
             self.indent -= 1;
-            return Ok(true);
+            return Ok(());
         }
         for s in &li {
             self.done(s);
@@ -788,24 +847,13 @@ impl<'g> Xml<'g> {
         self.indent += 1;
         self.w_id_about_attr_opt(r)?;
         self.print(">");
-        let li_property = Term::iri(format!("{RDF}li"));
-        for s in &li {
-            self.w_property_elt(WType::Rdf, &li_property, s)?;
-        }
-        self.w_property_elt_star(r)?;
-        self.indent -= 1;
-        self.tab();
-        self.print("</");
-        self.w_type_end(wt, ty)?;
-        self.print(">");
-        Ok(true)
+        self.left.extend([Step::End(wt, ty.clone()), Step::Properties(r.clone(), 0), Step::Items(li.into_iter())]);
+        Ok(())
     }
 
-    fn w_typed_node_no_properties(&mut self, r: &Term) -> Result<bool> {
-        if self.is_genuine_anon(r) {
-            return Ok(false);
-        }
-        let Some(st) = self.get_type(r) else { return Ok(false) };
+    /// `r`, which has a type and is no genuine anonymous node, by its name alone.
+    fn w_typed_node_no_properties(&mut self, r: &Term) -> Result<()> {
+        let Some(st) = self.get_type(r) else { return Ok(()) };
         self.done(&st);
         self.tab();
         self.print("<");
@@ -814,15 +862,6 @@ impl<'g> Xml<'g> {
         self.w_id_about_attr_opt(r)?;
         self.print("/>");
         self.indent -= 1;
-        Ok(true)
-    }
-
-    fn w_property_elt_star(&mut self, r: &Term) -> Result<()> {
-        let mut index = 0;
-        while let Some(s) = self.next_property(r, &mut index) {
-            let p = s.1.clone();
-            self.w_property_elt(WType::Name, &p, &s)?;
-        }
         Ok(())
     }
 
@@ -919,15 +958,8 @@ impl<'g> Xml<'g> {
         self.print_rdf_at("parseType")?;
         self.print(&format!("={}", q("Collection")));
         self.print(">");
-        for [a, _] in &list {
-            let element = a.2.clone();
-            self.w_obj(&element, false)?;
-        }
-        self.indent -= 1;
-        self.tab();
-        self.print("</");
-        self.w_type_end(wt, prop)?;
-        self.print(">");
+        let nodes: Vec<Term> = list.into_iter().map(|[first, _]| first.2).collect();
+        self.left.extend([Step::End(wt, prop.clone()), Step::Nodes(nodes.into_iter())]);
         Ok(true)
     }
 
@@ -969,12 +1001,7 @@ impl<'g> Xml<'g> {
         self.print_rdf_at("parseType")?;
         self.print(&format!("={}", q("Resource")));
         self.print(">");
-        self.w_property_elt_star(&res)?;
-        self.indent -= 1;
-        self.tab();
-        self.print("</");
-        self.w_type_end(wt, prop)?;
-        self.print(">");
+        self.left.extend([Step::End(wt, prop.clone()), Step::Properties(res, 0)]);
         Ok(true)
     }
 
@@ -1040,12 +1067,7 @@ impl<'g> Xml<'g> {
                 self.print(">");
                 self.tab();
                 self.indent += 1;
-                self.w_obj(&res, false)?;
-                self.indent -= 1;
-                self.tab();
-                self.print("</");
-                self.w_type_end(wt, prop)?;
-                self.print(">");
+                self.left.extend([Step::End(wt, prop.clone()), Step::Node(res)]);
                 Ok(true)
             }
             _ => Ok(false),

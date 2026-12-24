@@ -523,6 +523,7 @@ fn distinct_values(dataset: &Dataset<'_>, graphs: &[Named], of: Key) -> crate::R
         };
         for row in rows {
             let id = index.id_at(depth, row);
+            super::limits::step();
             if seen.insert(id) {
                 values.push(match of {
                     Key::Predicate | Key::PredicateOf(_) => dataset.predicate_node(id)?,
@@ -550,6 +551,9 @@ const DENSE_IDS: u64 = 1 << 23;
 /// The rows from which a scan of a graph with nothing bound is divided
 /// among threads, each with its own tally.
 const PARALLEL_ROWS: u64 = 1 << 18;
+
+/// The rows tallied that are a step of the query, by which it is stopped.
+const ROWS_A_STEP: usize = 4096;
 
 /// The most the threads' tables may take together: 128 MiB.
 const PARALLEL_TABLES: u64 = 1 << 27;
@@ -597,7 +601,10 @@ impl Tally {
                         let new = &new;
                         Box::new(move || {
                             let mut part = new();
-                            for q in bg.quad_ids_rows(*g, rows) {
+                            for (n, q) in bg.quad_ids_rows(*g, rows).enumerate() {
+                                if n.is_multiple_of(ROWS_A_STEP) {
+                                    super::limits::step();
+                                }
                                 part.add([q.subject, q.predicate, q.object][place]);
                             }
                             part
@@ -608,7 +615,10 @@ impl Tally {
                     tally.merge(part);
                 }
             } else {
-                for q in bg.quad_ids_raw(*g, s, p, o) {
+                for (n, q) in bg.quad_ids_raw(*g, s, p, o).enumerate() {
+                    if n.is_multiple_of(ROWS_A_STEP) {
+                        super::limits::step();
+                    }
                     tally.add([q.subject, q.predicate, q.object][place]);
                 }
             }
@@ -638,6 +648,8 @@ impl Tally {
             None => self.sparse.entry(id).or_default(),
         };
         if *n == 0 {
+            // What grows with what is read: a step of the query, which may be past its memory.
+            super::limits::step();
             self.first_seen.push(id);
         }
         *n += 1;

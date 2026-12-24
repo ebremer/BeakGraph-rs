@@ -7,6 +7,13 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- A limit on what a query holds in memory: `-memoryMB <n>`, at an endpoint 4,096 for each query unless
+  told (0 for none; `Config::memory_bytes`, none unless set), for `-query` none unless given. A query over
+  it is answered 503, as one over its time. `sparql::Cancellation::with_memory` and `is_over_memory` in the
+  library, for a program whose global allocator is a `memory::Metered`, which counts; an endpoint with a
+  limit does not start without one. The threads of a query are counted together, what the store's caches
+  keep is not counted, and a query may be over by the last growth of one table before it stops.
+- A `BeakGraph` can be cloned: the same open store and its caches, under a base and options of its own.
 - `-zstd-level <1-22>` and `BuildOptions::zstd_level` (also `StoreBuilder::zstd_level`,
   `DiskStoreBuilder::zstd_level`, `StoreWriter::zstd_level`, `FcdWriter::with_level`, `encode_at`): how
   hard zstd compresses the string dictionaries' long fragments and, in Zarr, the compressed typed
@@ -114,6 +121,22 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- An endpoint opened a store again, with caches of its own, for each `Host` a client named it by, up to 64
+  times. It is opened once.
+- A graph answer that is a long chain of blank nodes ended the process as RDF/XML (1,000 of them) or
+  framed as JSON-LD; so did 50,000 `GEOMETRYCOLLECTION(` in one another in a query or a build with
+  `-spatial`. RDF/XML and geometries are taken however deep; JSON-LD past 5,000 levels is an error.
+- A literal, IRI or datatype longer than the 256 MiB a reader takes was written, and no query that met it
+  answered. The conversion fails and names it.
+- `REPLACE` reads its replacement as Java does, as the reference: `"$1x"` is the group 1 and an `x`,
+  `"$12"` the group 1 and a `2` where there are fewer than twelve, `"\$"` a dollar, a group that is not
+  there an error; and a match of no characters is replaced only where it is the first.
+- A literal in a `SEQ` keeps the form and the datatype it is written with, `"01"^^xsd:integer`, and so
+  does the object of a triple term made in a query.
+- The writing of a graph answer as RDF/XML or JSON-LD, its framing, a count off the index by many values,
+  and an explained query (`-explain`) while it computes stop at the time limit. One stopped before its
+  first row, as in a sort, is told by its plan alone.
+- The dictionary's cache of terms weighs a sequence by its elements, not as 512 bytes whatever it holds.
 - Queries that ran on past their time limit, or filled memory before it was looked at:
   - `CONCAT` of a text with itself again and again, and one `REPLACE` that makes a long text of a short
     one. No text a query makes is longer than the 256 MiB a store's term may be: past it, an error;

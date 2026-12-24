@@ -1332,10 +1332,29 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       (its parts were quoted one by one), and an empty string as `""`, which an unbound value is not
 - [x] `-spatial` and `-features` reported the derived quads as read: 3 quads "Converted (54 quads)".
       2026-12-22: `Converted::source_quads` is the store's `numQuads`, on both engines (`tests/spatial.rs`)
-- [ ] A literal written in the query is not kept as written in a `SEQ`: `SEQ("0"^^xsd:int,
+- [x] A literal written in the query is not kept as written in a `SEQ`: `SEQ("0"^^xsd:int,
       "01"^^xsd:integer, "1.50"^^xsd:decimal)` gives `"0"^^xsd:integer`, `"1"^^xsd:integer` and
       `"1.5"^^xsd:decimal`, where the reference keeps all three. Only variables are given to `KEEP`
-      (`sparql/stored.rs`, `seq_arguments`); found while fixing the 64 above
+      (`sparql/stored.rs`, `seq_arguments`); found while fixing the 64 above. 2026-12-23: a literal
+      `spareval` would keep by its value is given to it as text, under a datatype of our own that says
+      which, and put back where the sequence is made (`sparql/stored.rs`, `WRITTEN`); so are those in the
+      branches of an `IF` or a `COALESCE`, a cast's argument and the object of a triple term, which lost
+      them too. 29 of 34 such queries answer as the reference; the rest is below
+- [ ] A term's written form is lost elsewhere. Found 2026-12-23 beside the one above, the same before; the
+      reference's answer after ours: `SELECT (+1 AS ?x)` `"1"`, `"+1"`; `-01` `"-1"`, `"-01"`; `+01.50`
+      `"01.50"`, `"+01.50"` (in a `SEQ` too); `STRDT("01", xsd:integer)` `"1"`, `"01"`;
+      `xsd:string("01"^^xsd:integer)` and `STR(IF(true, "01"^^xsd:integer, 1))` `"1"`, `"01"`;
+      `DATATYPE(IF(true, ?x, 1))` with `?x` an `xsd:int`, and `DATATYPE(SEQ("01"^^xsd:int)[1])`,
+      `xsd:integer`, `xsd:int`; `OBJECT(TRIPLE(:a, :p, "01"^^xsd:integer))` `"1"`, `"01"`
+- [ ] A triple term made in a query with a sequence as its object, `BIND(<<( :a :t ?x )>> AS ?t)` or
+      `TRIPLE(:a, :t, ?x)`, answers with an internal name, `"..."^^<urn:x-beakgraph:sequence-value>`. Found
+      2026-12-23, the same before
+- [ ] `REGEX` and `REPLACE` read a pattern as Rust's `regex` does, the reference as Java's. Found 2026-12-23,
+      the same before: `c$` before a last line end is true there and false here; `\w`, `\d` and `\s` are
+      ASCII there and all of Unicode here (`é`, `٣`, a no-break space), `\b` with them; `.` takes a `\r` or a
+      U+0085 here only; back-references, look-ahead and `\Q...\E` work there and are errors here
+- [ ] Two sequences are the same by `=` if their elements are equal in value here, if they are the same
+      terms there: `SEQ(1.0) = SEQ(1)` is true here, false there. Found 2026-12-23, the same before
 
 **One request ends or stops the server**
 
@@ -1368,10 +1387,18 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       `tests/sparql_depth.rs` takes 68 shapes to the deepest let through, on a quarter less than that.
       A build without optimization keeps up to fifty times as much in a frame, so a debug build has costs
       of its own and lets through an eighth of it: 77 triple patterns in 2 MiB, for 650
-- [ ] The same by other ways: a WKT constant of `sfIntersects` with 50,000 nested `GEOMETRYCOLLECTION(`
+- [x] The same by other ways: a WKT constant of `sfIntersects` with 50,000 nested `GEOMETRYCOLLECTION(`
       (`spatial/wkt.rs`, `collection`; `-spatial` aborts on such a literal too), and an RDF/XML answer
       that is a chain of 1,000 blank nodes (`export/rdfxml.rs`; 600 answered; JSON-LD and Turtle write
-      30,000). By the code JSON-LD framing (`rdf/jsonld/frame.rs`, `framing`) recurses a node at a time
+      30,000). By the code JSON-LD framing (`rdf/jsonld/frame.rs`, `framing`) recurses a node at a time.
+      2026-12-23: what is in a collection in a collection is read as in the outermost, which means the
+      same to all that reads one, so nothing nests: a million of them (`spatial/wkt.rs`). RDF/XML is
+      written from a list of what is left to write, not by calls (`export/rdfxml.rs`, `Step`): 30,000
+      nodes in 0.3 s, where the reference fails (500) before 3,000. JSON-LD, whose text grows as the
+      square of its depth, is made on a thread with a stack for it and is an error past 5,000 levels
+      (`rdf/jsonld/mod.rs`, `DEEPEST`): a chain of 3,000 nodes framed, 36 MB; the reference fails
+      before 1,000. Framing copied all that is within a node once for each level. What the reference
+      answers is the same, byte for byte (`tests/endpoint.rs`, `tests/sparql_limits.rs`)
 - [x] A handler that panics never gives its connection back (`endpoint/http.rs:488`: `fetch_sub` comes
       after `serve_connection`, with no guard). `Accept` with many ranges, some `;q=NaN`, panics the sort
       of `error_page` (`endpoint/service.rs:100`, `partial_cmp(..).unwrap_or(Equal)`, no total order):
@@ -1438,21 +1465,38 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       11.5 s; with `-timeout 3` its 503 came after 12.1 s. `held.insert` already says whether a term is new.
       The loop over the described never looks at the switch: a `limits::step` in it. 2026-12-23: both;
       60,000 resources in 0.6 s, from 11.1 s
-- [ ] A query at an endpoint, or of the command line, has a time limit and none on what it holds. Found
+- [x] A query at an endpoint, or of the command line, has a time limit and none on what it holds. Found
       2026-12-23, by the code: many rows of long texts, a `CONCAT` of many long arguments, a `GROUP_CONCAT`,
       an `ORDER BY` over a product: each looks at the switch, and until its time is up may fill memory.
       `Cancellation::with_check` lets one who meters its allocator stop it, as Halcyon does
-      (`halcyon-query/src/memory.rs`); the endpoint and the command line could, with an option for how much
-- [ ] `REPLACE` reads its replacement as Rust's `regex` does, the reference as Java's. Found 2026-12-23, the
+      (`halcyon-query/src/memory.rs`); the endpoint and the command line could, with an option for how much.
+      2026-12-23: `-memoryMB`, 4,096 a query at an endpoint unless told (`Config::memory_bytes`), none for
+      `-query`; past it a 503 that says so. The binary's allocator counts (`memory::Metered`, which any
+      other program can make its own), a thread adding to its query's meter every 64 KiB, all the threads
+      of a query to one (`Cancellation::with_memory`). It is looked at where the time is, and where a
+      query grew without a look: a sort's rows, a table of counts, the groups found put into the query.
+      What the caches keep is not the query's: they have bounds of their own. With a limit of 200 MB,
+      products, sorts, groups and `DISTINCT` stopped with the process at 200 to 550 MB, some 250 of them
+      the caches (`tests/memory.rs`). It costs 1 to 9 percent more processor time, most in a sort of
+      1.6 million rows, whether there is a limit or not. `-explain` stops where it computes now, and tells
+      the plan alone where that is before the first row
+- [x] `REPLACE` reads its replacement as Rust's `regex` does, the reference as Java's. Found 2026-12-23, the
       same before: of `REPLACE("abab", "(a)", ...)`, `"$1x"` is `axbaxb` there and `bb` here (a group named
       `1x`), `"$12"` `a2ba2b` and `bb`, `"\\$1x"` `$1xb$1xb` and `\b\b`; `"$2x"`, `"$$x"`, `"x$"` and
       `"${1}x"` are errors there and text here. A pattern that matches nothing, `"z*"` by `"-"`: `-abab`
-      there, `-a-b-a-b-` here. `sparql/steps.rs`, `replace`, is ours now and can do as Java does
+      there, `-a-b-a-b-` here. `sparql/steps.rs`, `replace`, is ours now and can do as Java does.
+      2026-12-23: it does: 5,814 of them answer as Jena's own code (`testdata/java/Replace.java`)
 - [ ] A graph answer with many values on one subject and predicate is quadratic, after the time limit
       has ended: 10,000 and 20,000 values 2.3 and 6.2 s as RDF/XML (`export/rdfxml.rs`, `next_property`,
-      `infinite`), 8.4 s and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples
-- [ ] By the code, no limit looked at or none there: a grouped count off the index (`sparql/fast.rs`,
-      `Tally`); a `SELECT` asked for with the user profile, held whole (`endpoint/mod.rs`, `framed`)
+      `infinite`), 8.4 s and more than 18 s as JSON-LD (`export/jsonld.rs:745`), 0.3 s as N-Triples.
+      2026-12-23: the time limit now stops these two too; quadratic they are still
+- [ ] JSON-LD is quadratic in the nodes of its lists too: each is taken out of the graph by moving those after
+      it (`export/jsonld.rs`, `into_json_ld`, `shift_remove`). 30,000 lists in one another took 4 s, only to
+      be refused as too deep. Found 2026-12-23, the same before
+- [x] By the code, no limit looked at or none there: a grouped count off the index (`sparql/fast.rs`,
+      `Tally`); a `SELECT` asked for with the user profile, held whole (`endpoint/mod.rs`, `framed`).
+      2026-12-23, with the limit on memory: a step each 4,096 rows counted and each new value; an answer
+      held whole counts for its query, and framing it has the query's limits again
 
 **Data lost**
 
@@ -1490,10 +1534,11 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 
 **The endpoint, otherwise**
 
-- [ ] A client's `Host` opens a store again for each value it takes, up to 64 (`endpoint/service.rs`,
+- [x] A client's `Host` opens a store again for each value it takes, up to 64 (`endpoint/service.rs`,
       `Stores`, by path and base), each with caches of its own: 20 requests under one name left 58 MiB,
       under 20 names 679 MiB, for a store of 2.8 MB. The base belongs to the answer, not to the store:
-      share the open store and its caches among bases
+      share the open store and its caches among bases. 2026-12-23: a clone of a `BeakGraph` is the same
+      open store under a base of its own, and an endpoint opens a store once
 - [ ] The 30 s a client may "take to send a request" (`READ_TIMEOUT`) is allowed for each read: a byte every
       9 s held a connection past 45 s, and 512 of those hold the server. A limit for the whole head and body;
       a limit too on the empty lines before a request and on a chunked body's trailers
@@ -1501,6 +1546,10 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       `Content-Length` with `Transfer-Encoding`, `Content-Length: +18` (each 200). RFC 9112 §6.3 asks for
       400: behind a proxy that reads the other one, a request can be hidden in a body
 - [ ] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400
+- [ ] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
+      server's: a request for it scans only if the file is newer than the last scan (`endpoint/meta.rs`,
+      `refresh_on_demand`). Found 2026-12-23 on a Windows disk under WSL, half a second behind, where
+      `a_directory_is_linked_web_storage` failed once in some ten runs
 - [ ] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
@@ -1514,10 +1563,11 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [ ] RDF/XML: a parameter entity that names itself (`<!ENTITY % a "&#37;a;"> %a;`) overflows the stack
       and aborts, a directory's conversion with it (`rdf/xml.rs`, `subset`). Refuse it, as
       `attribute_value` does "recursive entity reference"
-- [ ] A literal longer than 256 MiB is written and not read: 283 MB converted, reported done, and then
+- [x] A literal longer than 256 MiB is written and not read: 283 MB converted, reported done, and then
       "declares 283115520 bytes, more than the 268435456 a term may take", with every query that meets its
       block. The writer is to refuse what the reader does (`bits/fcd.rs`, `MAX_FRAGMENT_BYTES`; the
-      reference's reader has the same limit, `beakgraph.fcd.maxFragmentBytes`)
+      reference's reader has the same limit, `beakgraph.fcd.maxFragmentBytes`). 2026-12-23: a conversion
+      with one fails, by either engine, and says which text it is; the reference still writes it
 - [ ] `Data::bytes` of an empty range at the end of an array in chunks panics when the last chunk is full
       (`io.rs:301`, index out of bounds; seen with two chunks of 8 bytes and `16..16`). A sound store
       does not ask for it; a damaged one can (`bits/fcd.rs`, a block said to start at the buffer's end)
@@ -1534,9 +1584,10 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 
 **The library and remote stores**
 
-- [ ] The cache of terms counts every sequence and triple term as 512 bytes (`dict.rs`, `term_weight`), so it
+- [x] The cache of terms counts every sequence and triple term as 512 bytes (`dict.rs`, `term_weight`), so it
       keeps some 350,000 of them whatever they hold: vectors of 1,536 doubles would fill memory (by the
-      code). Weigh a sequence by its elements
+      code). Weigh a sequence by its elements. 2026-12-23: it is, since a limit on a query's memory
+      leaves the caches out
 - [ ] A server that redirects `GET` and answers `HEAD` itself is not read (`remote/mod.rs:480`, `follow`
       false once `HEAD` was answered): "HTTP 302 reading bytes"
 - [ ] A server that sends an interim response first is not read (`remote/http.rs`): `103 Early Hints` fails
@@ -1544,7 +1595,8 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 - [ ] A failed remote read panics where an error is promised: from `BeakGraph::graphs`,
       `Dictionary::entity`, `predicate` and `object`, which are not within `remote::caught`, and from a job
       of `par::run_all`, whose scope loses what the thread unwound with (by the code; eight failures in
-      split counts all came back as errors)
+      split counts all came back as errors). 2026-12-23: a job's failure is now that of the thread that
+      waits for it; the four others are as they were
 - [ ] Remote reads, by the code: the second try may take another kept connection the server has closed
       (`Client::once`; a new one was meant); a redirect from `https` to `http` is followed without a word; a
       user and password in a URL are dropped without a word; a response's lines are not limited in

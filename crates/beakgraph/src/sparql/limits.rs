@@ -25,9 +25,11 @@
 //! ([`LONGEST`]).
 //!
 //! The workers of a split query (`parallel`) are watched as well, for a stop:
-//! one that builds a join keeps the errors its reads give and goes on. The
-//! steps a switch allows are counted on the thread that asks only; the check
-//! it may have ([`Cancellation::with_check`]) is asked on each.
+//! one that builds a join keeps the errors its reads give and goes on. So is
+//! any other thread a query's work is spread over ([`Here`]). The steps a
+//! switch allows are counted on the thread that asks only; the check it may
+//! have ([`Cancellation::with_check`]) is asked on each, and what each takes is
+//! counted for the bound on the query's memory ([`Cancellation::with_memory`]).
 
 use std::cell::{Cell, RefCell};
 
@@ -35,6 +37,7 @@ use spareval::CancellationToken;
 
 use super::Cancellation;
 use crate::Error;
+use crate::memory::{Counting, Meter};
 
 /// Steps from one look at the switch to the next.
 const LOOK: u32 = 64;
@@ -50,6 +53,7 @@ const EACH: usize = 64;
 /// (`bits::fcd::MAX_FRAGMENT_BYTES`), so that no longer one could be stored.
 const LONGEST: usize = 256 << 20;
 
+#[derive(Clone)]
 struct Watched {
     /// Thrown to stop.
     token: CancellationToken,
@@ -68,7 +72,7 @@ thread_local! {
 
 /// One term copied.
 #[inline]
-pub(super) fn step() {
+pub(crate) fn step() {
     UNTIL.with(|until| match until.get() {
         0 => look(until),
         n => until.set(n - 1),
@@ -103,6 +107,13 @@ pub(super) fn made(bytes: usize) {
     }
 }
 
+/// Looks at the switch at once: between two parts of the work that take no
+/// steps, each of which may take as much memory again as is held, such as a
+/// query that holds the groups it found being copied.
+pub(super) fn now() {
+    UNTIL.with(look);
+}
+
 /// `patterns` patterns about to be copied, each `times` times.
 pub(super) fn copying(patterns: usize, times: usize) {
     spend((patterns as u64).saturating_mul(times as u64).saturating_mul(COPIED));
@@ -122,11 +133,11 @@ fn spend(steps: u64) {
 
 #[cold]
 fn look(until: &Cell<u32>) {
-    let stop = WATCHED.with(|w| {
+    let stopped = WATCHED.with(|w| {
         let mut watched = w.borrow_mut();
         let Some(w) = watched.as_mut() else {
             until.set(u32::MAX);
-            return false;
+            return None;
         };
         until.set(LOOK - 1);
         if let Some(left) = &mut w.left {
@@ -141,33 +152,57 @@ fn look(until: &Cell<u32>) {
                 switch.cancel();
             }
         }
-        w.token.is_cancelled()
+        w.token.is_cancelled().then(|| match w.switch.as_ref().filter(|s| s.is_over_memory()).and_then(Cancellation::meter) {
+            Some(meter) => Error::Query(format!("The query held more than the {} bytes of memory it may", meter.most())),
+            None => Error::Query("The SPARQL operation has been cancelled".into()),
+        })
     });
-    if stop {
-        crate::remote::stop(Error::Query("The SPARQL operation has been cancelled".into()));
+    if let Some(why) = stopped {
+        crate::remote::stop(why);
     }
 }
 
 /// Watches `cancel` on this thread until the guard is dropped.
-pub(super) fn within(cancel: &Cancellation) -> Watching {
+pub(crate) fn within(cancel: &Cancellation) -> Watching {
     let left = cancel.steps();
-    watch(Watched { token: cancel.token(), switch: (left.is_some() || cancel.checks()).then(|| cancel.clone()), left })
+    let switch = (left.is_some() || cancel.checks()).then(|| cancel.clone());
+    watch(Watched { token: cancel.token(), switch, left }, cancel.meter())
 }
 
 /// Watches `token` on this thread, a worker's, until the guard is dropped;
 /// `cancel` is the query's switch, which throws it.
 pub(super) fn within_worker(token: &CancellationToken, cancel: Option<&Cancellation>) -> Watching {
-    watch(Watched { token: token.clone(), switch: cancel.filter(|c| c.checks()).cloned(), left: None })
+    watch(
+        Watched { token: token.clone(), switch: cancel.filter(|c| c.checks()).cloned(), left: None },
+        cancel.and_then(Cancellation::meter),
+    )
 }
 
-fn watch(watched: Watched) -> Watching {
+fn watch(watched: Watched, meter: Option<&std::sync::Arc<Meter>>) -> Watching {
     let before = WATCHED.with(|w| w.borrow_mut().replace(watched));
     UNTIL.with(|until| until.set(LOOK - 1));
-    Watching(before)
+    Watching(before, meter.cloned().map(Counting::on))
 }
 
-/// Puts back what the thread watched before.
-pub(super) struct Watching(Option<Watched>);
+/// What this thread watches, for the threads its work is spread over; the
+/// steps they take are not counted.
+#[derive(Clone)]
+pub(crate) struct Here(Watched);
+
+/// What this thread watches, if it watches anything.
+pub(crate) fn here() -> Option<Here> {
+    WATCHED.with(|w| w.borrow().as_ref().map(|w| Here(Watched { left: None, ..w.clone() })))
+}
+
+impl Here {
+    /// Watches the same on this thread until the guard is dropped.
+    pub(crate) fn within(&self) -> Watching {
+        watch(self.0.clone(), self.0.switch.as_ref().and_then(Cancellation::meter))
+    }
+}
+
+/// Puts back what the thread watched before, and what its memory was counted for.
+pub(crate) struct Watching(Option<Watched>, #[allow(dead_code)] Option<Counting>);
 
 impl Drop for Watching {
     fn drop(&mut self) {

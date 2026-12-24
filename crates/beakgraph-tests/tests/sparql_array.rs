@@ -647,3 +647,55 @@ fn long_sequences(stack: usize) {
     assert_eq!(got, expected);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `SEQ`, and a triple term, hold the literals the query writes as it writes
+/// them, not their values: `"01"^^xsd:integer` came back as `"1"`. Each as
+/// the reference answers it.
+#[test]
+fn a_literal_is_held_as_it_is_written() {
+    let bg = BeakGraph::open(root().join("../sparql/first.h5")).unwrap().with_rdf_array(true);
+    let first = |expression: &str| -> String {
+        let query = format!(
+            "PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> \
+             SELECT ({expression} AS ?q) {{ VALUES (?x ?y) {{ (\"42\"^^xsd:int \"007\"^^xsd:integer) }} }}"
+        );
+        let QueryResults::Solutions(mut solutions) = bg.query(&query).unwrap() else { panic!("not a SELECT: {query}") };
+        let term = solutions.next().unwrap().unwrap().get("q").unwrap_or_else(|| panic!("no value: {query}")).clone();
+        let term = sequence_of(&term).map_or_else(|| term.to_string(), |s| s.to_string());
+        term.replace("http://www.w3.org/2001/XMLSchema#", "")
+    };
+    let triple = |object: &str| format!("<<( <http://e/a> <http://e/p> {object} )>>");
+    for (expression, expected) in [
+        (
+            r#"SEQ("0"^^xsd:int, "01"^^xsd:integer, "1.50"^^xsd:decimal, 02)"#,
+            r#"( "0"^^<int> "01"^^<integer> "1.50"^^<decimal> "02"^^<integer> )"#.to_owned(),
+        ),
+        (
+            r#"SEQ("1e0"^^xsd:double, "1"^^xsd:boolean, "2020-01-01+00:00"^^xsd:date, "P0Y1M"^^xsd:duration)"#,
+            r#"( "1e0"^^<double> "1"^^<boolean> "2020-01-01+00:00"^^<date> "P0Y1M"^^<duration> )"#.to_owned(),
+        ),
+        (r#"SEQ("a"@en, "a", "abc"^^xsd:integer, "a"^^:t)"#, r#"( "a"@en "a" "abc"^^<integer> "a"^^<http://e/t> )"#.to_owned()),
+        // Through what gives a term it is given; not through what computes one.
+        (
+            r#"SEQ(IF(?x = 42, "042"^^xsd:integer, ?x), IF(?x < 42, 1, ?x), COALESCE(?z, "01"^^xsd:integer), 01 + 1)"#,
+            r#"( "042"^^<integer> "42"^^<int> "01"^^<integer> "2"^^<integer> )"#.to_owned(),
+        ),
+        // A constant equal to the value read before it is not that value's term, nor the other way round.
+        (r#"SEQ(?x, "42"^^xsd:short, ?x, ?z, ?y)"#, r#"( "42"^^<int> "42"^^<short> "42"^^<int> undef "007"^^<integer> )"#.to_owned()),
+        (
+            r#"SEQ(+"01"^^xsd:integer, xsd:integer("01"), xsd:decimal("1.500"), xsd:integer("01"^^xsd:integer), +xsd:double("1.50"))"#,
+            r#"( "01"^^<integer> "01"^^<integer> "1.500"^^<decimal> "01"^^<integer> "1.50"^^<double> )"#.to_owned(),
+        ),
+        (r#"SEQ(SEQ("01"^^xsd:integer, ?x), "02"^^xsd:integer)"#, r#"( ( "01"^^<integer> "42"^^<int> ) "02"^^<integer> )"#.to_owned()),
+        (
+            r#"SEQ(TRIPLE(:a, :p, "01"^^xsd:integer), <<( :a :p ?y )>>)"#,
+            format!("( {} {} )", triple(r#""01"^^<integer>"#), triple(r#""007"^^<integer>"#)),
+        ),
+        (r#"SEQ("01"^^xsd:integer)[1]"#, r#""01"^^<integer>"#.to_owned()),
+        (r#"TRIPLE(:a, :p, "01"^^xsd:integer)"#, triple(r#""01"^^<integer>"#)),
+        (r#"<<( :a :p <<( :a :p "01"^^xsd:integer )>> )>>"#, triple(&triple(r#""01"^^<integer>"#))),
+        (r#"IF(?x = 1, 1, COALESCE(TRIPLE(:a, :p, ?z), TRIPLE(:a, :p, IF(true, ?x, 1))))"#, triple(r#""42"^^<int>"#)),
+    ] {
+        assert_eq!(first(expression), expected, "{expression}");
+    }
+}

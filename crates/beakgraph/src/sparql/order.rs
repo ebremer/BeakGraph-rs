@@ -265,6 +265,7 @@ struct Places {
 
 impl Places {
     fn row(&self, solution: QuerySolution) -> Row {
+        super::limits::step();
         let keys = self.conditions.iter().map(|(i, _)| term(&solution, *i).map(Key::of)).collect();
         Row { keys, ties: std::cell::OnceCell::new(), solution }
     }
@@ -299,6 +300,7 @@ impl Places {
     }
 
     fn values(&self, row: &Row) -> Vec<Option<ox::Term>> {
+        super::limits::step();
         self.selected.iter().map(|i| term(&row.solution, *i).cloned()).collect()
     }
 }

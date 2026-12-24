@@ -864,7 +864,7 @@ enum First<'a> {
 
 /// An error when the query was cancelled: a stop between rows, as the evaluator stops.
 fn cancelled(cancel: Option<&super::Cancellation>) -> crate::Result<()> {
-    if cancel.is_some_and(super::Cancellation::is_cancelled) {
+    if cancel.is_some_and(|c| c.is_cancelled() || c.check()) {
         return Err(crate::Error::Query("the query was cancelled".into()));
     }
     Ok(())

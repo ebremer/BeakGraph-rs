@@ -36,7 +36,7 @@ state of it, step by step.
 | SPARQL | 1.1 and 1.2 (triple terms), evaluated by [spareval](https://crates.io/crates/spareval) on the store's ids, over the reference's dataset: its default graph, `urn:x-arq:UnionGraph`, `FROM` and `FROM NAMED` merged as it merges them, Jena's `DESCRIBE`; answers ordered as Jena orders them (its comparisons of dates, times and durations, its sort's), its casts and `MIN`/`MAX`; results in JSON, XML, CSV and TSV. Planned as the reference plans: counts, groups and `DISTINCT` off the index, numeric range filters as ranges of ids, joins by index lookups in the order the store's counts favour. With `-rdfarray true`, SPARQL-array over RDF-array sequences: sequence patterns with gaps and slots matched on ids, `UNNEST`, `SEQ`, `SEQLEN`, `isSEQ`, indexes and slices, sequences in every results format |
 | Statistics | the VoID / SPARQL service description graph of `-void` (exact) and `-voidsketch` (HyperLogLog past 65,536 nodes a counter, its estimates the reference's to the unit), `-voidbase` |
 | Spatial | `-spatial`: the Hilbert cells of each `geo:wktLiteral`'s parts, the reference's cell for cell, and its viewer's pyramid and grid tiles (all but the levels it repairs); `-features`: each polygon's 2-D shape features, those measured on the polygon the reference's to the bit, those on its pixels close; `geof:sfIntersects`, exact and seeded from the cells, answering as the reference's |
-| Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, graphs written as Jena's pretty Turtle and RDF/XML writers write them; the reference's query page, YASGUI, at `/sparql/`. HTTP on the standard library |
+| Endpoint | `-endpoint`: one store as a SPARQL 1.1 Protocol endpoint at `/rdf`, or a directory as read-only W3C Linked Web Storage - listings, linksets, the storage description, ranges, conditional requests, every store answering SPARQL at its own URL, the metadata at `/rdf` and cached as `beakgraph.ttl.gz` - with the reference's time limit, result cache and answers, and a limit on the memory of a query, graphs written as Jena's pretty Turtle and RDF/XML writers write them; the reference's query page, YASGUI, at `/sparql/`. HTTP on the standard library |
 | Commands | `-rdfarray true\|false` for all of them; convert (per file, `-threads` at once, `-merge`, `-seqindex`, `-void`, `-voidsketch`, `-spatial`, `-features`, `-cores`, `-method`, `-status`), `-export NT\|NQ\|TTL\|TRIG\|JSON-LD`, `-query`, `-endpoint`, `-verify` and `-verify -deep`; `-src http://...` for `-query` and `-export` |
 
 ## Building
@@ -94,6 +94,7 @@ beakgraph -src http://host/data.h5 -query q.rq  # a store read in place over HTT
 
 beakgraph -endpoint data.h5 -port 8888          # SPARQL at http://localhost:8888/rdf
 beakgraph -endpoint stores/ -timeout 60         # the directory as storage: every store at its URL
+beakgraph -endpoint data.h5 -memoryMB 8192      # a query may hold 8 GB, not 4; past it, 503
 ```
 
 A store that is there already is passed over unless `-force` says to rebuild it, for one source as for a

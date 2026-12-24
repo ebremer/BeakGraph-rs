@@ -369,6 +369,55 @@ fn a_query_nested_deep_is_refused_and_the_server_lives() {
     endpoint.stop();
 }
 
+/// A graph answer that nests - a chain of blank nodes, each written within the
+/// one before - is written whole, however long: as RDF/XML a chain of 1,000
+/// ended the process, and framed one of some thousands. What would nest too
+/// deep to be framed is a 500.
+#[test]
+fn a_long_chain_of_blank_nodes_is_written_and_the_server_lives() {
+    let dir = scratch("chains");
+    let chain = |n: usize| {
+        let links: String = (0..n).map(|i| format!("_:c{n}_{i} :p _:c{n}_{} .\n", i + 1)).collect();
+        format!(":c{n} {{ :root a geo:FeatureCollection ; :p _:c{n}_0 .\n{links}_:c{n}_{n} :p \"end\" . }}\n")
+    };
+    let source =
+        format!("@prefix : <http://e/> . @prefix geo: <http://www.opengis.net/ont/geosparql#> .\n{}{}", chain(1_000), chain(20_000));
+    std::fs::write(dir.join("a.trig"), source).unwrap();
+    let options = beakgraph::convert::BuildOptions::default();
+    beakgraph::convert::convert_with(&[&dir.join("a.trig")], None, &dir.join("a.h5"), None, &options).unwrap();
+    let (endpoint, port) = start(config(&dir.join("a.h5")));
+    let framed = "application/ld+json;profile=user-profile";
+    for (n, accept, status) in [
+        (1_000, "application/rdf+xml", 200),
+        (20_000, "application/rdf+xml", 200),
+        (20_000, "application/ld+json", 200),
+        (1_000, framed, 200),
+        (20_000, framed, 500),
+    ] {
+        let query = q(&format!("CONSTRUCT {{ ?s ?p ?o }} WHERE {{ GRAPH <http://e/c{n}> {{ ?s ?p ?o }} }}"));
+        let a = get(port, &format!("/rdf?query={query}"), accept);
+        assert_eq!(a.status, status, "{n} {accept}: {:.300}", a.text());
+        if status == 200 {
+            let of = if accept == "application/rdf+xml" { "p>" } else { "http://e/p\"" };
+            let least = if accept == framed { n } else { n + 1 };
+            assert!(a.complete && a.text().matches(of).count() >= least && a.text().contains("end"), "{n} {accept}: {:.300}", a.text());
+        }
+    }
+    let a = get(port, &format!("/rdf?query={}", q("ASK { GRAPH ?g { ?s ?p 'end' } }")), "application/json");
+    assert_eq!(a.json()["boolean"], Value::Bool(true));
+    endpoint.stop();
+}
+
+/// A limit on memory that nothing counts is an error, not a limit that is none.
+#[test]
+fn a_memory_limit_without_an_allocator_that_counts_is_refused() {
+    assert!(!beakgraph::memory::is_metered());
+    let mut c = config(&testdata("sparql/sq.h5"));
+    c.memory_bytes = 1 << 30;
+    let why = Endpoint::start(c).err().expect("it does not start").to_string();
+    assert!(why.contains("beakgraph::memory::Metered"), "{why}");
+}
+
 /// Requests whose handling panics are answered 500 and give their
 /// connection's place back, more of them than are served at once.
 #[test]
