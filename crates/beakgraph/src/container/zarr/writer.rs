@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use super::reader::ZARR_JSON;
 use crate::container::source::error_of;
 use crate::container::typed::{ElementType, TypedSpec, TypedValues};
-use crate::container::write::{AttrValue, Node, NodeKind, Sink, TypedPlace, not_moved, publish_file, sibling};
+use crate::container::write::{AttrValue, Node, NodeKind, Sink, TypedPlace, not_moved, persistently, publish_file, sibling};
 use crate::io::Mapped;
 use crate::{Error, Result};
 
@@ -262,8 +262,13 @@ fn replaceable(dest: &Path) -> std::io::Result<bool> {
 /// directory cannot be renamed onto one that holds anything, so the old one is
 /// moved aside first and removed last: whenever this is stopped there is a
 /// whole store at `dest`, but between the two renames, when both are beside
-/// it. Where the new one cannot be moved the old one is put back.
+/// it. Where the new one cannot be moved the old one is put back, and where
+/// that was refused for now all of it is tried again.
 fn replace_directory(new: &Path, dest: &Path) -> std::io::Result<()> {
+    persistently(|| replace_once(new, dest))
+}
+
+fn replace_once(new: &Path, dest: &Path) -> std::io::Result<()> {
     if !dest.exists() {
         return std::fs::rename(new, dest);
     }
@@ -274,7 +279,7 @@ fn replace_directory(new: &Path, dest: &Path) -> std::io::Result<()> {
     let old = aside(dest)?;
     std::fs::rename(dest, &old)?;
     if let Err(e) = std::fs::rename(new, dest) {
-        let _ = std::fs::rename(&old, dest);
+        let _ = persistently(|| std::fs::rename(&old, dest));
         return Err(e);
     }
     // The new store is in its place: what is left of the old one is no failure of this.
@@ -294,6 +299,33 @@ fn aside(dest: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A disk that moves nothing out of a directory for a while, as one of
+    /// Windows' does while another program reads a file there.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_is_refused_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("beakgraph-zarr-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (new, dest) = (dir.join("s.zarr.tmp"), dir.join("s.zarr"));
+        let allow = |mode: u32| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        for there in [false, true] {
+            std::fs::create_dir_all(&new).unwrap();
+            std::fs::write(new.join(ZARR_JSON), if there { "new" } else { "old" }).unwrap();
+            allow(0o555);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    allow(0o755);
+                });
+                replace_directory(&new, &dest).unwrap();
+            });
+            assert_eq!(std::fs::read_to_string(dest.join(ZARR_JSON)).unwrap(), if there { "new" } else { "old" });
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_directory_is_replaced_whole_or_not_at_all() {

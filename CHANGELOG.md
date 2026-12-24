@@ -121,6 +121,23 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- A store that is damaged or made to harm is an error where it filled memory or panicked: chunks its metadata
+  declares and its file never had, sequences that each hold the one before twice, an element index or a
+  class's arrays that do not fit one another, a count no directory has blocks for. `-verify` says FAIL.
+- A store over HTTP is read from a server that answers `HEAD` itself and redirects the reads, that sends
+  interim responses (`103 Early Hints`) first, or that wants the user and password its URL gives, which were
+  dropped: they are sent to that server alone, and are in no message. A redirect from `https` to `http` is
+  not followed. A kept connection that was closed is followed by a new one, not by another kept as long.
+- `BeakGraph::graphs`, `Dictionary::entity`, `predicate` and `object` of a remote store that cannot be read
+  give the error; they panicked.
+- An endpoint with no file descriptor left took a whole processor until it had one; it waits, and a connection
+  takes one, not two. Its time limit counts from the request, with opening the store and reading the query in
+  it. `?page=` of a number past 2^61 gave a page or panicked; it is 404. An `Endpoint` that is dropped scans
+  its directory no more.
+- A finished store that Windows, or a Windows disk under WSL, refuses to move to its place, as it does while
+  another program has a file in it open, is moved as soon as it can be, for up to 5 s.
+- A file whose name is not Unicode text is converted, exported, queried and verified under the name it has;
+  such an argument panicked, and in a directory two of them could be written to one store.
 - SPARQL: integers past 64 bits and decimals past 18 digits after the point, or some 20 before it, are
   computed with, compared, tested and rounded, as in the reference: `9223372036854775807 + 1`, `?v > 0` of a stored
   `0.1234567890123456789012`, `isNumeric`, `ABS`, `CEIL` and the like had no value, and a filter dropped the

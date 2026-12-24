@@ -143,6 +143,19 @@ fn an_export_does_not_write_over_another() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The password in a store's URL is in nothing the tool says of it. (An
+/// archive is refused over HTTP before anything is asked of the server.)
+#[test]
+fn a_password_is_not_said() {
+    let dir = scratch("password");
+    let url = "http://me:secret@127.0.0.1:1/a.zarr.zip";
+    for args in [["-src", url, "-query", SELECT], ["-src", url, "-export", "NT"]] {
+        let (code, said) = run(&dir, &args);
+        assert!(code == 2 && said.contains("http://127.0.0.1:1/a.zarr.zip") && !said.contains("secret"), "{code}: {said}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The tool's own thread has the stack the queries it takes are held to.
 #[test]
 fn a_query_nested_deep_is_an_error() {
@@ -157,5 +170,119 @@ fn a_query_nested_deep_is_an_error() {
         assert_eq!(got, code, "{}", said.chars().take(300).collect::<String>());
         assert!(code == 0 || said.contains("too deep"), "{said}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A file name on Linux need not be Unicode text: the store and the export of
+/// one have the name it has, and an option that is not text is an error.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_unicode_text_is_kept() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStrExt;
+    let mut dir = scratch("names");
+    // A Windows disk under WSL keeps no such name.
+    let kept = |dir: &Path| {
+        let probe = dir.join(OsStr::from_bytes(b"\xff"));
+        std::fs::write(&probe, "").is_ok_and(|()| std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().path() == probe))
+    };
+    if !kept(&dir) {
+        std::fs::remove_dir_all(&dir).unwrap();
+        dir = Path::new("/dev/shm").join(format!("beakgraph-cli-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(kept(&dir));
+    }
+    let dir = dir;
+    let name = |suffix: &str| OsStr::from_bytes(&[b"a\xff.b", suffix.as_bytes()].concat()).to_owned();
+    // Two that would be one were the bytes that are no text all written the same.
+    let other = OsStr::from_bytes(b"a\xfe.b.nt").to_owned();
+    std::fs::create_dir(dir.join("rdf")).unwrap();
+    for source in [&name(".nt"), &other] {
+        std::fs::write(dir.join("rdf").join(source), TRIPLES).unwrap();
+    }
+    std::fs::write(dir.join(name(".rq")), SELECT).unwrap();
+    let run = |args: &[&OsStr]| {
+        let Output { status, stdout, stderr } =
+            Command::new(env!("CARGO_BIN_EXE_beakgraph")).args(args).current_dir(&dir).output().unwrap();
+        (status.code(), format!("{}{}", String::from_utf8_lossy(&stdout), String::from_utf8_lossy(&stderr)))
+    };
+    let o = OsStr::new;
+    let ok = |args: &[&OsStr]| {
+        let (code, said) = run(args);
+        assert_eq!(code, Some(0), "{args:?}: {said}");
+        said
+    };
+    for (suffix, container) in [(".h5", None), (".zarr", Some("-zarr")), (".zarr.zip", Some("-zip"))] {
+        let stores = dir.join(suffix.trim_start_matches('.').replace('.', "-"));
+        let mut args = vec![o("-src"), o("rdf"), o("-dest"), stores.as_os_str()];
+        args.extend(container.map(OsStr::new));
+        ok(&args);
+        let mut made: Vec<OsString> = std::fs::read_dir(&stores).unwrap().map(|e| e.unwrap().file_name()).collect();
+        made.sort();
+        assert_eq!(made, [OsStr::from_bytes(&[b"a\xfe.b", suffix.as_bytes()].concat()), &name(suffix)]);
+        let store = stores.join(name(suffix));
+        let said = ok(&[o("-src"), store.as_os_str(), o("-query"), &name(".rq")]);
+        assert_eq!(said, "?o\n\"1\"\n\"2\"\n");
+        ok(&[o("-src"), store.as_os_str(), o("-export"), o("NT")]);
+        assert_eq!(read(stores.join(name(".nt"))).lines().count(), 2);
+        ok(&[o("-verify"), store.as_os_str()]);
+    }
+    for args in [[o("-src"), o("a.h5"), o("-base"), OsStr::from_bytes(b"http://e/\xff")], [o("-src"), o("a.h5"), &other, o("x")]] {
+        let (code, said) = run(&args);
+        assert!(code == Some(1) && said.starts_with("Error: "), "{code:?}: {said}");
+    }
+    let (code, said) = run(&[o("-src"), o("h5"), o("-query"), &other]);
+    assert!(code == Some(1) && said.contains("Error reading the query"), "{code:?}: {said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An endpoint with as many connections as the system lets it have files
+/// waits for one to end; it does not ask for the next one over and over.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_endpoint_out_of_files_waits() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::process::{Child, Stdio};
+    use std::time::Duration;
+    struct Served(Child);
+    impl Drop for Served {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = store("files");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut command = Command::new("sh");
+    command.args(["-c", &format!("ulimit -n 40 && exec \"$0\" -endpoint a.h5 -port {port}"), env!("CARGO_BIN_EXE_beakgraph")]);
+    let mut served = Served(command.current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+    // It says so once it listens.
+    let mut said = String::new();
+    BufReader::new(served.0.stdout.as_mut().unwrap()).read_line(&mut said).unwrap();
+    assert!(said.contains("to stop the server"), "{said}");
+    let proc = PathBuf::from(format!("/proc/{}", served.0.id()));
+    let files = || std::fs::read_dir(proc.join("fd")).unwrap().count();
+    // The ticks, of 1/100 s, it has run for: the 14th and 15th field.
+    let ran = || -> u64 {
+        let stat = std::fs::read_to_string(proc.join("stat")).unwrap();
+        stat.rsplit(')').next().unwrap().split_whitespace().skip(11).take(2).map(|t| t.parse::<u64>().unwrap()).sum()
+    };
+    let open: Vec<TcpStream> = (0..60).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(500));
+    let before = ran();
+    std::thread::sleep(Duration::from_secs(1));
+    let ticks = ran() - before;
+    // Every one it may have is open.
+    assert_eq!(files(), 40);
+    assert!(ticks < 30, "{ticks} hundredths of a second in one");
+    drop(open);
+    let mut answer = String::new();
+    let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    client.write_all(b"GET /rdf?query=ASK%7B%7D HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n").unwrap();
+    client.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    drop(served);
     std::fs::remove_dir_all(&dir).unwrap();
 }

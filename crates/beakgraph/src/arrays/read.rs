@@ -59,15 +59,33 @@ impl PackedClass {
             return Err(corrupt("has values of too few dimensions"));
         }
         let inner = values.shape()[skip..].to_vec();
+        // Every sequence a class holds has a leaf, so that no dimension is 0.
+        let per = inner.iter().try_fold(1u64, |n, &d| n.checked_mul(d)).filter(|&per| per > 0);
+        let per = per.filter(|_| !tensor || values.shape()[1] > 0).ok_or_else(|| corrupt("has values of a dimension of 0"))?;
+        if seq.element_type() != ElementType::I64 {
+            return Err(corrupt("has a seq that is not int64"));
+        }
+        if tensor && values.rows_len() != seq.rows_len() {
+            return Err(corrupt(&format!("has {} rows of values and {} of seq", values.rows_len(), seq.rows_len())));
+        }
+        if let Some(starts) = &starts
+            && (starts.element_type() != ElementType::I64 || starts.shape().len() != 1 || starts.rows_len() != seq.rows_len() + 1)
+        {
+            return Err(corrupt("has starts that are not int64, or not rows + 1 long"));
+        }
+        let mask = typed("mask")?;
+        if mask.as_ref().is_some_and(|m| m.element_type() != ElementType::Bool || m.shape() != values.shape()) {
+            return Err(corrupt("has a mask that is not bool, or not of the shape of its values"));
+        }
         let TypedValues::I64(seq) = seq.values()? else { return Err(corrupt("has a seq that is not int64")) };
         Ok(Some(PackedClass {
             name: name.to_owned(),
             tensor,
             leaf,
-            per: inner.iter().product(),
+            per,
             inner,
             values,
-            mask: typed("mask")?,
+            mask,
             starts,
             seq,
             shared: !g.has_attr("shared") || g.int_attr("shared")? != 0,
@@ -177,6 +195,14 @@ impl PackedSequences {
         let groups: Vec<Group> = names.iter().map(|n| arrays.group(n).expect("listed").clone()).collect();
         let opened = names.iter().map(|_| OnceLock::new()).collect();
         Ok(PackedSequences { class_of, first, names, groups, opened, numeric: OnceLock::new() })
+    }
+
+    /// The values its classes have, and their masks' slots, as they say.
+    pub(crate) fn values(&self) -> u64 {
+        let of = |g: &Group| {
+            g.array("values").and_then(|a| a.typed_array()).map_or(0, |v| v.shape().iter().fold(1, |n: u64, &d| n.saturating_mul(d)))
+        };
+        self.groups.iter().map(of).fold(0, u64::saturating_add)
     }
 
     /// The class number of sequence ordinal `k`, 0 when it did not pack.
@@ -291,7 +317,17 @@ pub(crate) fn verify_class(
         (false, None) => return Ok(Some("a ragged class without starts".into())),
     };
     let shape = values.shape();
-    let per: u64 = shape[if tensor { 2 } else { 1 }..].iter().product();
+    let skip = if tensor { 2 } else { 1 };
+    if shape.len() < skip || shape[1..].contains(&0) {
+        return Ok(Some(format!("values of the shape {shape:?}")));
+    }
+    if mask.as_ref().is_some_and(|m| m.len() != all.len()) {
+        return Ok(Some("a mask that is not of the shape of its values".into()));
+    }
+    if starts.as_ref().is_some_and(|s| s[0] != 0 || s.windows(2).any(|w| w[1] < w[0])) {
+        return Ok(Some("starts that are not from 0, or that descend".into()));
+    }
+    let per: u64 = shape[skip..].iter().product();
     let mut at = 0u64;
     for (r, &id) in seq.iter().enumerate() {
         if r > 0 && id <= seq[r - 1] {
@@ -427,7 +463,7 @@ fn verify_record(g: &Group, is_sequence: &dyn Fn(u64) -> bool, canonical: &dyn F
             _ => return Ok(Some(format!("row {r} (sequence {id}) does not have the signature {signature}"))),
         };
         if let Some(s) = &starts {
-            let held = (s[r + 1] - s[r]) as usize;
+            let held = s[r + 1].wrapping_sub(s[r]) as usize;
             if held != row.items {
                 return Ok(Some(format!("row {r} (sequence {id}) has {} items where the class holds {held}", row.items)));
             }
@@ -473,7 +509,7 @@ fn same_record_value(values: &TypedValues, langs: Option<&(Vec<u16>, Vec<String>
         (_, RVal::Num(n)) => same_value(values, at, *n),
         (TypedValues::Str(s), RVal::Str(x)) => s[at] == *x,
         (TypedValues::Str(s), RVal::Lang(lex, tag)) => {
-            s[at] == *lex && langs.is_some_and(|(codes, tags)| tags.get(codes[at] as usize).is_some_and(|t| t == tag))
+            s[at] == *lex && langs.is_some_and(|(codes, tags)| codes.get(at).and_then(|&c| tags.get(c as usize)).is_some_and(|t| t == tag))
         }
         (TypedValues::I64(a), RVal::Count(n)) => a[at] == *n,
         (TypedValues::I32(a), RVal::Count(n)) => a[at] as i64 == *n,

@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -165,7 +166,7 @@ struct Options {
     src: Option<PathBuf>,
     dest: Option<PathBuf>,
     export: Option<String>,
-    query: Option<String>,
+    query: Option<OsString>,
     results: Option<String>,
     explain: bool,
     plain: bool,
@@ -244,23 +245,29 @@ fn true_or_false(name: &str, value: &str) -> Result<bool, String> {
     }
 }
 
-fn parse(args: &[String]) -> Result<Options, String> {
+fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut o = Options::default();
     let mut i = 0;
-    let value = |i: &mut usize, name: &str| -> Result<String, String> {
+    // A path is taken as it is; any other value is text.
+    let raw = |i: &mut usize, name: &str| -> Result<OsString, String> {
         *i += 1;
         args.get(*i).cloned().ok_or_else(|| format!("{name} needs a value"))
     };
+    let value = |i: &mut usize, name: &str| -> Result<String, String> {
+        raw(i, name)?.into_string().map_err(|v| format!("the value of {name} is not Unicode text: {}", v.to_string_lossy()))
+    };
     while i < args.len() {
-        let arg = args[i].as_str();
+        let Some(arg) = args[i].to_str() else {
+            return Err(format!("unknown option {}", args[i].to_string_lossy()));
+        };
         match arg {
-            "-src" => o.src = Some(value(&mut i, arg)?.into()),
-            "-dest" => o.dest = Some(value(&mut i, arg)?.into()),
+            "-src" => o.src = Some(raw(&mut i, arg)?.into()),
+            "-dest" => o.dest = Some(raw(&mut i, arg)?.into()),
             "-export" => o.export = Some(value(&mut i, arg)?.to_ascii_uppercase()),
-            "-query" => o.query = Some(value(&mut i, arg)?),
+            "-query" => o.query = Some(raw(&mut i, arg)?),
             "-results" => o.results = Some(value(&mut i, arg)?.to_ascii_uppercase()),
-            "-verify" => o.verify = Some(value(&mut i, arg)?.into()),
-            "-endpoint" => o.endpoint = Some(value(&mut i, arg)?.into()),
+            "-verify" => o.verify = Some(raw(&mut i, arg)?.into()),
+            "-endpoint" => o.endpoint = Some(raw(&mut i, arg)?.into()),
             "-port" => o.port = Some(value(&mut i, arg)?),
             "-timeout" => o.timeout = Some(value(&mut i, arg)?),
             "-memoryMB" => o.memory_mb = Some(value(&mut i, arg)?),
@@ -297,7 +304,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     }
                 }
             }
-            "-workdir" => o.workdir = Some(value(&mut i, arg)?.into()),
+            "-workdir" => o.workdir = Some(raw(&mut i, arg)?.into()),
             "-spillMB" => o.spill_mb = Some(at_least_one(arg, &value(&mut i, arg)?)?),
             "-termSpillBatch" => o.term_batch = Some(at_least_one(arg, &value(&mut i, arg)?)?),
             "-idSpillBatch" => o.id_batch = Some(at_least_one(arg, &value(&mut i, arg)?)?),
@@ -339,7 +346,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let options = match parse(&args) {
         Ok(o) => o,
         Err(e) => {
@@ -483,8 +490,7 @@ fn run_verify(root: &Path, deep: bool) -> u8 {
     if failed > 0 { 2 } else { 0 }
 }
 
-/// A store's path without the suffix that says its container: where an export of it is written.
-fn run_query(options: &Options, query: &str) -> u8 {
+fn run_query(options: &Options, query: &OsStr) -> u8 {
     let Some(src) = &options.src else {
         eprintln!("Error: -query needs -src <store>");
         return 1;
@@ -524,11 +530,13 @@ fn run_query(options: &Options, query: &str) -> u8 {
     // A value that names a file is the file's text.
     let text = match std::fs::read_to_string(query) {
         Ok(text) => text,
-        Err(_) if !Path::new(query).is_file() => query.to_owned(),
-        Err(e) => {
-            eprintln!("Error reading the query {query}: {e}");
-            return 1;
-        }
+        Err(e) => match query.to_str() {
+            Some(text) if !Path::new(query).is_file() => text.to_owned(),
+            _ => {
+                eprintln!("Error reading the query {}: {e}", query.to_string_lossy());
+                return 1;
+            }
+        },
     };
     let mut switch = beakgraph::sparql::Cancellation::new();
     if memory > 0 {
@@ -576,9 +584,9 @@ fn run_query(options: &Options, query: &str) -> u8 {
         Ok(_) => 0,
         Err(e) => {
             if switch.is_over_memory() {
-                eprintln!("Query failed on {}: it held more than {} MB of memory (-memoryMB)", src.display(), memory >> 20);
+                eprintln!("Query failed on {}: it held more than {} MB of memory (-memoryMB)", shown(src), memory >> 20);
             } else {
-                eprintln!("Query failed on {}: {e}", src.display());
+                eprintln!("Query failed on {}: {e}", shown(src));
             }
             2
         }
@@ -634,6 +642,7 @@ fn as_written(path: &Path) -> PathBuf {
     if cfg!(windows) { path.to_string_lossy().to_lowercase().into() } else { path.to_owned() }
 }
 
+/// A store's path without the suffix that says its container: where an export of it is written.
 fn store_stem(store: &Path) -> PathBuf {
     if let Some(url) = remote_url(store) {
         // A store read over HTTP is exported here, under the last segment of its path.
@@ -641,7 +650,16 @@ fn store_stem(store: &Path) -> PathBuf {
         let name = path.rsplit('/').next().unwrap_or("store");
         return store_stem(Path::new(name));
     }
-    let name = store.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(name) = store.file_name().and_then(OsStr::to_str) else {
+        // A name that is not Unicode text is cut as a path.
+        let suffixed = |path: &Path, by: &[&str]| path.extension().is_some_and(|e| by.iter().any(|by| e.eq_ignore_ascii_case(by)));
+        let zipped = suffixed(store, &["zip"]) && suffixed(&store.with_extension(""), &["zarr"]);
+        return match suffixed(store, &["zarr", "hdf5", "h5"]) {
+            _ if zipped => store.with_extension("").with_extension(""),
+            true => store.with_extension(""),
+            false => store.to_owned(),
+        };
+    };
     let lower = name.to_ascii_lowercase();
     let cut = [".zarr.zip", ".zarr", ".hdf5", ".h5"].iter().find(|s| lower.ends_with(**s)).map_or(name.len(), |s| name.len() - s.len());
     store.with_file_name(&name[..cut])
@@ -650,6 +668,12 @@ fn store_stem(store: &Path) -> PathBuf {
 /// The URL a `-src` names, when it names one.
 fn remote_url(path: &Path) -> Option<&str> {
     path.to_str().filter(|p| beakgraph::remote::is_url(p))
+}
+
+/// A store's path or URL for a message: a URL without its user and password.
+fn shown(store: &Path) -> String {
+    let url = remote_url(store).and_then(beakgraph::remote::http::Url::parse);
+    url.map_or_else(|| store.display().to_string(), |url| url.as_string())
 }
 
 fn run_export(options: &Options, format: &str) -> u8 {
@@ -701,7 +725,7 @@ fn run_export(options: &Options, format: &str) -> u8 {
             }
             if out.is_file() {
                 // A dump of before, or the source the store was made of: said while it is still there.
-                eprintln!("Warning: {} exists and is replaced by the export of {}", out.display(), store.display());
+                eprintln!("Warning: {} exists and is replaced by the export of {}", out.display(), shown(store));
             }
             // A store read over HTTP resolves against its URL unless -base says otherwise.
             let base = options.base.as_deref().or(bg.base());
@@ -727,16 +751,16 @@ fn run_export(options: &Options, format: &str) -> u8 {
             if exported.relative_iris {
                 eprintln!(
                     "Warning: {} holds document-relative IRIs; without -base they are written as stored and will resolve against the exported file's own location",
-                    store.display()
+                    shown(store)
                 );
             }
             Ok(out)
         })();
         match result {
-            Ok(out) => eprintln!("Exported {} -> {}", store.display(), out.display()),
+            Ok(out) => eprintln!("Exported {} -> {}", shown(store), out.display()),
             Err(e) => {
                 failed += 1;
-                eprintln!("Failed to export {}: {e}", store.display());
+                eprintln!("Failed to export {}: {e}", shown(store));
             }
         }
     }
@@ -772,7 +796,6 @@ fn container_of_name(dest: &Path) -> Option<Container> {
     }
 }
 
-/// Every RDF source under `root`, in path order, with its path relative to `root`.
 /// The reference's end-of-run counters (`FileCounter`), printed with `-status`.
 #[derive(Default)]
 struct Tally {
@@ -861,10 +884,19 @@ fn find_sources(root: &Path, tally: &mut Tally) -> std::io::Result<Vec<PathBuf>>
 
 /// A source's name without its last extension, as the reference names the
 /// store it makes of it: `a.ttl` is `a`, and `a.ttl.gz` is `a.ttl`.
-fn source_stem(source: &Path) -> String {
-    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let cut = name.rfind('.').unwrap_or(name.len());
-    name[..cut].to_owned()
+fn source_stem(source: &Path) -> &OsStr {
+    match source.file_name().and_then(OsStr::to_str) {
+        Some(name) => name[..name.rfind('.').unwrap_or(name.len())].as_ref(),
+        // One that is not Unicode text keeps its bytes.
+        None => source.file_stem().unwrap_or_default(),
+    }
+}
+
+/// The name of the store in the container `named` made of `source`.
+fn store_name(source: &Path, named: Container) -> OsString {
+    let mut name = source_stem(source).to_owned();
+    name.push(named.suffix());
+    name
 }
 
 fn exists_as_store(dest: &Path) -> bool {
@@ -1008,7 +1040,7 @@ fn run_convert(options: &Options) -> u8 {
     let mut tally = if src.is_file() { Tally::of_file(src) } else { Tally::default() };
     let jobs: Vec<(PathBuf, PathBuf, Container)> = if src.is_file() {
         if dest.is_dir() && !is_zarr_store(dest) {
-            vec![(src.clone(), dest.join(format!("{}{}", source_stem(src), named.suffix())), named)]
+            vec![(src.clone(), dest.join(store_name(src, named)), named)]
         } else {
             vec![(src.clone(), dest.clone(), container_of_name(dest).unwrap_or(named))]
         }
@@ -1024,7 +1056,7 @@ fn run_convert(options: &Options) -> u8 {
             .into_iter()
             .map(|source| {
                 let relative = source.strip_prefix(src).unwrap_or(&source).to_owned();
-                let target = dest.join(relative).with_file_name(format!("{}{}", source_stem(&source), named.suffix()));
+                let target = dest.join(relative).with_file_name(store_name(&source, named));
                 (source, target, named)
             })
             .collect()
@@ -1108,7 +1140,7 @@ mod tests {
     use super::*;
 
     fn parsed(args: &str) -> Result<Options, String> {
-        parse(&args.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        parse(&args.split_whitespace().map(OsString::from).collect::<Vec<_>>())
     }
 
     #[test]

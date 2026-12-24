@@ -919,11 +919,11 @@ impl Dataset<'_> {
         if d.has_sequence_index() {
             for step in &pattern.steps[prefix..] {
                 let holding = match step {
-                    Step::Constant(Node::Object(id)) => d.sequences_holding_raw(*id).unwrap_or_default(),
+                    Step::Constant(Node::Object(id)) => d.sequences_holding_raw(*id)?.unwrap_or_default(),
                     // A term the dictionary lacks: only a held sequence can hold it.
                     Step::Constant(_) if held_only => Vec::new(),
                     Step::Constant(_) => return Ok(Vec::new()),
-                    Step::Undef => d.sequences_holding_raw(0).unwrap_or_default(),
+                    Step::Undef => d.sequences_holding_raw(0)?.unwrap_or_default(),
                     _ => continue,
                 };
                 if best.as_ref().is_none_or(|b| holding.len() < b.len()) {

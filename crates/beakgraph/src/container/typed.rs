@@ -396,10 +396,13 @@ impl TypedArray {
             return Ok(decoded);
         }
         let Storage::Chunks { rows, chunks, codec } = &self.storage else { unreachable!("a chunked array") };
-        let elements = (rows * self.row_elements()) as usize;
-        let bytes = elements * self.ty.bytes() as usize;
         let what = &self.path;
-        let decoded = match chunks.get(c).ok_or_else(|| Error::format(format!("'{what}' has no chunk {c}")))? {
+        let stored = chunks.get(c).ok_or_else(|| Error::format(format!("'{what}' has no chunk {c}")))?;
+        // One that is stored is whole, reaching past the array's end; of one that is not, the array's rows.
+        let held = if stored.is_some() { *rows } else { (*rows).min(self.rows_len() - c as u64 * rows) };
+        let elements = (held * self.row_elements()) as usize;
+        let bytes = elements * self.ty.bytes() as usize;
+        let decoded = match stored {
             None if self.ty == ElementType::Str => Decoded::Strings(vec![String::new(); elements]),
             None => Decoded::Bytes(vec![0; bytes]),
             Some(stored) => {

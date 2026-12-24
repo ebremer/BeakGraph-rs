@@ -17,7 +17,10 @@
 //! and sent with every range as `If-Range`, so that an object replaced
 //! while it is read is an error, not two versions mixed. Redirects are
 //! followed when an object is first asked for, and its later ranges go
-//! where they led.
+//! where they led, until that place redirects them or refuses them (403,
+//! 404: a signed URL that has expired), when the way is asked again. None is
+//! followed from `https:` to `http:`. The user and password a URL gives are
+//! sent to its own server only, and are in no message.
 //!
 //! The readers take values out of a dataset without a `Result`, so a block
 //! that cannot be read after every attempt unwinds, carrying the error
@@ -257,9 +260,23 @@ pub struct RemoteFile {
 struct State {
     target: Url,
     validator: Option<String>,
+    /// Whether `validator` is of an answer to `HEAD`, not of one to a read.
+    of_head: bool,
     seen: bool,
     absent: bool,
     last_miss: Option<u64>,
+}
+
+impl State {
+    /// The target redirects: the next request follows. What `HEAD` was
+    /// answered is not of where that leads, whose server may have another
+    /// name for the same version.
+    fn sent_on(&mut self) {
+        self.seen = false;
+        if std::mem::take(&mut self.of_head) {
+            self.validator = None;
+        }
+    }
 }
 
 fn io_error(msg: impl Into<String>) -> Error {
@@ -326,7 +343,7 @@ impl RemoteFile {
                     let target = probe.url.clone();
                     let _ = probe.body(0);
                     if let Some(size) = size {
-                        return Ok(Self::with(session, parsed, display, size, target, validator, true, false));
+                        return Ok(Self::with(session, parsed, display, size, target, validator, true, true, false));
                     }
                     return Self::open_by_range(session, parsed, display);
                 }
@@ -354,17 +371,15 @@ impl RemoteFile {
         };
         let (target, validator) = (r.url.clone(), validator_of(&r));
         let _ = r.body(1);
-        Ok(Self::with(session, url, display, size, target, validator, true, false))
+        Ok(Self::with(session, url, display, size, target, validator, false, true, false))
     }
 
     /// The object at `url` of `size` bytes, asked nothing until it is read
     /// (a Zarr chunk, whose length the array's metadata says). When
     /// `absent_is_zero`, an object the server does not have reads as zeros.
-    pub fn sized(session: &Session, url: &str, size: u64, absent_is_zero: bool) -> Result<Arc<RemoteFile>> {
-        let parsed = Url::parse(url).ok_or_else(|| Error::invalid(format!("not an http(s) URL: {url}")))?;
-        let display = parsed.without_query();
-        let target = parsed.clone();
-        Ok(Self::with(session, parsed, display, size, target, None, false, absent_is_zero))
+    pub fn sized(session: &Session, url: Url, size: u64, absent_is_zero: bool) -> Arc<RemoteFile> {
+        let (display, target) = (url.without_query(), url.clone());
+        Self::with(session, url, display, size, target, None, false, false, absent_is_zero)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -375,6 +390,7 @@ impl RemoteFile {
         size: u64,
         target: Url,
         validator: Option<String>,
+        of_head: bool,
         seen: bool,
         absent_is_zero: bool,
     ) -> Arc<RemoteFile> {
@@ -387,7 +403,7 @@ impl RemoteFile {
             display,
             size,
             absent_is_zero,
-            state: Mutex::new(State { target, validator, seen, absent: false, last_miss: None }),
+            state: Mutex::new(State { target, validator, of_head, seen, absent: false, last_miss: None }),
         })
     }
 
@@ -400,7 +416,7 @@ impl RemoteFile {
         }
         // Never asked: every read goes through `blocks`.
         let url = Url::parse("http://localhost/").ok_or_else(|| Error::invalid("not a URL"))?;
-        let file = Self::with(&Session::new(), url.clone(), name.to_owned(), size, url, None, true, false);
+        let file = Self::with(&Session::new(), url.clone(), name.to_owned(), size, url, None, false, true, false);
         let mut file = Arc::into_inner(file).expect("made just now");
         file.blocks = Some(blocks);
         file.block_size = block_size;
@@ -496,6 +512,7 @@ impl RemoteFile {
             if let Some(v) = &state.validator {
                 headers.push(("If-Range", v.clone()));
             }
+            // Once it is known where the object is, a redirect is news ([`State::sent_on`]).
             let follow = !state.seen;
             let response = match self.session.client.send("GET", &state.target, &headers, follow) {
                 Ok(r) => r,
@@ -547,6 +564,7 @@ impl RemoteFile {
                             if first {
                                 state.seen = true;
                                 state.validator = validator;
+                                state.of_head = false;
                                 state.target = target;
                             }
                             return Ok(body);
@@ -578,6 +596,12 @@ impl RemoteFile {
                         self.display,
                         end - 1
                     )));
+                }
+                // It answered `HEAD` itself and sends those who read elsewhere, or has moved it since.
+                s @ (301 | 302 | 303 | 307 | 308) if state.seen => {
+                    state.sent_on();
+                    wait = Some(Duration::ZERO);
+                    last = format!("HTTP {s}");
                 }
                 404 if !state.seen && self.absent_is_zero => {
                     state.absent = true;
@@ -667,7 +691,7 @@ fn encode_segment(segment: &str) -> String {
 /// A Zarr directory store over HTTP: its keys are URLs below the store's.
 pub struct RemoteKeys {
     session: Session,
-    base: String,
+    base: Url,
     display: String,
 }
 
@@ -685,20 +709,21 @@ impl RemoteKeys {
         }
         let mut base = parsed.clone();
         base.target = path.trim_end_matches('/').to_owned();
-        Ok(RemoteKeys { session: session.clone(), base: base.as_string(), display: parsed.without_query() })
+        Ok(RemoteKeys { session: session.clone(), base, display: parsed.without_query() })
     }
 
-    fn key_url(&self, key: &str) -> String {
+    fn key_url(&self, key: &str) -> Url {
         let encoded: Vec<String> = key.split('/').map(encode_segment).collect();
-        format!("{}/{}", self.base, encoded.join("/"))
+        let mut url = self.base.clone();
+        url.target = format!("{}/{}", self.base.target, encoded.join("/"));
+        url
     }
 }
 
 impl RemoteKeys {
     /// The value of `key`, read whole; `None` when the server has none.
     fn fetch(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let url = self.key_url(key);
-        let parsed = Url::parse(&url).ok_or_else(|| Error::invalid(format!("not an http(s) URL: {url}")))?;
+        let parsed = self.key_url(key);
         let mut last = String::new();
         for attempt in 1..=MAX_ATTEMPTS {
             if attempt > 1 {
@@ -724,7 +749,7 @@ impl RemoteKeys {
     /// is used, without asking first; zeros where the server has none, when
     /// `fill_is_zero`.
     pub(crate) fn get_chunk(&self, key: &str, len: u64, fill_is_zero: bool) -> Result<Data> {
-        let file = RemoteFile::sized(&self.session, &self.key_url(key), len, fill_is_zero)?;
+        let file = RemoteFile::sized(&self.session, self.key_url(key), len, fill_is_zero);
         Ok(Data::remote(file))
     }
 }

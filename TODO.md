@@ -1681,10 +1681,16 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       as the reference did until its `f26edcf` two days later. With the three classes of that commit put in a
       copy of the jar it passes. A new jar is of a reference on stock Jena 6.4.0: every recorded answer is to be
       asked of it again. Found 2026-12-24
-- [ ] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
+- [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
-      scanning; the time limit starts after the store is opened and the query parsed
+      scanning; the time limit starts after the store is opened and the query parsed. 2026-12-24: it took a
+      whole processor; it waits 100 ms, and a connection is one file, not two. Page 3,689,348,814,741,910,325
+      had an item in a release build; it is 404. Dropping an `Endpoint` ends the scans. The limit counts from
+      the request; opening and parsing are not cut short, but what follows them past the limit is 503
+- [ ] A directory's file whose name is not UTF-8 is listed, as `a%EF%BF%BD.txt` for the bytes `a\xff.txt`, and
+      is 404 by that name and by `a%FF.txt` (`endpoint/meta.rs:295`, `to_string_lossy`). List it by its bytes
+      and find it by them, or leave it out. Found 2026-12-24, by hand
 
 **Damaged or hostile files**
 
@@ -1708,7 +1714,7 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       (`io.rs:301`, index out of bounds; seen with two chunks of 8 bytes and `16..16`). A sound store
       does not ask for it; a damaged one can (`bits/fcd.rs`, a block said to start at the buffer's end).
       2026-12-24: nothing is read for an empty range
-- [ ] By the code, in a store that is damaged or made to harm:
+- [x] By the code, in a store that is damaged or made to harm:
       - an unstored chunk of a typed array in HDF5 is made whole, however many rows it declares
         (`container/typed.rs`, `chunk`)
       - sequences that each hold the one before twice are written out in full, 2^40 elements from 40
@@ -1719,40 +1725,53 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
         at its dimensions, so it panics where it is to say FAIL
       - a count near 2^63 overflows `blocks * DIR_ENTRY` (`bits/blocked.rs`)
 
+      2026-12-24: each is an error, and `-verify` says FAIL (`tests/damaged.rs`). A chunk not stored is made
+      as long as the rows it has, and all of them are no longer than the file, or 1 GiB; Zarr's typed arrays
+      are held to the same. A term holds no more elements than the store has, and 2^22 more for what repeats
+
 **The library and remote stores**
 
 - [x] The cache of terms counts every sequence and triple term as 512 bytes (`dict.rs`, `term_weight`), so it
       keeps some 350,000 of them whatever they hold: vectors of 1,536 doubles would fill memory (by the
       code). Weigh a sequence by its elements. 2026-12-23: it is, since a limit on a query's memory
       leaves the caches out
-- [ ] A server that redirects `GET` and answers `HEAD` itself is not read (`remote/mod.rs:480`, `follow`
-      false once `HEAD` was answered): "HTTP 302 reading bytes"
-- [ ] A server that sends an interim response first is not read (`remote/http.rs`): `103 Early Hints` fails
-      with "HTTP 103 asking its size". Pass over every 1xx
-- [ ] A failed remote read panics where an error is promised: from `BeakGraph::graphs`,
+- [x] A server that redirects `GET` and answers `HEAD` itself is not read (`remote/mod.rs:480`, `follow`
+      false once `HEAD` was answered): "HTTP 302 reading bytes". 2026-12-24: it is, and the version pinned is
+      then that of the place the reads go to; one that has moved the store since is followed too
+- [x] A server that sends an interim response first is not read (`remote/http.rs`): `103 Early Hints` fails
+      with "HTTP 103 asking its size". Pass over every 1xx. 2026-12-24: up to 16 before one answer, but for
+      101, which is no interim one
+- [x] A failed remote read panics where an error is promised: from `BeakGraph::graphs`,
       `Dictionary::entity`, `predicate` and `object`, which are not within `remote::caught`, and from a job
       of `par::run_all`, whose scope loses what the thread unwound with (by the code; eight failures in
       split counts all came back as errors). 2026-12-23: a job's failure is now that of the thread that
-      waits for it; the four others are as they were
-- [ ] Remote reads, by the code: the second try may take another kept connection the server has closed
+      waits for it; the four others are as they were. 2026-12-24: those give the error too
+- [x] Remote reads, by the code: the second try may take another kept connection the server has closed
       (`Client::once`; a new one was meant); a redirect from `https` to `http` is followed without a word; a
       user and password in a URL are dropped without a word; a response's lines are not limited in
-      number, and one past 64 KiB is cut, its rest read as the next
-- [ ] On a Windows disk under WSL a finished Zarr directory is now and then not moved to its place,
+      number, and one past 64 KiB is cut, its rest read as the next. 2026-12-24: the second try is on a new
+      connection; the redirect is refused with an error (for a store: a JSON-LD context is fetched as the
+      reference does); the user and password go to the URL's own server as `Authorization: Basic`, not where
+      it redirects to, and are in no message; a head is up to 256 KiB, a line of it 64, past which it is an
+      error
+- [x] On a Windows disk under WSL a finished Zarr directory is now and then not moved to its place,
       "Permission denied": no directory is renamed there while a file in it is open, and another program,
       it seems, reads what was just written. The store is kept beside, as the error says. Try again for some
       seconds (`container/zarr/writer.rs`, `replace_directory`). Found 2026-12-24, once each in `disk_engine`
-      and `parallel` with every other suite running
+      and `parallel` with every other suite running. 2026-12-24: tried again for 5 s, the old store put back
+      meanwhile; so is the move of a finished file, which Windows refuses for the same reason
 
 **The command line and the checks**
 
-- [ ] An argument that is not UTF-8 panics (`main.rs:308`, `std::env::args`; exit 101): a file name on Linux
-      need not be. `args_os`, the paths kept as they are
-- [ ] `cargo ci readers` runs `target/debug/beakgraph` wherever the build went (`xtask/src/main.rs:306`):
+- [x] An argument that is not UTF-8 panics (`main.rs:308`, `std::env::args`; exit 101): a file name on Linux
+      need not be. `args_os`, the paths kept as they are. 2026-12-24: they are, and so are the names of the
+      stores and exports made of such files: two that differ only there were written to one store. An
+      option's value that is to be text and is not is an error, exit 1
+- [x] `cargo ci readers` runs `target/debug/beakgraph` wherever the build went (`xtask/src/main.rs:306`):
       with `CARGO_TARGET_DIR` set, as `cargo ci --linux` sets it, that is another binary or none (by the
-      code)
-- [ ] The doc comments of `store_stem` and `find_sources` (`beakgraph-cli/src/main.rs`) stand above
-      `run_query` and `Tally`
+      code). 2026-12-24: cargo is asked where it put it
+- [x] The doc comments of `store_stem` and `find_sources` (`beakgraph-cli/src/main.rs`) stand above
+      `run_query` and `Tally`. 2026-12-24: moved
 
 ---
 

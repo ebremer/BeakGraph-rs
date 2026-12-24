@@ -43,11 +43,12 @@ impl Blocked {
         }
         let shift = block_entries.trailing_zeros();
         let blocks = len.div_ceil(block_entries);
-        if dir.len() != blocks * DIR_ENTRY {
+        // A count from a damaged store may be more than any directory has.
+        let needed = blocks.saturating_mul(DIR_ENTRY);
+        if dir.len() != needed {
             return Err(Error::format(format!(
-                "'{what}_blocks' holds {} bytes; {blocks} blocks of {block_entries} entries need {} (SPECIFICATIONS.md §5.1a)",
-                dir.len(),
-                blocks * DIR_ENTRY
+                "'{what}_blocks' holds {} bytes; {blocks} blocks of {block_entries} entries need {needed} (SPECIFICATIONS.md §5.1a)",
+                dir.len()
             )));
         }
         let dir = dir.bytes(0..dir.len())?;
@@ -397,6 +398,14 @@ impl IdSeq {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_count_no_directory_has_blocks_for_is_an_error() {
+        for (len, entries) in [(u64::MAX, 1), (u64::MAX, 2), (1 << 62, 1)] {
+            let e = Blocked::new(Data::empty(), &Data::empty(), len, entries, None, "x").unwrap_err();
+            assert!(e.to_string().contains("'x_blocks' holds 0 bytes"), "{e}");
+        }
+    }
 
     #[test]
     fn block_size_is_a_function_of_the_length() {

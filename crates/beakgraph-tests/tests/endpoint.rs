@@ -444,6 +444,50 @@ fn a_long_chain_of_blank_nodes_is_written_and_the_server_lives() {
     endpoint.stop();
 }
 
+/// The time limit is the request's: what opening the store and reading the
+/// query take is of it.
+#[test]
+fn the_time_limit_counts_from_the_request() {
+    let dir = scratch("counts-from");
+    std::fs::copy(testdata("sparql/sq.h5"), dir.join("sq.h5")).unwrap();
+    for (served, asked) in [(dir.join("sq.h5"), "/rdf"), (dir.clone(), "/sq.h5"), (dir.clone(), "/rdf")] {
+        let mut c = config(&served);
+        // Past when the store is open, whatever the machine.
+        c.timeout = Duration::from_nanos(1);
+        let (endpoint, port) = start(c);
+        for _ in 0..5 {
+            let a = get(port, &format!("{asked}?query={}", q("ASK {}")), "application/json");
+            assert!(a.status == 503 && a.text().contains("Query timed out"), "{asked}: {}: {}", a.status, a.text());
+        }
+        endpoint.stop();
+    }
+}
+
+/// An endpoint that is dropped, not stopped, scans its directory no more.
+#[test]
+fn a_dropped_endpoint_leaves_its_directory_alone() {
+    let dir = scratch("dropped");
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    let cached = || std::fs::read(dir.join("beakgraph.ttl.gz")).unwrap();
+    let mut c = config(&dir);
+    c.refresh = Duration::from_millis(200);
+    let (endpoint, _) = start(c);
+    let before = cached();
+    // It scans while it runs.
+    std::fs::write(dir.join("b.txt"), "b").unwrap();
+    let asked = std::time::Instant::now();
+    while cached() == before {
+        assert!(asked.elapsed() < Duration::from_secs(20), "no scan");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(endpoint);
+    std::thread::sleep(Duration::from_millis(500));
+    let before = cached();
+    std::fs::write(dir.join("c.txt"), "c").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(cached() == before, "scanned after it was dropped");
+}
+
 /// A limit on memory that nothing counts is an error, not a limit that is none.
 #[test]
 fn a_memory_limit_without_an_allocator_that_counts_is_refused() {
@@ -563,6 +607,10 @@ fn a_directory_is_linked_web_storage() {
     assert!(a.headers("Link").contains(&&*format!("<{base}?page=2>; rel=\"next\"")));
     assert_eq!(get(port, "/?page=2", "application/json").json()["items"][0]["id"], format!("{base}readme.txt"));
     assert_eq!(get(port, "/?page=3", "application/json").status, 404);
+    // Pages whose first item's number is past 2^64: the second is 4 there, an item there is.
+    for page in [i64::MAX as u64, (1 << 62) + 1, 3_689_348_814_741_910_325] {
+        assert_eq!(get(port, &format!("/?page={page}"), "application/json").status, 404, "{page}");
+    }
     // Revalidated, not sent again.
     let etag = a.header("ETag").unwrap().to_owned();
     assert_eq!(request(port, "GET", "/", &[("Accept", "application/lws+json"), ("If-None-Match", &etag)], b"").status, 304);

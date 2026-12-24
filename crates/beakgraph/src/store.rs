@@ -113,11 +113,12 @@ impl BeakGraph {
         let path = path.as_ref();
         crate::remote::caught(|| {
             let store = Store::open(path)?;
-            let mut bg = Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &path.display().to_string()))?;
-            if let Some(url) = path.to_str().filter(|p| crate::remote::is_url(p))
-                && let Some(parsed) = crate::remote::http::Url::parse(url)
-            {
-                bg.set_base(Some(&parsed.without_query()))?;
+            let url = path.to_str().filter(|p| crate::remote::is_url(p)).and_then(crate::remote::http::Url::parse);
+            let url = url.map(|url| url.without_query());
+            let named = || url.clone().unwrap_or_else(|| path.display().to_string());
+            let mut bg = Self::from_group(store.store_group()?, store.container()).map_err(|e| annotate(e, &named()))?;
+            if let Some(url) = &url {
+                bg.set_base(Some(url))?;
             }
             Ok(bg)
         })

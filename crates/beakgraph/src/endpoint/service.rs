@@ -390,8 +390,8 @@ pub struct Watchdog {
 }
 
 impl Watchdog {
-    /// The limits `state` has, from now on.
-    pub fn start(state: &State) -> Watchdog {
+    /// The limits `state` has, for what began at `started`.
+    pub fn start(state: &State, started: Instant) -> Watchdog {
         let (limit, memory) = (state.timeout, state.memory);
         let mut cancel = Cancellation::new();
         if memory > 0 {
@@ -399,14 +399,19 @@ impl Watchdog {
         }
         let (tx, rx) = mpsc::channel::<()>();
         if !limit.is_zero() {
-            let switch = cancel.clone();
-            let _ = std::thread::Builder::new().name("query-timeout".into()).spawn(move || {
-                if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(limit) {
-                    switch.cancel();
-                }
-            });
+            let left = limit.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                cancel.cancel();
+            } else {
+                let switch = cancel.clone();
+                let _ = std::thread::Builder::new().name("query-timeout".into()).spawn(move || {
+                    if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(left) {
+                        switch.cancel();
+                    }
+                });
+            }
         }
-        Watchdog { cancel, done: Some(tx), started: Instant::now(), limit, memory }
+        Watchdog { cancel, done: Some(tx), started, limit, memory }
     }
 
     /// Runs `f`, no query but work on its answer, within the limits.
@@ -471,6 +476,8 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     let Some(text) = extract_query(req).filter(|q| !q.trim().is_empty()) else {
         return ex.send(send_error(req, 400, "No SPARQL query provided"));
     };
+    // The time to open the store and to read the query counts too.
+    let started = Instant::now();
     let (bg, store_id) = match state.stores.get(path, base) {
         Ok(found) => found,
         Err(e) => {
@@ -496,7 +503,10 @@ fn query_store_inner(state: &State, req: &Request, ex: &mut Extra<'_, '_, '_>, p
     let mut headers = ex.extra.to_vec();
     headers.push((CACHE_HEADER.to_owned(), cached.to_owned()));
     headers.push(("Content-Type".to_owned(), content_type(format).to_owned()));
-    let watchdog = Watchdog::start(state);
+    let watchdog = Watchdog::start(state, started);
+    if let Some(stopped) = watchdog.stopped(req) {
+        return ex.send(stopped.header(CACHE_HEADER, cached));
+    }
     let options = QueryOptions { default_graphs, named_graphs, cancellation: Some(watchdog.cancel.clone()), ..Default::default() };
     // Within the call, so that an answer split among workers is written as their rows come.
     bg.evaluate_then(&query, &options, Some(results_format(format)), |results| {
@@ -793,12 +803,16 @@ pub fn query_metadata(state: &State, req: &Request, ex: &mut Exchange<'_>) -> io
         }
         return ex.send(send_error(req, 400, "No SPARQL query provided"));
     };
+    let started = Instant::now();
     let query = match crate::sparql::parse_plain(&text, STACK) {
         Ok(q) => q,
         Err(e) => return ex.send(send_error(req, 400, &format!("Parse error: {e}"))),
     };
     let (format, content_type) = metadata_format(&query, req);
-    let watchdog = Watchdog::start(state);
+    let watchdog = Watchdog::start(state, started);
+    if let Some(stopped) = watchdog.stopped(req) {
+        return ex.send(stopped);
+    }
     crate::sparql::plain::evaluate(&dataset.dataset, query, &watchdog.cancel, |results| {
         let results = match results {
             Ok(r) => r,

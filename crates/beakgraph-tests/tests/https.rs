@@ -29,7 +29,7 @@ struct File {
 }
 
 /// A TLS server on a port of its own: GET and HEAD, ranges, an entity tag,
-/// connections kept; a path `/to/x` redirects to `/x`.
+/// connections kept; a path `/to/x` redirects to `/x`, and `/plain/x` to `/x` over `http:`.
 fn serve(files: Vec<File>) -> u16 {
     let certs = CertificateDer::pem_file_iter(testdata("tls/server.pem")).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
     let key = PrivateKeyDer::from_pem_file(testdata("tls/server.key")).unwrap();
@@ -69,6 +69,11 @@ fn serve(files: Vec<File>) -> u16 {
                     let out = reader.get_mut();
                     if let Some(target) = path.strip_prefix("/to") {
                         let _ = write!(out, "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\n\r\n");
+                        let _ = out.flush();
+                        continue;
+                    }
+                    if let Some(target) = path.strip_prefix("/plain") {
+                        let _ = write!(out, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}{target}\r\nContent-Length: 0\r\n\r\n");
                         let _ = out.flush();
                         continue;
                     }
@@ -140,6 +145,11 @@ fn stores_and_contexts_over_https() {
     assert!(!a.is_empty());
     assert_eq!(a, b);
     assert_eq!(remote.count(None, None, None, None).unwrap(), local.count(None, None, None, None).unwrap());
+
+    // Through a redirect too, but for one that would read on in the clear.
+    assert_eq!(BeakGraph::open(format!("https://127.0.0.1:{port}/to/quads.h5")).unwrap().num_quads(), local.num_quads());
+    let refused = BeakGraph::open(format!("https://127.0.0.1:{port}/plain/quads.h5")).map(|_| ()).expect_err("read over http").to_string();
+    assert!(refused.contains("none is followed from https to http"), "{refused}");
 
     // A remote context: refused unless allowed; then fetched, through a redirect and a Link too.
     let statements = |reference: &str| {

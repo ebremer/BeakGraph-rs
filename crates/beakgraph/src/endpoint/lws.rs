@@ -779,12 +779,12 @@ fn container_get(
     let mut paginated = total > PAGE_SIZE;
     if let Some(asked) = req.param("page") {
         match asked.trim().parse::<i64>() {
-            Ok(p) if p >= 1 => page = p as usize,
+            Ok(p) if p >= 1 => page = usize::try_from(p).unwrap_or(usize::MAX),
             Ok(_) => return ex.send(with_headers(problem(req, 400, Some("'page' must be >= 1")), &headers)),
             Err(_) => return ex.send(with_headers(problem(req, 400, Some(&format!("Invalid 'page' parameter: {asked}"))), &headers)),
         }
         paginated = true;
-        let start = (page as u64 - 1) * PAGE_SIZE as u64;
+        let start = (page as u64 - 1).saturating_mul(PAGE_SIZE as u64);
         if (start >= total as u64 && total > 0) || (total == 0 && page > 1) {
             return ex.send(with_headers(problem(req, 404, Some(&format!("The container has no page {page}"))), &headers));
         }

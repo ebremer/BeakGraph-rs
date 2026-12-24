@@ -16,11 +16,15 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const IO_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_HEAD: usize = 64 * 1024;
+/// The most bytes of a line of a head, and of a whole head.
+const MAX_LINE: usize = 64 * 1024;
+const MAX_HEAD: usize = 4 * MAX_LINE;
+/// The most interim responses (1xx) before the one asked for.
+const MAX_INTERIM: usize = 16;
 const MAX_REDIRECTS: usize = 5;
 
 /// An `http:` URL, taken apart.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Url {
     /// `http` or `https`.
     pub scheme: String,
@@ -30,6 +34,48 @@ pub struct Url {
     pub port: u16,
     /// The path and query, `/` when empty.
     pub target: String,
+    /// The user and password it gives, `user:password`: sent to its server
+    /// as `Authorization: Basic`, and in no message.
+    pub credentials: Option<String>,
+}
+
+impl std::fmt::Debug for Url {
+    /// Without the user and password, as every message has it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Url({})", self.as_string())
+    }
+}
+
+/// `text` with its percent-encoded bytes as they are.
+fn decoded(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let digit = |i: usize| bytes.get(i).and_then(|&b| char::from(b).to_digit(16));
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(high), Some(low)) = (digit(i + 1), digit(i + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let n = (0..3).fold(0u32, |n, i| n << 8 | u32::from(three.get(i).copied().unwrap_or(0)));
+        for i in 0..4 {
+            out.push(if i <= three.len() { char::from(DIGITS[(n >> (18 - 6 * i)) as usize & 63]) } else { '=' });
+        }
+    }
+    out
 }
 
 impl Url {
@@ -44,7 +90,7 @@ impl Url {
         };
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
         let authority = &rest[..end];
-        let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let (credentials, authority) = authority.rsplit_once('@').map_or((None, authority), |(c, h)| (Some(c.to_owned()), h));
         let mut target = rest[end..].split('#').next().unwrap_or("").to_owned();
         if !target.starts_with('/') {
             target.insert(0, '/');
@@ -66,10 +112,10 @@ impl Url {
         if host.is_empty() {
             return None;
         }
-        Some(Url { scheme, host, port, target })
+        Some(Url { scheme, host, port, target, credentials: credentials.filter(|c| !c.is_empty()) })
     }
 
-    /// The URL written out.
+    /// The URL written out, but for its user and password.
     pub fn as_string(&self) -> String {
         let default = if self.scheme == "https" { 443 } else { 80 };
         let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
@@ -89,14 +135,23 @@ impl Url {
         u.as_string()
     }
 
-    /// `location` resolved against this URL.
+    /// `location` resolved against this URL, whose user and password are for its own server alone.
     pub fn join(&self, location: &str) -> Option<Url> {
-        if location.contains("://") {
-            return Url::parse(location);
+        let absolute = |url: &str| {
+            let mut u = Url::parse(url)?;
+            if u.credentials.is_none() && (&u.scheme, &u.host, u.port) == (&self.scheme, &self.host, self.port) {
+                u.credentials.clone_from(&self.credentials);
+            }
+            Some(u)
+        };
+        // One in a query, `/login?to=http://...`, makes no URL of it.
+        let path = location.split(['?', '#']).next().unwrap_or("");
+        if path.contains("://") {
+            return absolute(location);
         }
         let mut u = self.clone();
         if let Some(rest) = location.strip_prefix("//") {
-            return Url::parse(&format!("{}://{rest}", self.scheme));
+            return absolute(&format!("{}://{rest}", self.scheme));
         }
         if location.starts_with('/') {
             u.target = location.to_owned();
@@ -162,11 +217,12 @@ fn read_body(reader: &mut impl BufRead, status: u16, headers: &[(String, String)
     let mut body = Vec::new();
     if chunked {
         loop {
-            let line = read_line(reader)?;
+            let line = read_line(reader, &mut { MAX_HEAD })?;
             let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "malformed chunk size"))?;
             if size == 0 {
-                while !read_line(reader)?.is_empty() {}
+                let mut left = MAX_HEAD;
+                while !read_line(reader, &mut left)?.is_empty() {}
                 break;
             }
             if size > max.saturating_sub(body.len() as u64) {
@@ -204,20 +260,37 @@ fn read_body(reader: &mut impl BufRead, status: u16, headers: &[(String, String)
 
 /// A response's status line and header fields.
 fn read_head(reader: &mut impl BufRead) -> io::Result<(u16, Vec<(String, String)>)> {
-    let status_line = read_line(reader)?;
-    head_after(reader, &status_line)
+    let status_line = read_line(reader, &mut { MAX_HEAD })?;
+    head_after(reader, status_line)
+}
+
+/// The status and header fields of the response that `status_line` begins,
+/// or of the one after it where that is an interim one: a server may send any
+/// number of 1xx, asked for or not, before the one that answers (RFC 9110 §15.2).
+fn head_after(reader: &mut impl BufRead, status_line: String) -> io::Result<(u16, Vec<(String, String)>)> {
+    let mut status_line = status_line;
+    for _ in 0..=MAX_INTERIM {
+        let head = head_of(reader, &status_line)?;
+        // 101 is no interim one: what follows is not HTTP.
+        if !(100..200).contains(&head.0) || head.0 == 101 {
+            return Ok(head);
+        }
+        status_line = read_line(reader, &mut { MAX_HEAD })?;
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, format!("more than {MAX_INTERIM} interim responses")))
 }
 
 /// The status of `status_line`, and the header fields after it.
-fn head_after(reader: &mut impl BufRead, status_line: &str) -> io::Result<(u16, Vec<(String, String)>)> {
+fn head_of(reader: &mut impl BufRead, status_line: &str) -> io::Result<(u16, Vec<(String, String)>)> {
     let status: u16 = status_line
         .split(' ')
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("not an HTTP response: {status_line}")))?;
     let mut headers = Vec::new();
+    let mut left = MAX_HEAD;
     loop {
-        let line = read_line(reader)?;
+        let line = read_line(reader, &mut left)?;
         if line.is_empty() {
             break;
         }
@@ -355,12 +428,22 @@ pub fn trust(pem: &[u8]) -> io::Result<usize> {
     }
 }
 
-fn read_line(r: &mut impl BufRead) -> io::Result<String> {
+/// A line, of a head of which `left` bytes may still be read.
+fn read_line(r: &mut impl BufRead, left: &mut usize) -> io::Result<String> {
     let mut line = Vec::new();
-    let n = r.by_ref().take(MAX_HEAD as u64).read_until(b'\n', &mut line)?;
-    if n == 0 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection closed"));
+    let most = MAX_LINE.min(*left);
+    let n = r.by_ref().take(most as u64).read_until(b'\n', &mut line)?;
+    if line.last() != Some(&b'\n') {
+        return Err(if n == most {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a response's head has a line of more than {MAX_LINE} bytes, or more than {MAX_HEAD} in all"),
+            )
+        } else {
+            io::Error::new(io::ErrorKind::UnexpectedEof, "the connection closed")
+        });
     }
+    *left -= n;
     while line.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
         line.pop();
     }
@@ -373,9 +456,10 @@ impl Client {
         Client::default()
     }
 
-    fn connect(&self, url: &Url) -> io::Result<Conn> {
+    /// A connection to the server of `url`: one kept, unless it is to be a `new` one.
+    fn connect(&self, url: &Url, new: bool) -> io::Result<Conn> {
         let key = (url.scheme.clone(), url.host.clone(), url.port);
-        if let Some(conn) = self.idle.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key).and_then(Vec::pop) {
+        if !new && let Some(conn) = self.idle.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key).and_then(Vec::pop) {
             return Ok(conn);
         }
         #[cfg(feature = "https")]
@@ -429,7 +513,8 @@ impl Client {
         }
     }
 
-    /// Sends a request and reads the response's head; redirects followed when `follow`.
+    /// Sends a request and reads the response's head; redirects followed when
+    /// `follow`, but none from `https:` to `http:`, which is an error.
     pub fn send(&self, method: &str, url: &Url, headers: &[(&str, String)], follow: bool) -> io::Result<Response<'_>> {
         let mut url = url.clone();
         for _ in 0..=MAX_REDIRECTS {
@@ -439,6 +524,12 @@ impl Client {
                 && redirect
                 && let Some(next) = response.header("Location").and_then(|l| url.join(l.trim()))
             {
+                if url.scheme == "https" && next.scheme != "https" {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        format!("{} redirects to {}: none is followed from https to http", url.without_query(), next.without_query()),
+                    ));
+                }
                 // The redirect's body, if any, is not wanted.
                 let _ = response.body(1 << 20);
                 url = next;
@@ -455,24 +546,25 @@ impl Client {
             url.target,
             url.host_header()
         );
+        if let Some((user, password)) = url.credentials.as_deref().map(|c| c.split_once(':').unwrap_or((c, ""))) {
+            let both = [decoded(user), decoded(password)].join(&b':');
+            request.push_str(&format!("Authorization: Basic {}\r\n", base64(&both)));
+        }
         for (name, value) in headers {
             request.push_str(&format!("{name}: {value}\r\n"));
         }
         request.push_str("\r\n");
         // A kept connection the server has closed fails on first use: then once more on a new one.
         for attempt in 0..2 {
-            let mut conn = self.connect(url)?;
+            let mut conn = self.connect(url, attempt > 0)?;
             let sent = conn.reader.get_mut().write_all(request.as_bytes()).and_then(|()| conn.reader.get_mut().flush());
-            let head = sent.and_then(|()| read_line(&mut conn.reader));
+            let head = sent.and_then(|()| read_line(&mut conn.reader, &mut { MAX_HEAD }));
             let status_line = match head {
                 Ok(l) => l,
-                Err(e) if attempt == 0 => {
-                    let _ = e;
-                    continue;
-                }
-                Err(e) => return Err(e),
+                Err(e) if attempt > 0 || e.kind() == io::ErrorKind::InvalidData => return Err(e),
+                Err(_) => continue,
             };
-            let (status, headers) = head_after(&mut conn.reader, &status_line)?;
+            let (status, headers) = head_after(&mut conn.reader, status_line)?;
             return Ok(Response { status, headers, url: url.clone(), conn: Some(conn), client: self, head: method == "HEAD" });
         }
         unreachable!("the loop returns")
@@ -494,5 +586,48 @@ mod tests {
         assert_eq!(u.join("c.h5").unwrap().as_string(), "http://example.org:8080/a/c.h5");
         assert_eq!(u.join("/z").unwrap().as_string(), "http://example.org:8080/z");
         assert_eq!(u.join("http://o/p").unwrap().as_string(), "http://o/p");
+        assert_eq!(u.join("/z?to=http://o/p").unwrap().as_string(), "http://example.org:8080/z?to=http://o/p");
+    }
+
+    #[test]
+    fn a_user_and_a_password_are_for_their_server_and_in_no_message() {
+        let u = Url::parse("https://us%3Aer:p%40ss:w@h/x").unwrap();
+        assert_eq!((u.host.as_str(), u.credentials.as_deref()), ("h", Some("us%3Aer:p%40ss:w")));
+        assert_eq!((u.as_string().as_str(), u.without_query().as_str()), ("https://h/x", "https://h/x"));
+        assert_eq!(format!("{u:?}"), "Url(https://h/x)");
+        let kept = |to: &str| u.join(to).unwrap().credentials.is_some();
+        assert!(kept("/y") && kept("https://h/y") && kept("//h:443/y"));
+        assert!(!kept("https://o/y") && !kept("http://h/y") && !kept("https://h:444/y"));
+        assert_eq!(Url::parse("http://@h/").unwrap().credentials, None);
+        assert_eq!(decoded("p%40ss%zz%4"), b"p@ss%zz%4");
+        for (text, encoded) in
+            [("", ""), ("a", "YQ=="), ("ab", "YWI="), ("abc", "YWJj"), ("Aladdin:open sesame", "QWxhZGRpbjpvcGVuIHNlc2FtZQ==")]
+        {
+            assert_eq!(base64(text.as_bytes()), encoded);
+        }
+    }
+
+    #[test]
+    fn interim_responses_are_passed_over() {
+        let hints = "HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n";
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        for n in [0, 1, 16] {
+            let (status, headers, body) = parse_response(format!("{}{answer}", hints.repeat(n)).as_bytes(), 9).unwrap();
+            assert_eq!((status, headers.len(), body.as_slice()), (200, 1, &b"ok"[..]));
+        }
+        assert!(parse_response(format!("{}{answer}", hints.repeat(17)).as_bytes(), 9).is_err());
+        assert_eq!(parse_response(b"HTTP/1.1 101 Switching Protocols\r\n\r\nxx", 9).unwrap().0, 101);
+    }
+
+    #[test]
+    fn a_head_has_its_bounds() {
+        let of = |head: &str| parse_response(format!("HTTP/1.1 200 OK\r\n{head}Content-Length: 0\r\n\r\n").as_bytes(), 9);
+        let long = |n: usize| format!("X: {}\r\n", "a".repeat(n - 5));
+        assert_eq!(of(&long(MAX_LINE)).unwrap().1.len(), 2);
+        // Cut there, the rest of it would be read as a header field of its own.
+        assert_eq!(of(&long(MAX_LINE + 1)).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(of(&"X: 1\r\n".repeat(1000)).unwrap().1.len(), 1001);
+        assert_eq!(of(&"X: 1\r\n".repeat(MAX_HEAD / 6)).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(parse_response(b"HTTP/1.1 200 OK\r\nX: 1", 9).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
     }
 }

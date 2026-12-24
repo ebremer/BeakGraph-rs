@@ -19,6 +19,7 @@ use multara_io::ByteOrder;
 
 use crate::container::source::{Bytes, Source};
 use crate::container::typed::{Codec, ElementType, Storage, TypedArray};
+use crate::container::zarr::CHUNK_MAX;
 use crate::container::{Array, Attr, Attrs, Group, STORE_GROUP};
 use crate::io::{Data, Mapped};
 use crate::remote::RemoteFile;
@@ -220,6 +221,10 @@ impl Reader {
                 }
                 let rows = chunk[0];
                 let count = shape[0].div_ceil(rows);
+                let row = chunk[1..].iter().product::<u64>() * size;
+                if rows.checked_mul(row).is_none() {
+                    return Err(Error::format(format!("{}: '{path}' has chunks of more elements than can be", self.source.name)));
+                }
                 // Each chunk stored has its place in an index of the file.
                 if count > self.source.len() {
                     return Err(Error::format(format!(
@@ -228,15 +233,25 @@ impl Reader {
                     )));
                 }
                 let mut data = Vec::with_capacity(count as usize);
+                let mut absent = 0;
                 for c in 0..count {
                     let mut coords = vec![0; shape.len()];
                     coords[0] = c;
                     let chunk = dataset.chunk(&coords).map_err(|e| self.source.error(e))?;
                     data.push(match &chunk {
                         Some(chunk) => Some(self.source.region(chunk.offset, chunk.len, path)?),
-                        None => None,
+                        None => {
+                            absent += rows.min(shape[0] - c * rows) * row;
+                            None
+                        }
                     });
                     chunks.push(chunk);
+                }
+                if absent > self.source.len().max(CHUNK_MAX) {
+                    return Err(Error::format(format!(
+                        "{}: {absent} bytes of '{path}' were never written, more than its file has (damaged file)",
+                        self.source.name
+                    )));
                 }
                 let codec = if dataset.filters().is_empty() { Codec::Raw } else { Codec::Hdf5 };
                 Storage::Chunks { rows, chunks: data, codec }

@@ -18,6 +18,10 @@ use crate::{Error, Result};
 #[doc(hidden)]
 pub const MAX_NESTING: usize = 1000;
 
+/// The elements a term may have more than its store: of sequences it holds more
+/// than once. Forty, each the one before twice, would have 2^40.
+const REPEATED: u64 = 1 << 22;
+
 /// The `datatypes` column's values (SPEC §7.4). The ordinals are on-disk
 /// values: appended to, never reordered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,7 +255,14 @@ impl Section {
                 id_seq(group, "sequenceIndexStarts")?,
                 id_seq(group, "sequenceIndexSequences")?,
             ) {
-                (Some(e), Some(st), Some(q)) => Some([e, st, q]),
+                (Some(e), Some(st), Some(q)) if st.len() == e.len() + 1 => Some([e, st, q]),
+                (Some(e), Some(st), Some(_)) => {
+                    return Err(Error::format(format!(
+                        "'{path}' has an element index of {} elements and {} starts, not one more (SPECIFICATIONS.md §7.6d)",
+                        e.len(),
+                        st.len()
+                    )));
+                }
                 (None, None, None) => None,
                 _ => {
                     return Err(Error::format(format!(
@@ -467,6 +478,12 @@ fn term_bytes(t: &Term) -> u32 {
     u32::try_from(bytes(t)).unwrap_or(u32::MAX)
 }
 
+/// The elements of a sequence and of those in it, however deep; 0 of any other term.
+fn elements_of(t: &Term) -> u64 {
+    let Term::Sequence(elements) = t else { return 0 };
+    elements.len() as u64 + elements.iter().flatten().map(elements_of).sum::<u64>()
+}
+
 /// Which id space an id is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdSpace {
@@ -567,10 +584,11 @@ impl Dictionary {
             }
             let section = self.literals.as_ref().expect("a sequence is a literal");
             let (first, end) = section.sequence_range(id, id - self.first_sequence_id())?;
+            let mut held = end - first;
             let mut elements = Vec::with_capacity((end - first) as usize);
             for at in first..end {
                 let element = self.sequence_element_at_raw(at);
-                elements.push(if element == 0 { None } else { Some(self.extract(IdSpace::Object, element, 1)?) });
+                elements.push(if element == 0 { None } else { Some(self.extract_in(IdSpace::Object, element, 1, &mut held)?) });
             }
             Ok(Some(Term::Sequence(elements)))
         })
@@ -629,17 +647,17 @@ impl Dictionary {
 
     /// The entity with id `id`: a graph name or a subject.
     pub fn entity(&self, id: u64) -> Result<Term> {
-        self.extract_kept(IdSpace::Entity, id)
+        self.term(IdSpace::Entity, id)
     }
 
     /// The predicate with id `id`.
     pub fn predicate(&self, id: u64) -> Result<Term> {
-        self.extract_kept(IdSpace::Predicate, id)
+        self.term(IdSpace::Predicate, id)
     }
 
     /// The object with object-space id `id`.
     pub fn object(&self, id: u64) -> Result<Term> {
-        self.extract_kept(IdSpace::Object, id)
+        self.term(IdSpace::Object, id)
     }
 
     /// [`Dictionary::term`] for a caller already within a remote read's
@@ -650,7 +668,7 @@ impl Dictionary {
 
     /// The term of an id, made once and kept for the next one that asks.
     fn extract_kept(&self, space: IdSpace, id: u64) -> Result<Term> {
-        self.extracted[space_no(space)].get_or_try(&id, term_weight, || self.extract(space, id, 0))
+        self.extracted[space_no(space)].get_or_try(&id, term_weight, || self.extract(space, id))
     }
 
     /// The id of `term` in `space`, or `None` when the store does not hold it:
@@ -914,11 +932,11 @@ impl Dictionary {
     /// The ordinals of the sequences that hold the element id `element` (0, a
     /// slot), ascending, from the element index; `None` without the index.
     pub fn sequences_holding(&self, element: u64) -> Result<Option<Vec<u64>>> {
-        crate::remote::caught(|| Ok(self.sequences_holding_raw(element)))
+        crate::remote::caught(|| self.sequences_holding_raw(element))
     }
 
-    pub(crate) fn sequences_holding_raw(&self, element: u64) -> Option<Vec<u64>> {
-        let [elements, starts, sequences] = self.literals.as_ref()?.sequence_index.as_ref()?;
+    pub(crate) fn sequences_holding_raw(&self, element: u64) -> Result<Option<Vec<u64>>> {
+        let Some([elements, starts, sequences]) = self.literals.as_ref().and_then(|s| s.sequence_index.as_ref()) else { return Ok(None) };
         let (mut low, mut high) = (0, elements.len());
         while low < high {
             let mid = low + (high - low) / 2;
@@ -929,9 +947,17 @@ impl Dictionary {
             }
         }
         if low == elements.len() || elements.get(low) != element {
-            return Some(Vec::new());
+            return Ok(Some(Vec::new()));
         }
-        Some((starts.get(low)..starts.get(low + 1)).map(|i| sequences.get(i)).collect())
+        // There are as many starts as elements and one more ([`Section::open`]).
+        let (first, end) = (starts.get(low), starts.get(low + 1));
+        if first > end || end > sequences.len() {
+            return Err(Error::format(format!(
+                "Corrupt dictionary: the element index has the sequences of {element} at {first}..{end} of {} (SPECIFICATIONS.md §7.6d)",
+                sequences.len()
+            )));
+        }
+        Ok(Some((first..end).map(|i| sequences.get(i)).collect()))
     }
 
     /// The element index's three datasets as they are stored, for `-verify`.
@@ -955,7 +981,7 @@ impl Dictionary {
                 let (mut low, mut high) = (1u64, literals.len() + 1);
                 while low < high {
                     let mid = low + (high - low) / 2;
-                    if after(crate::order::against_number(&self.extract(IdSpace::Object, base + mid, 0)?, bound)) {
+                    if after(crate::order::against_number(&self.extract(IdSpace::Object, base + mid)?, bound)) {
                         high = mid;
                     } else {
                         low = mid + 1;
@@ -1011,7 +1037,30 @@ impl Dictionary {
         Ok((section, local))
     }
 
-    fn extract(&self, space: IdSpace, id: u64, depth: usize) -> Result<Term> {
+    fn extract(&self, space: IdSpace, id: u64) -> Result<Term> {
+        self.extract_in(space, id, 0, &mut 0)
+    }
+
+    /// The most elements a term may have, those of the sequences in it counted
+    /// as often as they are in it: as many as the store has, and [`REPEATED`] more.
+    fn most_elements(&self) -> u64 {
+        let elements = self.literals.as_ref().and_then(|s| s.sequence_elements.as_ref()).map_or(0, IdSeq::len);
+        let packed = self.packed.as_ref().map_or(0, crate::arrays::read::PackedSequences::values);
+        elements.saturating_add(packed).saturating_add(REPEATED)
+    }
+
+    /// Counts `more` elements of the term that `id` is, or is in, into `held`.
+    fn hold(&self, section: &Section, id: u64, more: u64, held: &mut u64) -> Result<()> {
+        *held = held.saturating_add(more);
+        // Few terms have as many as any store allows: the store is asked for its own only then.
+        if *held > REPEATED && *held > self.most_elements() {
+            return Err(section.corrupt(id, format!("a term of more than {} elements, its sequences written out", self.most_elements())));
+        }
+        Ok(())
+    }
+
+    /// The term of `id`, `depth` levels down in one that has `held` elements so far.
+    fn extract_in(&self, space: IdSpace, id: u64, depth: usize, held: &mut u64) -> Result<Term> {
         let (section, id) = self.section(space, id)?;
         if depth > MAX_NESTING {
             return Err(section.corrupt(id, format!("terms nested deeper than {MAX_NESTING} levels (SPECIFICATIONS.md §9.5)")));
@@ -1074,9 +1123,9 @@ impl Dictionary {
                     .filter(|at| at + 2 < store.len())
                     .ok_or_else(|| section.corrupt(id, format!("triple term {offset} is past the {} of 'tripleTerms'", store.len() / 3)))?;
                 Term::triple(
-                    self.extract(IdSpace::Entity, store.get(at), depth + 1)?,
-                    self.extract(IdSpace::Predicate, store.get(at + 1), depth + 1)?,
-                    self.extract(IdSpace::Object, store.get(at + 2), depth + 1)?,
+                    self.extract_in(IdSpace::Entity, store.get(at), depth + 1, held)?,
+                    self.extract_in(IdSpace::Predicate, store.get(at + 1), depth + 1, held)?,
+                    self.extract_in(IdSpace::Object, store.get(at + 2), depth + 1, held)?,
                 )
             }
             DataType::Sequence => {
@@ -1088,16 +1137,20 @@ impl Dictionary {
                         if (!held_only || first == end)
                             && let Some(t) = packed.sequence(offset)?
                         {
+                            if depth > 0 {
+                                self.hold(section, id, elements_of(&t), held)?;
+                            }
                             return Ok(t);
                         }
                     }
                 }
                 let (first, end) = section.sequence_range(id, offset)?;
+                self.hold(section, id, end - first, held)?;
                 let mut elements = Vec::with_capacity((end - first) as usize);
                 for at in first..end {
                     let element = section.sequence_elements.as_ref().expect("a non-empty range was checked against it").get(at);
                     // 0 is an empty slot: real ids start at 1 (SPEC §7.6b).
-                    elements.push(if element == 0 { None } else { Some(self.extract(IdSpace::Object, element, depth + 1)?) });
+                    elements.push(if element == 0 { None } else { Some(self.extract_in(IdSpace::Object, element, depth + 1, held)?) });
                 }
                 Term::Sequence(elements)
             }

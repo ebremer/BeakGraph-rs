@@ -300,11 +300,15 @@ impl Ci {
         if !has {
             return Outcome::Skipped("Python with h5py and zarr is not installed".into());
         }
-        if !self.run(self.cargo(&["build", "--locked", "--offline", "-q", "-p", "beakgraph-cli"])) {
+        let mut build =
+            self.cargo(&["build", "--locked", "--offline", "-q", "-p", "beakgraph-cli", "--message-format", "json-render-diagnostics"]);
+        // Where it went is cargo's to say: `CARGO_TARGET_DIR` and its configuration may name another place.
+        let built = build.stderr(std::process::Stdio::inherit()).output();
+        let Some(binary) = built.ok().filter(|b| b.status.success()).and_then(|b| executable(&String::from_utf8_lossy(&b.stdout))) else {
+            println!("cargo ci: the command line was not built");
             return Outcome::Failed;
-        }
-        let binary = self.root.join("target").join("debug").join(format!("beakgraph{}", env::consts::EXE_SUFFIX));
-        let (testdata, work) = (self.root.join("testdata"), self.root.join("target").join("readers"));
+        };
+        let (testdata, work) = (self.root.join("testdata"), binary.with_file_name("readers"));
         let mut command = self.command(&python, &["-I", "xtask/readers.py"]);
         command.arg(binary).arg(testdata).arg(work);
         if self.run(command) { Outcome::Passed } else { Outcome::Failed }
@@ -375,6 +379,20 @@ impl Ci {
     }
 }
 
+/// The program cargo says it built, in the messages `--message-format json` gives.
+fn executable(messages: &str) -> Option<PathBuf> {
+    let mut path = String::new();
+    let mut chars = messages.lines().rev().find_map(|l| l.split_once("\"executable\":\""))?.1.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(path.into()),
+            // A path holds no character that JSON escapes otherwise, but for control characters.
+            '\\' => path.push(chars.next()?),
+            c => path.push(c),
+        }
+    }
+}
+
 /// How long ago `cargo deny fetch` last fetched the advisory database: the time of its
 /// `FETCH_HEAD`, which is what cargo-deny itself goes by.
 fn advisory_age() -> Option<Duration> {
@@ -386,4 +404,18 @@ fn advisory_age() -> Option<Duration> {
         .filter_map(|entry| std::fs::metadata(entry.ok()?.path().join(".git").join("FETCH_HEAD")).ok()?.modified().ok())
         .max()?;
     SystemTime::now().duration_since(newest).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_cargo_built_is_where_it_says() {
+        let messages = r#"{"reason":"compiler-artifact","target":{"kind":["lib"]},"executable":null,"fresh":true}
+{"reason":"compiler-artifact","target":{"kind":["bin"]},"executable":"C:\\to \"x\"\\debug\\beakgraph.exe","fresh":true}
+{"reason":"build-finished","success":true}"#;
+        assert_eq!(executable(messages), Some(PathBuf::from(r#"C:\to "x"\debug\beakgraph.exe"#)));
+        assert_eq!(executable(messages.lines().next().unwrap()), None);
+    }
 }

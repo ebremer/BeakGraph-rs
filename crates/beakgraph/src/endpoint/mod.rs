@@ -225,7 +225,7 @@ impl State {
         let json_ld = headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("Content-Type") && v.to_ascii_lowercase().contains("ld+json"));
         if status < 300 && json_ld && !body.is_empty() {
             // As much time and memory again as the query had.
-            let watchdog = service::Watchdog::start(self);
+            let watchdog = service::Watchdog::start(self, std::time::Instant::now());
             let framed = watchdog.over(|| crate::rdf::jsonld::frame::frame_user_profile(&body));
             body = match framed {
                 Ok(framed) => framed,
@@ -282,7 +282,16 @@ impl State {
 /// A running endpoint.
 pub struct Endpoint {
     server: Server,
-    refresher: Option<Arc<Refresher>>,
+    refreshing: Option<Refreshing>,
+}
+
+/// A directory's periodic scan, which ends with this.
+struct Refreshing(Arc<Refresher>);
+
+impl Drop for Refreshing {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl Endpoint {
@@ -301,14 +310,14 @@ impl Endpoint {
             ));
         }
         let directory = path.is_dir() && !meta::is_zarr_store_dir(&path);
-        let (mode, refresher) = if directory {
+        let (mode, refreshing) = if directory {
             let model = meta::load_or_generate(&path);
             let refresher = Refresher::new(&path, model);
             if refresher.refresh_if_changed() {
                 eprintln!("Cached LWS metadata was out of date with {}; regenerated", path.display());
             }
             refresher.start(config.refresh);
-            (Mode::Directory { root: path.clone(), refresher: refresher.clone() }, Some(refresher))
+            (Mode::Directory { root: path.clone(), refresher: refresher.clone() }, Some(Refreshing(refresher)))
         } else {
             // One store for the server's life: it must open now.
             crate::BeakGraph::open(&path)?;
@@ -326,7 +335,7 @@ impl Endpoint {
             init_time: http::millis(std::time::SystemTime::now()),
         });
         let server = Server::start(SocketAddr::new(config.bind, config.port), state)?;
-        Ok(Endpoint { server, refresher })
+        Ok(Endpoint { server, refreshing })
     }
 
     /// The address the endpoint listens on.
@@ -334,17 +343,16 @@ impl Endpoint {
         self.server.addr()
     }
 
-    /// Stops the endpoint.
+    /// Stops the endpoint, as dropping it does.
     pub fn stop(mut self) {
-        if let Some(r) = self.refresher.take() {
-            r.close();
-        }
+        drop(self.refreshing.take());
         self.server.stop();
     }
 
     /// Serves until the process ends.
     pub fn wait(self) {
-        let Endpoint { server, .. } = self;
+        let Endpoint { server, refreshing } = self;
         server.wait();
+        drop(refreshing);
     }
 }

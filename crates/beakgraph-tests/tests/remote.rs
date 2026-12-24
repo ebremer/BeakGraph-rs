@@ -230,6 +230,163 @@ fn redirects_are_followed_once() {
     assert!(handler.redirects.load(Ordering::SeqCst) <= 2, "{}", handler.redirects.load(Ordering::SeqCst));
 }
 
+/// Answers as it is told to, a request at a time: raw, as no server of ours would.
+fn scripted(answer: impl Fn(&str, usize) -> Option<Vec<u8>> + Send + Sync + 'static) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for (connection, stream) in listener.incoming().flatten().enumerate() {
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                loop {
+                    let mut head = String::new();
+                    while !head.ends_with("\r\n\r\n") {
+                        if reader.read_line(&mut head).unwrap_or(0) == 0 {
+                            return;
+                        }
+                    }
+                    // `None` closes the connection.
+                    let Some(bytes) = answer(&head, connection) else { return };
+                    if reader.get_mut().write_all(&bytes).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+/// The answer to the request `head` for the file `bytes`, tagged `etag`.
+fn ranged(head: &str, bytes: &[u8], etag: &str) -> Vec<u8> {
+    let field = |name: &str| head.lines().find_map(|l| l.strip_prefix(name));
+    let size = bytes.len();
+    let Some((a, b)) = field("Range: bytes=").and_then(|r| r.split_once('-')).filter(|_| field("If-Range: ").is_none_or(|v| v == etag))
+    else {
+        let body = if head.starts_with("HEAD") { &[] } else { bytes };
+        return [format!("HTTP/1.1 200 OK\r\nETag: {etag}\r\nContent-Length: {size}\r\n\r\n").as_bytes(), body].concat();
+    };
+    let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse::<usize>().unwrap().min(size - 1));
+    let head = format!(
+        "HTTP/1.1 206 Partial Content\r\nETag: {etag}\r\nContent-Range: bytes {a}-{b}/{size}\r\nContent-Length: {}\r\n\r\n",
+        b - a + 1
+    );
+    [head.as_bytes(), &bytes[a..=b]].concat()
+}
+
+/// A store that is read from `port` as it is from its file.
+fn reads_whole(authority: &str, path: &str) {
+    let host = authority.rsplit('@').next().unwrap();
+    let remote = BeakGraph::open(format!("http://{authority}{path}")).unwrap();
+    let url = format!("http://{host}{path}");
+    // The user and the password are in no name of the store.
+    assert_eq!(remote.base(), Some(url.as_str()));
+    let local = BeakGraph::open(testdata("gen/gen.h5")).unwrap();
+    assert!(nquads(&remote, &url) == nquads(&local, &url), "{url}");
+}
+
+/// A server that answers `HEAD` itself and sends who reads elsewhere, where
+/// the same bytes have another tag; its reads expire, and it is asked again.
+#[test]
+fn a_redirect_of_reads_alone_is_followed() {
+    let bytes = std::fs::read(testdata("gen/gen.h5")).unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let sent = asked.clone();
+    let reads = AtomicUsize::new(0);
+    let port = scripted(move |head, _| {
+        let target = head.split(' ').nth(1).unwrap();
+        Some(if target.starts_with("/stored/") {
+            // Each place is good for three reads.
+            let n = reads.fetch_add(1, Ordering::SeqCst);
+            if target.ends_with(&format!("/{}", n / 3)) {
+                ranged(head, &bytes, "\"stored\"")
+            } else {
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_vec()
+            }
+        } else if head.starts_with("HEAD") {
+            ranged(head, &bytes, "\"front\"")
+        } else {
+            sent.fetch_add(1, Ordering::SeqCst);
+            let place = reads.load(Ordering::SeqCst) / 3;
+            format!("HTTP/1.1 302 Found\r\nLocation: /stored/{place}\r\nContent-Length: 0\r\n\r\n").into_bytes()
+        })
+    });
+    reads_whole(&format!("127.0.0.1:{port}"), "/gen.h5");
+    assert!(asked.load(Ordering::SeqCst) > 1, "asked once");
+}
+
+/// Hints before each answer, as `103` or `100` are, are not the answer.
+#[test]
+fn interim_responses_are_not_the_answer() {
+    let bytes = std::fs::read(testdata("gen/gen.h5")).unwrap();
+    let port = scripted(move |head, _| {
+        let hints = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\n";
+        Some([hints, ranged(head, &bytes, "\"v\"").as_slice()].concat())
+    });
+    reads_whole(&format!("127.0.0.1:{port}"), "/gen.h5");
+}
+
+/// A server that closes every connection it kept: each is found out by a
+/// request that fails, and the second try is on a new one, not on another
+/// kept as long.
+#[test]
+fn a_second_try_is_on_a_new_connection() {
+    use beakgraph::remote::http::{Client, Url};
+    let asked: [AtomicUsize; 3] = Default::default();
+    let port = scripted(move |_, connection| {
+        // The first two connections are kept, and closed on their second request.
+        let first = asked[connection].fetch_add(1, Ordering::SeqCst) == 0;
+        first.then(|| b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx".to_vec())
+    });
+    let client = Client::new();
+    let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    let (a, b) = (client.send("GET", &url, &[], false).unwrap(), client.send("GET", &url, &[], false).unwrap());
+    assert_eq!((a.body(1).unwrap(), b.body(1).unwrap()), (b"x".to_vec(), b"x".to_vec()));
+    assert_eq!(client.send("GET", &url, &[], false).unwrap().body(1).unwrap(), b"x");
+}
+
+/// The user and the password of a URL are sent to its server, for a file and
+/// for a directory's keys, and not where that redirects to.
+#[test]
+fn a_user_and_a_password_are_sent() {
+    let bytes = std::fs::read(testdata("gen/gen.h5")).unwrap();
+    let other_bytes = bytes.clone();
+    let other = scripted(move |head, _| {
+        assert!(!head.contains("Authorization"), "{head}");
+        Some(ranged(head, &other_bytes, "\"v\""))
+    });
+    let refused = || b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let port = scripted(move |head, _| {
+        // `me:p@ss`
+        if !head.contains("Authorization: Basic bWU6cEBzcw==\r\n") {
+            return Some(refused());
+        }
+        let target = head.split(' ').nth(1).unwrap();
+        if target == "/sent-on.h5" {
+            return Some(
+                format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{other}/gen.h5\r\nContent-Length: 0\r\n\r\n").into_bytes(),
+            );
+        }
+        if target == "/gen.h5" {
+            return Some(ranged(head, &bytes, "\"v\""));
+        }
+        let file = testdata("gen").join(target.trim_start_matches('/'));
+        Some(match std::fs::read(file) {
+            Ok(bytes) => ranged(head, &bytes, "\"v\""),
+            Err(_) => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        })
+    });
+    let host = format!("127.0.0.1:{port}");
+    for path in ["/gen.h5", "/gen.zarr", "/sent-on.h5"] {
+        reads_whole(&format!("me:p%40ss@{host}"), path);
+        let e = BeakGraph::open(format!("http://me:wrong@{host}{path}")).unwrap_err().to_string();
+        assert!(e.contains("401") && !e.contains("wrong"), "{e}");
+    }
+}
+
 #[test]
 fn a_server_without_ranges_is_refused() {
     let (server, _) = flaky(0, true);
@@ -291,6 +448,14 @@ fn a_store_whose_server_stops_answering_is_an_error() {
     let ids: Vec<_> = bg.all_quad_ids().collect();
     assert!(last_or_none(&ids), "an error before the end");
     let _ = (bg.count_ids(None, None, None, None), bg.distinct_subjects(1), bg.dictionary().entity(1));
+    // Every term of the store, by each call, and the names of its graphs.
+    let bg = opened();
+    let d = bg.dictionary();
+    let names: Vec<_> = bg.graphs().collect();
+    let entities = (1..=d.num_entities()).filter(|&id| d.entity(id).is_err()).count();
+    let predicates = (1..=d.num_predicates()).filter(|&id| d.predicate(id).is_err()).count();
+    let objects = (1..=d.num_objects()).step_by(997).filter(|&id| d.object(id).is_err()).count();
+    assert!(names.iter().any(Result::is_err) || entities + predicates + objects > 0, "every term was read");
     handler.down.store(false, Ordering::SeqCst);
 }
 

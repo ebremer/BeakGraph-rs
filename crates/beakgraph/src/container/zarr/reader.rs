@@ -179,7 +179,54 @@ impl Reader {
             }
             Err(why) => (Err(why), typed_array(array, &shown)),
         };
+        if let Ok(typed) = &typed {
+            self.rows(array, typed, &shown)?;
+        }
         Ok(Array { path: shown, attrs, bytes, typed })
+    }
+
+    /// Holds the typed array `array`, which is read a chunk at a time, to what a
+    /// byte array is held to: its chunks no longer than a writer makes them,
+    /// and, where it is longer than that itself, not most of it unstored.
+    fn rows(&self, array: &ZarrArray, typed: &TypedArray, shown: &str) -> Result<()> {
+        let Storage::Zarr { rows: read, .. } = typed.storage else { return Ok(()) };
+        let row = typed.shape[1..].iter().try_fold(typed.ty.bytes(), |n, &d| n.checked_mul(d));
+        let bytes = |rows: u64| row.and_then(|row| row.checked_mul(rows.min(typed.shape[0]))).unwrap_or(u64::MAX);
+        if bytes(read) > CHUNK_MAX {
+            return Err(Error::format(format!(
+                "array '{shown}' is in chunks of {read} rows, {} bytes: more than the {CHUNK_MAX} of the largest chunk a writer makes \
+                 (SPECIFICATIONS.md §3a, item 3)",
+                bytes(read)
+            )));
+        }
+        if bytes(typed.shape[0]) <= CHUNK_MAX {
+            return Ok(());
+        }
+        let chunk = array.metadata().chunk_shape[0];
+        let count = typed.shape[0].div_ceil(chunk);
+        if matches!(self.place, Place::Remote(_)) {
+            return self.unseen(count, shown);
+        }
+        let mut at = vec![0; typed.shape.len()];
+        for c in 0..count {
+            at[0] = c;
+            if self.is_stored(&array.chunk_key(&at))? {
+                self.stored.set(self.stored.get().saturating_add(bytes(chunk)));
+            } else {
+                self.unseen(1, shown)?;
+                self.absent.set(self.absent.get().saturating_add(bytes(chunk)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the store, a directory or an archive, holds a value for `key`.
+    fn is_stored(&self, key: &str) -> Result<bool> {
+        match &self.place {
+            Place::Directory(root) => Ok(file_of(root, key).is_file()),
+            Place::Archive { zip, .. } => Ok(zip.entry(key).map_err(|e| self.error(&e))?.is_some()),
+            Place::Remote(_) => Ok(true),
+        }
     }
 
     /// The bytes of a byte array of `len` bytes in chunks of `chunk_len`, each where it lies.

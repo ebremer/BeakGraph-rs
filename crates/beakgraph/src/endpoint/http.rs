@@ -462,6 +462,9 @@ fn bind(addr: SocketAddr) -> io::Result<Vec<TcpListener>> {
     }
 }
 
+/// How long is waited after a connection could not be accepted.
+const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+
 impl Server {
     /// Listens on `addr` (port 0: one the system picks) and serves with
     /// `handler`, each connection on a thread of its own.
@@ -480,7 +483,16 @@ impl Server {
                     if stopping.load(Ordering::SeqCst) {
                         break;
                     }
-                    let Ok(stream) = stream else { continue };
+                    let stream = match stream {
+                        Ok(stream) => stream,
+                        // The client went before it was accepted: the next one may be there already.
+                        Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset) => continue,
+                        // No file descriptor is left, or no memory: the connections open have to end first.
+                        Err(_) => {
+                            std::thread::sleep(ACCEPT_AGAIN);
+                            continue;
+                        }
+                    };
                     if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                         let mut s = stream;
                         let _ = s.write_all(
@@ -573,13 +585,13 @@ struct Patience {
 
 /// A connection read until a time that is set for a whole request, not for
 /// each read: a byte now and then does not hold the connection.
-struct Timed {
-    stream: TcpStream,
+struct Timed<'s> {
+    stream: &'s TcpStream,
     idle: Duration,
     until: Instant,
 }
 
-impl Read for Timed {
+impl Read for Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -594,13 +606,13 @@ impl Read for Timed {
 /// time each write waits is taken from what is left to it, and what it takes
 /// gives some back, to no more than it had. A few bytes now and then do not
 /// hold the connection, and what an answer holds with it.
-struct Paced {
-    stream: TcpStream,
+struct Paced<'s> {
+    stream: &'s TcpStream,
     patience: Patience,
     left: Duration,
 }
 
-impl Write for Paced {
+impl Write for Paced<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         if self.left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
@@ -649,7 +661,9 @@ impl From<io::Error> for Refused {
 
 fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    let mut reader = BufReader::new(Timed { stream: stream.try_clone()?, idle: patience.idle, until: Instant::now() });
+    // One file for both: the system lets a process have only so many.
+    let stream = &stream;
+    let mut reader = BufReader::new(Timed { stream, idle: patience.idle, until: Instant::now() });
     let mut out = BufWriter::with_capacity(PIECE, Paced { stream, patience, left: patience.answer });
     loop {
         // A request's time is counted from its first byte.

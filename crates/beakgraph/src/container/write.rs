@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::typed::{TypedSpec, TypedValues};
 use super::{Container, hdf5, zarr};
@@ -348,9 +349,34 @@ pub(crate) fn not_moved(built: &Path, dest: &Path, e: &std::io::Error) -> Error 
     ))
 }
 
+/// How long a move that is refused is tried again.
+const REFUSED: Duration = Duration::from_secs(5);
+
+/// Does `moving`, and while it is refused does it again for some seconds: on
+/// a Windows disk a file another program has open - one that looks through
+/// what was just written - is not moved, nor is a directory that holds it.
+pub(crate) fn persistently(moving: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let began = Instant::now();
+    let mut wait = Duration::from_millis(20);
+    loop {
+        match moving() {
+            Err(e) if is_refusal(&e) && began.elapsed() < REFUSED => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(500));
+            }
+            done => return done,
+        }
+    }
+}
+
+fn is_refusal(e: &std::io::Error) -> bool {
+    const SHARING_VIOLATION: i32 = 32;
+    e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
 /// Moves the finished file `built` over `dest`.
 pub(crate) fn publish_file(built: &Path, dest: &Path) -> Result<()> {
-    std::fs::rename(built, dest).map_err(|e| not_moved(built, dest, &e))
+    persistently(|| std::fs::rename(built, dest)).map_err(|e| not_moved(built, dest, &e))
 }
 
 /// The value of the integer attribute `name` as HDF5 holds it: the widths the
