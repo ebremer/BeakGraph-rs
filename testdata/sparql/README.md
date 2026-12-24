@@ -15,6 +15,9 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 | `first.h5`, `first-void.h5` | the reference's stores from `first.trig`, without and with `-void` |
 | `first.rq` | 7 queries whose rows the reference gives in an order the first row of what is before a pattern decides: with statistics it orders the pattern against that row's values - after a filter's cut, an `OPTIONAL`, a `LATERAL`, a `VALUES` before and after |
 | `first.expected.json`, `first-void.expected.json` | the endpoint's answers over `first.h5` and `first-void.h5`, in its order |
+| `terms.ttl`, `terms.h5` | one subject with an `xsd:int`, an `xsd:integer` `007`, a decimal, a tagged string and a sequence, and the reference's store from it, with rdf-array on |
+| `terms.rq` | 209 queries over `terms.h5`, answered with rdf-array on: the terms expressions give, written as they were given - signs, `STRDT`, casts, `IF`, `COALESCE`, `OBJECT`, `s[i]`, and what `STR`, `DATATYPE`, `sameTerm`, `SEQ` and the aggregates make of them - and sequences in triple terms: bound, compared, grouped, ordered, taken apart, in a `CONSTRUCT` |
+| `terms.expected.json` | the endpoint's answer to each, in order |
 | `relative.rq` | 16 queries over `../export/quads.h5`, whose IRIs are partly document-relative, with the base the endpoint serves it under |
 | `relative.expected.json` | the endpoint's answers |
 | `make_expected.py` | writes `<set>.expected.json`, or the file named third, from a running endpoint |
@@ -22,8 +25,9 @@ The reference endpoint's answers to SPARQL queries, for `tests/sparql.rs`.
 
 A block of a query set may open with lines that say how it is checked:
 
-- `#known: <why>` - our answer differs from the reference's for a reason given there (two left: a
-  zero-length path, where Jena is not SPARQL, and the `COUNT` of an expression that errors). The query is run and
+- `#known: <why>` - our answer differs from the reference's for a reason given there (in `sq.rq` two: a
+  zero-length path, where Jena is not SPARQL, and the `COUNT` of an expression that errors; in `terms.rq`
+  16, most of them open items of `TODO.md`, Phase 18). The query is run and
   compared: an answer that has become the reference's fails the test, so that the line goes.
 - `#known-order: <why>` (in `order.rq`) - our rows are the reference's, in another order, for a reason
   given there; rows that have come into the reference's order fail the test, so that the line goes.
@@ -38,7 +42,8 @@ Blank nodes are compared without their labels, rows as a multiset unless the que
 v6), and checked again on 2026-12-14 with the v7 reference (the `rdfarray` branch on Jena 6.3.0's
 `rdf-array` fork) serving the same stores: every answer the same, `graphs/` byte for byte, but the
 nested triple-term pattern of five variables, which the main line failed (HTTP 500) and the v7
-reference answers - its answer is the one here now. Nothing here has a sequence.
+reference answers - its answer is the one here now. `terms.expected.json` is the v7 reference's, recorded on
+2026-12-23; nothing else here has a sequence.
 
 To rebuild (with that jar as `$JAR`):
 
@@ -46,6 +51,9 @@ To rebuild (with that jar as `$JAR`):
 java -jar $JAR -src src.trig -dest sq.h5
 java -jar $JAR -endpoint sq.h5 -port 18431 &
 python make_expected.py sq.rq http://localhost:18431/rdf/query
+java -jar $JAR -rdfarray true -src terms.ttl -dest terms.h5
+java -jar $JAR -rdfarray true -endpoint terms.h5 -port 18451 &
+python make_expected.py terms.rq http://localhost:18451/rdf/query
 java -jar $JAR -endpoint ../export/quads.h5 -port 18432 &
 python make_expected.py relative.rq http://localhost:18432/rdf/query
 python make_expected.py order.rq http://localhost:18431/rdf/query

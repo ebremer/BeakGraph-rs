@@ -1,0 +1,655 @@
+# Queries over terms.h5 (built from terms.ttl by the reference), answered by the
+# reference's endpoint with rdf-array on in terms.expected.json: the terms that
+# expressions give, written as they were given, and sequences in triple terms.
+# See sq.rq for the lines that open a block.
+# What an expression gives is the term it was given, or was written with, where it computes nothing.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (+1 AS ?a) (-1 AS ?b) (+1.0 AS ?c) (-1.50 AS ?d) (+1e0 AS ?e) (-1E+5 AS ?f) (+.5 AS ?g) (-007 AS ?h) (+0 AS ?i) (-0 AS ?j) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (+ 1 AS ?a) (- 1 AS ?b) (+ 1.0 AS ?c) (- 1.50 AS ?d) (+ 1e0 AS ?e) (- 1E+5 AS ?f) (+ .5 AS ?g) (- 007 AS ?h) (- 0 AS ?i) (- 0.0 AS ?j) (- 0e0 AS ?k) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (1 +1 AS ?a) (1+1 AS ?b) (1 -01 AS ?c) (1-01 AS ?d) (2 *-01 AS ?e) (2 * +01 AS ?f) (-01 + 1 AS ?g) (1 + -01 AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ((+01) AS ?a) (((-01)) AS ?b) (IF(true, +01, 1) AS ?c) (COALESCE(-01, 1) AS ?d) (STR(+01) AS ?e) (STR(-01) AS ?f) (DATATYPE(+01) AS ?g) (xsd:string(-01) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { BIND(+01 AS ?x) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { BIND(-01.0 AS ?x) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { +01 -01 +1.50 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(+01, -01, + 01, - 01) AS ?a) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :p, +01) AS ?a) (TRIPLE(:a, :p, -01) AS ?b) (<<( :a :p -01 )>> AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (ABS(-01) AS ?a) (ABS(+01) AS ?b) (ROUND(-01.50) AS ?c) (CEIL(+01) AS ?d) (FLOOR("01"^^xsd:int) AS ?e) (ABS("01"^^xsd:int) AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT("01", xsd:int) AS ?a) (STRDT("1.50", xsd:decimal) AS ?b) (STRDT("1.0", xsd:double) AS ?c) (STRDT("1", xsd:boolean) AS ?d) (STRDT("x", xsd:integer) AS ?e) (STRDT("x", xsd:string) AS ?f) (STRDT("2020-01-01T00:00:00.000Z", xsd:dateTime) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+SELECT (STRDT("x"@en, xsd:string) AS ?a) (STRDT(1, xsd:string) AS ?b) (STRDT("x", "y") AS ?c) (STRDT(:a, xsd:string) AS ?d) (STRDT("x", rdf:langString) AS ?e) (STRDT("x", rdf:dirLangString) AS ?f) (STRDT("x"^^:dt, xsd:string) AS ?g) (STRDT("", xsd:integer) AS ?h) (STRDT(?none, xsd:string) AS ?i) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRDT(STR(?x), xsd:integer) AS ?a) (STRDT(STR(?y), DATATYPE(?x)) AS ?b) (STRDT(CONCAT("0", STR(?x)), xsd:integer) AS ?c) { :a :p ?x ; :q ?y }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(STRDT("01", xsd:integer)) AS ?a) (DATATYPE(STRDT("01", xsd:int)) AS ?b) (xsd:string(STRDT("01", xsd:int)) AS ?c) (xsd:integer(STRDT("01", xsd:integer)) AS ?d) (xsd:double(STRDT("01", xsd:integer)) AS ?e) (STRDT("01", xsd:integer) + 1 AS ?f) (sameTerm(STRDT("01", xsd:integer), 1) AS ?g) (sameTerm(STRDT("01", xsd:integer), 01) AS ?h) (STRDT("01", xsd:integer) = 1 AS ?i) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, STRDT("01", xsd:integer), 1) AS ?a) (COALESCE(STRDT("01", xsd:integer), 1) AS ?b) (+STRDT("01", xsd:integer) AS ?c) (-STRDT("01", xsd:integer) AS ?d) (+STRDT("x", xsd:integer) AS ?e) (COALESCE(+STRDT("x", :dt), 5) AS ?f) (isNumeric(STRDT("01", xsd:integer)) AS ?g) (isLiteral(STRDT("01", xsd:integer)) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(STRDT("01", xsd:integer), IF(true, STRDT("01", xsd:int), 1)) AS ?a) (SEQ(STRDT("01", xsd:integer))[1] AS ?b) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :p, STRDT("01", xsd:integer)) AS ?a) (TRIPLE(:a, :p, IF(true, STRDT("01", xsd:integer), 2)) AS ?b) (TRIPLE(:a, :p, SEQ("01"^^xsd:integer)[1]) AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRLANG("a", "en-us") AS ?a) (STRLANG("a"@en, "de") AS ?b) (STR(STRLANG("a", "en")) AS ?c) (DATATYPE(STRLANG("a", "en")) AS ?d) (LANG(IF(true, "a"@en-US, 1)) AS ?e) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string("01"^^xsd:integer) AS ?a) (xsd:string("1.50"^^xsd:decimal) AS ?b) (xsd:string("1"^^xsd:boolean) AS ?c) (xsd:string("1.50e0"^^xsd:double) AS ?d) (xsd:string("01"^^xsd:int) AS ?e) (xsd:string("a"@en) AS ?f) (xsd:string(:a) AS ?g) (xsd:string("2020-01-01T00:00:00.000Z"^^xsd:dateTime) AS ?h) (xsd:string("x"^^:dt) AS ?i) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(?v) AS ?a) (xsd:string(IF(true, ?v, 1)) AS ?b) (xsd:string(COALESCE(?v, 1)) AS ?c) { VALUES ?v { "01"^^xsd:integer "42"^^xsd:int "1.50"^^xsd:decimal "1"^^xsd:boolean "007"^^:dt "x"@en } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(IF(true, ?v, 1)) AS ?a) (STR(COALESCE(?v, 1)) AS ?b) (STR(IF(true, "01"^^xsd:integer, 1)) AS ?c) (STR(+?v) AS ?d) (STR(COALESCE(?none, ?v)) AS ?e) (STR(IF(false, 1, IF(true, ?v, 2))) AS ?f) { VALUES ?v { "01"^^xsd:integer "42"^^xsd:int "1.50"^^xsd:decimal "1"^^xsd:boolean "007"^^:dt "x"@en :iri } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE(IF(true, ?v, 1)) AS ?a) (DATATYPE(COALESCE(?v, 1)) AS ?b) (DATATYPE(IF(true, "01"^^xsd:int, 1)) AS ?c) (DATATYPE(+?v) AS ?d) (DATATYPE(COALESCE(?none, ?v)) AS ?e) { VALUES ?v { "01"^^xsd:integer "42"^^xsd:int "1.50"^^xsd:decimal "1"^^xsd:boolean "007"^^:dt "x"@en :iri } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE(1 + ?x) AS ?a) (DATATYPE(ABS(?x)) AS ?b) (DATATYPE(-?x) AS ?c) (DATATYPE(?x * 1.0) AS ?d) (STR(1 + ?x) AS ?e) (STR(ABS("01"^^xsd:int)) AS ?f) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(TRIPLE(:a, :p, "01"^^xsd:integer)) AS ?a) (OBJECT(<<( :a :p "01"^^xsd:int )>>) AS ?b) (OBJECT(TRIPLE(:a, :p, ?x)) AS ?c) (SUBJECT(TRIPLE(:a, :p, ?x)) AS ?d) (PREDICATE(TRIPLE(:a, :p, ?x)) AS ?e) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(OBJECT(TRIPLE(:a, :p, "01"^^xsd:integer))) AS ?a) (DATATYPE(OBJECT(TRIPLE(:a, :p, ?x))) AS ?b) (OBJECT(TRIPLE(:a, :p, STRDT("01", xsd:int))) AS ?c) (OBJECT(TRIPLE(:a, :p, TRIPLE(:b, :q, "01"^^xsd:int))) AS ?d) (OBJECT(OBJECT(TRIPLE(:a, :p, TRIPLE(:b, :q, "01"^^xsd:int)))) AS ?e) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(?t) AS ?a) (STR(OBJECT(?t)) AS ?b) (DATATYPE(OBJECT(?t)) AS ?c) (SEQ(OBJECT(?t)) AS ?d) (IF(true, OBJECT(?t), 1) AS ?e) (TRIPLE(:z, :z, OBJECT(?t)) AS ?f) { BIND(TRIPLE(:a, :p, "01"^^xsd:int) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(IF(true, ?t, 1)) AS ?a) (OBJECT(COALESCE(?t, 1)) AS ?b) (SUBJECT(COALESCE(?t, 1)) AS ?c) (OBJECT(1) AS ?d) (OBJECT(TRIPLE("x", :p, 1)) AS ?e) (OBJECT(TRIPLE(:a, "p", 1)) AS ?f) { BIND(TRIPLE(:a, :p, "01"^^xsd:int) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(TRIPLE(:a, :p, "01"^^xsd:int)) AS ?a) (STR(?t) AS ?b) (STR(TRIPLE(:a, :p, ?x)) AS ?c) (STR(IF(true, ?t, 1)) AS ?d) { :a :p ?x BIND(TRIPLE(:a, :p, "01"^^xsd:int) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("01"^^xsd:int)[1] AS ?a) (STR(SEQ("01"^^xsd:int)[1]) AS ?b) (DATATYPE(SEQ("01"^^xsd:int)[1]) AS ?c) (xsd:string(SEQ("01"^^xsd:int)[1]) AS ?d) (IF(true, SEQ("01"^^xsd:int)[1], 1) AS ?e) (SEQ(SEQ("01"^^xsd:int)[1]) AS ?f) (OBJECT(SEQ(TRIPLE(:a, :p, "01"^^xsd:int))[1]) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?s[1] AS ?a) (STR(?s[1]) AS ?b) (DATATYPE(?s[1]) AS ?c) (?s[2] AS ?d) (DATATYPE(?s[2]) AS ?e) (?s[1...2] AS ?f) (STR(?s[2]) AS ?g) { BIND(SEQ("01"^^xsd:int, "1.50"^^xsd:decimal) AS ?s) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm("01"^^xsd:integer, "1"^^xsd:integer) AS ?a) (sameTerm(?x, "42"^^xsd:int) AS ?b) (sameTerm(?x, 42) AS ?c) (sameTerm(IF(true, ?x, 1), 42) AS ?d) (sameTerm(IF(true, ?x, 1), "42"^^xsd:int) AS ?e) (sameTerm(+01, 1) AS ?f) (sameTerm(1+0, 1) AS ?g) (sameTerm(1+0, 01) AS ?h) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm(?x, ?y) AS ?a) (?x = ?y AS ?b) { VALUES (?x ?y) { (1 1) (1 01) (1.0 1.00) ("1"^^xsd:int 1) ("a" "a"@en) (1e0 1.0e0) (true "1"^^xsd:boolean) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm(TRIPLE(:a, :p, 01), TRIPLE(:a, :p, 1)) AS ?a) (TRIPLE(:a, :p, 01) = TRIPLE(:a, :p, 1) AS ?b) (sameTerm(OBJECT(TRIPLE(:a, :p, 01)), 1) AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(+?v) AS ?a) (MIN(STRDT(STR(?v), xsd:integer)) AS ?b) (SAMPLE(IF(true, ?v, 1)) AS ?c) (MAX(IF(true, ?v, 1)) AS ?d) (SUM(IF(true, ?v, 1)) AS ?e) (GROUP_CONCAT(STR(IF(true, ?v, 1))) AS ?f) (GROUP_CONCAT(IF(true, ?v, 1)) AS ?g) (COUNT(DISTINCT IF(true, ?v, 1)) AS ?h) { VALUES ?v { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?v) AS ?a) (+MAX(?v) AS ?b) (STR(MAX(?v)) AS ?c) (DATATYPE(MAX(?v)) AS ?d) (IF(true, MAX(?v), 1) AS ?e) (STRDT(STR(SAMPLE(?v)), xsd:short) AS ?f) (SEQ(MIN(?v)) AS ?g) (TRIPLE(:a, :p, MAX(?v)) AS ?h) (STR(IF(true, MAX(?v), 1)) AS ?i) { VALUES ?v { "01"^^xsd:int } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(DISTINCT ?v) AS ?a) (COUNT(DISTINCT IF(true, ?v, 1)) AS ?b) (COUNT(DISTINCT STR(?v)) AS ?c) (COUNT(DISTINCT +?v) AS ?d) { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?k (COUNT(*) AS ?n) { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int } } GROUP BY (IF(true, ?v, 1) AS ?k) ORDER BY STR(?k) DATATYPE(?k)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?k (COUNT(*) AS ?n) { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int } } GROUP BY (STRDT(STR(?v), xsd:integer) AS ?k) ORDER BY STR(?k)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT DISTINCT ?k { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int } BIND(STRDT(STR(?v), xsd:integer) AS ?k) } ORDER BY STR(?k)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?k ?m { { SELECT (STRDT("01", xsd:integer) AS ?k) {} } { VALUES (?k ?m) { (01 "a") (1 "b") } } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { :a :q ?x FILTER(STR(?x) = STR(IF(true, ?x, 1))) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { :a :q ?x FILTER(sameTerm(?x, STRDT("007", xsd:integer))) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { :a :q ?x FILTER(STR(+?x) = "007") }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x ?y { :a :q ?x BIND(IF(true, ?x, 1) AS ?z) :a :q ?z BIND(DATATYPE(?z) AS ?y) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x ?y { BIND(STRDT("007", xsd:integer) AS ?x) :a ?y ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(ABS("01"^^xsd:integer)) AS ?a) (STR(xsd:integer("01") + 0) AS ?b) (CONCAT(STR(IF(true, 01, 1)), "x") AS ?c) (STRLEN(STR(+001)) AS ?d) (UCASE(STR(STRDT("1e0", xsd:double))) AS ?e) (REPLACE(STR(IF(true, 001, 1)), "0", "z") AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(1=1, "01"^^xsd:int, 1) AS ?a) (IF(1=2, 1, "01"^^xsd:int) AS ?b) (IF(1/0, 01, 1) AS ?c) (COALESCE(1/0, 001) AS ?d) (IF(true, 1/0, 1) AS ?e) (STR(IF(true, 1/0, 1)) AS ?f) (STR(COALESCE(1/0, ?none)) AS ?g) (DATATYPE(IF(true, :a, 1)) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IRI(STR(IF(true, "http://e/01", 1))) AS ?a) (STR(IF(true, :a, 1)) AS ?b) (STR(IF(true, "a"@en, 1)) AS ?c) (DATATYPE(IF(true, "a"@en, 1)) AS ?d) (DATATYPE(IF(true, "a", 1)) AS ?e) (STR(IF(true, TRIPLE(:a, :b, 01), 1)) AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :a :new ?x } WHERE { BIND(STRDT("01", xsd:integer) AS ?x) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (LANG(?v) AS ?a) (LANG(STRDT("a", xsd:string)) AS ?b) (LANGMATCHES(LANG(IF(true, ?v, 1)), "EN") AS ?c) { VALUES ?v { "x"@en-us "y" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(xsd:dateTime("2020-01-01T00:00:00.000Z")) AS ?a) (STR(IF(true, "2020-01-01T00:00:00.000Z"^^xsd:dateTime, 1)) AS ?b) (IF(true, "2020-01-01T00:00:00.000Z"^^xsd:dateTime, 1) AS ?c) (STRDT("24:00:00", xsd:time) AS ?d) (STRDT("P0Y1M", xsd:duration) AS ?e) (STRDT("PT60M", xsd:dayTimeDuration) AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isIRI(IF(true, 01, 1)) AS ?a) (01 IN (1, 2) AS ?b) (STRDT("01", xsd:integer) IN (1) AS ?c) (IF(true, 01, 1) = 1 AS ?d) (BOUND(?x) AS ?e) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?v { 3 "02"^^xsd:integer 1 } BIND(STRDT(CONCAT("0", STR(?v)), xsd:integer) AS ?x) } ORDER BY STRDT(STR(?v), xsd:integer)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?v { 3 "02"^^xsd:integer 1 } BIND(?v AS ?x) } ORDER BY DESC(IF(true, ?v, 1))
+----
+# In a sequence.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("0"^^xsd:int, "01"^^xsd:integer, "1.50"^^xsd:decimal) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("1e0"^^xsd:double, "1.0"^^xsd:float, "1"^^xsd:boolean, "true"^^xsd:boolean) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("2020-01-01T00:00:00.000Z"^^xsd:dateTime, "2020-01-01+00:00"^^xsd:date, "P0Y1M"^^xsd:duration, "PT60M"^^xsd:dayTimeDuration, "P12M"^^xsd:yearMonthDuration, "24:00:00"^^xsd:time) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("a", "a"@en, "a"@EN, "a"^^:dt, "abc"^^xsd:integer, "z"^^xsd:byte, 01, 1.50, 1e0, +1, -01) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(IF(true, "01"^^xsd:integer, 2)) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(COALESCE("01"^^xsd:integer, 2)) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(COALESCE(?none, "01"^^xsd:integer)) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(IF(true, ?x, 2), COALESCE(?x, 2), COALESCE(?n, ?x)) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(SEQ("01"^^xsd:integer, ?x), "02"^^xsd:integer) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(( "01"^^xsd:integer 02 )) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(+"01"^^xsd:integer, +?x, xsd:integer("01"), xsd:double("1.50"), xsd:integer(?x)) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("01"^^xsd:integer + 1, abs("01"^^xsd:integer), STR("01"^^xsd:integer)) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(TRIPLE(:a, :p, "01"^^xsd:integer), <<( :a :p "01"^^xsd:integer )>>) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("01"^^xsd:integer)[1] AS ?s) {}
+----
+#known: two sequences are equal by = where their elements are equal in value, there where they are the same terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ("01"^^xsd:integer) = SEQ("1"^^xsd:integer) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm(SEQ("01"^^xsd:integer), SEQ("1"^^xsd:integer)) AS ?s) {}
+----
+#known: two sequences are equal by = where their elements are equal in value, there where they are the same terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { BIND(SEQ("01"^^xsd:integer) AS ?s) BIND(SEQ("1"^^xsd:integer) AS ?t) FILTER(?s = ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(DISTINCT ?s) AS ?n) { { BIND(SEQ("01"^^xsd:integer) AS ?s) } UNION { BIND(SEQ("1"^^xsd:integer) AS ?s) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE(SEQ("01"^^xsd:int)[1]) AS ?s) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("01"^^xsd:integer AS ?s) (IF(true, "01"^^xsd:integer, 2) AS ?t) (COALESCE("01"^^xsd:integer) AS ?u) (STR("01"^^xsd:integer) AS ?v) (DATATYPE("01"^^xsd:int) AS ?w) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { BIND("01"^^xsd:integer AS ?s) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { VALUES ?s { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(?s, ?s) AS ?t) { VALUES ?s { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(?s) AS ?t) { BIND("01"^^xsd:int AS ?s) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(MAX(?s)) AS ?t) { VALUES ?s { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(SAMPLE(?s), "03"^^xsd:integer) AS ?t) { VALUES ?s { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(xsd:integer("01"^^xsd:integer), xsd:double(?x), xsd:decimal("1.500"), xsd:boolean("1"), xsd:boolean("1"^^xsd:boolean), xsd:float("abc")) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(TRIPLE(:a, :p, ?x), TRIPLE(:a, :p, ?y), <<( :a :p <<( :a :p "01"^^xsd:integer )>> )>>) AS ?s) { :a :p ?x ; :q ?y }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(IF(?x = 42, "042"^^xsd:integer, ?x), IF(?x = 42, "42"^^xsd:integer, ?x), IF(?x < 42, 1, ?x)) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(+xsd:integer("01"), -"01"^^xsd:integer, COALESCE(1/0, "01"^^xsd:integer), IF(1/0, 1, 2)) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(?x, UNDEF, ?none, "01"^^xsd:integer) AS ?s) { :a :p ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?y (SEQ("01"^^xsd:integer, ?y, ?y, ?x) AS ?s) { :a :p ?x . :a ?p ?y } ORDER BY ?p
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { ?a :p ?x . BIND(SEQ(?x, "42"^^xsd:integer, "42"^^xsd:short, "42.0"^^xsd:decimal) AS ?s) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(xsd:string("01"^^xsd:integer), STRDT("01", xsd:integer), STRLANG("a", "en"), :a, NOW() = NOW()) AS ?s) {}
+----
+# What is computed, and what is chosen from.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(1e0+1) AS ?a) (STR(1.50+1) AS ?b) (STR(1/3) AS ?c) (SEQ(1e0+1, 1/3, 1.5*2) AS ?d) (TRIPLE(:a,:p,1e0+1) AS ?e) (STR(1.5e0) AS ?f) (STR(xsd:float("1.5")+1) AS ?g) (CONCAT(STR(2.0*2), "x") AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, ?v, 1+1) AS ?x) (COALESCE(?v, 1+1) AS ?y) (IF(false, 1+1, ?v) AS ?z) (IF(false, 1+1, "01"^^xsd:int) AS ?w) { VALUES ?v { "01"^^xsd:int "1.50"^^xsd:decimal "1"^^xsd:boolean } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:decimal(xsd:integer("01")) AS ?a) (xsd:integer(xsd:integer("01")) AS ?b) (xsd:double(xsd:decimal("01.50")) AS ?c) (xsd:string(xsd:double(xsd:decimal("0150"))) AS ?d) (xsd:integer(IF(true, "01", "02")) AS ?e) (xsd:integer(IF(true, "01"^^xsd:integer, "02")) AS ?f) (xsd:integer(+?v) AS ?g) (xsd:integer(COALESCE(?v, 1)) AS ?h) (xsd:boolean(xsd:boolean("1")) AS ?i) { VALUES ?v { "01"^^xsd:integer } }
+----
+#known: DISTINCT in an aggregate tells values apart, or strings, and not terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(DISTINCT ?v) AS ?a) (COUNT(DISTINCT IF(true, ?v, 1)) AS ?b) (COUNT(DISTINCT STRDT(STR(?v), xsd:integer)) AS ?c) (COUNT(DISTINCT +?v) AS ?d) (GROUP_CONCAT(DISTINCT ?v) AS ?e) (SUM(DISTINCT ?v) AS ?f) { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int 1.0 "1.00"^^xsd:decimal } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (sameTerm(?v, 1) AS ?a) (sameTerm(?v, "01"^^xsd:integer) AS ?b) (sameTerm(IF(true, ?v, 1), "01"^^xsd:integer) AS ?c) (sameTerm(IF(true, ?v, 1+1), "01"^^xsd:integer) AS ?d) (sameTerm(1+1, 2) AS ?e) (sameTerm(1e0+1, 2.0e0) AS ?f) (sameTerm(1e0+1, 2.0e0+0) AS ?g) (sameTerm(STRLANG("x", "en-us"), STRLANG("x", "en-US")) AS ?h) (sameTerm(+?v, "01"^^xsd:integer) AS ?i) { VALUES ?v { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?v IN ("01"^^xsd:integer) AS ?a) (IF(true, ?v, 1) IN (1) AS ?b) (?v = 1 AS ?c) (?v + 0 AS ?d) (?v * 1 AS ?e) (ABS(?v) AS ?f) (CEIL(?v) AS ?g) (FLOOR(?v) AS ?h) (ROUND(?v) AS ?i) (-?v AS ?j) { VALUES ?v { "01"^^xsd:int "01.0"^^xsd:decimal "01.0"^^xsd:double "01.0"^^xsd:float } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+SELECT (STRDT("x", rdf:langString) AS ?a) (STRDT("x", :dt) AS ?b) (STRDT("x"@en, :dt) AS ?c) (STRDT("x", "y") AS ?d) (STRDT(1, xsd:integer) AS ?e) (STRDT("a\nb", xsd:string) AS ?f) (STRDT("<a/>", rdf:XMLLiteral) AS ?g) (STR(STRDT("x", rdf:langString)) AS ?h) (LANG(STRDT("x", rdf:langString)) AS ?i) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MIN(?v+0) AS ?a) (MAX(xsd:integer(?v)) AS ?b) (SAMPLE(xsd:decimal(?v)) AS ?c) (MAX(STRDT(STR(?v), xsd:integer)) AS ?d) (AVG(IF(true, ?v, 1)) AS ?e) (SAMPLE(CEIL(?v)) AS ?f) { VALUES ?v { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v { VALUES ?v { "02"^^xsd:integer 1 "03"^^xsd:int } } ORDER BY DESC(IF(true, ?v, 1))
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int "001"^^xsd:integer } } ORDER BY STRDT(STR(?v), xsd:integer)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int "001"^^xsd:integer } } ORDER BY ?v
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STRLEN(1.50) AS ?a) (STRLEN(STR(1.50)) AS ?b) (LANG(IF(true, ?v, 1)) AS ?c) (isNumeric(IF(true, ?v, 1)) AS ?d) (MD5(STR(IF(true, ?v, 1))) AS ?e) (ENCODE_FOR_URI(STR(IF(true, ?v, 1))) AS ?f) (IRI(CONCAT("http://e/", STR(COALESCE(?v, 1)))) AS ?g) { VALUES ?v { "01"^^xsd:integer } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :s :p ?x } { BIND(IF(true, STRDT("01", xsd:integer), 2) AS ?x) }
+----
+#known: DISTINCT in an aggregate tells values apart, or strings, and not terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (GROUP_CONCAT(IF(true, ?v, 1); separator=",") AS ?a) (GROUP_CONCAT(STR(?v); separator=",") AS ?b) (GROUP_CONCAT(?v; separator=",") AS ?c) (GROUP_CONCAT(DISTINCT IF(true, ?v, 1); separator=",") AS ?d) { VALUES ?v { "01"^^xsd:integer 1 "1"^^xsd:int } }
+----
+# Casts.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:boolean(1/3) AS ?a) (xsd:boolean(0/3) AS ?b) (xsd:integer(1/3) AS ?c) (xsd:integer(-7/3) AS ?d) (xsd:integer(-1/3) AS ?e) (xsd:float(1/3) AS ?f) (xsd:decimal(xsd:double(1/3)) AS ?g) (xsd:integer(xsd:double(1/3)) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:integer(?v) AS ?a) (xsd:boolean(?v) AS ?b) (STR(?v) AS ?g) { VALUES ?v { "0.333333333333333333333333"^^xsd:decimal "123456789012345678901234567890.5"^^xsd:decimal "-0.0"^^xsd:decimal ".5"^^xsd:decimal "5."^^xsd:decimal "+007.90"^^xsd:decimal } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (CEIL(?v) AS ?a) (FLOOR(?v) AS ?b) (ROUND(?v) AS ?c) { VALUES ?v { "0.333333333333333333333333"^^xsd:decimal "+007.90"^^xsd:decimal 01 "007"^^xsd:short 1.5e0 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v (xsd:boolean(?v) AS ?a) { VALUES ?v { "true" "false" "1" "0" " 1" "TRUE" "" "1"@en "true"@en "x"@en "1"^^:dt "0"^^:dt " 1"^^:dt "x"^^xsd:integer "0"^^xsd:boolean "x"^^xsd:boolean "-0"^^xsd:double "INF"^^xsd:float 0.0 0e0 00 "2020-01-01"^^xsd:date :a } }
+----
+#known: NaN is false, as XPath has it and Jena's castToBoolean means to
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:boolean("NaN"^^xsd:double) AS ?a) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v (xsd:time(?v) AS ?a) { VALUES ?v { "2020-01-01T00:00:00.000Z"^^xsd:dateTime "2020-01-01T12:34:56.7890"^^xsd:dateTime "2020-01-01T12:34:56+01:00"^^xsd:dateTime "2020-01-01T24:00:00"^^xsd:dateTime "2020-01-01T12:34:56.10-00:00"^^xsd:dateTimeStamp "2020-01-01"^^xsd:date "12:00:00.0"^^xsd:time "12:00:00.0" "x"^^xsd:dateTime } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?v (xsd:integer(?v) AS ?a) (xsd:decimal(?v) AS ?b) { VALUES ?v { 1e0 1.5e0 1e18 1e19 1e30 1.7e30 1e-7 1.5e-10 -1.9e0 -0e0 0e0 "1e10"^^xsd:float "0.1"^^xsd:float "16777217"^^xsd:float 123456789.125e0 "NaN"^^xsd:double "INF"^^xsd:double 9007199254740993e0 1152921504606846976e0 } }
+----
+#known: 24:00:00 is the next day's midnight, and -00:00 is Z
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:date("2020-01-01T24:00:00"^^xsd:dateTime) AS ?a) (xsd:date("2020-01-01T12:34:56-00:00"^^xsd:dateTime) AS ?b) {}
+----
+#known: a duration is cast to another of its types by its value, and only where nothing is lost
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:dayTimeDuration("P1Y2M3DT4H"^^xsd:duration) AS ?a) (xsd:yearMonthDuration("P1D"^^xsd:dayTimeDuration) AS ?b) (xsd:dayTimeDuration("PT60M"^^xsd:duration) AS ?c) {}
+----
+# Known before it is evaluated, or not.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(false, 1+1, "01"^^xsd:int) AS ?w) { VALUES ?v { 1 2 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(false, 1+1, "01"^^xsd:int) AS ?w) { }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(false, 1+1, "01"^^xsd:int) AS ?w) { ?s ?p ?o } LIMIT 1
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COALESCE("01"^^xsd:int, 1+1) AS ?w) { }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?w { :a :q ?o BIND(IF(false, 1+1, "007"^^xsd:integer) AS ?w) :a ?p ?w }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?w { :a :q ?o BIND(IF(false, 1+1, 007) AS ?w) FILTER(?w = ?o) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?w { :a :q ?o BIND(IF(false, 1+1, 007) AS ?w) FILTER(sameTerm(?w, ?o)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, TRIPLE(:a, :p, 01), 1) AS ?w) (IF(false, 1+1, TRIPLE(:a, :p, IF(true, 01, 1+1))) AS ?x) (COALESCE(TRIPLE(:a, :p, 01), 1+1) AS ?y) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(IF(false, 1+1, 01)) AS ?a) (SUM(IF(false, 1+1, 01)) AS ?b) (COUNT(IF(false, 1+1, 01)) AS ?c) (COUNT(DISTINCT IF(false, 1+1, 01)) AS ?d) (GROUP_CONCAT(IF(false, 1+1, 01)) AS ?e) (AVG(IF(false, 1+1, 01)) AS ?f) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?k (COUNT(*) AS ?n) { VALUES ?v { 1 2 } } GROUP BY (IF(false, 1+1, 01) AS ?k)
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(IF(false, 1+1, 01)) AS ?a) (STR(IF(false, 1+1, 01)) AS ?b) (DATATYPE(IF(false, 1+1, "01"^^xsd:int)) AS ?c) (sameTerm(IF(false, 1+1, 01), 01) AS ?d) (IF(false, 1+1, SEQ(01)) AS ?e) (IF(false, 1+1, SEQ(01)[1]) AS ?f) (xsd:decimal(IF(false, 1+1, 01)) AS ?g) (+IF(false, 1+1, 01) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(false, 1+1, IF(true, 01, 1+1)) AS ?a) (COALESCE(1/0, 01, 1+1) AS ?b) (IF(true && false, 1+1, 01) AS ?c) (IF(1 = 1, 01, 1+1) AS ?d) (IF(?none, 1+1, 01) AS ?e) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x ?w { VALUES ?x { 1 01 } BIND(IF(false, 1+1, 01) AS ?w) FILTER(sameTerm(?x, ?w)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { 1 01 } FILTER(sameTerm(?x, IF(false, 1+1, 01))) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :a :b ?w } { BIND(IF(false, 1+1, 01) AS ?w) }
+----
+# Dates and durations an expression makes, compared.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (STRDT("2020-01-01T00:00:00", xsd:dateTime) < ?x AS ?a) (STRDT("2020-01-01T00:00:00", xsd:dateTime) = ?x AS ?b) (IF(true, "2020-01-01T00:00:00"^^xsd:dateTime, 1) < ?x AS ?c) ("2020-01-01T00:00:00"^^xsd:dateTime < ?x AS ?d) { VALUES ?x { "2020-01-01T00:00:00Z"^^xsd:dateTime "2020-01-01T10:00:00Z"^^xsd:dateTime "2020-01-03T00:00:00Z"^^xsd:dateTime "2020-01-01T00:00:00.0"^^xsd:dateTime "2020-01-02"^^xsd:date } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (STRDT("2020-01-01", xsd:date) < ?x AS ?a) (xsd:date("2020-01-01") < ?x AS ?b) (STRDT("2020-01-01", xsd:date) = ?x AS ?c) (?x > STRDT("2020-01-01", xsd:date) AS ?d) { VALUES ?x { "2020-01-01Z"^^xsd:date "2020-01-02Z"^^xsd:date "2020-01-03+14:00"^^xsd:date "2020-01-01"^^xsd:date } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (STRDT("P1M", xsd:duration) < ?x AS ?a) (STRDT("P30D", xsd:duration) = ?x AS ?b) (xsd:duration("P1D") = ?x AS ?c) { VALUES ?x { "P31D"^^xsd:duration "P30D"^^xsd:duration "PT24H"^^xsd:duration "P12M"^^xsd:yearMonthDuration } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x (OBJECT(TRIPLE(:a, :p, ?x)) < "2020-01-01T12:00:00Z"^^xsd:dateTime AS ?a) (SEQ(?x)[1] < "2020-01-01T12:00:00Z"^^xsd:dateTime AS ?b) { VALUES ?x { "2020-01-01T00:00:00"^^xsd:dateTime "2020-01-01T12:00:00"^^xsd:dateTime "2019-01-01T00:00:00Z"^^xsd:dateTime } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(STRDT(?s, xsd:dateTime)) AS ?a) (MIN(STRDT(?s, xsd:dateTime)) AS ?b) (MAX(xsd:dateTime(?s)) AS ?c) { VALUES ?s { "2020-01-01T00:00:00Z" "2020-01-01T00:00:00" "2020-01-01T10:00:00+01:00" "2019-12-31T24:00:00Z" } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ("P1M"^^xsd:duration < "PT24H"^^xsd:duration AS ?a) ("P1M"^^xsd:duration > "PT24H"^^xsd:duration AS ?b) (STRDT("P1M", xsd:duration) < "PT24H"^^xsd:duration AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (NOW() > "2020-01-01T00:00:00"^^xsd:dateTime AS ?a) (NOW() = "2020-01-01"^^xsd:date AS ?b) (NOW() < STRDT("2020-01-01T00:00:00Z", xsd:dateTime) AS ?c) (NOW() = NOW() AS ?d) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "2020-01-01T00:00:00Z"^^xsd:dateTime "2020-01-03T00:00:00Z"^^xsd:dateTime } FILTER(?x IN (STRDT("2020-01-01T00:00:00", xsd:dateTime), "2020-01-03T00:00:00Z"^^xsd:dateTime)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { "2020-01-01T00:00:00Z"^^xsd:dateTime "2020-01-03T00:00:00Z"^^xsd:dateTime } FILTER(?x != STRDT("2020-01-01T00:00:00", xsd:dateTime)) }
+----
+# A sequence in a triple term.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t { :a :t ?x BIND(<<( :a :t ?x )>> AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, ?x) AS ?t) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, SEQ(1, 02, "x"@en)) AS ?t) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, TRIPLE(:a, :t, SEQ(1, SEQ(02), UNDEF))) AS ?t) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (<<( :a :t <<( :a :t ?x )>> )>> AS ?t) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(TRIPLE(:a, :t, ?x)) AS ?t) (SEQLEN(OBJECT(TRIPLE(:a, :t, ?x))) AS ?n) (OBJECT(TRIPLE(:a, :t, SEQ(01)))[1] AS ?o) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(?t) AS ?o) (SEQLEN(OBJECT(?t)) AS ?n) (OBJECT(?t)[2] AS ?m) (isSEQ(OBJECT(?t)) AS ?i) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isTRIPLE(?t) AS ?i) (SUBJECT(?t) AS ?s) (PREDICATE(?t) AS ?p) (isSEQ(?t) AS ?q) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(?t) AS ?s) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(TRIPLE(:a, :t, ?x)) AS ?s) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?t = ?u AS ?e) (sameTerm(?t, ?u) AS ?f) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?u) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?t = ?u AS ?e) (sameTerm(?t, ?u) AS ?f) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) BIND(TRIPLE(:a, :t, SEQ(1, 2, 4)) AS ?u) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?t = ?u AS ?e) (sameTerm(?t, ?u) AS ?f) { BIND(TRIPLE(:a, :t, SEQ(1)) AS ?t) BIND(TRIPLE(:a, :t, SEQ(01)) AS ?u) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, SEQ(1)) = TRIPLE(:a, :t, SEQ(1)) AS ?e) (sameTerm(TRIPLE(:a, :t, SEQ(1)), TRIPLE(:a, :t, SEQ(1))) AS ?f) (sameTerm(TRIPLE(:a, :t, SEQ(1)), TRIPLE(:a, :t, SEQ(2))) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t (COUNT(*) AS ?n) { { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) } UNION { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) } } GROUP BY ?t
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT DISTINCT ?t { { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) } UNION { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (COUNT(DISTINCT ?t) AS ?n) { { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) } UNION { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) } UNION { BIND(TRIPLE(:a, :t, SEQ(1)) AS ?t) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(TRIPLE(:a, :t, ?x), ?x) AS ?t) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(?t, 01) AS ?s) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(true, TRIPLE(:a, :t, ?x), 1) AS ?t) (COALESCE(TRIPLE(:a, :t, ?x), 1) AS ?u) (IF(true, ?w, 1) AS ?v) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?w) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SAMPLE(?t) AS ?u) (COUNT(?t) AS ?n) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?t) AS ?u) { { BIND(TRIPLE(:a, :t, SEQ(1)) AS ?t) } UNION { BIND(TRIPLE(:a, :t, SEQ(2)) AS ?t) } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SAMPLE(TRIPLE(:a, :t, ?x)) AS ?u) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?o { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) BIND(<<( ?s ?p ?o )>> AS ?u) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t ?n { { SELECT ?t { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) } } { SELECT ?t (1 AS ?n) { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) } } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t { VALUES ?n { 3 1 2 } BIND(TRIPLE(:a, :t, SEQ(?n)) AS ?t) } ORDER BY ?t
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :a :b ?t } WHERE { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) FILTER(isTRIPLE(?t)) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) FILTER(?t = TRIPLE(:a, :t, SEQ(1, 2, 3))) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (DATATYPE(OBJECT(?t)) AS ?d) (STR(OBJECT(?t)) AS ?s) { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(?x, :t, 1) AS ?t) (TRIPLE(:a, ?x, 1) AS ?u) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(TRIPLE(:a, :t, SEQ(?n)))[1] AS ?t) { VALUES ?n { 3 1 2 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, ?s[1]) AS ?t) (TRIPLE(:a, :t, ?s[1...2]) AS ?u) { BIND(SEQ(01, 02, 03) AS ?s) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, IF(true, ?x, 1)) AS ?t) (TRIPLE(:a, :t, COALESCE(?none, ?x)) AS ?u) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, MAX(?x)) AS ?t) (TRIPLE(:a, :t, SAMPLE(?x)) AS ?u) { :a :t ?x }
+----
+# Triple terms and sequences compared, taken apart, written out.
+#known: two sequences are equal by = where their elements are equal in value, there where they are the same terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (SEQ(1) = SEQ(01) AS ?a) (SEQ(1.0) = SEQ(1) AS ?b) (SEQ(TRIPLE(:a,:p,1)) = SEQ(TRIPLE(:a,:p,01)) AS ?c) (TRIPLE(:a,:p,SEQ(1)) = TRIPLE(:a,:p,SEQ(01)) AS ?d) (TRIPLE(:a,:p,SEQ(1)) = TRIPLE(:a,:p,SEQ(1)) AS ?e) (TRIPLE(:a,:p,SEQ(1)) = TRIPLE(:a,:p,1) AS ?f) (TRIPLE(:a,:p,SEQ(1)) = SEQ(1) AS ?g) (TRIPLE(:a,:p,SEQ(1)) = 1 AS ?h) (TRIPLE(:b,:p,SEQ(1)) = TRIPLE(:a,:p,SEQ(1)) AS ?i) {}
+----
+#known: two sequences are equal by = where their elements are equal in value, there where they are the same terms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a,:p,1) = TRIPLE(:a,:p,1.0) AS ?a) (TRIPLE(:a,:p,1) = TRIPLE(:a,:p,"x"^^:dt) AS ?b) (TRIPLE(:a,:p,"y"^^:dt) = TRIPLE(:a,:p,"x"^^:dt) AS ?c) (TRIPLE(:a,:p,1) = TRIPLE(:b,:p,"x"^^:dt) AS ?d) (TRIPLE(:a,:p,1) != TRIPLE(:a,:p,"x") AS ?e) (SEQ("y"^^:dt) = SEQ("x"^^:dt) AS ?f) (TRIPLE(:a,:p,1) IN (TRIPLE(:a,:p,01)) AS ?g) (TRIPLE(:a,:p,SEQ(1)) IN (TRIPLE(:a,:p,SEQ(1))) AS ?h) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a,:p,SEQ("y"^^:dt)) = TRIPLE(:a,:p,SEQ("x"^^:dt)) AS ?a) (TRIPLE(:a,:p,TRIPLE(:a,:p,SEQ(1))) = TRIPLE(:a,:p,TRIPLE(:a,:p,SEQ(01))) AS ?b) (TRIPLE(:a,:p,SEQ(1)) < TRIPLE(:a,:p,SEQ(2)) AS ?c) (TRIPLE(:a,:p,1) < TRIPLE(:a,:p,2) AS ?d) (SEQ(1) < SEQ(2) AS ?e) (TRIPLE(:a,:p,SEQ(1.0)) = TRIPLE(:a,:p,SEQ(1)) AS ?f) (TRIPLE(:a,:p,SEQ(1)) != TRIPLE(:a,:p,SEQ(01)) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(?x) AS ?a) (DATATYPE(?x) AS ?b) (xsd:string(?x) AS ?c) (STR(SEQ(1)) AS ?d) (STR(IF(true, ?x, 1)) AS ?e) (isLiteral(?x) AS ?f) (isLiteral(SEQ(1)) AS ?g) (LANG(?x) AS ?h) (xsd:string(SEQ(1)) AS ?i) (xsd:integer(SEQ(1)) AS ?j) (+SEQ(1) AS ?k) (isIRI(SEQ(1)) AS ?l) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+SELECT (STR(TRIPLE(:a, :t, SEQ(1, "x"@en, UNDEF, SEQ(:a, _:b), "y"^^:dt, 1.50, true, "01"^^xsd:int))) AS ?a) (STR(TRIPLE(:a, rdf:type, "it's")) AS ?b) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t ?x { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) BIND(OBJECT(?t) AS ?x) :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t ?y { BIND(TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?t) :a ?y ?o FILTER(OBJECT(?t) = ?o) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :s :p ?t } { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+CONSTRUCT { :s :p <<( :a :t ?x )>> } { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (xsd:string(TRIPLE(:a, :t, 1)) AS ?a) (DATATYPE(TRIPLE(:a, :t, 1)) AS ?b) (isTRIPLE(TRIPLE(:a, :t, SEQ(1))) AS ?c) (TRIPLE(SEQ(1), :t, 1) AS ?d) (TRIPLE(:a, SEQ(1), 1) AS ?e) (SUBJECT(TRIPLE(:a, :t, SEQ(1))) AS ?f) (STRLEN(STR(TRIPLE(:a, :t, SEQ(1)))) AS ?g) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b { BIND(<<( :a :t (1 2 3) )>> AS ?a) BIND(TRIPLE(:a, :t, (1 2 3)) AS ?b) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(TRIPLE(:a, :t, SEQ(?n))) AS ?a) (MIN(TRIPLE(:a, :t, SEQ(?n))) AS ?b) (COUNT(TRIPLE(:a, :t, SEQ(?n))) AS ?c) (COUNT(DISTINCT TRIPLE(:a, :t, SEQ(?n))) AS ?d) (GROUP_CONCAT(TRIPLE(:a, :t, SEQ(?n))) AS ?e) { VALUES ?n { 3 1 2 3 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?t (SAMPLE(?n) AS ?m) { VALUES ?n { 3 1 2 3 } } GROUP BY (TRIPLE(:a, :t, SEQ(?n)) AS ?t) ORDER BY ?t
+----
+# Sequences chosen, ordered and counted.
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?x) AS ?a) (MIN(?x) AS ?b) (SAMPLE(?x) AS ?c) (COUNT(?x) AS ?d) (COUNT(DISTINCT ?x) AS ?e) { :a :t ?x }
+----
+#known: a sequence comes in the store's order of sequences (SPEC §7.6b), there by its elements' lexical forms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?s) AS ?a) (MIN(?s) AS ?b) (SAMPLE(?s) AS ?c) { VALUES ?n { 10 9 100 } BIND(SEQ(?n) AS ?s) }
+----
+#known: a sequence comes in the store's order of sequences (SPEC §7.6b), there by its elements' lexical forms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(SEQ(?n)) AS ?a) (MIN(SEQ(?n)) AS ?b) (MAX(TRIPLE(:a, :p, SEQ(?n))) AS ?c) (MIN(TRIPLE(:a, :p, SEQ(?n))) AS ?d) { VALUES ?n { 10 9 100 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?s) AS ?a) (MIN(?s) AS ?b) { { :a :t ?s } UNION { BIND(SEQ(9) AS ?s) } UNION { BIND(SEQ(0) AS ?s) } }
+----
+#known: a sequence comes in the store's order of sequences (SPEC §7.6b), there by its elements' lexical forms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { { :a :t ?s } UNION { BIND(SEQ(9) AS ?s) } UNION { BIND(SEQ(0) AS ?s) } UNION { BIND(SEQ(10) AS ?s) } } ORDER BY ?s
+----
+#known: a sequence comes in the store's order of sequences (SPEC §7.6b), there by its elements' lexical forms
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?s { { :a :t ?s } UNION { BIND(SEQ(9) AS ?s) } UNION { BIND(SEQ(0) AS ?s) } UNION { BIND(SEQ(10) AS ?s) } } ORDER BY DESC(IF(true, ?s, 1))
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :p, "x"@en-US) AS ?a) (STR(TRIPLE(:a, :p, "x"@en-US)) AS ?b) (STR(TRIPLE(:a, :p, SEQ("x"@en-US, "y", 1.5, 1e0, true, UNDEF, SEQ(), :a, "z"^^:dt))) AS ?c) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (OBJECT(TRIPLE(:a, :p, SEQ(1, 2))) AS ?a) (SEQLEN(OBJECT(TRIPLE(:a, :p, SEQ(1, 2)))) AS ?b) (isSEQ(OBJECT(TRIPLE(:a, :p, SEQ(1, 2)))) AS ?c) (sameTerm(OBJECT(TRIPLE(:a, :p, SEQ(1, 2))), SEQ(1, 2)) AS ?d) {}
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) BIND(OBJECT(?t) AS ?o) BIND(SEQLEN(?o) AS ?a) BIND(?o[2] AS ?b) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?b { :a :t ?x BIND(TRIPLE(:a, :t, TRIPLE(:a, :t, ?x)) AS ?t) BIND(OBJECT(OBJECT(?t)) AS ?o) BIND(?o = ?x AS ?b) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?y { :a :t ?x BIND(TRIPLE(:a, :t, ?x) AS ?t) BIND(OBJECT(?t) AS ?o) ?y :t ?o }
+----
+#known: IN with a sequence among what it compares is an error
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (?x IN (SEQ(1, 2, 3)) AS ?a) (?x IN (SEQ(1, 2, 4), SEQ(1, 2, 3)) AS ?b) (SEQ(1, 2, 3) IN (?x) AS ?c) (?x NOT IN (SEQ(1, 2)) AS ?d) (?x IN (1, 2) AS ?e) (1 IN (?x) AS ?f) (?x IN (:a) AS ?g) { :a :t ?x }
+----
+#known: IN with a sequence among what it compares is an error
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (TRIPLE(:a, :t, ?x) IN (TRIPLE(:a, :t, SEQ(1, 2, 3))) AS ?a) (?x != SEQ(1, 2, 3) AS ?b) (TRIPLE(:a, :t, ?x) != TRIPLE(:a, :t, SEQ(1, 2, 3)) AS ?c) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (isLiteral(?x) AS ?a) (isLiteral(SEQ(1)) AS ?b) (LANG(?x) AS ?c) (DATATYPE(SEQ(1)) AS ?d) (STR(SEQ(1)) AS ?e) (xsd:string(?x) AS ?f) (isNumeric(?x) AS ?g) (isBlank(?x) AS ?h) (isLiteral(1) AS ?i) (isLiteral(OBJECT(TRIPLE(:a, :p, SEQ(1)))) AS ?j) (LANG("x"@en) AS ?k) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(?x, 1, 2) AS ?a) (!?x AS ?b) (COALESCE(?x + 1, 5) AS ?c) (CONCAT("a", ?x) AS ?d) (IRI(?x) AS ?e) (ABS(?x) AS ?f) (STRLEN(?x) AS ?g) (xsd:integer(?x) AS ?h) (CEIL(?x) AS ?i) (?x && true AS ?j) (?x || true AS ?k) { :a :t ?x }
+----
+#known: COUNT of an expression that errors in a row has no value
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (GROUP_CONCAT(?x) AS ?a) (SUM(?x) AS ?b) (AVG(?x) AS ?c) (GROUP_CONCAT(STR(?x)) AS ?d) (COUNT(STR(?x)) AS ?e) { :a :t ?x }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?p (COUNT(*) AS ?n) (MAX(?o) AS ?m) { :a ?p ?o } GROUP BY ?p ORDER BY ?p
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?o) AS ?m) (MIN(?o) AS ?n) { :a ?p ?o }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (MAX(?n / 3) AS ?a) (MIN(1/?n) AS ?b) (SAMPLE(1/?n) AS ?c) (STR(1/?n) AS ?d) (sameTerm(1/?n, 0.333333333333333333333333) AS ?e) { VALUES ?n { 3 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (STR(1/?n) AS ?a) (xsd:string(1/?n) AS ?b) (xsd:double(1/?n) AS ?c) (xsd:decimal(1/?n) AS ?d) (SEQ(1/?n, -(1/?n), +(1/?n)) AS ?e) (TRIPLE(:a, :p, 1/?n) AS ?f) (CEIL(1/?n) AS ?g) (xsd:integer(1/?n) AS ?h) (STR(1/?n * 3) AS ?i) (sameTerm(1/?n, 1/?n) AS ?j) { VALUES ?n { 3 7 } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(isTRIPLE(?t), 0+1, 2) AS ?a) (TRIPLE(:a, :b, STRLEN(STR(SUBJECT(?t)))) AS ?b) (IF(isTRIPLE(?t), 10+1, 2) AS ?c) { BIND(TRIPLE(:a, :p, "01"^^xsd:integer) AS ?t) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT (IF(?v = 1, 0+1, 2) AS ?a) (TRIPLE(:a, :b, ?v + 0) AS ?b) (SEQ(?v + 0, ?v, ?v * 1) AS ?c) (STR(IF(?v = 1, 0+1, 2)) AS ?d) (sameTerm(?v, 0 + ?v) AS ?e) (DATATYPE(IF(?v = 1, 0+1, 2)) AS ?f) { VALUES ?v { "01"^^xsd:int } }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b { VALUES (?v ?w) { (01 UNDEF) (UNDEF 02) (UNDEF UNDEF) (03 04) } BIND(xsd:integer(COALESCE(?v, ?w)) AS ?a) BIND(STR(xsd:integer(?v)) AS ?b) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?a ?b ?c { VALUES (?v ?w) { (01 UNDEF) (UNDEF 02) (UNDEF UNDEF) (1.5 "x") } BIND(COALESCE(xsd:integer(?v), CEIL(?w), 9) AS ?a) BIND(IF(BOUND(?v), CEIL(?v), xsd:decimal(?w)) AS ?b) BIND(SEQ(?v, xsd:integer(?v), ?w) AS ?c) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { 1 01 2 } FILTER(xsd:string(?x) IN ("01", "2")) }
+----
+PREFIX : <http://e/> PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+SELECT ?x { VALUES ?x { 1 01 2 } FILTER(?x = xsd:integer("01")) FILTER(STR(xsd:integer(STR(?x))) = "01") }

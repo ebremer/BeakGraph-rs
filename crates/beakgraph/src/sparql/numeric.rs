@@ -5,7 +5,8 @@
 //! and otherwise has 24 digits, rounded half to even (`XSDFuncOp.numDivide`):
 //! `1/3` is `0.333333333333333333333333`, and `1/3 * 3` is
 //! `0.999999999999999999999999`. [`query`] has a division computed Jena's way
-//! where its result is what a `BIND` or a `SELECT` expression gives: the
+//! where its term is seen (see `stored`): in what a `BIND` or a `SELECT`
+//! expression gives, in what `STR`, `sameTerm` or `SEQ` is given. The
 //! division, and the `+`, `-`, `*` and unary `-` and `+` over it, become
 //! functions of their own ([`DIVIDE`], ...), up to the expression's top or an
 //! `IF` or `COALESCE` branch that leads to it. A result past 18 digits goes on
@@ -22,7 +23,7 @@
 use num_bigint::{BigInt, Sign};
 use num_traits::{Signed, Zero};
 use oxrdf as ox;
-use spareval::{AggregateFunctionAccumulator, QueryEvaluator};
+use spareval::{AggregateFunctionAccumulator, ExpressionTerm, QueryEvaluator};
 use spargebra::Query;
 use spargebra::algebra::{AggregateExpression, AggregateFunction, Expression, Function, GraphPattern};
 
@@ -42,8 +43,10 @@ pub(super) const DIVIDE: &str = "urn:x-beakgraph:divide";
 pub(super) const NEGATE: &str = "urn:x-beakgraph:negate";
 /// `+a`: `a`, if it is a number.
 pub(super) const PLUS: &str = "urn:x-beakgraph:plus";
-/// The aggregate `SUM` is made into.
+/// The aggregate `SUM` of a variable is made into.
 pub(super) const SUM: &str = "urn:x-beakgraph:sum";
+/// `SUM` of any other expression, which gives stand-ins (see `stored`).
+const SUM_OF: &str = "urn:x-beakgraph:sum-of";
 /// The aggregate `AVG` is made into.
 pub(super) const AVG: &str = "urn:x-beakgraph:avg";
 
@@ -64,26 +67,42 @@ pub(super) struct Uses {
 /// Rewrites `query` (see the module's documentation).
 pub(super) fn query(query: &mut Query) -> Uses {
     let mut uses = Uses::default();
-    walk::patterns(walk::pattern_of(query), &mut |p| match p {
-        GraphPattern::Extend { expression, .. } => uses.any |= result(expression),
-        GraphPattern::Group { aggregates, .. } => {
-            for (_, a) in aggregates.iter_mut() {
-                let AggregateExpression::FunctionCall { name, expr, .. } = a else { continue };
-                let own = match name {
-                    AggregateFunction::Sum => {
-                        uses.sum = true;
-                        SUM
-                    }
-                    AggregateFunction::Avg => AVG,
-                    _ => continue,
-                };
-                *name = AggregateFunction::Custom(ox::NamedNode::new_unchecked(own));
-                // Each value is added as it is: the division in it Jena's.
-                result(expr);
-                uses.any = true;
+    walk::patterns(walk::pattern_of(query), &mut |p| {
+        walk::own_expressions(p, &mut |e| {
+            walk::expressions(e, &mut |e| {
+                if let Expression::FunctionCall(Function::Custom(f), args) = e
+                    && super::stored::reads_terms(f.as_str())
+                {
+                    args.iter_mut().for_each(|a| uses.any |= result(a));
+                }
+            })
+        });
+        match p {
+            GraphPattern::Extend { expression, .. } => uses.any |= result(expression),
+            GraphPattern::Group { aggregates, .. } => {
+                for (_, a) in aggregates.iter_mut() {
+                    let AggregateExpression::FunctionCall { name, expr, .. } = a else { continue };
+                    let own = match name {
+                        AggregateFunction::Sum if matches!(expr, Expression::Variable(_)) => {
+                            uses.sum = true;
+                            SUM
+                        }
+                        AggregateFunction::Sum => SUM_OF,
+                        AggregateFunction::Avg => AVG,
+                        AggregateFunction::Custom(_) => {
+                            uses.any |= result(expr);
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    *name = AggregateFunction::Custom(ox::NamedNode::new_unchecked(own));
+                    // Each value is added as it is: the division in it Jena's.
+                    result(expr);
+                    uses.any = true;
+                }
             }
+            _ => {}
         }
-        _ => {}
     });
     uses
 }
@@ -124,21 +143,25 @@ fn result(e: &mut Expression) -> bool {
         // The condition's value is no result.
         Expression::If(_, then, otherwise) => result(then) | result(otherwise),
         Expression::Coalesce(list) => list.iter_mut().fold(false, |any, e| result(e) | any),
+        // A triple term's object, and what `stored` made of an expression in such a place.
+        Expression::FunctionCall(Function::Triple, args) => args.get_mut(2).is_some_and(result),
+        Expression::FunctionCall(Function::Custom(f), args) if super::stored::passes_on(f.as_str()) => args.first_mut().is_some_and(result),
         _ => false,
     }
 }
 
 /// `evaluator` with [`ADD`], [`SUBTRACT`], [`MULTIPLY`], [`DIVIDE`],
-/// [`NEGATE`], [`PLUS`], [`SUM`] and [`AVG`], [`SUM`] reading stored terms from `slot`.
+/// [`NEGATE`], [`PLUS`], [`SUM`], [`SUM_OF`] and [`AVG`], [`SUM`] reading stored terms from `slot`.
 pub(super) fn with_functions(evaluator: QueryEvaluator, slot: Option<&ExactSlot>, kept: &Kept) -> QueryEvaluator {
-    let aggregate = |evaluator: QueryEvaluator, name: &'static str, average: bool| {
+    let aggregate = |evaluator: QueryEvaluator, name: &'static str, average: bool, slot: Option<&ExactSlot>| {
         let (slot, kept) = (slot.cloned(), kept.clone());
         evaluator.with_custom_aggregate_function(ox::NamedNode::new_unchecked(name), move || {
             Box::new(Total { slot: slot.clone(), kept: kept.clone(), average, total: None, first: None, count: 0, error: false })
         })
     };
-    let evaluator = aggregate(evaluator, SUM, false);
-    let evaluator = aggregate(evaluator, AVG, true);
+    let evaluator = aggregate(evaluator, SUM, false, slot);
+    let evaluator = aggregate(evaluator, SUM_OF, false, None);
+    let evaluator = aggregate(evaluator, AVG, true, None);
     let binary = |evaluator: QueryEvaluator, name: &str, op: fn(Number, Number) -> Option<Number>| {
         evaluator.with_custom_function(ox::NamedNode::new_unchecked(name), move |args| {
             let [a, b] = args else { return None };
@@ -172,6 +195,8 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, slot: Option<&ExactSlot>
 /// [`SUM`] or [`AVG`] of a group: Jena's `AccSum` and `AccAvg`. A value that
 /// is not a number makes the aggregate an error.
 struct Total {
+    /// Where a variable's term is read, `None` where the argument is another
+    /// expression, which gives stand-ins, or no term is wanted.
     slot: Option<ExactSlot>,
     kept: Kept,
     average: bool,
@@ -187,6 +212,7 @@ impl AggregateFunctionAccumulator for Total {
         if self.error {
             return;
         }
+        let element = if self.slot.is_some() { element } else { self.kept.given(&element) };
         let Some(n) = Number::of(&element) else {
             self.error = true;
             return;
@@ -225,6 +251,20 @@ pub(super) enum Number {
     Double(f64),
 }
 
+/// The value `spareval` reads of `term`: a decimal past its 18 digits after the
+/// point (a stored one, or a division's) rounded to them.
+pub(super) fn read(term: ox::Term) -> ExpressionTerm {
+    match ExpressionTerm::from(term) {
+        ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == super::XSD_DECIMAL => {
+            match Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<oxsdatatypes::Decimal>().ok()) {
+                Some(d) => ExpressionTerm::DecimalLiteral(d),
+                None => ExpressionTerm::OtherTypedLiteral { value, datatype },
+            }
+        }
+        other => other,
+    }
+}
+
 impl Number {
     /// The number `t` is: a literal of a numeric XSD datatype, in its lexical
     /// space (and range).
@@ -238,6 +278,55 @@ impl Number {
             "double" => Number::Double(number::parse_double(lexical)?),
             _ => Number::Integer(number::parse_integer_of(local, lexical)?),
         })
+    }
+
+    /// The lexical form of Jena's cast of it to `xsd:integer` (`CastXSD`,
+    /// `doubleToIntegerLex` and `decimalToIntegerLex`): what is before the point,
+    /// so that -0.5 is `-0`. `None` for NaN and the infinities.
+    pub(super) fn integer_lexical(&self) -> Option<String> {
+        let plain = match self {
+            Number::Integer(i) => return Some(i.to_string()),
+            Number::Decimal(d) if d.scale == 0 => return Some(d.unscaled.to_string()),
+            Number::Decimal(d) => d.plain(),
+            Number::Float(_) | Number::Double(_) => {
+                let v = self.double();
+                if !v.is_finite() {
+                    return None;
+                }
+                // A long, as Java's `Math.round` gives it, by all its digits.
+                if v.trunc() == v && v.abs() < 9_223_372_036_854_775_808.0 {
+                    return Some((v as i64).to_string());
+                }
+                v.to_string()
+            }
+        };
+        Some(plain.split('.').next().unwrap_or_default().to_owned())
+    }
+
+    /// The lexical form of Jena's cast of a float or a double to `xsd:decimal`
+    /// (`doubleToDecimalLex`): the shortest decimal that reads back as it.
+    /// `None` for NaN and the infinities, and for the other two, whose own
+    /// lexical forms it keeps.
+    pub(super) fn decimal_lexical(&self) -> Option<String> {
+        let v = match self {
+            Number::Float(_) | Number::Double(_) => self.double(),
+            _ => return None,
+        };
+        if !v.is_finite() {
+            return None;
+        }
+        // Java's decimals have no -0.
+        let plain = if v == 0.0 { "0".to_owned() } else { v.to_string() };
+        Some(if plain.contains('.') { plain } else { format!("{plain}.0") })
+    }
+
+    /// Whether it is 0 or NaN, which `xsd:boolean` makes false.
+    pub(super) fn is_nothing(&self) -> bool {
+        match self {
+            Number::Integer(i) => i.is_zero(),
+            Number::Decimal(d) => d.unscaled.is_zero(),
+            Number::Float(_) | Number::Double(_) => self.double() == 0.0 || self.double().is_nan(),
+        }
     }
 
     /// `XSDFuncOp.compareNumeric`: in the type the two make, a double's and

@@ -62,6 +62,11 @@ fn term(v: &Value) -> String {
             let t = &v["value"];
             format!("<<( {} {} {} )>>", term(&t["subject"]), term(&t["predicate"]), term(&t["object"]))
         }
+        "seq" => {
+            let elements: Vec<String> = v["value"].as_array().unwrap().iter().map(term).collect();
+            format!("( {} )", elements.join(" "))
+        }
+        "undef" => "undef".to_owned(),
         _ => {
             let datatype = match s("datatype") {
                 "http://www.w3.org/2001/XMLSchema#string" => "",
@@ -136,12 +141,12 @@ fn ordered(query: &str) -> bool {
 }
 
 /// Runs a query set over `store` and compares each answer with the reference's.
-fn against_reference(set: &str, store: &str) {
+fn against_reference(set: &str, store: &str, rdf_array: bool) {
     let (cases, base) = cases(&format!("sparql/{set}.rq"));
     let expected: Vec<Value> =
         serde_json::from_str(&std::fs::read_to_string(testdata(&format!("sparql/{set}.expected.json"))).unwrap()).unwrap();
     assert_eq!(cases.len(), expected.len(), "{set}: one recorded answer a query");
-    let mut bg = BeakGraph::open(testdata(store)).unwrap();
+    let mut bg = BeakGraph::open(testdata(store)).unwrap().with_rdf_array(rdf_array);
     bg.set_base(base.as_deref()).unwrap();
     let (mut same, mut known) = (0, 0);
     let mut failures = Vec::new();
@@ -188,12 +193,19 @@ fn against_reference(set: &str, store: &str) {
 
 #[test]
 fn answers_as_the_reference_gives_them() {
-    against_reference("sq", "sparql/sq.h5");
+    against_reference("sq", "sparql/sq.h5", false);
+}
+
+/// What an expression gives is the term it was given or written with, where it
+/// computes nothing, and a triple term may have a sequence as its object.
+#[test]
+fn expressions_give_the_terms_the_reference_gives() {
+    against_reference("terms", "sparql/terms.h5", true);
 }
 
 #[test]
 fn relative_iris_as_the_reference_serves_them() {
-    against_reference("relative", "export/quads.h5");
+    against_reference("relative", "export/quads.h5", false);
 }
 
 /// Our rows of each query of `order.rq` over `store`, in the order they come

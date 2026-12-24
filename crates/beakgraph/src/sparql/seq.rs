@@ -19,6 +19,10 @@
 //!   the sequence in N-Triples-array syntax, which [`sequence_of`] reads back
 //!   and the results writers write as sequences.
 //!
+//! A triple term may have a sequence as its object: in the third form in a node
+//! and in results, so that equal triple terms are equal nodes, in the second
+//! in an expression, so that `OBJECT` gives the functions what they read.
+//!
 //! A sequence pattern is a match on ids against the stored sequences, as the
 //! reference's `SequenceMatcher` makes it (rdf-undef §3): a constant element
 //! matches the same term, `undef` only a slot; a variable at a slot stays
@@ -61,6 +65,8 @@ pub(super) const UNNEST: &str = "urn:x-beakgraph:seq#unnest";
 /// The value `i` of the match last given to an expression: `PART` and `i`.
 const PART: &str = "urn:x-beakgraph:seq#part/";
 
+/// The namespace of the sequence functions.
+pub(super) const FUNCTIONS: &str = "urn:x-beakgraph:fn#";
 /// `SEQ(e, ...)`.
 pub(super) const MAKE: &str = "urn:x-beakgraph:fn#seq";
 /// `SEQLEN(s)`.
@@ -73,25 +79,28 @@ pub(super) const AT: &str = "urn:x-beakgraph:fn#at";
 pub(super) const SLICE: &str = "urn:x-beakgraph:fn#slice";
 /// `x IN s`.
 pub(super) const IN: &str = "urn:x-beakgraph:fn#in";
-/// Whether either of two values is a sequence.
+/// Whether either of two values is a sequence, or a triple term with one in it.
 pub(super) const EITHER: &str = "urn:x-beakgraph:fn#either";
 /// `=` where a sequence is compared.
 pub(super) const EQ: &str = "urn:x-beakgraph:fn#eq";
 /// `sameTerm` where a sequence is compared.
 pub(super) const SAME: &str = "urn:x-beakgraph:fn#same";
+/// `isLITERAL` where its argument may be a sequence, which no literal is.
+pub(super) const LITERAL: &str = "urn:x-beakgraph:fn#literal";
+/// Its argument, but an error for a sequence: what `LANG` reads.
+pub(super) const TERM: &str = "urn:x-beakgraph:fn#term";
 /// Value `i` of a match.
 pub(super) const GET: &str = "urn:x-beakgraph:fn#get";
 
 /// The elements of a sequence as expressions see them: terms, a nested
-/// sequence as its handle, `None` an empty slot.
+/// sequence, or one in a triple term, as its handle, `None` an empty slot.
 pub(super) type Elements = Arc<Vec<Option<ox::Term>>>;
 
 /// What the sequence functions of one query share with its dataset: each
-/// handle's elements, and the element `s[i]` gave last, exactly as stored.
+/// handle's elements.
 #[derive(Default)]
 pub(super) struct Values {
     elements: HashMap<String, Elements>,
-    pub(super) exact: Option<ox::Term>,
 }
 
 /// The values of one query, shared by its functions and its dataset.
@@ -130,6 +139,11 @@ impl Values {
     fn make(&mut self, elements: Vec<Option<ox::Term>>) -> ox::Term {
         let mut spelled = String::new();
         spell_elements(&elements, &mut spelled, &|t| {
+            if matches!(t, ox::Term::Triple(_)) && has_handle(t) {
+                let mut s = String::new();
+                spell(&self.term(t), &mut s);
+                return Some(s);
+            }
             self.elements.get(handle_of(t)?).map(|e| {
                 let mut s = String::new();
                 spell_elements(e, &mut s, &|_| None);
@@ -149,6 +163,55 @@ impl Values {
     pub(super) fn get(&self, term: &ox::Term) -> Option<Elements> {
         self.elements.get(handle_of(term)?).cloned()
     }
+
+    /// The term `value` stands for in an expression: a handle's sequence, in a
+    /// triple term too.
+    pub(super) fn term(&self, value: &ox::Term) -> Term {
+        match value {
+            ox::Term::Triple(t) => triple_with(t, self.term(&t.object)),
+            _ => match self.get(value) {
+                Some(elements) => Term::Sequence(elements.iter().map(|e| e.as_ref().map(|e| self.term(e))).collect()),
+                None => term_of(value),
+            },
+        }
+    }
+
+    /// `term`, as a node or a result has it, as an expression has it: a
+    /// sequence's handle, in a triple term too.
+    pub(super) fn value(&mut self, term: ox::Term) -> ox::Term {
+        match term {
+            ox::Term::Triple(mut t) => {
+                t.object = self.value(t.object);
+                t.into()
+            }
+            term => match sequence_of(&term) {
+                Some(Term::Sequence(elements)) => self.handle(elements),
+                _ => term,
+            },
+        }
+    }
+
+    /// The handle of a sequence of `elements`.
+    fn handle(&mut self, elements: Vec<Option<Term>>) -> ox::Term {
+        let elements = elements
+            .into_iter()
+            .map(|e| {
+                e.map(|e| match e {
+                    Term::Sequence(inner) => self.handle(inner),
+                    e => {
+                        let e = spelled(&e).unwrap_or_else(|_| ox::Literal::new_simple_literal(e.to_string()).into());
+                        self.value(e)
+                    }
+                })
+            })
+            .collect();
+        self.make(elements)
+    }
+}
+
+/// The triple term `t` with `object` in its object's place.
+fn triple_with(t: &ox::Triple, object: Term) -> Term {
+    Term::triple(Term::from_oxrdf(&t.subject.clone().into()), Term::iri(t.predicate.as_str()), object)
 }
 
 /// Writes `elements` in N-Triples-array syntax, a nested handle as `nested` spells it.
@@ -226,14 +289,56 @@ pub(super) fn spell(term: &Term, out: &mut String) {
 }
 
 /// The literal a sequence is written as in results.
-pub(super) fn spelled_literal(term: &Term) -> ox::Term {
+fn spelled_literal(term: &Term) -> ox::Term {
     let mut s = String::new();
     spell(term, &mut s);
     ox::Literal::new_typed_literal(s, ox::NamedNode::new_unchecked(SEQUENCE)).into()
 }
 
+/// `term` as results have it: a sequence, or one a triple term holds, spelled out.
+pub(super) fn spelled(term: &Term) -> Result<ox::Term> {
+    Ok(match term {
+        Term::Sequence(_) => spelled_literal(term),
+        Term::Triple(t) if holds_sequence(&t.object) => {
+            // With an IRI in its object's place first, which a sequence cannot be in.
+            let ends = Term::triple(t.subject.clone(), t.predicate.clone(), t.predicate.clone());
+            let ox::Term::Triple(mut triple) = ends.to_oxrdf_with(Mode::AsJena)? else { unreachable!("a triple term") };
+            triple.object = spelled(&t.object)?;
+            triple.into()
+        }
+        _ => term.to_oxrdf_with(Mode::AsJena)?,
+    })
+}
+
+/// Whether `term` is a sequence, or a triple term whose object is one, however deep.
+fn holds_sequence(term: &Term) -> bool {
+    match term {
+        Term::Sequence(_) => true,
+        Term::Triple(t) => holds_sequence(&t.object),
+        _ => false,
+    }
+}
+
+/// Whether `value`, an expression's, is a sequence's handle, or a triple term with one in it.
+pub(super) fn has_handle(value: &ox::Term) -> bool {
+    match value {
+        ox::Term::Triple(t) => has_handle(&t.object),
+        value => handle_of(value).is_some(),
+    }
+}
+
+/// The term `term` stands for in query results: a sequence's spelling read
+/// back, in a triple term too.
+pub(crate) fn term_of(term: &ox::Term) -> Term {
+    match term {
+        ox::Term::Triple(t) => triple_with(t, term_of(&t.object)),
+        _ => sequence_of(term).unwrap_or_else(|| Term::from_oxrdf(term)),
+    }
+}
+
 /// The sequence `term` stands for in query results: a literal of the datatype
-/// [`SEQUENCE`], read back from its spelling. `None` for every other term.
+/// [`SEQUENCE`], read back from its spelling. `None` for every other term; a
+/// triple term's object may be one.
 pub fn sequence_of(term: &ox::Term) -> Option<Term> {
     match term {
         ox::Term::Literal(l) if l.datatype().as_str() == SEQUENCE => parse_spelling(l.value()),
@@ -322,8 +427,19 @@ fn normal_decimal(s: &str) -> String {
 }
 
 /// `=` of two values, a sequence equal to another when their elements are,
-/// pairwise, a slot only to a slot (rdf-undef §3); `None` for an error.
+/// pairwise, a slot only to a slot (rdf-undef §3); `None` for an error. Within
+/// a triple term a sequence is equal to the same term only, as Jena has it.
 fn equal(values: &Values, a: &ox::Term, b: &ox::Term) -> Option<bool> {
+    if let (ox::Term::Triple(x), ox::Term::Triple(y)) = (a, b) {
+        let sequence = handle_of(&x.object).is_some() || handle_of(&y.object).is_some();
+        return if x.subject != y.subject || x.predicate != y.predicate {
+            Some(false)
+        } else if sequence {
+            Some(same(values, &x.object, &y.object))
+        } else {
+            equal(values, &x.object, &y.object)
+        };
+    }
     match (values.get(a), values.get(b)) {
         (Some(x), Some(y)) => {
             if x.len() != y.len() {
@@ -351,6 +467,9 @@ fn equal(values: &Values, a: &ox::Term, b: &ox::Term) -> Option<bool> {
 /// `sameTerm` of two values: a sequence the same term as another when its
 /// elements are, pairwise.
 fn same(values: &Values, a: &ox::Term, b: &ox::Term) -> bool {
+    if let (ox::Term::Triple(x), ox::Term::Triple(y)) = (a, b) {
+        return x.subject == y.subject && x.predicate == y.predicate && same(values, &x.object, &y.object);
+    }
     match (values.get(a), values.get(b)) {
         (Some(x), Some(y)) => {
             x.len() == y.len()
@@ -369,10 +488,10 @@ fn same(values: &Values, a: &ox::Term, b: &ox::Term) -> bool {
 pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &super::stored::Kept) -> QueryEvaluator {
     let function = |name: &str| ox::NamedNode::new_unchecked(name);
     let s = Arc::clone(shared);
-    let kept = kept.clone();
+    let (keeper, kept) = (kept.clone(), kept.clone());
     let evaluator = evaluator.with_custom_function(function(MAKE), move |args| {
         // A variable's term comes kept (stored::KEEP), as it is stored.
-        let elements = args.iter().map(|a| (!matches!(a, ox::Term::NamedNode(n) if n.as_str() == UNDEF)).then(|| kept.unkept(a))).collect();
+        let elements = args.iter().map(|a| (!matches!(a, ox::Term::NamedNode(n) if n.as_str() == UNDEF)).then(|| kept.given(a))).collect();
         Some(s.lock().ok()?.make(elements))
     });
     let s = Arc::clone(shared);
@@ -387,13 +506,19 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
     });
     let s = Arc::clone(shared);
     let evaluator = evaluator.with_custom_function(function(AT), move |args| {
-        let [seq, i] = args else { return None };
-        let mut values = s.lock().ok()?;
-        let elements = values.get(seq)?;
+        // With a place to keep it in, the element as it is (see `stored`).
+        let (seq, i, place) = match args {
+            [seq, i] => (seq, i, None),
+            [seq, i, place] => (seq, i, Some(place)),
+            _ => return None,
+        };
+        let elements = s.lock().ok()?.get(seq)?;
         let i = integer(i)?;
         let element = elements.get(usize::try_from(i.checked_sub(1)?).ok()?)?.clone()?;
-        values.exact = Some(element.clone());
-        Some(element)
+        match place {
+            Some(place) => keeper.put(place, element),
+            None => Some(element),
+        }
     });
     let s = Arc::clone(shared);
     let evaluator = evaluator.with_custom_function(function(SLICE), move |args| {
@@ -423,11 +548,9 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
         }
         if error { None } else { Some(boolean(false)) }
     });
-    let s = Arc::clone(shared);
-    let evaluator = evaluator.with_custom_function(function(EITHER), move |args| {
+    let evaluator = evaluator.with_custom_function(function(EITHER), |args| {
         let [a, b] = args else { return None };
-        let values = s.lock().ok()?;
-        Some(boolean(values.get(a).is_some() || values.get(b).is_some()))
+        Some(boolean(has_handle(a) || has_handle(b)))
     });
     let s = Arc::clone(shared);
     let evaluator = evaluator.with_custom_function(function(EQ), move |args| {
@@ -440,6 +563,14 @@ pub(super) fn with_functions(evaluator: QueryEvaluator, shared: &Shared, kept: &
         let [a, b] = args else { return None };
         let values = s.lock().ok()?;
         Some(boolean(same(&values, a, b)))
+    });
+    let evaluator = evaluator.with_custom_function(function(LITERAL), |args| {
+        let [x] = args else { return None };
+        Some(boolean(is_literal(x) && handle_of(x).is_none()))
+    });
+    let evaluator = evaluator.with_custom_function(function(TERM), |args| {
+        let [x] = args else { return None };
+        handle_of(x).is_none().then(|| x.clone())
     });
     with_get(evaluator)
 }
@@ -606,7 +737,7 @@ impl Dataset<'_> {
             Term::Sequence(inner) => {
                 Node::Seq(inner.iter().map(|e| self.held_node(e.as_ref(), shared)).collect::<Result<Vec<_>>>()?.into())
             }
-            leaf => Node::Other(Rc::new(leaf.to_oxrdf_with(Mode::AsJena)?)),
+            leaf => Node::Other(Rc::new(spelled(leaf)?)),
         }))
     }
 
@@ -615,7 +746,7 @@ impl Dataset<'_> {
     fn stored_form(&self, node: &Node) -> Result<Option<Term>> {
         Ok(match node {
             Node::Object(id) => Some(self.bg.dictionary().term_raw(IdSpace::Object, *id)?),
-            Node::Other(term) => Some(Term::from_oxrdf(term)),
+            Node::Other(term) => Some(term_of(term)),
             Node::Seq(elements) => {
                 let mut terms = Vec::with_capacity(elements.len());
                 for e in elements.iter() {
@@ -888,7 +1019,30 @@ impl Dataset<'_> {
             });
         }
         let mut values = shared.lock().map_err(poisoned)?;
+        // A sequence in a triple term as its handle.
+        let terms = terms.into_iter().map(|t| t.map(|t| values.value(t))).collect();
         Ok(if handle.is_empty() { values.make(terms) } else { values.put(handle, terms) })
+    }
+
+    /// The node of a term an expression has ([`Values::value`]): a sequence's
+    /// handle, a triple term with one in it, or any other.
+    pub(super) fn value_node(&self, value: ox::Term) -> Result<Node> {
+        match &self.state.seq {
+            Some(shared) if handle_of(&value).is_some() => self.handle_node(shared, &value),
+            Some(shared) if has_handle(&value) => {
+                let term = shared.lock().map_err(poisoned)?.term(&value);
+                super::node_of_term(self.bg, &term)
+            }
+            _ => self.internal(value),
+        }
+    }
+
+    /// `term`, as a node has it, as an expression has it ([`Values::value`]).
+    pub(super) fn value_of(&self, term: ox::Term) -> Result<ox::Term> {
+        Ok(match (&self.state.seq, term) {
+            (Some(shared), term @ ox::Term::Triple(_)) => shared.lock().map_err(poisoned)?.value(term),
+            (_, term) => term,
+        })
     }
 
     /// The node of a handle a function gave.
@@ -898,8 +1052,7 @@ impl Dataset<'_> {
         for e in elements.iter() {
             nodes.push(match e {
                 None => None,
-                Some(t) if handle_of(t).is_some() => Some(self.handle_node(shared, t)?),
-                Some(t) => Some(self.internal(t.clone())?),
+                Some(t) => Some(self.value_node(t.clone())?),
             });
         }
         self.seq_node(nodes)
@@ -936,7 +1089,7 @@ impl Dataset<'_> {
                         None => None,
                         Some(n) => Some(match self.sequence_term(n)? {
                             Some(t) => t,
-                            None => Term::from_oxrdf(&self.ox_term(n)?),
+                            None => term_of(&self.ox_term(n)?),
                         }),
                     });
                 }

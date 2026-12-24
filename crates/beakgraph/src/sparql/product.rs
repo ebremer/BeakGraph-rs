@@ -107,7 +107,7 @@ fn repeatable(a: &AggregateExpression) -> bool {
     let AggregateExpression::FunctionCall { name, distinct, .. } = a else { return false };
     match name {
         AggregateFunction::Min | AggregateFunction::Max => true,
-        AggregateFunction::Custom(n) => n.as_str() == super::stored::MIN || n.as_str() == super::stored::MAX,
+        AggregateFunction::Custom(n) => super::stored::is_extreme(n.as_str()),
         AggregateFunction::Count => *distinct,
         _ => false,
     }

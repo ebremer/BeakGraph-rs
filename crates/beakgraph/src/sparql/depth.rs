@@ -330,6 +330,7 @@ fn expression_needs(e: &Expression) -> usize {
         Expression::Or(..) | Expression::And(..) | Expression::Not(_) | Expression::If(..) | Expression::Coalesce(_) => CHOICE,
         // Read, not gone down.
         Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => 0,
+        Expression::FunctionCall(f, _) if super::stored::deepens(f) => CHOICE + CALL,
         _ => CALL,
     }
 }

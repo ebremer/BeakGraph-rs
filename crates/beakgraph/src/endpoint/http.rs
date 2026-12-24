@@ -8,7 +8,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The longest request line or header line taken.
 const MAX_LINE: usize = 64 * 1024;
@@ -16,6 +16,8 @@ const MAX_LINE: usize = 64 * 1024;
 const MAX_HEAD: usize = 64 * 1024;
 /// The most header fields taken.
 const MAX_HEADERS: usize = 200;
+/// The most empty lines passed over before a request.
+const MAX_EMPTY_LINES: usize = 16;
 /// The largest request body taken: a SPARQL query is small.
 pub const MAX_BODY: usize = 1 << 20;
 /// Connections served at once; one more is answered 503 and closed.
@@ -24,8 +26,8 @@ const MAX_CONNECTIONS: usize = 512;
 /// queries: they are held to it ([`crate::BeakGraph::set_query_stack`]).
 /// What of it is not used is address space alone.
 pub(super) const STACK: usize = 16 << 20;
-/// How long a connection may stay idle, or a client take to send a request.
-const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a client is waited for.
+const PATIENCE: Patience = Patience { idle: Duration::from_secs(30), request: Duration::from_secs(60) };
 /// How long a client may take to read what it is sent.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -490,7 +492,7 @@ impl Server {
                     // No thread for it: the connection is dropped, and its place with it.
                     let _ = std::thread::Builder::new().name("http-conn".into()).stack_size(STACK).spawn(move || {
                         let _counted = counted;
-                        let _ = serve_connection(stream, &*handler);
+                        let _ = serve_connection(stream, &*handler, PATIENCE);
                     });
                 }
             })?);
@@ -553,27 +555,65 @@ impl Drop for Counted {
     }
 }
 
+/// How long a client is waited for, as a connection reads.
+#[derive(Clone, Copy)]
+struct Patience {
+    /// How long a connection may stay idle: before a request, or within one.
+    idle: Duration,
+    /// How long a request may take to arrive, from its first byte to its last:
+    /// a [`MAX_BODY`] at some 18 KB a second.
+    request: Duration,
+}
+
+/// A connection read until a time that is set for a whole request, not for
+/// each read: a byte now and then does not hold the connection.
+struct Timed {
+    stream: TcpStream,
+    idle: Duration,
+    until: Instant,
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left.min(self.idle)))?;
+        self.stream.read(buf)
+    }
+}
+
 /// Why a request could not be read.
 enum Refused {
-    /// The client closed the connection, or sent nothing in time.
+    /// The client closed the connection, or asked nothing in time.
     Gone,
     /// What to answer before closing the connection.
     Status(u16, &'static str),
 }
 
 impl From<io::Error> for Refused {
-    fn from(_: io::Error) -> Self {
-        Refused::Gone
+    fn from(e: io::Error) -> Self {
+        match e.kind() {
+            // What a socket's read past its time is called depends on the system.
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Refused::Status(408, "The request took too long to arrive"),
+            _ => Refused::Gone,
+        }
     }
 }
 
-fn serve_connection(stream: TcpStream, handler: &dyn Handler) -> io::Result<()> {
-    stream.set_read_timeout(Some(READ_TIMEOUT))?;
+fn serve_connection(stream: TcpStream, handler: &dyn Handler, patience: Patience) -> io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     stream.set_nodelay(true)?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(Timed { stream: stream.try_clone()?, idle: patience.idle, until: Instant::now() });
     let mut out = BufWriter::with_capacity(64 * 1024, stream);
     loop {
+        // A request's time is counted from its first byte.
+        reader.get_mut().until = Instant::now() + patience.idle;
+        if !reader.fill_buf().is_ok_and(|sent| !sent.is_empty()) {
+            return Ok(());
+        }
+        reader.get_mut().until = Instant::now() + patience.request;
         let request = match read_request(&mut reader, &mut out) {
             Ok(r) => r,
             Err(Refused::Gone) => return Ok(()),
@@ -603,8 +643,25 @@ fn serve_connection(stream: TcpStream, handler: &dyn Handler) -> io::Result<()> 
     }
 }
 
+/// White space in a header line (RFC 9110 §5.6.3): no other is, to any reader.
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// Whether `s` is a token (RFC 9110 §5.6.2), as a method and a header field's name are.
+fn is_token(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// Which line ends are taken.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// CR LF, or LF alone (RFC 9112 §2.2).
+    Any,
+    /// CR LF alone: what a chunked body's lines end with.
+    CrLf,
+}
+
 /// A line without its line end; `None` at the end of the stream before any byte.
-fn read_line(reader: &mut impl BufRead, limit: usize) -> Result<Option<String>, Refused> {
+fn read_line(reader: &mut impl BufRead, limit: usize, end: End) -> Result<Option<String>, Refused> {
     let mut line = Vec::new();
     let n = reader.by_ref().take(limit as u64 + 1).read_until(b'\n', &mut line)?;
     if n == 0 {
@@ -616,15 +673,64 @@ fn read_line(reader: &mut impl BufRead, limit: usize) -> Result<Option<String>, 
     line.pop();
     if line.ends_with(b"\r") {
         line.pop();
+    } else if end == End::CrLf {
+        return Err(Refused::Status(400, "Malformed chunk"));
+    }
+    // A reader before this one may have taken either for a line's end.
+    if line.contains(&b'\r') || line.contains(&0) {
+        return Err(Refused::Status(400, "A control character in the request's header"));
     }
     String::from_utf8(line).map(Some).map_err(|_| Refused::Status(400, "Request header is not UTF-8"))
 }
 
+/// How a request's body is delimited.
+enum Framing {
+    /// By its length, 0 for no body.
+    Length(u64),
+    /// In chunks.
+    Chunked,
+}
+
+/// How the body of `request` is delimited, if that can be read in one way
+/// only (RFC 9112 §6.3): behind a proxy that reads it in the other, a request
+/// could be hidden in a body.
+fn framing(request: &Request) -> Result<Framing, Refused> {
+    let values = |name| request.header_values(name).flat_map(|v| v.split(',')).map(|v| v.trim_matches(BLANK)).collect::<Vec<_>>();
+    let (codings, lengths) = (values("Transfer-Encoding"), values("Content-Length"));
+    if let Some((last, others)) = codings.split_last() {
+        if !lengths.is_empty() {
+            return Err(Refused::Status(400, "Both Transfer-Encoding and Content-Length"));
+        }
+        if !request.http11 {
+            return Err(Refused::Status(400, "Transfer-Encoding in an HTTP/1.0 request"));
+        }
+        let chunked = |coding: &str| coding.eq_ignore_ascii_case("chunked");
+        if !chunked(last) || others.iter().any(|c| chunked(c)) {
+            return Err(Refused::Status(400, "Transfer-Encoding without chunked at its end, and only there"));
+        }
+        if !others.is_empty() {
+            return Err(Refused::Status(501, "Transfer encoding not supported"));
+        }
+        return Ok(Framing::Chunked);
+    }
+    let Some(length) = lengths.first() else { return Ok(Framing::Length(0)) };
+    // Digits alone: `parse` would take a sign.
+    if length.is_empty() || !length.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Refused::Status(400, "Malformed Content-Length"));
+    }
+    if lengths.iter().any(|l| l != length) {
+        return Err(Refused::Status(400, "More than one Content-Length"));
+    }
+    Ok(Framing::Length(length.parse().unwrap_or(u64::MAX)))
+}
+
 fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Request, Refused> {
     // Empty lines before a request are allowed (RFC 9112 §2.2).
+    let mut empty = 0;
     let line = loop {
-        match read_line(reader, MAX_LINE) {
-            Ok(Some(l)) if l.is_empty() => continue,
+        match read_line(reader, MAX_LINE, End::Any) {
+            Ok(Some(l)) if l.is_empty() && empty < MAX_EMPTY_LINES => empty += 1,
+            Ok(Some(l)) if l.is_empty() => return Err(Refused::Status(400, "Empty lines and no request")),
             Ok(Some(l)) => break l,
             Ok(None) => return Err(Refused::Gone),
             Err(Refused::Status(431, _)) => return Err(Refused::Status(414, "URI too long")),
@@ -641,13 +747,13 @@ fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Reque
         v if v.starts_with("HTTP/") => return Err(Refused::Status(505, "HTTP version not supported")),
         _ => return Err(Refused::Status(400, "Malformed request line")),
     };
-    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
+    if !is_token(method) {
         return Err(Refused::Status(400, "Malformed method"));
     }
     let mut headers = Vec::new();
     let mut head_bytes = line.len();
     loop {
-        let Some(line) = read_line(reader, MAX_LINE)? else { return Err(Refused::Gone) };
+        let Some(line) = read_line(reader, MAX_LINE, End::Any)? else { return Err(Refused::Gone) };
         if line.is_empty() {
             break;
         }
@@ -655,16 +761,16 @@ fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Reque
         if head_bytes > MAX_HEAD || headers.len() >= MAX_HEADERS {
             return Err(Refused::Status(431, "Request header too large"));
         }
-        if line.starts_with([' ', '\t']) {
+        if line.starts_with(BLANK) {
             return Err(Refused::Status(400, "Folded header line"));
         }
         let Some((name, value)) = line.split_once(':') else {
             return Err(Refused::Status(400, "Malformed header line"));
         };
-        if name.is_empty() || name.contains([' ', '\t']) {
+        if !is_token(name) {
             return Err(Refused::Status(400, "Malformed header name"));
         }
-        headers.push((name.to_owned(), value.trim().to_owned()));
+        headers.push((name.to_owned(), value.trim_matches(BLANK).to_owned()));
     }
     // The target: origin form, or absolute form whose path is what is asked for.
     let mut target = target.to_owned();
@@ -690,59 +796,60 @@ fn read_request(reader: &mut impl BufRead, out: &mut impl Write) -> Result<Reque
     };
     let mut request = Request { method: method.to_owned(), path, query, http11, headers, body: Vec::new() };
 
-    // The body: in chunks, or of a length.
-    let chunked = request.header("Transfer-Encoding").map(|te| te.to_ascii_lowercase());
-    let length = request.header("Content-Length").map(str::trim).map(str::to_owned);
-    if request.header("Expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
-        && (chunked.is_some() || length.as_deref().is_some_and(|l| l != "0"))
-    {
-        if length.as_deref().and_then(|l| l.parse::<u64>().ok()).is_some_and(|l| l > MAX_BODY as u64) {
-            return Err(Refused::Status(413, "SPARQL query body exceeds 1048576 bytes"));
-        }
+    const TOO_LARGE: Refused = Refused::Status(413, "SPARQL query body exceeds 1048576 bytes");
+    let framing = framing(&request)?;
+    if matches!(framing, Framing::Length(length) if length > MAX_BODY as u64) {
+        return Err(TOO_LARGE);
+    }
+    if request.header("Expect").is_some_and(|e| e.eq_ignore_ascii_case("100-continue")) && !matches!(framing, Framing::Length(0)) {
         out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
         out.flush()?;
     }
-    if let Some(te) = chunked {
-        if te.trim() != "chunked" {
-            return Err(Refused::Status(501, "Transfer encoding not supported"));
+    match framing {
+        Framing::Length(length) => {
+            request.body = vec![0; length as usize];
+            reader.read_exact(&mut request.body)?;
         }
-        let mut body = Vec::new();
-        loop {
-            let Some(size_line) = read_line(reader, 1024)? else { return Err(Refused::Gone) };
-            let size_text = size_line.split(';').next().unwrap_or("").trim();
-            let size = usize::from_str_radix(size_text, 16).map_err(|_| Refused::Status(400, "Malformed chunk"))?;
+        Framing::Chunked => loop {
+            let Some(line) = read_line(reader, 1024, End::CrLf)? else { return Err(Refused::Gone) };
+            let size = line.split(';').next().unwrap_or("").trim_end_matches(BLANK);
+            if size.is_empty() || !size.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(Refused::Status(400, "Malformed chunk"));
+            }
+            let size = usize::from_str_radix(size, 16).unwrap_or(usize::MAX);
             if size == 0 {
-                // Trailers, up to the empty line.
-                while let Some(l) = read_line(reader, MAX_LINE)? {
-                    if l.is_empty() {
-                        break;
-                    }
-                }
+                read_trailers(reader)?;
                 break;
             }
-            if size > MAX_BODY - body.len() {
-                return Err(Refused::Status(413, "SPARQL query body exceeds 1048576 bytes"));
+            let start = request.body.len();
+            if size > MAX_BODY - start {
+                return Err(TOO_LARGE);
             }
-            let start = body.len();
-            body.resize(start + size, 0);
-            reader.read_exact(&mut body[start..])?;
+            request.body.resize(start + size, 0);
+            reader.read_exact(&mut request.body[start..])?;
             let mut crlf = [0u8; 2];
             reader.read_exact(&mut crlf)?;
             if &crlf != b"\r\n" {
                 return Err(Refused::Status(400, "Malformed chunk"));
             }
-        }
-        request.body = body;
-    } else if let Some(length) = length {
-        let length: u64 = length.parse().map_err(|_| Refused::Status(400, "Malformed Content-Length"))?;
-        if length > MAX_BODY as u64 {
-            return Err(Refused::Status(413, "SPARQL query body exceeds 1048576 bytes"));
-        }
-        let mut body = vec![0; length as usize];
-        reader.read_exact(&mut body)?;
-        request.body = body;
+        },
     }
     Ok(request)
+}
+
+/// Passes over the trailers of a chunked body, up to the empty line that ends them.
+fn read_trailers(reader: &mut impl BufRead) -> Result<(), Refused> {
+    let (mut lines, mut bytes) = (0, 0);
+    while let Some(line) = read_line(reader, MAX_LINE, End::CrLf)? {
+        if line.is_empty() {
+            return Ok(());
+        }
+        (lines, bytes) = (lines + 1, bytes + line.len());
+        if lines > MAX_HEADERS || bytes > MAX_HEAD {
+            return Err(Refused::Status(431, "Request trailers too large"));
+        }
+    }
+    Err(Refused::Gone)
 }
 
 /// A request read from `bytes` as the server reads one from a connection:
@@ -872,5 +979,136 @@ mod tests {
         assert_eq!(percent_decode_lossy("100%"), "100%");
         assert_eq!(percent_decode_strict("a%2"), None);
         assert_eq!(percent_decode_strict("my%20slides").as_deref(), Some("my slides"));
+    }
+    /// What `head` and `body` are answered, 0 for a request that is read.
+    fn status(head: &str, body: &str) -> u16 {
+        let version = if head.contains("HTTP/1.0") { "" } else { "POST /rdf/query HTTP/1.1\r\nHost: h\r\n" };
+        parse_request(format!("{version}{head}\r\n{body}").as_bytes()).map_or_else(|(status, _)| status, |_| 0)
+    }
+
+    #[test]
+    fn a_length_read_two_ways_is_refused() {
+        let chunks = "3\r\nabc\r\n0\r\n\r\n";
+        for (head, body) in [
+            ("Content-Length: 3\r\n", "abc"),
+            ("Content-Length: 3\r\nContent-Length: 3\r\n", "abc"),
+            ("Content-Length: 3, 3\r\n", "abc"),
+            ("Transfer-Encoding: chunked\r\n", chunks),
+            ("transfer-encoding:\tChunked \r\n", chunks),
+            ("Transfer-Encoding: chunked\r\n", "3;a=b\r\nabc\r\n00\r\nT: 1\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3  \r\nabc\r\n0\r\n\r\n"),
+        ] {
+            assert_eq!(status(head, body), 0, "{head:?} {body:?}");
+        }
+        for (head, body) in [
+            ("Content-Length: 3\r\nContent-Length: 4\r\n", "abcd"),
+            ("Content-Length: 3, 4\r\n", "abcd"),
+            ("Content-Length: 3,\r\n", "abc"),
+            ("Content-Length: +3\r\n", "abc"),
+            ("Content-Length: -3\r\n", "abc"),
+            ("Content-Length: 0x3\r\n", "abc"),
+            ("Content-Length: \u{b}3\r\n", "abc"),
+            ("Content-Length:\r\n", "abc"),
+            ("Content-Length : 3\r\n", "abc"),
+            ("Content-Length\u{b}: 3\r\n", "abc"),
+            ("X: a\rContent-Length: 3\r\n", "abc"),
+            ("X: a\0\r\n", ""),
+            ("Content-Length: 3\r\nTransfer-Encoding: chunked\r\n", chunks),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 3\r\n", chunks),
+            ("Transfer-Encoding: chunked, chunked\r\n", chunks),
+            ("Transfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n", chunks),
+            ("Transfer-Encoding: chunked, gzip\r\n", chunks),
+            ("Transfer-Encoding: gzip\r\n", chunks),
+            ("Transfer-Encoding:\r\n", chunks),
+            ("POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n", chunks),
+            ("Transfer-Encoding: chunked\r\n", "+3\r\nabc\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", " 3\r\nabc\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3\nabc\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3;a\nabc\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3;a\rb\r\nabc\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3\r\nabcd\r\n0\r\n\r\n"),
+            ("Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\n\n"),
+        ] {
+            assert_eq!(status(head, body), 400, "{head:?} {body:?}");
+        }
+        assert_eq!(status("Transfer-Encoding: gzip, chunked\r\n", chunks), 501);
+        assert_eq!(status("Content-Length: 99999999999999999999999\r\n", ""), 413);
+        assert_eq!(status("Transfer-Encoding: chunked\r\n", "fffffffffffffffffffff\r\n"), 413);
+    }
+
+    #[test]
+    fn empty_lines_and_trailers_end() {
+        let asked = |lines: usize| parse_request(format!("{}GET / HTTP/1.0\r\n\r\n", "\r\n".repeat(lines)).as_bytes());
+        assert!(asked(MAX_EMPTY_LINES).is_ok());
+        assert_eq!(asked(MAX_EMPTY_LINES + 1).unwrap_err().0, 400);
+        let trailers = |n: usize| status("Transfer-Encoding: chunked\r\n", &format!("0\r\n{}\r\n", "T: 1\r\n".repeat(n)));
+        assert_eq!((trailers(MAX_HEADERS), trailers(MAX_HEADERS + 1)), (0, 431));
+        let long = format!("T: {}\r\n", "x".repeat(MAX_HEAD / 2));
+        assert_eq!(status("Transfer-Encoding: chunked\r\n", &format!("0\r\n{long}{long}\r\n")), 431);
+    }
+
+    /// The body it was sent, whatever is asked.
+    struct Echo;
+
+    impl Handler for Echo {
+        fn handle(&self, request: &Request, exchange: &mut Exchange<'_>) -> io::Result<()> {
+            exchange.send(Response::new(200).bytes("text/plain", request.body.clone()))
+        }
+    }
+
+    /// What a server of `patience` sends a client that sends each of `parts`
+    /// `every` so often, and how long it holds the connection.
+    fn talk(patience: Patience, parts: &[&str], every: Duration) -> (String, Duration) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (served, _) = listener.accept().unwrap();
+        let server = std::thread::spawn(move || {
+            let started = Instant::now();
+            let _ = serve_connection(served, &Echo, patience);
+            started.elapsed()
+        });
+        let mut sender = client.try_clone().unwrap();
+        let parts: Vec<String> = parts.iter().map(|&p| p.to_owned()).collect();
+        let sending = std::thread::spawn(move || {
+            for part in parts {
+                if sender.write_all(part.as_bytes()).is_err() {
+                    break;
+                }
+                std::thread::sleep(every);
+            }
+        });
+        let held = server.join().unwrap();
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        sending.join().unwrap();
+        (String::from_utf8(answer).unwrap(), held)
+    }
+
+    #[test]
+    fn a_byte_now_and_then_does_not_hold_a_connection() {
+        let ms = Duration::from_millis;
+        let patience = Patience { idle: ms(400), request: ms(1000) };
+        // In the head, in the body, in a chunk's: each byte in good time, the request not.
+        let slow = vec!["x"; 30];
+        for start in [
+            "GET / HTTP/1.1\r\nHost: h\r\nX: ",
+            "POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1000\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3e8\r\n",
+        ] {
+            let parts: Vec<&str> = std::iter::once(start).chain(slow.iter().copied()).collect();
+            let (answer, held) = talk(patience, &parts, ms(100));
+            assert!(answer.starts_with("HTTP/1.1 408 "), "{start:?}: {answer:?}");
+            assert!(held >= ms(900) && held < ms(2500), "{start:?}: {held:?}");
+        }
+        // One that stops is not waited for to the end; one that asks nothing is not answered.
+        let (answer, held) = talk(patience, &["GET / HTTP/1.1\r\n"], ms(0));
+        assert!(answer.starts_with("HTTP/1.1 408 ") && held < ms(900), "{held:?}: {answer:?}");
+        let (answer, held) = talk(patience, &[""], ms(0));
+        assert!(answer.is_empty() && held < ms(900), "{held:?}: {answer:?}");
+        // Each request has its time anew: five of 300 ms each.
+        let asked = ["POST / HTTP/1.1\r\nHost: h\r\n", "Content-Length: 2\r\n\r\n", "ok"].repeat(5);
+        let (answer, held) = talk(patience, &asked, ms(100));
+        assert_eq!(answer.matches("HTTP/1.1 200 ").count(), 5, "{answer}");
+        assert!(held > ms(1400), "{held:?}");
     }
 }

@@ -198,7 +198,7 @@ impl Data {
                 return Err(Error::format(format!("chunk {i} holds {} bytes where the array needs {need}", c.len())));
             }
         }
-        let held = chunks.len() as u64 * chunk_len;
+        let held = (chunks.len() as u64).saturating_mul(chunk_len);
         if held < len {
             return Err(Error::format(format!("{} chunks of {chunk_len} bytes cannot hold an array of {len}", chunks.len())));
         }

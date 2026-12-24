@@ -23,7 +23,7 @@ use spargebra::Query;
 use super::http::{Exchange, Request, Response, STACK, Stream};
 use super::rdfwrite::{self, Triple};
 use super::{State, problem};
-use crate::sparql::{Answer, Cancellation, QueryOptions, QueryResults, QueryResultsFormat, sequence_of, write_results};
+use crate::sparql::{Answer, Cancellation, QueryOptions, QueryResults, QueryResultsFormat, term_of, write_results};
 use crate::term::Term;
 use crate::{BeakGraph, Error};
 
@@ -598,7 +598,7 @@ fn write_answer(
         QueryResults::Graph(triples) => {
             let mut triples = triples.map(|t| {
                 t.map(|t| {
-                    let object = sequence_of(&t.object).unwrap_or_else(|| Term::from_oxrdf(&t.object));
+                    let object = term_of(&t.object);
                     (Term::from_oxrdf(&t.subject.into()), Term::iri(t.predicate.as_str()), object)
                 })
                 .map_err(|e| io::Error::other(Error::Query(e.to_string())))

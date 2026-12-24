@@ -158,6 +158,8 @@ pub(super) fn gives_plain(f: &Function) -> bool {
     !matches!(
         f,
         Function::Custom(_)
+            | Function::StrDt
+            | Function::Now
             | Function::Timezone
             | Function::Adjust
             | Function::Triple

@@ -28,9 +28,10 @@
 //! IRIs are resolved against the base. A number an expression computes is
 //! written as Jena writes one: a decimal with a point (`6.0`), a double with
 //! an exponent (`3.0e0`), a float as Java does. Where Jena keeps the term it
-//! was given - `MIN`, `MAX`, `SAMPLE`, `SUM` of one value, `SUBJECT`,
-//! `PREDICATE`, `OBJECT`, unary `+`, a cast to a literal's own type, a cast by
-//! lexical form (`xsd:double("+33.3300")`) - so does this module (`stored`).
+//! was given or was written with - `MIN`, `MAX`, `SAMPLE`, `SUM` of one value,
+//! `SUBJECT`, `PREDICATE`, `OBJECT`, `IF`, `COALESCE`, unary `+`, `+01`,
+//! `STRDT`, a cast to a literal's own type, a cast by lexical form
+//! (`xsd:double("+33.3300")`) - so does this module (`stored`).
 //!
 //! The evaluation is SPARQL's where `spareval`'s is not and the reference's
 //! Jena follows the W3C suites (`scope`): `GRAPH ?g` evaluates its pattern in
@@ -41,10 +42,9 @@
 //! its triples as Jena's `TemplateLib` does, in the template's order;
 //! `DESCRIBE` gives them in the order Jena's does. Where they differ:
 //!
-//! - literals of mixed types order otherwise; a decimal division has 18
-//!   digits here and 24 in Jena; `STR` of a triple term is an error (SPARQL
-//!   1.2) where Jena gives a string; a cast keeps a lexical form only as a
-//!   `BIND`'s or a `SELECT`'s expression;
+//! - literals of mixed types order otherwise; a decimal is computed with to 18
+//!   digits after its point, but for a division; `DISTINCT` in an aggregate
+//!   other than `COUNT` of a variable tells values apart, and not terms;
 //! - where Jena is not SPARQL, this module is: `BNODE(str)` is not a new node
 //!   in each expression of a solution, and a zero-length path joins a term
 //!   to itself whether it is in a triple or not;
@@ -60,9 +60,10 @@
 //! template. On or off, a store's sequences are terms a query finds,
 //! compares and orders, and results give them in every format
 //! ([`sequence_of`] reads one back from a solution). Where they differ from
-//! the reference: `SEQ` of a stored `xsd:int` holds an `xsd:integer`, as
-//! any value computed here does; `<` and `>` between sequences are an
-//! error.
+//! the reference: two are the same by `=` where their elements are equal in
+//! value, there where they are the same terms; `IN` with one is an error;
+//! they come in the store's order, by their elements' values, there by their
+//! lexical forms.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -86,7 +87,6 @@ use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
 use crate::dict::IdSpace;
 use crate::index::Bound;
-use crate::interop::Mode;
 use crate::javafmt;
 use crate::memory::Meter;
 use crate::rdf::format_language_tag;
@@ -119,6 +119,8 @@ mod temporal;
 mod timsort;
 mod walk;
 
+#[cfg(feature = "endpoint")]
+pub(crate) use seq::term_of;
 pub use seq::{SEQUENCE, sequence_of};
 
 /// What a query reads besides its text: the SPARQL protocol's dataset
@@ -382,6 +384,9 @@ impl BeakGraph {
         }
         let stack = self.query_stack();
         depth::check_text(query, stack)?;
+        // Before a translation, which writes its tokens apart.
+        let signed = syntax::signed_numbers(query);
+        let query = signed.as_deref().unwrap_or(query);
         let translated = if rdf_array { array::translate(query)? } else { None };
         if let Some(translated) = &translated {
             depth::check_text(translated, stack)?;
@@ -690,7 +695,7 @@ fn functions(dataset: &Dataset<'_>, recipe: &Recipe) -> QueryEvaluator {
     }
     let mut evaluator = with_spatial_functions(stored::with_gregorian_casts(evaluator));
     if let Some(slot) = &dataset.state.exact {
-        evaluator = with_exact_functions(evaluator, slot, &dataset.state.kept);
+        evaluator = with_exact_functions(evaluator, slot);
         evaluator = stored::with_functions(evaluator, slot, &dataset.state.kept);
     }
     if recipe.numeric {
@@ -1081,7 +1086,7 @@ pub fn write_results(results: QueryResults<'_>, format: QueryResultsFormat, mut 
                 let triple = triple.map_err(query_error)?;
                 line.clear();
                 let subject = Term::from_oxrdf(&triple.subject.into());
-                let object = sequence_of(&triple.object).unwrap_or_else(|| Term::from_oxrdf(&triple.object));
+                let object = seq::term_of(&triple.object);
                 writeln!(line, "{subject} {} {object} .", Term::iri(triple.predicate.as_str())).expect("a String takes any text");
                 out.write_all(line.as_bytes())?;
                 n += 1;
@@ -1280,9 +1285,8 @@ fn exact_literal(slot: &ExactSlot, arg: &ox::Term) -> Option<ox::Literal> {
 }
 
 /// `evaluator` with [`EXACT_DATATYPE`] and [`EXACT_STR`], reading the stored
-/// literal from `slot`; a value an expression computed has the datatype and
-/// lexical form of its own.
-fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &stored::Kept) -> QueryEvaluator {
+/// literal from `slot`; of any other expression `stored` reads them.
+fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot) -> QueryEvaluator {
     let last = Arc::clone(slot);
     let evaluator = evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_DATATYPE), move |args| {
         let [arg] = args else { return None };
@@ -1296,27 +1300,30 @@ fn with_exact_functions(evaluator: QueryEvaluator, slot: &ExactSlot, kept: &stor
             (None, _) => None,
         }
     });
-    let (last, kept) = (Arc::clone(slot), kept.clone());
+    let last = Arc::clone(slot);
     evaluator.with_custom_function(ox::NamedNode::new_unchecked(EXACT_STR), move |args| {
         let [arg] = args else { return None };
         if seq::handle_of(arg).is_some() {
             return None;
         }
-        // A term a cast kept: its own lexical form.
-        let unkept = kept.unkept(arg);
-        let arg = &unkept;
-        let lexical = match (exact_term(&last, arg), arg) {
-            (Some(ox::Term::Literal(stored)), _) => stored.value().to_owned(),
-            // Jena's, outside strict SPARQL: "<< s p o >>", each in Turtle.
-            (Some(triple @ ox::Term::Triple(_)), _) => crate::export::jena_str_of_triple(&Term::from_oxrdf(&triple))?,
-            (_, triple @ ox::Term::Triple(_)) => crate::export::jena_str_of_triple(&Term::from_oxrdf(triple))?,
-            (_, ox::Term::NamedNode(n)) => n.as_str().to_owned(),
-            (_, ox::Term::Literal(l)) => l.value().to_owned(),
-            // Jena's too (NodeFunctions.str): the stored label after "_:".
-            (_, ox::Term::BlankNode(b)) => format!("_:{}", b.as_str()),
+        let lexical = match exact_term(&last, arg) {
+            Some(ox::Term::Literal(stored)) => stored.destruct().0,
+            Some(stored) => stored::lexical(&seq::term_of(&stored))?,
+            None => stored::lexical(&seq::term_of(arg))?,
         };
         Some(ox::Literal::new_simple_literal(lexical).into())
     })
+}
+
+/// The term of a value an expression computed, a number written as Jena writes it.
+fn rendered(value: ExpressionTerm) -> ox::Term {
+    let (lexical, datatype) = match value {
+        ExpressionTerm::DoubleLiteral(v) => (javafmt::jena_double(f64::from(v)), XSD_DOUBLE),
+        ExpressionTerm::FloatLiteral(v) => (javafmt::xsd_float(f32::from(v)), XSD_FLOAT),
+        ExpressionTerm::DecimalLiteral(v) => (javafmt::jena_decimal(&v.to_string()), XSD_DECIMAL),
+        other => return other.into(),
+    };
+    ox::Literal::new_typed_literal(lexical, ox::NamedNode::new_unchecked(datatype)).into()
 }
 
 /// How long the first row of what is before a pattern is looked for, to
@@ -1741,6 +1748,7 @@ impl<'a> Dataset<'a> {
                 named
             }
         };
+        let seq = sequences.then(seq::Shared::default);
         let state = State {
             num_entities: bg.dictionary().num_entities(),
             default,
@@ -1758,11 +1766,11 @@ impl<'a> Dataset<'a> {
             ranges: RefCell::default(),
             fast: RefCell::default(),
             spatial: RefCell::default(),
-            seq: sequences.then(seq::Shared::default),
             patterns: RefCell::default(),
             tuple: RefCell::default(),
             index_nodes: RefCell::default(),
-            kept: stored::Kept::default(),
+            kept: stored::Kept::new(seq.as_ref()),
+            seq,
             temporal: temporal::Recent::default(),
             recording_temporal: std::cell::Cell::new(false),
             expressions: RefCell::new(HashMap::default()),
@@ -2151,19 +2159,17 @@ impl<'a> Dataset<'a> {
             Node::Other(t) => return Ok((**t).clone()),
             Node::Seq(_) => {
                 let term = self.sequence_term(node)?.expect("a sequence node");
-                return Ok(seq::spelled_literal(&term));
+                return seq::spelled(&term);
             }
             Node::Tuple(_) => return Err(Error::Query("a match of a sequence pattern has no term".into())),
         };
         // A sequence goes out spelled out, a literal of the datatype `SEQUENCE`.
-        if matches!(term, Term::Sequence(_)) {
-            return Ok(seq::spelled_literal(&term));
-        }
-        term.to_oxrdf_with(Mode::AsJena)
+        seq::spelled(&term)
     }
 
     /// The `oxrdf` term of an expression value, exact where the value is one
-    /// expressions were given lately, a triple term rebuilt part by part.
+    /// expressions were given lately, a triple term rebuilt part by part: one a
+    /// pattern makes of the values its variables are bound to, given just now.
     fn exact(&self, term: ExpressionTerm) -> Result<ox::Term> {
         let known = self
             .state
@@ -2187,7 +2193,7 @@ impl<'a> Dataset<'a> {
                 };
                 ox::Triple::new(subject, predicate, self.exact(t.object)?).into()
             }
-            other => other.into(),
+            other => rendered(other),
         })
     }
 }
@@ -2231,6 +2237,11 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             && let Some(escaped) = self.state.escaped.get(i)
         {
             return self.internal(escaped.clone());
+        }
+        // What an expression is before it is evaluated: `IF(false, 1 + 1, 01)` is the literal it was
+        // written with (see `stored`).
+        if stored::Kept::stands_in(&term) {
+            return self.value_node(self.state.kept.given(&term));
         }
         self.internal(term)
     }
@@ -2284,18 +2295,8 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
             Some(e) => e,
             None => {
                 let term = self.ox_term(&node)?;
-                let value = match ExpressionTerm::from(term.clone()) {
-                    // A decimal past spareval's 18 digits after the point (stored, or Jena's division,
-                    // see numeric.rs): those 18 digits, rounded, where an expression reads it.
-                    ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
-                        match numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<oxsdatatypes::Decimal>().ok())
-                        {
-                            Some(d) => ExpressionTerm::DecimalLiteral(d),
-                            None => ExpressionTerm::OtherTypedLiteral { value, datatype },
-                        }
-                    }
-                    other => other,
-                };
+                // A sequence in a triple term as its handle.
+                let value = numeric::read(self.value_of(term.clone())?);
                 let recorded = match &term {
                     ox::Term::Literal(l) if recording => temporal::recorded(&value, l),
                     _ => None,
@@ -2350,11 +2351,12 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
         let text = text_of(&term);
         limits::made(text);
         limits::text(text);
-        if let ExpressionTerm::OtherTypedLiteral { value, datatype } = &term
-            && datatype.as_str() == stored::KEPT
-            && let Some(kept) = self.state.kept.get(value)
-        {
-            return self.internal(kept);
+        // The term it stands in for: the one an expression gives, and not its value (see `stored`).
+        if matches!(term, ExpressionTerm::OtherTypedLiteral { .. } | ExpressionTerm::Triple(_)) {
+            let made = ox::Term::from(term.clone());
+            if stored::Kept::stands_in(&made) {
+                return self.value_node(self.state.kept.given(&made));
+            }
         }
         // A value of the tuple last given to an expression: a sequence pattern's match, or a group's.
         if let ExpressionTerm::NamedNode(n) = &term
@@ -2362,49 +2364,20 @@ impl<'a> QueryableDataset<'a> for Dataset<'a> {
         {
             return node;
         }
-        if let Some(shared) = &self.state.seq {
-            match &term {
-                ExpressionTerm::OtherTypedLiteral { datatype, .. } if datatype.as_str() == seq::VALUE => {
-                    return self.handle_node(shared, &ox::Term::from(term));
-                }
-                _ => {}
-            }
-            // The element s[i] gave, exactly as stored, if this is its value.
-            let exact = shared.lock().ok().and_then(|mut v| v.exact.take());
-            if let Some(exact) = exact
-                && ExpressionTerm::from(exact.clone()) == term
-            {
-                return self.internal(exact);
-            }
-        }
         {
-            // A part of the triple term last given: spareval asks for them subject first when it
-            // matches a pattern, and for one of them for SUBJECT, PREDICATE or OBJECT.
+            // A part of the triple term last given: spareval asks for them one after the other,
+            // subject first, when it matches a pattern. Asked for in any other order, it is a value
+            // computed that happens to be one's.
             let mut parts = self.state.parts.borrow_mut();
-            if let Some(i) = parts.iter().position(|(part, _)| *part == term) {
-                return Ok(parts.remove(i).expect("a part was found").1);
+            if parts.front().is_some_and(|(part, _)| *part == term) {
+                return Ok(parts.pop_front().expect("a part was found").1);
             }
             parts.clear();
         }
-        let term = match term {
-            ExpressionTerm::Triple(_) => {
-                // Written in the query, or as it was given to an expression.
-                let made = ox::Term::from(term.clone());
-                let kept = self.state.kept.unkept(&made);
-                if kept == made { self.exact(term)? } else { kept }
-            }
-            ExpressionTerm::DoubleLiteral(v) => {
-                ox::Literal::new_typed_literal(javafmt::jena_double(f64::from(v)), ox::NamedNode::new_unchecked(XSD_DOUBLE)).into()
-            }
-            ExpressionTerm::FloatLiteral(v) => {
-                ox::Literal::new_typed_literal(javafmt::xsd_float(f32::from(v)), ox::NamedNode::new_unchecked(XSD_FLOAT)).into()
-            }
-            ExpressionTerm::DecimalLiteral(v) => {
-                ox::Literal::new_typed_literal(javafmt::jena_decimal(&v.to_string()), ox::NamedNode::new_unchecked(XSD_DECIMAL)).into()
-            }
-            other => other.into(),
-        };
-        node_of(self.bg, term)
+        self.value_node(match term {
+            ExpressionTerm::Triple(_) => self.exact(term)?,
+            other => rendered(other),
+        })
     }
 }
 
@@ -2423,8 +2396,11 @@ fn text_of(value: &ExpressionTerm) -> usize {
 
 /// The node of `term`: its id if the store holds it.
 fn node_of(bg: &BeakGraph, term: ox::Term) -> Result<Node> {
-    Ok(match stored(bg, &Term::from_oxrdf(&term))? {
+    let known = seq::term_of(&term);
+    Ok(match stored(bg, &known)? {
         Some(node) => node,
+        // A triple term as `node_of_term` makes it: one with a sequence in it spelled one way.
+        None if matches!(known, Term::Triple(_)) => Node::Other(Rc::new(seq::spelled(&known)?)),
         None => Node::Other(Rc::new(jena_case(term))),
     })
 }
@@ -2432,7 +2408,7 @@ fn node_of(bg: &BeakGraph, term: ox::Term) -> Result<Node> {
 fn node_of_term(bg: &BeakGraph, term: &Term) -> Result<Node> {
     Ok(match stored(bg, term)? {
         Some(node) => node,
-        None => Node::Other(Rc::new(term.to_oxrdf_with(Mode::AsJena)?)),
+        None => Node::Other(Rc::new(seq::spelled(term)?)),
     })
 }
 

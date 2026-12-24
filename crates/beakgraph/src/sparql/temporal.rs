@@ -304,7 +304,7 @@ fn never_temporal(e: &Expression) -> bool {
         | Expression::Bound(_) => true,
         // A comparison rewritten is one of these, of comparisons.
         Expression::If(_, then, otherwise) => never_temporal(then) && never_temporal(otherwise),
-        Expression::FunctionCall(Function::Custom(f), _) => f.as_str().starts_with(TEMPORAL),
+        Expression::FunctionCall(Function::Custom(f), _) => f.as_str().starts_with(TEMPORAL) || super::stored::gives_plain(f.as_str()),
         Expression::FunctionCall(f, _) => walk::gives_plain(f),
         _ => false,
     }

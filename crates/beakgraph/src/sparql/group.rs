@@ -1179,7 +1179,7 @@ impl<'b> Values<'b> {
             return Ok(Rc::clone(t));
         }
         let term = self.bg.to_absolute(self.bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?);
-        let ox = term.to_oxrdf_with(crate::interop::Mode::AsJena)?;
+        let ox = super::seq::spelled(&term)?;
         let kind = match &ox {
             oxrdf::Term::Literal(l) if is_temporal(l.datatype().as_str()) => Kind::of(l),
             _ => Some(Kind::Other),
@@ -1281,15 +1281,7 @@ fn is_temporal(datatype: &str) -> bool {
 fn expression_term(bg: &BeakGraph, id: u64) -> crate::Result<Option<ExpressionTerm>> {
     let term = bg.dictionary().term_raw(crate::dict::IdSpace::Object, id)?;
     let Ok(ox) = term.to_oxrdf() else { return Ok(None) };
-    Ok(Some(match ExpressionTerm::from(ox) {
-        ExpressionTerm::OtherTypedLiteral { value, datatype } if datatype.as_str() == XSD_DECIMAL => {
-            match super::numeric::Decimal::parse(&value).and_then(|d| d.rounded(18).canonical().parse::<Decimal>().ok()) {
-                Some(d) => ExpressionTerm::DecimalLiteral(d),
-                None => ExpressionTerm::OtherTypedLiteral { value, datatype },
-            }
-        }
-        other => other,
-    }))
+    Ok(Some(super::numeric::read(ox)))
 }
 
 /// Groups by their keys' ids, in the order they were found.

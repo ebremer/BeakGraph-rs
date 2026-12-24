@@ -1356,9 +1356,11 @@ fn never_sequence(e: &Expression) -> bool {
         | Expression::Exists(_)
         | Expression::Bound(_) => true,
         Expression::If(_, then, otherwise) => never_sequence(then) && never_sequence(otherwise),
-        // A comparison rewritten.
-        Expression::FunctionCall(Function::Custom(f), _) => [seq::EQ, seq::SAME].contains(&f.as_str()),
-        Expression::FunctionCall(f, _) => walk::gives_plain(f),
+        // A comparison rewritten, and what reads a term.
+        Expression::FunctionCall(Function::Custom(f), _) => {
+            [seq::EQ, seq::SAME].contains(&f.as_str()) || super::stored::gives_plain(f.as_str())
+        }
+        Expression::FunctionCall(f, _) => matches!(f, Function::StrDt | Function::Now) || walk::gives_plain(f),
         Expression::Variable(_) | Expression::Coalesce(_) => false,
     }
 }
@@ -1366,7 +1368,7 @@ fn never_sequence(e: &Expression) -> bool {
 /// Whether `query` makes or reads sequences: its functions, or a pattern.
 pub(super) fn uses_sequences(query: &Query) -> bool {
     let text = format!("{query}");
-    text.contains(seq::NS) || text.contains("urn:x-beakgraph:fn#")
+    text.contains(seq::NS) || text.contains(seq::FUNCTIONS)
 }
 
 /// Whether `t` is a marker of a sequence pattern: not one of the reserved
@@ -1507,9 +1509,25 @@ impl Finisher {
                 self.expression(b)?;
                 self.expression(c)?;
             }
-            Expression::Coalesce(list) | Expression::FunctionCall(_, list) => {
+            Expression::Coalesce(list) => {
                 for x in list {
                     self.expression(x)?;
+                }
+            }
+            Expression::FunctionCall(f, list) => {
+                for x in list.iter_mut() {
+                    self.expression(x)?;
+                }
+                // A sequence is a literal to spareval.
+                let own = match f {
+                    Function::IsLiteral => seq::LITERAL,
+                    Function::Lang => seq::TERM,
+                    _ => return Ok(()),
+                };
+                if self.wrap && !list.iter().all(never_sequence) {
+                    let args = std::mem::take(list);
+                    let read = Expression::FunctionCall(Function::Custom(ox::NamedNode::new_unchecked(own)), args);
+                    *e = if own == seq::TERM { Expression::FunctionCall(Function::Lang, vec![read]) } else { read };
                 }
             }
             Expression::NamedNode(_) | Expression::Literal(_) | Expression::Variable(_) | Expression::Bound(_) => {}

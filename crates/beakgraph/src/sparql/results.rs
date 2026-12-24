@@ -18,7 +18,7 @@ use quick_xml::Writer;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use spareval::QuerySolutionIter;
 
-use super::seq::sequence_of;
+use super::seq::{sequence_of, spelled};
 use super::{QueryResultsFormat, query_error};
 use crate::Result;
 use crate::term::{Term, XSD_STRING};
@@ -267,7 +267,7 @@ fn json_stored(out: &mut Vec<u8>, term: Option<&Term>) {
             }
             out.extend_from_slice(b"]}");
         }
-        Some(t) => match t.to_oxrdf() {
+        Some(t) => match spelled(t) {
             Ok(ox) => json_term(out, &ox),
             Err(_) => json_term(out, &ox::Literal::new_simple_literal(t.to_string()).into()),
         },
@@ -332,7 +332,7 @@ fn xml_stored<W: Write>(w: &mut Writer<W>, term: Option<&Term>) -> std::io::Resu
             }
             w.write_event(Event::End(BytesEnd::new("seq")))
         }
-        Some(t) => match t.to_oxrdf() {
+        Some(t) => match spelled(t) {
             Ok(ox) => xml_term(w, &ox),
             Err(_) => xml_term(w, &ox::Literal::new_simple_literal(t.to_string()).into()),
         },
@@ -507,7 +507,7 @@ fn tsv_stored(out: &mut String, term: Option<&Term>) {
                 out.push('>');
             }
         }
-        Some(t) => match t.to_oxrdf() {
+        Some(t) => match spelled(t) {
             Ok(ox) => tsv_term(out, &ox),
             Err(_) => out.push_str(&t.to_string()),
         },
@@ -676,7 +676,7 @@ mod tests {
                 out.push(JsonEvent::EndArray);
                 out.push(JsonEvent::EndObject);
             }
-            Some(t) => match t.to_oxrdf() {
+            Some(t) => match spelled(t) {
                 Ok(ox) => events_term(out, &ox),
                 Err(_) => events_term(out, &ox::Literal::new_simple_literal(t.to_string()).into()),
             },

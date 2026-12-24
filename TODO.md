@@ -1340,21 +1340,58 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       which, and put back where the sequence is made (`sparql/stored.rs`, `WRITTEN`); so are those in the
       branches of an `IF` or a `COALESCE`, a cast's argument and the object of a triple term, which lost
       them too. 29 of 34 such queries answer as the reference; the rest is below
-- [ ] A term's written form is lost elsewhere. Found 2026-12-23 beside the one above, the same before; the
+- [x] A term's written form is lost elsewhere. Found 2026-12-23 beside the one above, the same before; the
       reference's answer after ours: `SELECT (+1 AS ?x)` `"1"`, `"+1"`; `-01` `"-1"`, `"-01"`; `+01.50`
       `"01.50"`, `"+01.50"` (in a `SEQ` too); `STRDT("01", xsd:integer)` `"1"`, `"01"`;
       `xsd:string("01"^^xsd:integer)` and `STR(IF(true, "01"^^xsd:integer, 1))` `"1"`, `"01"`;
       `DATATYPE(IF(true, ?x, 1))` with `?x` an `xsd:int`, and `DATATYPE(SEQ("01"^^xsd:int)[1])`,
-      `xsd:integer`, `xsd:int`; `OBJECT(TRIPLE(:a, :p, "01"^^xsd:integer))` `"1"`, `"01"`
-- [ ] A triple term made in a query with a sequence as its object, `BIND(<<( :a :t ?x )>> AS ?t)` or
+      `xsd:integer`, `xsd:int`; `OBJECT(TRIPLE(:a, :p, "01"^^xsd:integer))` `"1"`, `"01"`. 2026-12-23:
+      where the term counts and not its value - what a `BIND`, a `SELECT` or a `GROUP BY` gives, and what
+      `STR`, `DATATYPE`, `xsd:string`, `sameTerm`, `SEQ`, `MIN`, `MAX`, `SAMPLE` and `SUM` are given - an
+      expression is made to give a stand-in of the term it is, put back where it is read
+      (`sparql/stored.rs`, `Rewriter::kept`). A sign right before a number is the number's
+      (`sparql/syntax.rs`, `signed_numbers`). Found and mended on the way, each by the reference's answers:
+      `MIN(?v + 0)` and `SUM(?v + 0)` gave `?v`'s own form; `STR(1e0 + 1)` was `"2"` for `"2.0e0"`;
+      `STR(1/3)` and `SEQ(1/3)` had 18 digits for 24; a cast within a cast lost its form;
+      `xsd:integer(1e30)` and a decimal of more digits than `spareval` holds had no value, and
+      `xsd:decimal(-1.9e0)` was `-1.899999999999999911`; `xsd:boolean(" 1")` was true and
+      `xsd:boolean("1"@en)` nothing; `xsd:time` of a date-time dropped the zeros of its seconds; a date
+      made by `STRDT` or `NOW` was not compared by Jena's rules (false, where a timezone only one of the two
+      has leaves it open). `testdata/sparql/terms.rq` (`tests/sparql.rs`): 209 queries answered as the
+      reference answers them, but for 16 that say why not
+- [x] A triple term made in a query with a sequence as its object, `BIND(<<( :a :t ?x )>> AS ?t)` or
       `TRIPLE(:a, :t, ?x)`, answers with an internal name, `"..."^^<urn:x-beakgraph:sequence-value>`. Found
-      2026-12-23, the same before
+      2026-12-23, the same before; so did `MAX` and `MIN` of sequences made in the query, or an HTTP 400.
+      2026-12-23: a sequence in a triple term is spelled out in what a query binds, so that equal ones are
+      one node to `DISTINCT`, `GROUP BY` and a join, and is a sequence again in an expression
+      (`sparql/seq.rs`, `Values::term` and `value`). `STR` of such a triple term is Jena's, `isLiteral` of
+      a sequence is false, `STR`, `LANG`, `DATATYPE` and `xsd:string` of one an error
 - [ ] `REGEX` and `REPLACE` read a pattern as Rust's `regex` does, the reference as Java's. Found 2026-12-23,
       the same before: `c$` before a last line end is true there and false here; `\w`, `\d` and `\s` are
       ASCII there and all of Unicode here (`é`, `٣`, a no-break space), `\b` with them; `.` takes a `\r` or a
       U+0085 here only; back-references, look-ahead and `\Q...\E` work there and are errors here
 - [ ] Two sequences are the same by `=` if their elements are equal in value here, if they are the same
       terms there: `SEQ(1.0) = SEQ(1)` is true here, false there. Found 2026-12-23, the same before
+- [ ] `?x IN (SEQ(1, 2, 3))`, `1 IN (?x)` with a sequence `?x`, and `IN` with a triple term that holds one are
+      errors here, true or false there. Found 2026-12-23, the same before
+- [ ] Sequences come in another order: here the store's (SPEC §7.6b), by their elements' values, there by
+      their lexical forms (`NodeCmp.compareRDFTerms`): `ORDER BY`, `MIN` and `MAX` have `SEQ(9)` before
+      `SEQ(10)`, the reference after it. Which is meant is the specification's to say. Found 2026-12-23
+- [ ] `DISTINCT` in an aggregate: over `"01"^^xsd:integer`, `1`, `"1"^^xsd:int`, `1.0` and `1.00`,
+      `SUM(DISTINCT ?v)` is 2.0 here and 5.0 there, `GROUP_CONCAT(DISTINCT ?v)` `01 1 1.0 1.00` and
+      `01 1 1 1.0 1.00`, `COUNT(DISTINCT STRDT(STR(?v), xsd:integer))` 3 and 4: values or strings are told
+      apart here, terms there. `COUNT(DISTINCT ?v)` is the same. Found 2026-12-23, the same before
+- [ ] Casts the reference has and this does not: to the types derived from `xsd:integer` (`xsd:int("01")`,
+      `xsd:long(?x)`), refused, 400; and from one duration type to another where something is lost
+      (`xsd:dayTimeDuration("P1Y2M3DT4H"^^xsd:duration)` is `P3DT4H` there, no value here) or by its form
+      (`PT60M` stays, `PT1H` here). Of a date-time, `xsd:date` has `-00:00` as `Z`, and `24:00:00` on the
+      next day, there on the same. Found 2026-12-23, the same before
+- [ ] Arithmetic on a decimal of more than 18 digits after the point, or more than `spareval` holds before
+      it, is on 18, or has no value: `?v + 0` and `CEIL(?v)` of 123456789012345678901234567890.5. Found
+      2026-12-23, the same before
+- [ ] TSV spells a number in a sequence in full, `("1"^^<http://www.w3.org/2001/XMLSchema#integer> ...)`,
+      where it writes it `1` elsewhere and the reference `( 1 2 3 )`; CSV does so in a triple term's
+      sequence. The same terms. Found 2026-12-23
 
 **One request ends or stops the server**
 
@@ -1539,12 +1576,21 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       under 20 names 679 MiB, for a store of 2.8 MB. The base belongs to the answer, not to the store:
       share the open store and its caches among bases. 2026-12-23: a clone of a `BeakGraph` is the same
       open store under a base of its own, and an endpoint opens a store once
-- [ ] The 30 s a client may "take to send a request" (`READ_TIMEOUT`) is allowed for each read: a byte every
+- [x] The 30 s a client may "take to send a request" (`READ_TIMEOUT`) is allowed for each read: a byte every
       9 s held a connection past 45 s, and 512 of those hold the server. A limit for the whole head and body;
-      a limit too on the empty lines before a request and on a chunked body's trailers
-- [ ] A request whose length can be read two ways is answered: two `Content-Length`s that differ,
+      a limit too on the empty lines before a request and on a chunked body's trailers. 2026-12-23: 60 s for
+      the whole of a request from its first byte, 30 s for a connection to begin one (`endpoint/http.rs`,
+      `Patience`), then 408 and the connection closed; 16 empty lines, 400; trailers within a head's
+      bounds, 431
+- [ ] By the code, a client that reads its answer a little at a time holds its connection: `WRITE_TIMEOUT`
+      (120 s) is for each write. Try it first. Found 2026-12-23 beside the one above
+- [x] A request whose length can be read two ways is answered: two `Content-Length`s that differ,
       `Content-Length` with `Transfer-Encoding`, `Content-Length: +18` (each 200). RFC 9112 §6.3 asks for
-      400: behind a proxy that reads the other one, a request can be hidden in a body
+      400: behind a proxy that reads the other one, a request can be hidden in a body. 2026-12-23: 400 for
+      each, the connection closed (`endpoint/http.rs`, `framing`), and for a header folded over a line or
+      with a space before its colon, a lone CR, a transfer coding that is not `chunked` once and last, and
+      a chunk's length with a sign. Of thirteen such requests twelve are answered as the reference answers
+      them; two `Content-Length`s that agree, which RFC 9110 §8.6 allows, are one here and 400 there
 - [ ] A `Host` that is no host (`a b<>`) is answered 500; it is the client's mistake, 400
 - [ ] A file new in a served directory is 404 until the next scan, 30 s, where its disk's clock is behind the
       server's: a request for it scans only if the file is newer than the last scan (`endpoint/meta.rs`,
@@ -1557,12 +1603,17 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 
 **Damaged or hostile files**
 
-- [ ] A Zarr array whose `zarr.json` says 2^62 bytes in chunks of 1 panics on reading, "capacity overflow"
+- [x] A Zarr array whose `zarr.json` says 2^62 bytes in chunks of 1 panics on reading, "capacity overflow"
       (`container/zarr/reader.rs`, `chunks`); by the code a chunk not stored is made as zeros of
-      whatever length is declared. Bound both, as the HDF5 reader does the count
-- [ ] RDF/XML: a parameter entity that names itself (`<!ENTITY % a "&#37;a;"> %a;`) overflows the stack
+      whatever length is declared. Bound both, as the HDF5 reader does the count. 2026-12-23: a store has at
+      most 2^20 chunks that only its metadata speaks of, those not stored and over HTTP all; one not
+      stored is no longer than the 1 GiB of the largest a writer makes, and all of them together no
+      longer than what is stored, or that; they share one run of zeros. A directory of chunks is listed
+      once, not asked for each (`tests/containers.rs`, `tests/remote.rs`)
+- [x] RDF/XML: a parameter entity that names itself (`<!ENTITY % a "&#37;a;"> %a;`) overflows the stack
       and aborts, a directory's conversion with it (`rdf/xml.rs`, `subset`). Refuse it, as
-      `attribute_value` does "recursive entity reference"
+      `attribute_value` does "recursive entity reference". 2026-12-23: it is that error, through however many
+      others, and what an entity holds is read from a list, not by calls: 100,000 in one another are taken
 - [x] A literal longer than 256 MiB is written and not read: 283 MB converted, reported done, and then
       "declares 283115520 bytes, more than the 268435456 a term may take", with every query that meets its
       block. The writer is to refuse what the reader does (`bits/fcd.rs`, `MAX_FRAGMENT_BYTES`; the

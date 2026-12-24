@@ -18,6 +18,10 @@
 //! second, where the grammar's takes a dot anywhere but at the end. An escaped
 //! dot names the same IRI.
 //!
+//! [`signed_numbers`] writes a number with a sign as a typed literal, where an
+//! expression begins with it: `+01` is one token, the integer `"+01"`, and
+//! `spargebra` reads the operator `+` and the integer 1 written `"01"`.
+//!
 //! [`spelling`] spells a query one way whatever its comments and spacing,
 //! for the endpoint's cache to know it when it is asked again.
 //!
@@ -202,6 +206,37 @@ pub(super) fn dotted_names(text: &str) -> Option<String> {
                 }
             }
             Some((t.from, t.to, out))
+        })
+        .collect();
+    (!edits.is_empty()).then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
+}
+
+/// `text` with each number written with a sign, after a `(` or a `,`, made the
+/// typed literal it is (`(-01 AS ?x)`, `IF(?b, +1.50, ?c)`); `None` when it has
+/// none. The sign is the number's where nothing is between the two: `- 01` is
+/// the number 1 negated, and written `-1`. Anywhere else in an expression only
+/// the number's value counts, and in a triple `spargebra` reads it as it is.
+pub(super) fn signed_numbers(text: &str) -> Option<String> {
+    if !text.contains(['+', '-']) {
+        return None;
+    }
+    let toks = lex(text).ok()?;
+    let edits: Vec<(usize, usize, String)> = toks
+        .windows(3)
+        .filter(|w| {
+            let begins = is_punct(&w[0], "(") || is_punct(&w[0], ",");
+            begins && (is_punct(&w[1], "+") || is_punct(&w[1], "-")) && w[2].kind == Kind::Num && w[1].to == w[2].from
+        })
+        .map(|w| {
+            let number = &w[2].text;
+            let datatype = if number.contains(['e', 'E']) {
+                "double"
+            } else if number.contains('.') {
+                "decimal"
+            } else {
+                "integer"
+            };
+            (w[1].from, w[2].to, format!("\"{}{number}\"^^<http://www.w3.org/2001/XMLSchema#{datatype}>", w[1].text))
         })
         .collect();
     (!edits.is_empty()).then(|| edit(&text.chars().collect::<Vec<_>>(), &edits))
@@ -575,4 +610,38 @@ pub(super) fn jena_order(template: &[TriplePattern], written: &HashSet<&str>) ->
     // What a cycle would leave out (none should form) keeps its place, at the end.
     order.extend((0..n).filter(|&i| !seen[i]));
     order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_with_a_sign_is_one_literal_where_an_expression_begins() {
+        let typed = |lexical: &str, local: &str| format!("\"{lexical}\"^^<http://www.w3.org/2001/XMLSchema#{local}>");
+        for (text, expected) in [
+            ("SELECT (+01 AS ?x) {}", format!("SELECT ({} AS ?x) {{}}", typed("+01", "integer"))),
+            ("IF(?b, -1.50, +1E+5)", format!("IF(?b, {}, {})", typed("-1.50", "decimal"), typed("+1E+5", "double"))),
+            ("(-01 - -01)", format!("({} - -01)", typed("-01", "integer"))),
+            ("( # a ( here\n -.5)", format!("( # a ( here\n {})", typed("-.5", "decimal"))),
+            ("(\"é\", -1)", format!("(\"é\", {})", typed("-1", "integer"))),
+        ] {
+            assert_eq!(signed_numbers(text).as_deref(), Some(&*expected), "{text}");
+        }
+        // The sign apart from the number, or an operator, or in a string or an IRI.
+        for text in [
+            "SELECT (1 AS ?x) {}",
+            "(- 01)",
+            "(?x -1)",
+            "(1+1)",
+            "(-?x)",
+            "(-(1))",
+            "(\"(-1)\")",
+            "('a, +1')",
+            "?s :p -1 .",
+            "<http://e/(-1)>",
+        ] {
+            assert_eq!(signed_numbers(text), None, "{text}");
+        }
+    }
 }

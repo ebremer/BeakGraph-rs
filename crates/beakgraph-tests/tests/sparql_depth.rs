@@ -32,6 +32,11 @@ fn filter(expression: String) -> String {
     format!("SELECT * {{ ?s ?p ?o FILTER({expression}) }}")
 }
 
+/// A `SELECT` of `expression`.
+fn select(expression: String) -> String {
+    format!("SELECT ({expression} AS ?v) {{ ?s ?p ?o }}")
+}
+
 fn each(n: usize, f: impl Fn(usize) -> String) -> String {
     (0..n).map(f).collect::<Vec<_>>().join(" ")
 }
@@ -48,6 +53,13 @@ const SHAPES: &[Shape] = &[
     ("COALESCE( )", |n| filter(nest("COALESCE(", "?o", ")", n))),
     ("IN ( )", |n| filter(nest("1 IN (", "?o", ")", n))),
     ("a function's ( )", |n| filter(nest("<http://www.w3.org/2001/XMLSchema#string>(", "?o", ")", n))),
+    // The term an expression gives, where that is what counts (`stored`).
+    ("SELECT (a cast's ( ))", |n| select(nest("<http://www.w3.org/2001/XMLSchema#integer>(", "?o", ")", n))),
+    ("SELECT (CEIL( ))", |n| select(nest("CEIL(", "?o", ")", n))),
+    ("SELECT (+( ))", |n| select(nest("+(", "?o", ")", n))),
+    ("SELECT (TRIPLE( ))", |n| select(nest("TRIPLE(?s, ?p, ", "STRLEN(STR(?o))", ")", n))),
+    ("SELECT (OBJECT(TRIPLE( )))", |n| select(nest("OBJECT(TRIPLE(?s, ?p, ", "?o", "))", n))),
+    ("STR(IF( ))", |n| filter(format!("STR({}) = '1'", nest("IF(true, ", "?o", ", 1)", n)))),
     ("{ }", |n| group(nest("{ ", "?s ?p ?o", " }", n))),
     ("OPTIONAL { }", |n| group(nest("OPTIONAL { ", "?s ?p ?o", " }", n))),
     ("patterns, OPTIONAL { }", |n| group(nest("?s ?p ?o OPTIONAL { ", "?s ?p ?o", " }", n))),

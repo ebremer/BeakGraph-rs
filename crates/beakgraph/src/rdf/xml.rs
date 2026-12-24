@@ -16,6 +16,7 @@
 //! does not validate.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Read;
 use std::rc::Rc;
@@ -292,9 +293,19 @@ fn skip_space(s: &str) -> &str {
 #[derive(Clone, Debug)]
 enum Entity {
     /// Declared with its text.
-    Internal(Rc<str>),
+    Internal(Rc<Internal>),
     /// Declared by a system identifier: never read.
     External,
+}
+
+/// An entity declared with its text, a general or a parameter entity.
+#[derive(Debug)]
+struct Internal {
+    name: String,
+    /// Its replacement text.
+    text: String,
+    /// It is being read: a reference to it is within its own text.
+    open: Cell<bool>,
 }
 
 /// One attribute of an `<!ATTLIST>` declaration.
@@ -312,7 +323,7 @@ struct Declared {
 enum Text<'a> {
     Document(&'a str),
     Window(Rc<String>),
-    Entity(Rc<str>),
+    Entity(Rc<Internal>),
 }
 
 impl<'a> Text<'a> {
@@ -320,7 +331,7 @@ impl<'a> Text<'a> {
         match self {
             Text::Document(s) => s,
             Text::Window(s) => s,
-            Text::Entity(s) => s,
+            Text::Entity(entity) => &entity.text,
         }
     }
 }
@@ -396,8 +407,6 @@ fn doctype_end(s: &str) -> Option<usize> {
 struct Source<'a> {
     text: Text<'a>,
     at: usize,
-    /// The entity this is the text of.
-    name: Option<String>,
     /// How many elements were open where it was referenced.
     depth: usize,
 }
@@ -423,7 +432,8 @@ pub struct Reader<'a> {
     /// Prefix and namespace name, innermost last; an empty name undeclares the default namespace.
     bindings: Vec<(String, String)>,
     entities: HashMap<String, Entity>,
-    parameter_entities: HashMap<String, Option<Rc<str>>>,
+    /// `None` for one declared by a system identifier: never read.
+    parameter_entities: HashMap<String, Option<Rc<Internal>>>,
     attlists: HashMap<String, Vec<Declared>>,
     /// An empty-element tag was read: its end is the next event.
     empty: bool,
@@ -482,7 +492,7 @@ impl<'a> Reader<'a> {
 
     fn of(text: Text<'a>, stream: Option<Stream<'a>>) -> Self {
         Reader {
-            sources: vec![Source { text, at: 0, name: None, depth: 0 }],
+            sources: vec![Source { text, at: 0, depth: 0 }],
             elements: Vec::new(),
             bindings: Vec::new(),
             entities: HashMap::new(),
@@ -666,29 +676,60 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Begins to read the text of `entity`: an error if it is being read.
+    fn open(&mut self, entity: &Internal) -> Result<()> {
+        if entity.open.replace(true) {
+            return Err(self.error(format!("recursive entity reference \"{}\"", entity.name)));
+        }
+        self.count_expansion(entity.text.len())
+    }
+
     /// An attribute value from what stands between its quotes: references
     /// expanded - an entity's text read in turn - and each white space
     /// character written, in the value or in an entity's text, a space.
-    fn attribute_value(&mut self, raw: &str, out: &mut String, within: &mut Vec<String>) -> Result<()> {
+    fn attribute_value(&mut self, raw: &str) -> Result<String> {
+        let mut out = String::with_capacity(raw.len());
         let mut rest = raw;
+        // The entities whose texts are being read, one within another, and how far each is read:
+        // however many, none of them on the stack.
+        let mut within: Vec<(Rc<Internal>, usize)> = Vec::new();
+        loop {
+            let referenced = match within.last_mut() {
+                None => self.value_part(&mut rest, &mut out)?,
+                Some((entity, at)) => {
+                    let mut rest = &entity.text[*at..];
+                    let referenced = self.value_part(&mut rest, &mut out)?;
+                    *at = entity.text.len() - rest.len();
+                    referenced
+                }
+            };
+            match referenced {
+                Some(entity) => {
+                    self.open(&entity)?;
+                    within.push((entity, 0));
+                }
+                None => match within.pop() {
+                    Some((entity, _)) => entity.open.set(false),
+                    None => return Ok(out),
+                },
+            }
+        }
+    }
+
+    /// [`Reader::attribute_value`] of `rest`, up to a reference to an entity
+    /// whose text is to be read there, or to its end; leaves what follows.
+    fn value_part(&self, rest: &mut &str, out: &mut String) -> Result<Option<Rc<Internal>>> {
         while let Some(c) = rest.chars().next() {
             match c {
                 '<' => return Err(self.error("the value of an attribute must not contain the '<' character")),
                 '&' => {
                     let (reference, len) = self.reference(rest)?;
+                    *rest = &rest[len..];
                     match reference {
                         Reference::Char(c) => out.push(c),
-                        Reference::Named(name) => match (Self::predefined(name), self.entities.get(name).cloned()) {
+                        Reference::Named(name) => match (Self::predefined(name), self.entities.get(name)) {
                             (Some(c), _) => out.push(c),
-                            (None, Some(Entity::Internal(text))) => {
-                                if within.iter().any(|w| w == name) {
-                                    return Err(self.error(format!("recursive entity reference \"{name}\"")));
-                                }
-                                self.count_expansion(text.len())?;
-                                within.push(name.to_owned());
-                                self.attribute_value(&text, out, within)?;
-                                within.pop();
-                            }
+                            (None, Some(Entity::Internal(entity))) => return Ok(Some(Rc::clone(entity))),
                             (None, Some(Entity::External)) => {
                                 return Err(self
                                     .error(format!("the external entity reference \"&{name};\" is not permitted in an attribute value")));
@@ -697,15 +738,14 @@ impl<'a> Reader<'a> {
                             (None, None) => return Err(self.error(format!("the entity \"{name}\" was referenced, but not declared"))),
                         },
                     }
-                    rest = &rest[len..];
                     continue;
                 }
                 '\t' | '\n' | '\r' => out.push(' '),
                 c => out.push(c),
             }
-            rest = &rest[c.len_utf8()..];
+            *rest = &rest[c.len_utf8()..];
         }
-        Ok(())
+        Ok(None)
     }
 
     // --- the document type declaration -------------------------------------
@@ -750,7 +790,7 @@ impl<'a> Reader<'a> {
             rest = skip_space(after);
         }
         if let Some(subset) = rest.strip_prefix('[') {
-            rest = skip_space(self.subset(subset, true)?);
+            rest = skip_space(self.subset(subset)?);
         }
         match rest.strip_prefix('>') {
             Some(after) => Ok(s.len() - after.len()),
@@ -758,17 +798,47 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The internal subset at the start of `s`, to the `]` that ends it: the rest.
+    fn subset<'s>(&mut self, s: &'s str) -> Result<&'s str> {
+        let mut rest = s;
+        // The parameter entities whose texts are being read, as in an attribute's value.
+        let mut within: Vec<(Rc<Internal>, usize)> = Vec::new();
+        loop {
+            let referenced;
+            match within.last_mut() {
+                None => (rest, referenced) = self.declarations(rest, true)?,
+                Some((entity, at)) => {
+                    let rest;
+                    (rest, referenced) = self.declarations(&entity.text[*at..], false)?;
+                    *at = entity.text.len() - rest.len();
+                }
+            }
+            match referenced {
+                Some(entity) => {
+                    self.open(&entity)?;
+                    within.push((entity, 0));
+                }
+                None => match within.pop() {
+                    Some((entity, _)) => entity.open.set(false),
+                    None => return Ok(rest),
+                },
+            }
+        }
+    }
+
     /// The markup declarations at the start of `s`, to the `]` that ends the
-    /// internal subset (`top`) or to the end of a parameter entity's text: the rest.
-    fn subset<'s>(&mut self, s: &'s str, top: bool) -> Result<&'s str> {
+    /// internal subset (`top`), to the end of a parameter entity's text, or to
+    /// a reference to a parameter entity whose text is to be read there: the
+    /// rest, and that entity.
+    fn declarations<'s>(&mut self, s: &'s str, top: bool) -> Result<(&'s str, Option<Rc<Internal>>)> {
         let mut rest = s;
         loop {
             rest = skip_space(rest);
             if rest.is_empty() {
-                return if top { Err(self.error("the document type declaration is not closed")) } else { Ok(rest) };
+                return if top { Err(self.error("the document type declaration is not closed")) } else { Ok((rest, None)) };
             }
             if top && rest.starts_with(']') {
-                return Ok(&rest[1..]);
+                return Ok((&rest[1..], None));
             }
             let skip_to = |rest: &'s str, end: &str, what: &str| match rest.find(end) {
                 Some(i) => Ok(&rest[i + end.len()..]),
@@ -803,11 +873,8 @@ impl<'a> Reader<'a> {
                 if n == 0 || !after[n..].starts_with(';') {
                     return Err(self.error("a parameter entity reference is not well-formed"));
                 }
-                match self.parameter_entities.get(&after[..n]).cloned() {
-                    Some(Some(text)) => {
-                        self.count_expansion(text.len())?;
-                        self.subset(&text, false)?;
-                    }
+                match self.parameter_entities.get(&after[..n]) {
+                    Some(Some(entity)) => return Ok((&after[n + 1..], Some(Rc::clone(entity)))),
                     // An external one is not read, and what it would have declared is not known.
                     Some(None) => self.undeclared_allowed = true,
                     None if self.undeclared_allowed => {}
@@ -852,14 +919,12 @@ impl<'a> Reader<'a> {
         let Some(after) = rest.strip_prefix('>') else {
             return Err(malformed(self));
         };
+        let internal = value.map(|text| Rc::new(Internal { name: name.to_owned(), text, open: Cell::new(false) }));
         // The first declaration of a name binds it.
         if parameter {
-            self.parameter_entities.entry(name.to_owned()).or_insert(value.map(Rc::from));
+            self.parameter_entities.entry(name.to_owned()).or_insert(internal);
         } else if Self::predefined(name).is_none() {
-            self.entities.entry(name.to_owned()).or_insert(match value {
-                Some(text) => Entity::Internal(Rc::from(text)),
-                None => Entity::External,
-            });
+            self.entities.entry(name.to_owned()).or_insert(internal.map_or(Entity::External, Entity::Internal));
         }
         Ok(after)
     }
@@ -936,8 +1001,7 @@ impl<'a> Reader<'a> {
             }
             let (literal, after) = self.quoted(rest)?;
             rest = skip_space(after);
-            let mut value = String::new();
-            self.attribute_value(literal, &mut value, &mut Vec::new())?;
+            let value = self.attribute_value(literal)?;
             default = Some(if cdata { value } else { collapse_spaces(&value) });
             self.declare_attribute(&element, Declared { name, cdata, default });
         }
@@ -1007,8 +1071,7 @@ impl<'a> Reader<'a> {
             }
             let literal = &after[1..1 + close];
             self.check_chars(literal)?;
-            let mut value = String::with_capacity(literal.len());
-            self.attribute_value(literal, &mut value, &mut Vec::new())?;
+            let value = self.attribute_value(literal)?;
             raw.push((name.to_owned(), value));
             rest = &after[close + 2..];
         };
@@ -1151,6 +1214,9 @@ impl<'a> Reader<'a> {
             if rest.is_empty() {
                 if self.sources.len() > 1 {
                     let ended = self.sources.pop().expect("more than one source");
+                    if let Text::Entity(entity) = &ended.text {
+                        entity.open.set(false);
+                    }
                     if ended.depth != self.elements.len() {
                         return Err(self.error("an element must start and end within the same entity"));
                     }
@@ -1225,13 +1291,10 @@ impl<'a> Reader<'a> {
                     Reference::Char(c) => text.push(c),
                     Reference::Named(name) => match (Self::predefined(name), self.entities.get(name).cloned()) {
                         (Some(c), _) => text.push(c),
-                        (None, Some(Entity::Internal(replacement))) => {
-                            if self.sources.iter().any(|s| s.name.as_deref() == Some(name)) {
-                                return Err(self.error(format!("recursive entity reference \"{name}\"")));
-                            }
-                            self.count_expansion(replacement.len())?;
+                        (None, Some(Entity::Internal(entity))) => {
+                            self.open(&entity)?;
                             let depth = self.elements.len();
-                            self.sources.push(Source { text: Text::Entity(replacement), at: 0, name: Some(name.to_owned()), depth });
+                            self.sources.push(Source { text: Text::Entity(entity), at: 0, depth });
                         }
                         // Not read: the reference stands for nothing.
                         (None, Some(Entity::External)) => {}
@@ -1426,6 +1489,21 @@ z" tokens="  p   q ">[&markup;][&amp2;][&viaPe;][&ext;]</r>"#;
         );
     }
 
+    /// Entities within entities take none of the stack, and one may be read
+    /// again when it has been read: in content, in a value, in the subset.
+    #[test]
+    fn entities_nest_as_deep_as_they_are_written() {
+        const DEEP: usize = 100_000;
+        let mut general = String::from("<!ENTITY e0 'x'>");
+        let mut parameter = String::from("<!ENTITY % p0 '<!ENTITY last \"y\">'>");
+        for i in 1..=DEEP {
+            general.push_str(&format!("<!ENTITY e{i} '&e{};'>", i - 1));
+            parameter.push_str(&format!("<!ENTITY % p{i} '&#37;p{};'>", i - 1));
+        }
+        let doc = format!("<!DOCTYPE a [{general}{parameter}%p{DEEP};%p{DEEP};]><a x='&e{DEEP};&e{DEEP};'>&e{DEEP};&e{DEEP};&last;</a>");
+        assert_eq!(events(&doc).unwrap(), ["<{}a {}x=\"xx\">", "\"xxy\"", "</a>"]);
+    }
+
     #[test]
     fn encodings() {
         let latin1 = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>caf\xe9</a>";
@@ -1458,7 +1536,11 @@ z" tokens="  p   q ">[&markup;][&amp2;][&viaPe;][&ext;]</r>"#;
             ("<a>\u{1}</a>", "invalid XML character"),
             ("<a>]]></a>", "\"]]>\" must not appear"),
             ("<a><!-- a -- b --></a>", "\"--\" is not permitted"),
-            ("<!DOCTYPE a [<!ENTITY e '&e;'>]><a>&e;</a>", "recursive entity reference"),
+            ("<!DOCTYPE a [<!ENTITY e '&e;'>]><a>&e;</a>", "recursive entity reference \"e\""),
+            ("<!DOCTYPE a [<!ENTITY e '&f;'><!ENTITY f '&e;'>]><a x='&e;'/>", "recursive entity reference \"e\""),
+            ("<!DOCTYPE a [<!ENTITY e '&e;'><!ATTLIST a x CDATA '&e;'>]><a/>", "recursive entity reference \"e\""),
+            ("<!DOCTYPE a [<!ENTITY % p '&#37;p;'>%p;]><a/>", "recursive entity reference \"p\""),
+            ("<!DOCTYPE a [<!ENTITY % p '&#37;q;'><!ENTITY % q ' &#37;p;'>%p;]><a/>", "recursive entity reference \"p\""),
             ("<!DOCTYPE a [<!ENTITY e '<b>'>]><a>&e;</b></a>", "must start and end within the same entity"),
             ("<!DOCTYPE a [<!ENTITY e '</a>'>]><a>&e;", "matches no start-tag"),
             ("<a xmlns:p=''/>", "is not allowed"),

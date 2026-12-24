@@ -92,6 +92,51 @@ fn every_container_reads_in_place() {
     endpoint.stop();
 }
 
+/// The shape and the chunks the metadata of the Zarr store `store` gives the array `key`.
+fn declare(store: &Path, key: &str, len: u64, chunk: u64) {
+    let edit = |file: PathBuf, at: &dyn Fn(&mut serde_json::Value) -> &mut serde_json::Value| {
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        at(&mut json)["shape"] = serde_json::json!([len]);
+        at(&mut json)["chunk_grid"]["configuration"]["chunk_shape"] = serde_json::json!([chunk]);
+        std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    };
+    edit(store.join(key).join("zarr.json"), &|j| j);
+    edit(store.join("zarr.json"), &|j| &mut j["consolidated_metadata"]["metadata"][key]);
+}
+
+/// What the metadata says of an array's length is no more believed over HTTP
+/// than of a store on disk: chunks of any length and number, there or not, are
+/// an error, soon.
+#[test]
+fn a_zarr_array_is_no_longer_than_its_server_has_it() {
+    let dir = scratch("lengths");
+    let key = ".BG/GSPO/So";
+    let stores = [
+        ("there.zarr", 1 << 62, 1 << 62, true, "changed while it was read: 4611686018427387904 bytes at open, now 184"),
+        ("absent.zarr", u64::MAX, 1 << 63, false, "is not there (HTTP 404)"),
+        ("many.zarr", 1 << 62, 1, true, "in more chunks than are read over HTTP"),
+    ];
+    for (name, len, chunk, there, _) in stores {
+        copy_dir(&testdata("rich/rich.zarr"), &dir.join(name));
+        declare(&dir.join(name), key, len, chunk);
+        if !there {
+            std::fs::remove_dir_all(dir.join(name).join(key).join("c")).unwrap();
+        }
+    }
+    let mut config = Config::new(&dir);
+    config.port = 0;
+    config.refresh = Duration::ZERO;
+    let endpoint = Endpoint::start(config).unwrap();
+    let port = endpoint.addr().port();
+    for (name, _, _, _, why) in stores {
+        let url = format!("http://127.0.0.1:{port}/{name}");
+        let read = BeakGraph::open(&url).and_then(|bg| write_lines(&bg, &mut Vec::new(), true, Some(&url)));
+        let e = read.unwrap_err().to_string();
+        assert!(e.contains(why), "{name}: {e}");
+    }
+    endpoint.stop();
+}
+
 /// Serves one file by ranges, with a validator, as a misbehaving server would when told to.
 struct Flaky {
     bytes: Arc<std::sync::Mutex<Vec<u8>>>,

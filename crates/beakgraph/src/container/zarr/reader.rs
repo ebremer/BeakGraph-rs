@@ -9,6 +9,9 @@
 //! Multara a chunk of rows at a time, which undoes its codecs (shards, zstd,
 //! `vlen-utf8`).
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,6 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::container::source::{Bytes, Source, error_of};
 use crate::container::typed::{ElementType, Storage, TypedArray};
+use crate::container::zarr::CHUNK_MAX;
 use crate::container::{Array, Attr, Attrs, Group, STORE_GROUP};
 use crate::io::{Data, Mapped};
 use crate::remote::RemoteKeys;
@@ -25,6 +29,11 @@ use crate::{Error, Result};
 
 /// The name of a node's metadata document.
 pub const ZARR_JSON: &str = "zarr.json";
+
+/// The most chunks of a store's byte arrays, all together, that the metadata
+/// alone says there are: those not stored, and over HTTP every one, for what
+/// the server has is not known before it is read.
+const MOST_UNSEEN: u64 = 1 << 20;
 
 /// Where the values of a store's keys are, as BeakGraph reads its chunks.
 enum Place {
@@ -40,12 +49,19 @@ enum Place {
 struct Reader {
     place: Place,
     what: String,
+    /// The chunks so far that the metadata alone says there are ([`MOST_UNSEEN`]).
+    unseen: Cell<u64>,
+    /// The bytes of the chunks stored so far, and of those that are not.
+    stored: Cell<u64>,
+    absent: Cell<u64>,
+    /// What every chunk that is not stored is a part of.
+    zeros: RefCell<Data>,
 }
 
 /// Reads the tree of the Zarr store in the directory `root`.
 pub(crate) fn read_directory(root: &Path) -> Result<Group> {
     let store = Arc::new(DirectoryStore::new(root));
-    let reader = Reader { place: Place::Directory(root.to_owned()), what: root.display().to_string() };
+    let reader = Reader::new(Place::Directory(root.to_owned()), root.display().to_string());
     reader.read(store)
 }
 
@@ -55,14 +71,14 @@ pub(crate) fn read_archive(mapped: Mapped, name: &str) -> Result<Group> {
     let zip = ZipStore::open_with(source, &OpenOptions::default().with_strict(true))
         .map_err(|e| Error::format(format!("{name}: not a ZIP archive, or its central directory is damaged: {}", e.message())))?;
     let zip = Arc::new(zip);
-    let reader = Reader { place: Place::Archive { zip: Arc::clone(&zip), mapped }, what: name.to_owned() };
+    let reader = Reader::new(Place::Archive { zip: Arc::clone(&zip), mapped }, name.to_owned());
     reader.read(zip)
 }
 
 /// Reads the tree of the Zarr directory store at `keys`, over HTTP.
 pub(crate) fn read_remote(keys: RemoteKeys) -> Result<Group> {
     let keys = Arc::new(keys);
-    let reader = Reader { place: Place::Remote(Arc::clone(&keys)), what: keys.describe() };
+    let reader = Reader::new(Place::Remote(Arc::clone(&keys)), keys.describe());
     reader.read(keys)
 }
 
@@ -94,6 +110,11 @@ fn element_type(data_type: DataType) -> Option<ElementType> {
 }
 
 impl Reader {
+    fn new(place: Place, what: String) -> Reader {
+        let none = Cell::default;
+        Reader { place, what, unseen: none(), stored: none(), absent: none(), zeros: RefCell::new(Data::empty()) }
+    }
+
     fn error(&self, e: &multara_core::Error) -> Error {
         error_of(&self.what, e)
     }
@@ -138,6 +159,14 @@ impl Reader {
                 }
             }
         }
+        // As the HDF5 reader has it of a dataset never written, but for what a tool may leave out.
+        if self.absent.get() > self.stored.get().max(CHUNK_MAX) {
+            return Err(Error::format(format!(
+                "{what}: {} bytes of its arrays are not stored, more than the {} that are (damaged store)",
+                self.absent.get(),
+                self.stored.get()
+            )));
+        }
         Ok(tree)
     }
 
@@ -159,10 +188,23 @@ impl Reader {
             return Ok(Data::empty());
         }
         let count = len.div_ceil(chunk_len);
-        let mut chunks = Vec::with_capacity(count as usize);
+        if matches!(self.place, Place::Remote(_)) {
+            self.unseen(count, shown)?;
+        }
+        // Of several in a directory, those that are there: asking for each takes long where most are not.
+        let listed = match &self.place {
+            Place::Directory(root) if count > 1 => Some(files_beside(&file_of(root, &array.chunk_key(&[0])))?),
+            _ => None,
+        };
+        // As many as are found, not as many as the metadata says.
+        let mut chunks = Vec::new();
         for i in 0..count {
             let key = array.chunk_key(&[i]);
-            match self.chunk(&key, chunk_len, fill_is_zero)? {
+            let there = listed.as_ref().is_none_or(|files| key.rsplit('/').next().is_some_and(|name| files.contains(OsStr::new(name))));
+            // Over HTTP, one the server does not have is found out as it is read: zeros no longer than here.
+            let may_be_zeros = fill_is_zero && chunk_len.min(len - i * chunk_len) <= CHUNK_MAX;
+            let chunk = if there { self.chunk(&key, chunk_len, may_be_zeros)? } else { None };
+            match chunk {
                 Some(chunk) => {
                     // Zarr stores every chunk at its full declared length (SPEC §3a, item 3).
                     if chunk.len() != chunk_len {
@@ -171,9 +213,14 @@ impl Reader {
                             chunk.len()
                         )));
                     }
+                    self.stored.set(self.stored.get().saturating_add(chunk_len));
                     chunks.push(chunk);
                 }
-                None if fill_is_zero => chunks.push(Data::from_vec(vec![0; chunk_len as usize])),
+                None if fill_is_zero => {
+                    self.unseen(1, shown)?;
+                    // The last of an array: as much of it as the array has.
+                    chunks.push(self.zeros(chunk_len.min(len - i * chunk_len), &key, shown)?);
+                }
                 None => {
                     return Err(Error::format(format!(
                         "chunk '{key}' of array '{shown}' is not stored and the array's fill value is not 0 (SPECIFICATIONS.md §3a, item 4)"
@@ -184,14 +231,44 @@ impl Reader {
         Data::from_chunks(chunks, chunk_len, len)
     }
 
+    /// Counts `chunks` of the array `shown` that nothing but the metadata
+    /// says there are: an error past [`MOST_UNSEEN`].
+    fn unseen(&self, chunks: u64, shown: &str) -> Result<()> {
+        self.unseen.set(self.unseen.get().saturating_add(chunks));
+        if self.unseen.get() > MOST_UNSEEN {
+            let why = match self.place {
+                Place::Remote(_) => "in more chunks than are read over HTTP",
+                _ => "in chunks most of which are not stored (damaged store)",
+            };
+            return Err(Error::format(format!("{}: up to array '{shown}' there are {} {why}", self.what, self.unseen.get())));
+        }
+        Ok(())
+    }
+
+    /// `len` bytes of the chunk `key` of array `shown`, which is not stored:
+    /// zeros, the same ones for every such chunk.
+    fn zeros(&self, len: u64, key: &str, shown: &str) -> Result<Data> {
+        if len > CHUNK_MAX {
+            return Err(Error::format(format!(
+                "chunk '{key}' of array '{shown}' is not stored, and its {len} bytes are more than the {CHUNK_MAX} of the largest chunk \
+                 a writer makes (SPECIFICATIONS.md §3a, item 3)"
+            )));
+        }
+        self.absent.set(self.absent.get().saturating_add(len));
+        let mut zeros = self.zeros.borrow_mut();
+        if zeros.len() < len {
+            *zeros = Data::from_vec(vec![0; len.next_power_of_two() as usize]);
+        }
+        zeros.slice(0..len)
+    }
+
     /// The value of the chunk `key`, of `len` bytes, where it lies; `None` when the store does
     /// not hold it. Over HTTP it is read as it is used, and is zeros when the
     /// server has none and `fill_is_zero`.
     fn chunk(&self, key: &str, len: u64, fill_is_zero: bool) -> Result<Option<Data>> {
         match &self.place {
             Place::Directory(root) => {
-                let mut file = root.clone();
-                file.extend(key.split('/'));
+                let file = file_of(root, key);
                 match std::fs::metadata(&file) {
                     Ok(m) if m.is_file() => Ok(Some(Mapped::open(&file)?.data())),
                     Ok(_) => Ok(None),
@@ -216,6 +293,24 @@ impl Reader {
             }
             Place::Remote(keys) => keys.get_chunk(key, len, fill_is_zero).map(Some),
         }
+    }
+}
+
+/// The file of the key `key` in the directory store `root`.
+fn file_of(root: &Path, key: &str) -> PathBuf {
+    let mut file = root.to_owned();
+    file.extend(key.split('/'));
+    file
+}
+
+/// The names in the directory of `file`: none if there is no such directory.
+fn files_beside(file: &Path) -> Result<HashSet<OsString>> {
+    let Some(directory) = file.parent() else { return Ok(HashSet::new()) };
+    let failed = |e: std::io::Error| Error::Io(std::io::Error::new(e.kind(), format!("{}: {e}", directory.display())));
+    match std::fs::read_dir(directory) {
+        Ok(entries) => entries.map(|entry| entry.map(|e| e.file_name()).map_err(failed)).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashSet::new()),
+        Err(e) => Err(failed(e)),
     }
 }
 

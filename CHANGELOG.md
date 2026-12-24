@@ -131,8 +131,28 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 - `REPLACE` reads its replacement as Java does, as the reference: `"$1x"` is the group 1 and an `x`,
   `"$12"` the group 1 and a `2` where there are fewer than twelve, `"\$"` a dollar, a group that is not
   there an error; and a match of no characters is replaced only where it is the first.
-- A literal in a `SEQ` keeps the form and the datatype it is written with, `"01"^^xsd:integer`, and so
-  does the object of a triple term made in a query.
+- SPARQL: an expression that computes nothing gives the term it was given or is written with, as the
+  reference's does: `+01`, `-01`, `STRDT("01", xsd:integer)`, `xsd:string("01"^^xsd:integer)`, what an
+  `IF`, a `COALESCE`, `OBJECT` or `s[i]` passes on, a cast within a cast, and what `STR`, `DATATYPE`,
+  `sameTerm`, `SEQ`, `MIN`, `MAX`, `SAMPLE` and `SUM` are given of them, were read by their values:
+  `"01"^^xsd:int` came out as `"1"^^xsd:integer`. So does the object of a triple term made in a query. What
+  is computed is written as Jena writes it: `STR(1e0 + 1)` is `"2.0e0"`, `STR(1/3)` has 24 digits.
+- SPARQL: `xsd:integer`, `xsd:decimal` and `xsd:boolean` of any number, `xsd:boolean` of a string or a
+  tagged literal, and `xsd:time` of a date-time are Jena's casts: `xsd:integer(1e30)` had no value,
+  `xsd:decimal(-1.9e0)` was `-1.899999999999999911`, `xsd:boolean(" 1")` was true. A date-time made by
+  `STRDT` or `NOW` is compared by its rules, as a stored one is: one without a timezone against one with is
+  undecided within 14 hours, where it was false.
+- SPARQL-array: a triple term made in a query may have a sequence as its object: it answered with an
+  internal name, as `MAX` and `MIN` of sequences made in the query did. `STR` of one is the reference's.
+- An endpoint gives a client 60 s for the whole of a request, and 30 s to begin one: it had 30 s for each
+  read, so a byte now and then held a connection for good. Past it, 408. The empty lines before a request
+  and the trailers of a chunked body are bounded too.
+- An endpoint refuses, 400, a request whose length can be read two ways: `Content-Length`s that differ or
+  beside a `Transfer-Encoding`, `Content-Length: +18`, a folded header.
+- A Zarr store whose metadata gives an array a length no store has - 2^62 bytes in chunks of 1 - was a
+  panic or as many zeros. It is an error, over HTTP too.
+- An RDF/XML entity that names itself through a parameter entity ended the process. It is an error in the
+  document, and entities within one another are read however deep.
 - The writing of a graph answer as RDF/XML or JSON-LD, its framing, a count off the index by many values,
   and an explained query (`-explain`) while it computes stop at the time limit. One stopped before its
   first row, as in a sort, is told by its plan alone.
