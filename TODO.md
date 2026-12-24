@@ -1826,6 +1826,13 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       row had for it. Such a group is matched on its own (`takes`). Found and fixed 2026-12-24. Decided with it: a
       `BIND` before the pattern of its group that binds what it reads, `?s :r ?n OPTIONAL { BIND(COALESCE(?s, :t) AS
       ?b) ?s :w ?a }`, does not read the row's `?s`, as it does in the reference
+- [ ] A query with hundreds of `OPTIONAL`s that each bind a variable of their own is slow before its first row.
+      `?s :r ?u OPTIONAL { ?s :nope ?t0 } OPTIONAL { ?s :nope ?t1 }` and so on takes 0.5 s for 200 of them,
+      1.6 s for 300, 3.4 s for 400 and 11 s for 600 (the dev build, a store of a few triples), and as long with
+      `LIMIT 0` or where no row matches. It goes with the number of variables, not with the length alone: 600
+      that bind the same variable take 0.6 s, and 600 triples, `BIND`s or sides of a `UNION` less than that. The
+      first place to look is the sets of variables that are made again at each `OPTIONAL`; whether those of
+      `reorder.rs`, `sparopt` or `spareval` is not known yet. As slow at `f55ff2f`. Found 2026-12-24
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread
