@@ -97,6 +97,7 @@ use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Term, UNION_GRAPH};
 use crate::{Error, Result};
 
 mod array;
+mod chain;
 mod depth;
 mod fast;
 mod group;
@@ -661,6 +662,7 @@ impl BeakGraph {
             let grouped = |pattern: &GraphPattern| {
                 let mut group = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
                 let compared = compare(&mut group).ok()?;
+                chain::query(&mut group);
                 let Query::Select { pattern: group, .. } = group else { unreachable!("made a SELECT") };
                 let recipe = Recipe { compared, ..recipe.clone() };
                 // Where its first pattern has few rows: run here for a while first, its groups kept where it gets through.
@@ -671,6 +673,7 @@ impl BeakGraph {
         }
         // Last, so that the rewrites and plans above see the comparisons as written.
         recipe.compared = compare(&mut query)?;
+        chain::query(&mut query);
         dataset.state.recording_temporal.set(recipe.compared.temporal);
         evaluator = comparing(evaluator, &dataset, recipe.compared);
         if let Some(c) = &options.cancellation {
@@ -1484,7 +1487,8 @@ fn alone<R>(
 ) -> Option<R> {
     let token = spareval::CancellationToken::new();
     let _watched = watch::Watched::new(token.clone(), cancel.cloned(), limit);
-    let query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
+    let mut query = Query::Select { dataset: None, pattern: pattern.clone(), base_iri: None };
+    chain::query(&mut query);
     let evaluator = evaluator.clone().with_cancellation_token(token);
     let mut prepared = evaluator.prepare(&query);
     *prepared.dataset_mut() = QueryDatasetSpecification::new();

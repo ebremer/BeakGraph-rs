@@ -1826,13 +1826,17 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
       row had for it. Such a group is matched on its own (`takes`). Found and fixed 2026-12-24. Decided with it: a
       `BIND` before the pattern of its group that binds what it reads, `?s :r ?n OPTIONAL { BIND(COALESCE(?s, :t) AS
       ?b) ?s :w ?a }`, does not read the row's `?s`, as it does in the reference
-- [ ] A query with hundreds of `OPTIONAL`s that each bind a variable of their own is slow before its first row.
-      `?s :r ?u OPTIONAL { ?s :nope ?t0 } OPTIONAL { ?s :nope ?t1 }` and so on takes 0.5 s for 200 of them,
-      1.6 s for 300, 3.4 s for 400 and 11 s for 600 (the dev build, a store of a few triples), and as long with
-      `LIMIT 0` or where no row matches. It goes with the number of variables, not with the length alone: 600
-      that bind the same variable take 0.6 s, and 600 triples, `BIND`s or sides of a `UNION` less than that. The
-      first place to look is the sets of variables that are made again at each `OPTIONAL`; whether those of
-      `reorder.rs`, `sparopt` or `spareval` is not known yet. As slow at `f55ff2f`. Found 2026-12-24
+- [x] A query with hundreds of `OPTIONAL`s that each bind a variable of their own is slow before its first row.
+      `?s :r ?u OPTIONAL { ?s :nope ?t0 } OPTIONAL { ?s :nope ?t1 }` and so on took 0.3 s for 200 of them,
+      2.5 s for 400, 8.1 s for 600 and 22 s for 800 (a store of a few triples), and as long with `LIMIT 0` or
+      where no row matches. Found 2026-12-24. The same day: it was `sparopt`, which finds the types of all the
+      variables on the left of each `LATERAL` anew, and copies them at each `OPTIONAL` there: the cube of their
+      number. A chain of more than 32 is now nested as a balanced tree (`sparql/chain.rs`): 0.04 s, 0.15 s,
+      0.3 s and 0.6 s. With a `BIND` after each, 300 took 4.8 s and take 0.2 s. The rows are the same, in the
+      same order but for the sides of a `UNION`, which `sparopt` orders by a hash of what is in them. A shorter
+      chain is planned as before
+- [ ] `OPTIONAL`s within one another, hundreds deep, are as slow as they were, for the same reason: 1.3 s for
+      200, 4.8 s for 300. They are no chain that can be nested another way. No query met has them
 - [x] Smaller, by the code: `accept` failing (no file descriptors left) is tried again at once, a busy
       loop (`http.rs:476`); `?page=` near 2^63 overflows `(page - 1) * PAGE_SIZE` (`lws.rs:787`), a panic
       in a debug build; an `Endpoint` dropped without `stop()` leaves its `lws-metadata-refresh` thread

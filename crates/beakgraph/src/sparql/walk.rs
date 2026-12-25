@@ -70,6 +70,33 @@ pub(super) fn patterns(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern
     f(p);
 }
 
+/// Calls `f` on each pattern right inside `p`, those of the `EXISTS` in its
+/// own expressions too, and not on those inside them.
+pub(super) fn inside(p: &mut GraphPattern, f: &mut dyn FnMut(&mut GraphPattern)) {
+    match p {
+        GraphPattern::Bgp { .. } | GraphPattern::Path { .. } | GraphPattern::Values { .. } => {}
+        GraphPattern::Join { left, right }
+        | GraphPattern::Union { left, right }
+        | GraphPattern::Minus { left, right }
+        | GraphPattern::Lateral { left, right }
+        | GraphPattern::LeftJoin { left, right, .. } => {
+            f(left);
+            f(right);
+        }
+        GraphPattern::Filter { inner, .. }
+        | GraphPattern::Extend { inner, .. }
+        | GraphPattern::OrderBy { inner, .. }
+        | GraphPattern::Group { inner, .. }
+        | GraphPattern::Graph { inner, .. }
+        | GraphPattern::Project { inner, .. }
+        | GraphPattern::Distinct { inner }
+        | GraphPattern::Reduced { inner }
+        | GraphPattern::Slice { inner, .. }
+        | GraphPattern::Service { inner, .. } => f(inner),
+    }
+    own_expressions(p, &mut |e| exists(e, &mut *f));
+}
+
 /// How many places in `p` bind each variable: triples, paths, `VALUES`,
 /// `GRAPH`, `BIND` and aggregates, in every scope and in `EXISTS`.
 pub(super) fn bindings(p: &mut GraphPattern) -> HashMap<Variable, usize> {

@@ -352,6 +352,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   keeps), and now it is hashed only in the query's own scope.
 
 ### Changed
+- SPARQL: a query with hundreds of `OPTIONAL`s, each with a variable of its own, is planned in a fraction of the
+  time: 600 of them take 0.3 s before the first row, where they took 8.1 s. A chain of more than 32 is nested as
+  a balanced tree for the evaluator's optimizer, which took the cube of their number. The rows are the same;
+  the sides of a `UNION` in such a query may come in the other order, which nothing but an `ORDER BY` fixes.
 - zstd is Multara's (`multara-codecs`: the encoder `mzstd`, the frames zstd 1.6 writes, and its decoder),
   not an encoder of our own and `ruzstd`, which is no longer a dependency: on 900,000 statements with
   long literals the string dictionaries come out 18% smaller (49.3 MB, were 60.4 MB), as fast to build
