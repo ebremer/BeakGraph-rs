@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 
 use crate::dict::IdSpace;
 use crate::export::is_metadata_graph;
-use crate::order;
+use crate::order::zones::Zones;
+use crate::order::{TermOrder, value_of};
 use crate::store::BeakGraph;
 use crate::term::Term;
 use crate::{Error, Result};
@@ -286,12 +287,13 @@ fn dictionary_order(
     }
     let d = bg.dictionary();
     let sample_stride = (count / ORDER_SAMPLE).max(1);
-    let check_pair = |id: u64, term: &Term, next: &Term, problems: &mut Vec<String>| match order::compare(term, next) {
+    let check_pair = |id: u64, term: &Term, next: &Term, problems: &mut Vec<String>| match d.order().compare(term, next) {
         Ordering::Less => {}
         Ordering::Equal => problems.push(format!("dictionary {name}: ids {id},{} hold one term twice: {term}", id + 1)),
         Ordering::Greater => problems.push(format!("dictionary {name}: ids {id},{} are not in the term order: {term} > {next}", id + 1)),
     };
     let mut previous: Option<Term> = None;
+    let mut zones = Zones::default();
     let mut k = 0;
     while k < count {
         let id = first + k;
@@ -314,8 +316,26 @@ fn dictionary_order(
         if problems.len() > 20 {
             return Err(Error::format("too many problems; stopping"));
         }
+        if all && let Some(l) = term.as_literal() {
+            zones.note(&value_of(l));
+        }
         previous = all.then_some(term);
         k += if all { 1 } else { sample_stride };
+    }
+    // Dates and times of several timezones may each be before the next and be in no order
+    // all the same, up to format v8: each such literal is looked for.
+    if problems.is_empty() && d.order() == TermOrder::Fields && zones.may_circle() {
+        for id in first..first + count {
+            let term = d.term(space, id)?;
+            if term.as_literal().is_some_and(|l| zones.concerns(&value_of(l))) && d.locate(space, &term)? != Some(id) {
+                problems.push(format!(
+                    "dictionary {name}: id {id} ({term}) is not found by the reader's search: format v{} has no order for the store's dates or times of several timezones; build the store again, as format v{}",
+                    bg.format_version(),
+                    crate::store::TIMELINE_FORMAT_VERSION
+                ));
+                break;
+            }
+        }
     }
     Ok(())
 }

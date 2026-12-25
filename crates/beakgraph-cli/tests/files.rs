@@ -286,3 +286,25 @@ fn an_endpoint_out_of_files_waits() {
     drop(served);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_store_that_older_builds_refuse_is_said_to_be_one() {
+    let dir = store("newer");
+    let time = |i: usize, t: &str| format!("<http://e/{i}> <http://e/at> \"{t}\"^^<http://www.w3.org/2001/XMLSchema#time> .\n");
+    let three = ["01:00:00+02:00", "23:00:00+02:00", "22:00:00Z"];
+    std::fs::write(dir.join("two.nt"), time(0, three[0]) + &time(1, three[1])).unwrap();
+    std::fs::write(dir.join("one.nt"), time(2, three[2])).unwrap();
+    let said_so = |args: &[&str]| {
+        let (code, said) = run(&dir, args);
+        assert_eq!(code, 0, "{said}");
+        said.contains("format v9")
+    };
+    assert!(!said_so(&["-src", "two.nt", "-dest", "two.h5"]));
+    assert!(!said_so(&["-src", "one.nt", "-dest", "one.h5"]));
+    std::fs::create_dir(dir.join("both")).unwrap();
+    std::fs::rename(dir.join("one.nt"), dir.join("both/one.nt")).unwrap();
+    std::fs::rename(dir.join("two.nt"), dir.join("both/two.nt")).unwrap();
+    assert!(said_so(&["-src", "both", "-merge", "-dest", "both.h5"]));
+    assert!(said_so(&["-verify", "both.h5", "-deep"]), "-verify names the version of each store");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

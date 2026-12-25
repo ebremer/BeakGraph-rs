@@ -18,9 +18,10 @@ use std::path::Path;
 use crate::arrays::{ArrayOptions, SequenceArrays, packs_as_numbers};
 use crate::container::write::AttrValue;
 use crate::container::{Container, StoreWriter};
-use crate::order::{self, Value};
+use crate::order::zones::{Circle, Zones, at_utc};
+use crate::order::{self, TermOrder, Value};
 use crate::par::{self, FastBuild};
-use crate::store::{DICTIONARY, FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION};
+use crate::store::{ARRAYS_ONLY_FORMAT_VERSION, DICTIONARY, FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION, TIMELINE_FORMAT_VERSION};
 use crate::term::{Quad, Term, TripleTerm};
 use crate::{Error, Result};
 
@@ -228,9 +229,15 @@ pub(crate) fn sequence_refused(sequence: &Term) -> Error {
     Error::invalid(format!("an RDF-array sequence cannot be stored with rdf-array off: {shown}{more}"))
 }
 
-/// The format version a build stamps (SPEC §4.1) when no sequence is held only in the arrays.
-pub(crate) fn format_version(rdf_array: bool) -> u32 {
-    if rdf_array { FORMAT_VERSION } else { NO_RDF_ARRAY_FORMAT_VERSION }
+/// The format version a build stamps (SPEC §4.1): the least that has what the
+/// store holds. `arrays_only`: whether a sequence is held only in the arrays.
+pub(crate) fn format_version(rdf_array: bool, arrays_only: bool, order: TermOrder) -> u32 {
+    match order {
+        TermOrder::Timeline => TIMELINE_FORMAT_VERSION,
+        TermOrder::Fields if arrays_only => ARRAYS_ONLY_FORMAT_VERSION,
+        TermOrder::Fields if rdf_array => FORMAT_VERSION,
+        TermOrder::Fields => NO_RDF_ARRAY_FORMAT_VERSION,
+    }
 }
 
 /// Why two neighbours `a` and `b` of a section's sorted terms cannot be
@@ -240,16 +247,16 @@ pub(crate) fn rank_error(name: &str, a: &Term, b: &Term, how: Ordering) -> Error
         Error::invalid(format!("dictionary '{name}': two terms compare equal and would share one id: {a} and {b}"))
     } else {
         Error::invalid(format!(
-            "dictionary '{name}': the format's term order is not consistent over these terms, so no store can hold them: {a} sorts after {b} (literals of xsd:time, gDay, gMonth or gMonthDay in several timezones do this; see TODO.md, \"Defects found in the reference\")"
+            "dictionary '{name}': the term order is not consistent over these terms: {a} sorts after {b}: an internal error"
         ))
     }
 }
 
 /// A section's terms sorted by `cmp`, which takes any comparison: the
-/// standard sorts may panic on one that is not a total order, and the
-/// reference's order is not one on every input (TODO.md, "Defects found in
-/// the reference"). A stable merge sort, on `threads` threads, whose result
-/// is the same on any number of them ([`par::merge_sort`]).
+/// standard sorts may panic on one that is not a total order. The writers take
+/// one that is ([`term_order`]), and that it was is checked here. A stable merge
+/// sort, on `threads` threads, whose result is the same on any number of them
+/// ([`par::merge_sort`]).
 fn rank_section(name: &str, terms: &[Term], threads: usize, cmp: impl Fn(u32, u32) -> Ordering + Sync) -> Result<Ranked> {
     let mut sorted: Vec<u32> = (0..terms.len() as u32).collect();
     par::merge_sort(&mut sorted, threads, &|a: &u32, b: &u32| cmp(*a, *b) == Ordering::Less);
@@ -265,6 +272,30 @@ fn rank_section(name: &str, terms: &[Term], threads: usize, cmp: impl Fn(u32, u3
         rank[index as usize] = position as u32 + 1;
     }
     Ok(Ranked { sorted, rank })
+}
+
+/// The order a store of the literals `terms` is written in, `values` their
+/// values ([`crate::order::zones`]): the one of every version up to v8, unless
+/// it goes round in a circle on them.
+fn term_order(terms: &[Term], values: &[Option<Value>], threads: usize) -> TermOrder {
+    let mut zones = Zones::default();
+    values.iter().flatten().for_each(|v| zones.note(v));
+    if !zones.may_circle() {
+        return TermOrder::Fields;
+    }
+    let literal = |i: u32| {
+        let i = i as usize;
+        (terms[i].as_literal().expect("a literal has a value"), values[i].as_ref().expect("a literal's"))
+    };
+    let mut concerned: Vec<u32> =
+        (0..terms.len() as u32).filter(|&i| values[i as usize].as_ref().is_some_and(|v| zones.concerns(v))).collect();
+    par::merge_sort(&mut concerned, threads, &|a: &u32, b: &u32| {
+        let ((x, vx), (y, vy)) = (literal(*a), literal(*b));
+        at_utc(x, vx, y, vy) == Ordering::Less
+    });
+    let mut circle = Circle::default();
+    let circular = concerned.into_iter().map(literal).any(|(l, v)| circle.closes(l, v));
+    if circular { TermOrder::Timeline } else { TermOrder::Fields }
 }
 
 impl StoreBuilder {
@@ -419,7 +450,12 @@ impl StoreBuilder {
     }
 
     /// Writes the store to `dest` in `container`.
-    pub fn write_in(mut self, dest: &Path, container: Container) -> Result<()> {
+    pub fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+        self.write_versioned(dest, container).map(|_| ())
+    }
+
+    /// Writes the store to `dest` in `container`: its format version.
+    pub(crate) fn write_versioned(mut self, dest: &Path, container: Container) -> Result<u32> {
         check_rdf_array(self.rdf_array, self.sequence_index, self.arrays.is_some())?;
         if let Some(refused) = self.refused.take() {
             return Err(refused);
@@ -429,16 +465,21 @@ impl StoreBuilder {
         if let Some(level) = self.zstd_level {
             w.zstd_level(level)?;
         }
-        self.write_to(&mut w)?;
-        w.commit()
+        let version = self.write_to(&mut w)?;
+        w.commit()?;
+        Ok(version)
     }
 
-    fn write_to(self, w: &mut StoreWriter) -> Result<()> {
+    fn write_to(self, w: &mut StoreWriter) -> Result<u32> {
         let threads = par::threads(self.threads);
         let bg = ".BG";
         w.group(bg)?;
         w.attr(bg, "numQuads", self.source_quads as i64)?;
-        w.attr(bg, "formatVersion", format_version(self.rdf_array) as i32)?;
+        // A literal's value is worked out once, not at every comparison.
+        let values: Vec<Option<Value>> = par::map(threads, &self.literals.terms, |t| t.as_literal().map(order::value_of));
+        let order = term_order(&self.literals.terms, &values, threads);
+        let mut version = format_version(self.rdf_array, false, order);
+        w.attr(bg, "formatVersion", version as i32)?;
         let dictionary = format!("{bg}/{DICTIONARY}");
         w.group(&dictionary)?;
 
@@ -446,21 +487,19 @@ impl StoreBuilder {
         let (ent, pred, lit) = (&self.entities.terms, &self.predicates.terms, &self.literals.terms);
         let (entities, (predicates, literals)) = par::join(
             threads,
-            || rank_section("entities", ent, threads, |a, b| order::compare(&ent[a as usize], &ent[b as usize])),
+            || rank_section("entities", ent, threads, |a, b| order.compare(&ent[a as usize], &ent[b as usize])),
             || {
                 par::join(
                     threads,
-                    || rank_section("predicates", pred, threads, |a, b| order::compare(&pred[a as usize], &pred[b as usize])),
+                    || rank_section("predicates", pred, threads, |a, b| order.compare(&pred[a as usize], &pred[b as usize])),
                     || {
-                        // A literal's value is worked out once, not at every comparison.
-                        let values: Vec<Option<Value>> = par::map(threads, lit, |t| t.as_literal().map(order::value_of));
                         rank_section("literals", lit, threads, |a, b| match (&lit[a as usize], &lit[b as usize]) {
                             (Term::Literal(x), Term::Literal(y)) => {
                                 let (vx, vy) =
                                     (values[a as usize].as_ref().expect("a literal"), values[b as usize].as_ref().expect("a literal"));
-                                order::compare_valued(x, vx, y, vy)
+                                order.compare_valued(x, vx, y, vy)
                             }
-                            (x, y) => order::compare(x, y),
+                            (x, y) => order.compare(x, y),
                         })
                     },
                 )
@@ -473,7 +512,8 @@ impl StoreBuilder {
         // with -arrays-only (§7.6e) which sequences are held only there.
         let (arrays, held_only) = self.classify_arrays(&literals, num_entities)?;
         if !held_only.is_empty() {
-            w.attr(bg, "formatVersion", crate::store::MAX_FORMAT_VERSION as i32)?;
+            version = format_version(self.rdf_array, true, order);
+            w.attr(bg, "formatVersion", version as i32)?;
         }
 
         // The quads as ids (SPEC §7.1).
@@ -552,7 +592,7 @@ impl StoreBuilder {
         if let (Some(arrays), Some(options)) = (&arrays, &self.arrays) {
             arrays.write(w, bg, options.compress)?;
         }
-        Ok(())
+        Ok(version)
     }
 
     /// The arrays of the sequence suffix, when `-arrays` asks for them and a

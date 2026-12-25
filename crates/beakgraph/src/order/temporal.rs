@@ -67,6 +67,11 @@ pub enum CalendarKind {
     Time,
 }
 
+impl CalendarKind {
+    /// How many there are.
+    pub(crate) const COUNT: usize = CalendarKind::Time as usize + 1;
+}
+
 fn days_in_month(year: &BigInt, month: u8) -> u8 {
     match month {
         2 => {
@@ -295,6 +300,17 @@ impl Calendar {
             self.minute.is_some(),
             self.second.is_some(),
         );
+        self.add_in_full(days, minutes);
+        self.year = self.year.take().filter(|_| had.0);
+        self.month = self.month.filter(|_| had.1);
+        self.day = self.day.filter(|_| had.2);
+        self.hour = self.hour.filter(|_| had.3);
+        self.minute = self.minute.filter(|_| had.4);
+        self.second = self.second.filter(|_| had.5);
+    }
+
+    /// [`Calendar::add`], the missing fields left as the sum has them.
+    fn add_in_full(&mut self, days: i64, minutes: i64) {
         let mut year = self.year.clone().unwrap_or_else(|| BigInt::from(0));
         let mut month = self.month.unwrap_or(1) as i64;
         // A leap second is carried into the minutes (the seconds are taken modulo 60).
@@ -329,12 +345,12 @@ impl Calendar {
                 year += 1;
             }
         }
-        self.year = had.0.then_some(year);
-        self.month = had.1.then_some(month as u8);
-        self.day = had.2.then_some(day as u8);
-        self.hour = had.3.then_some(hour as u8);
-        self.minute = had.4.then_some(minute as u8);
-        self.second = if had.5 { self.second } else { None };
+        self.year = Some(year);
+        self.month = Some(month as u8);
+        self.day = Some(day as u8);
+        self.hour = Some(hour as u8);
+        self.minute = Some(minute as u8);
+        self.second = Some(self.second.unwrap_or(0));
     }
 
     /// The value at UTC.
@@ -429,16 +445,73 @@ impl Calendar {
     }
 
     /// The order of two values of one value space, a missing timezone pinned
-    /// to UTC (SPEC §6.2, rule 3). `None` where the comparison is
-    /// indeterminate, which the term order treats as a tie.
+    /// to UTC, as the format has it up to v8 (SPEC §6.2, rule 3). `None` where
+    /// the comparison is indeterminate, which the term order treats as a tie.
     pub fn total_cmp(&self, other: &Calendar) -> Option<Ordering> {
-        let (a, b) = (self.timezone.unwrap_or(0), other.timezone.unwrap_or(0));
-        if a == b {
+        if self.zone() == other.zone() {
             // The fields are compared as they stand when the timezones are the same.
             self.fields_cmp(other)
         } else {
-            self.normalized().fields_cmp(&other.normalized())
+            self.utc_cmp(other)
         }
+    }
+
+    /// The timezone in minutes east of UTC, a missing one pinned to UTC.
+    pub(crate) fn zone(&self) -> i32 {
+        self.timezone.unwrap_or(0)
+    }
+
+    /// The order of two values of one kind by their fields at UTC, whatever
+    /// their timezones: one that has no date wraps around there, a time around
+    /// midnight, a day around the month, a month around the year.
+    pub(crate) fn utc_cmp(&self, other: &Calendar) -> Option<Ordering> {
+        self.normalized().fields_cmp(&other.normalized())
+    }
+
+    /// Whether the value is in another place at UTC, against the others of its
+    /// timezone, than its fields are: it wraps around, or its hour is 24 or its
+    /// second 60, which are carried there. Only a value that is can make
+    /// [`Calendar::total_cmp`] go round in a circle.
+    pub(crate) fn is_bent(&self) -> bool {
+        if self.hour == Some(24) || self.second == Some(60) {
+            return true;
+        }
+        if self.year.is_some() || self.zone() == 0 {
+            return false;
+        }
+        // Without a year the sum counts from the year 0, and a time from its 1 January.
+        let mut c = self.clone();
+        c.add_in_full(0, -i64::from(self.zone()));
+        c.year != Some(BigInt::from(0)) || (self.day.is_none() && self.hour.is_some() && c.day != Some(1))
+    }
+
+    /// The order of two values of one kind by their points on the timeline
+    /// (format v9): the fields a value lacks are those of 1972-12-31T00:00:00,
+    /// or the last day of a month that is given, a missing timezone is UTC, and
+    /// the timezone is taken off into the days, the months and the year, so that
+    /// nothing wraps around. Hour 24 is the end of its day. A total order of the
+    /// points.
+    pub fn timeline_cmp(&self, other: &Calendar) -> Option<Ordering> {
+        let plain = |c: &Calendar| c.hour != Some(24) && c.second != Some(60);
+        if self.zone() == other.zone() && plain(self) && plain(other) {
+            // Both are moved by as much.
+            self.fields_cmp(other)
+        } else {
+            self.point().fields_cmp(&other.point())
+        }
+    }
+
+    /// The value's point on the timeline, at UTC.
+    fn point(&self) -> Calendar {
+        const YEAR: i32 = 1972;
+        let mut c = self.clone();
+        let year = c.year.get_or_insert_with(|| BigInt::from(YEAR));
+        let month = *c.month.get_or_insert(12);
+        c.day.get_or_insert_with(|| days_in_month(year, month));
+        c.hour.get_or_insert(0);
+        c.minute.get_or_insert(0);
+        c.second.get_or_insert(0);
+        c.normalized()
     }
 }
 

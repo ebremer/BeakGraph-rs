@@ -10,6 +10,7 @@ use crate::cache::Cache;
 use crate::container::{Array, Group};
 use crate::io::Data;
 use crate::javafmt;
+use crate::order::TermOrder;
 use crate::order::number::Number;
 use crate::term::{Direction, Literal, Term, XSD};
 use crate::{Error, Result};
@@ -421,6 +422,8 @@ impl Section {
 /// store does not need is absent, and an empty store has none.
 #[derive(Debug)]
 pub struct Dictionary {
+    /// The order the terms are in.
+    order: TermOrder,
     entities: Option<Section>,
     predicates: Option<Section>,
     literals: Option<Section>,
@@ -496,16 +499,19 @@ pub enum IdSpace {
 }
 
 impl Dictionary {
-    /// Opens the sections of the `dictionary` group.
+    /// Opens the sections of the `dictionary` group of a store up to format v8.
     pub fn open(group: &Group) -> Result<Self> {
-        Self::open_with(group, None)
+        Self::open_with(group, None, TermOrder::Fields)
     }
 
     /// Opens the sections of the `dictionary` group, its packed sequences in
-    /// `arrays`, the store's `/.BG/arrays` group (SPEC §7.6c), when it has one.
-    pub fn open_with(group: &Group, arrays: Option<&Group>) -> Result<Self> {
+    /// `arrays`, the store's `/.BG/arrays` group (SPEC §7.6c), when it has one,
+    /// and its terms in `order`, which the store's format version says
+    /// ([`TermOrder::of_version`]).
+    pub fn open_with(group: &Group, arrays: Option<&Group>, order: TermOrder) -> Result<Self> {
         let section = |name: &str| group.group(name).map(Section::open).transpose();
         let mut d = Dictionary {
+            order,
             entities: section("entities")?,
             predicates: section("predicates")?,
             literals: section("literals")?,
@@ -592,6 +598,11 @@ impl Dictionary {
             }
             Ok(Some(Term::Sequence(elements)))
         })
+    }
+
+    /// The order the terms are in, which their ids are ranks of (SPEC §6).
+    pub fn order(&self) -> TermOrder {
+        self.order
     }
 
     /// The `entities` section.
@@ -706,7 +717,7 @@ impl Dictionary {
                     let (mut low, mut high) = (self.first_sequence_id(), self.num_objects());
                     while low <= high {
                         let mid = low + (high - low) / 2;
-                        match crate::order::compare(&self.extract_kept(IdSpace::Object, mid)?, term) {
+                        match self.order.compare(&self.extract_kept(IdSpace::Object, mid)?, term) {
                             std::cmp::Ordering::Equal => return Ok(Some(mid)),
                             std::cmp::Ordering::Less => low = mid + 1,
                             std::cmp::Ordering::Greater => high = mid - 1,
@@ -726,7 +737,7 @@ impl Dictionary {
             while low <= high {
                 let mid = low + (high - low) / 2;
                 let candidate = self.extract_kept(section_space, base + mid)?;
-                match crate::order::compare(&candidate, term) {
+                match self.order.compare(&candidate, term) {
                     std::cmp::Ordering::Equal => return Ok(Some(base + mid)),
                     std::cmp::Ordering::Less => low = mid + 1,
                     std::cmp::Ordering::Greater => high = mid - 1,
@@ -892,7 +903,7 @@ impl Dictionary {
                         (None, None) => Ordering::Equal,
                         (None, Some(_)) => Ordering::Less,
                         (Some(_), None) => Ordering::Greater,
-                        (Some(t1), Some(t2)) => crate::order::compare(t1, t2),
+                        (Some(t1), Some(t2)) => self.order.compare(t1, t2),
                     };
                     if c != Ordering::Equal {
                         return Ok(c);

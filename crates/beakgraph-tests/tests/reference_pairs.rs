@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
-use beakgraph::order::{Value, compare, value_of};
+use beakgraph::order::{TermOrder, Value, value_of};
 use beakgraph::{Direction, Literal, Term};
 
 fn testdata(name: &str) -> String {
@@ -94,7 +94,7 @@ fn every_pair_as_the_reference_compares_it() {
                 other => panic!("the reference answered {other:?} for {a} vs {b}"),
             };
             pairs += 1;
-            if compare(&a, &b) != expected {
+            if TermOrder::Fields.compare(&a, &b) != expected {
                 wrong.push(format!("{a} vs {b}: the reference says {expected:?}"));
             }
         }

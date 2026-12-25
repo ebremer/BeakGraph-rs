@@ -8,7 +8,9 @@ or, the same store, in a [Zarr](https://zarr.dev/) v3 directory or ZIP archive.
 The file format is BeakGraph's, unchanged (its `SPECIFICATIONS.md`, format v6, or v7 with RDF-array
 sequences, which are off unless [turned on](#rdf-array)). Stores written by the
 Java reference are read here, and stores written here are read by the Java reference: its
-`-verify -deep` passes on them and its `-export` gives the source back. There is no C library
+`-verify -deep` passes on them and its `-export` gives the source back. One kind of store is an
+exception, [format v9](https://github.com/ebremer/BeakGraph-rs/blob/main/docs/COMPATIBILITY.md#format-versions):
+it holds dates or times of several timezones that no version before can order. There is no C library
 underneath: HDF5 and Zarr (Multara's `multara-hdf5` and `multara-zarr`), ZIP and zstd are all Rust.
 
 The project's site, with the compatibility matrix and the performance against the Java reference, is
@@ -240,8 +242,8 @@ compare against them:
 - numbers print as `Double.toString` prints them, on 8,700 values printed by a JVM.
 
 That testing found two defects in the reference's term order (timezoned `xsd:time` and friends are
-not ordered transitively; some literals are classified differently by its writers and its reader).
-They are written up in [`TODO.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/TODO.md), "Defects found in the reference".
+not ordered transitively, which format v9 is for; some literals are classified differently by its writers
+and its reader). They are written up in [`TODO.md`](https://github.com/ebremer/BeakGraph-rs/blob/main/TODO.md), "Defects found in the reference".
 
 ## License
 

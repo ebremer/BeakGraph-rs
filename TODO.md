@@ -1932,29 +1932,32 @@ What looked wrong on reading was tried on a release build of `7012dec`; what was
 ## Defects found in the reference
 
 Found while testing against BeakGraph 0.20.0 (2026-12-11): the first two with the term order, the
-others with the parsers - of Turtle, RDF/XML and JSON-LD in turn - and with SPARQL. The first two make "the same as the reference" undefined for some inputs, so
-each needs a decision in the format, not only here; the others are the reference's, or its Jena's, to fix.
-`docs/reference-patches` holds patches with tests for four of them (against the reference's `master`,
-each failing before its fix and passing after), issue texts for two of Jena's, and draft spec text for
-the first, a format v9 whose order puts these kinds on a timeline.
+others with the parsers - of Turtle, RDF/XML and JSON-LD in turn - and with SPARQL. The first two make "the same
+as the reference" undefined for some inputs, so each needs a decision in the format, not only here; the others
+are the reference's, or its Jena's, to fix. `docs/reference-patches` holds patches with tests for four of them
+(against the reference's `master`, each failing before its fix and passing after), issue texts for two of
+Jena's, and the spec text of the first, a format v9 whose order puts these kinds on a timeline.
 
-- [ ] **The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`.**
+- [x] **The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`.**
       Jena's calendar class compares two values with the *same* timezone field by field as they stand,
       and two with *different* timezones after normalizing both to UTC, where a value without a date
       wraps around (a time around midnight, a gDay around the month, a gMonth around the year). So
       `"01:00:00+02:00" < "23:00:00+02:00"` (same zone), `"23:00:00+02:00" < "22:00:00Z"` (21:00 UTC)
       and `"22:00:00Z" < "01:00:00+02:00"` (23:00 UTC, the day before, wrapped): a cycle. The reference
       builds a store from those three literals whose dictionary is not in its own order, and on larger
-      mixes fails with `Cannot resolve Object (not in dictionary)`. `xsd:dateTime`, `date`, `gYear` and
-      `gYearMonth` are not affected (a shift by a timezone keeps their order), nor are values that all
-      have one timezone, or none and `Z`.
-      *Here:* each pair is compared exactly as the reference compares it (`tests/reference_pairs.rs`),
-      so stores agree wherever the reference's order is an order. A build sorts with a sort that
-      takes any comparison, then checks that its dictionary ascends from each term to the next, and
-      fails with an error that names two literals when it does not (`tests/defects.rs`); a mix that
-      happens to sort that way is written, as the reference writes it, and may not find all its
-      terms again. *For the format:* compare these kinds on a timeline without wrapping (XSD's own order),
-      in SPEC §6.2 rule 3 and in both implementations, under a new format version.
+      mixes fails with `Cannot resolve Object (not in dictionary)`. `date`, `gYear` and `gYearMonth` are
+      not affected (a shift by a timezone keeps their order), nor are values that all have one timezone,
+      or none and `Z`. `xsd:dateTime` is, in two rare cases found 2026-12-24: hour 24 at the turn of a year
+      whose text sorts late (9999, those before 0000), and second 60 with a fraction.
+      *Here:* each pair was compared exactly as the reference compares it, and a build was to fail with an
+      error where the order is none, by a check of each term against the next. The disk engine mostly did. The
+      in-memory engine did not: its merge sort leaves each term before the next whatever the comparison, so the
+      store was written and missed some of its terms - 6 of 16 stores of nine random times of five timezones,
+      and all 32 of 300 or 1,000, up to 82 of 300. 2026-12-24: such a store is format v9, in which these kinds
+      and `dateTime` are compared by their points on the timeline (`order::TermOrder`), and every term is found
+      (`tests/timezones.rs`). Only a store that holds three literals in a cycle is v9 (`order/zones.rs`), so
+      that all others are the reference's as before (`tests/reference_pairs.rs`). *For the reference:* the
+      same, by the text in `docs/reference-patches/spec-order-timeline.md`; until then it refuses a v9 store
 - [ ] **The writers and the reader classify some literals differently.** The writers' sort keys ask
       Jena `isWellFormed()` first (`NodeValues.of`), and Jena's own date/time parser, run on what its
       validator accepted, throws `NumberFormatException` where a number does not fit an `int`: a

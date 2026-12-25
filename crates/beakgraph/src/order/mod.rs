@@ -6,16 +6,38 @@
 //! fixed ranks, exact numeric values, the JDK's calendar arithmetic, strings
 //! by UTF-16 code unit - reproduced here so that the two implementations
 //! assign the same ids.
+//!
+//! One thing of it is no order on every set of terms: dates and times in
+//! several timezones can stand in a circle. A store that holds such ones is in
+//! an order that compares them otherwise, and is format v9 ([`TermOrder`]).
 
 pub mod number;
 pub mod temporal;
 pub mod utf16;
+pub(crate) mod zones;
 
 use std::cmp::Ordering;
 
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Direction, Literal, Term, XSD, XSD_STRING};
 use number::Number;
 use temporal::{Calendar, CalendarKind, Duration};
+
+/// Which order a store's terms are in. The two differ in how they compare two
+/// `xsd:dateTime`, `time`, `gDay`, `gMonth` or `gMonthDay` literals (SPEC §6.2,
+/// rule 3), and in nothing else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TermOrder {
+    /// The order of every format version up to 8, the reference's: values of
+    /// one timezone by their fields, values of two at UTC, where a value that
+    /// has no date wraps around. Three literals can stand in a circle
+    /// (`"01:00:00+02:00"`, `"23:00:00+02:00"`, `"22:00:00Z"`), and no store of
+    /// such a version can hold those three and find each of them again.
+    #[default]
+    Fields,
+    /// The order of format v9: by their points on the timeline, an order on
+    /// every set of literals. A store is in it only if it holds such a circle.
+    Timeline,
+}
 
 /// The datatype of a composite list literal (SPARQL-CDT).
 pub const CDT_LIST: &str = "http://w3id.org/awslabs/neptune/SPARQL-CDTs/List";
@@ -211,8 +233,31 @@ fn compare_always(a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Ordering 
     }
 }
 
-/// Two literals whose values are already worked out (SPEC §6.2).
-pub fn compare_valued(a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Ordering {
+impl TermOrder {
+    /// The order a store of this format version is in (SPEC §4.1).
+    pub fn of_version(format_version: u32) -> TermOrder {
+        if format_version >= crate::store::TIMELINE_FORMAT_VERSION { TermOrder::Timeline } else { TermOrder::Fields }
+    }
+
+    /// Two literals whose values are already worked out (SPEC §6.2).
+    pub fn compare_valued(self, a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Ordering {
+        compare_valued(self, a, va, b, vb)
+    }
+
+    /// Two literals (SPEC §6.2). Works their values out; a sort should keep each
+    /// literal's [`value_of`] and call [`TermOrder::compare_valued`].
+    pub fn compare_literals(self, a: &Literal, b: &Literal) -> Ordering {
+        compare_valued(self, a, &value_of(a), b, &value_of(b))
+    }
+
+    /// The total order on terms (SPEC §6.1). `Equal` only for the same term.
+    pub fn compare(self, a: &Term, b: &Term) -> Ordering {
+        compare(self, a, b)
+    }
+}
+
+/// See [`TermOrder::compare_valued`].
+fn compare_valued(order: TermOrder, a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Ordering {
     // Rule 1: composites by datatype, then lexical form; never by value.
     let composite = |v: &Value| matches!(v, Value::CdtList | Value::CdtMap);
     if composite(va) && composite(vb) {
@@ -232,10 +277,16 @@ pub fn compare_valued(a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Order
         _ => by_syntax(a, b),
     };
     if va.temporal_group() != 0 && va.temporal_group() == vb.temporal_group() {
+        // A gYear, a gYearMonth and a date do not go round in a circle: they are compared one way in both orders.
+        let timeline = |kind: CalendarKind| {
+            order == TermOrder::Timeline && !matches!(kind, CalendarKind::GYear | CalendarKind::GYearMonth | CalendarKind::Date)
+        };
+        let placed = |kind, c1: &Calendar, c2: &Calendar| tie(if timeline(kind) { c1.timeline_cmp(c2) } else { c1.total_cmp(c2) });
         return match (va, vb) {
             (Value::Duration(x), Value::Duration(y)) => x.total_cmp(y).then_with(|| by_syntax(a, b)),
-            (Value::Instant(k1, c1), Value::Instant(k2, c2)) => k1.cmp(k2).then_with(|| tie(c1.total_cmp(c2))),
-            (Value::Date(c1), Value::Date(c2)) | (Value::Time(c1), Value::Time(c2)) => tie(c1.total_cmp(c2)),
+            (Value::Instant(k1, c1), Value::Instant(k2, c2)) => k1.cmp(k2).then_with(|| placed(*k1, c1, c2)),
+            (Value::Date(c1), Value::Date(c2)) => placed(CalendarKind::Date, c1, c2),
+            (Value::Time(c1), Value::Time(c2)) => placed(CalendarKind::Time, c1, c2),
             _ => unreachable!("one temporal group is one kind of value"),
         };
     }
@@ -245,12 +296,6 @@ pub fn compare_valued(a: &Literal, va: &Value, b: &Literal, vb: &Value) -> Order
     }
     // Rule 5, and the tie-break of §6.3.
     compare_always(a, va, b, vb).then_with(|| exact_terms(a, b))
-}
-
-/// Two literals (SPEC §6.2). Works their values out; a sort should keep each
-/// literal's [`value_of`] and call [`compare_valued`].
-pub fn compare_literals(a: &Literal, b: &Literal) -> Ordering {
-    compare_valued(a, &value_of(a), b, &value_of(b))
 }
 
 /// Where `term` lies against the numbers of value `value` in the order:
@@ -283,8 +328,8 @@ fn macro_kind(t: &Term) -> u8 {
     }
 }
 
-/// The total order on terms (SPEC §6.1). `Equal` only for the same term.
-pub fn compare(a: &Term, b: &Term) -> Ordering {
+/// See [`TermOrder::compare`].
+fn compare(order: TermOrder, a: &Term, b: &Term) -> Ordering {
     // The default-graph sentinels rank before every other term.
     match (is_sentinel(a), is_sentinel(b)) {
         (true, true) => return utf16::cmp(a.as_iri().expect("an IRI"), b.as_iri().expect("an IRI")),
@@ -295,11 +340,12 @@ pub fn compare(a: &Term, b: &Term) -> Ordering {
     match (a, b) {
         (Term::Blank(x), Term::Blank(y)) => utf16::cmp(x, y),
         (Term::Iri(x), Term::Iri(y)) => utf16::cmp(x, y),
-        (Term::Literal(x), Term::Literal(y)) => compare_literals(x, y),
+        (Term::Literal(x), Term::Literal(y)) => order.compare_literals(x, y),
         // Structurally, through this whole order: a triple term by its
         // components, a sequence element by element.
         (Term::Triple(x), Term::Triple(y)) => {
-            compare(&x.subject, &y.subject).then_with(|| compare(&x.predicate, &y.predicate)).then_with(|| compare(&x.object, &y.object))
+            let part = |a, b| compare(order, a, b);
+            part(&x.subject, &y.subject).then_with(|| part(&x.predicate, &y.predicate)).then_with(|| part(&x.object, &y.object))
         }
         (Term::Sequence(x), Term::Sequence(y)) => {
             for (e1, e2) in x.iter().zip(y) {
@@ -308,7 +354,7 @@ pub fn compare(a: &Term, b: &Term) -> Ordering {
                     (None, None) => Ordering::Equal,
                     (None, Some(_)) => Ordering::Less,
                     (Some(_), None) => Ordering::Greater,
-                    (Some(t1), Some(t2)) => compare(t1, t2),
+                    (Some(t1), Some(t2)) => compare(order, t1, t2),
                 };
                 if c != Ordering::Equal {
                     return c;
@@ -327,6 +373,9 @@ mod tests {
     use crate::term::RDF;
     use Ordering::*;
 
+    /// The two orders, one after the other: what a test asks of one it asks of both.
+    const BOTH: [TermOrder; 2] = [TermOrder::Fields, TermOrder::Timeline];
+
     fn lit(lexical: &str, datatype: &str) -> Term {
         Term::Literal(Literal::typed(lexical, format!("{XSD}{datatype}")))
     }
@@ -339,7 +388,9 @@ mod tests {
     fn ascending(chain: &[Term]) {
         for (i, a) in chain.iter().enumerate() {
             for (j, b) in chain.iter().enumerate() {
-                assert_eq!(compare(a, b), i.cmp(&j), "{a} vs {b}");
+                for order in BOTH {
+                    assert_eq!(order.compare(a, b), i.cmp(&j), "{a} vs {b}, {order:?}");
+                }
             }
         }
     }
@@ -452,8 +503,8 @@ mod tests {
         ]);
         // A language-tagged literal against other spaces ranks as its space does, direction or not.
         for l in [lang("x", "en", None), lang("x", "en", Some(Direction::Ltr))] {
-            assert_eq!(compare(&Term::Literal(Literal::simple("zzz")), &l), Less);
-            assert_eq!(compare(&l, &lit("0", "integer")), Less);
+            assert_eq!(TermOrder::Fields.compare(&Term::Literal(Literal::simple("zzz")), &l), Less);
+            assert_eq!(TermOrder::Fields.compare(&l, &lit("0", "integer")), Less);
         }
     }
 
@@ -561,13 +612,21 @@ mod tests {
         terms.push(inner);
         terms.push(Term::Sequence(vec![Some(lit("1", "int")), None]));
         terms.push(Term::Sequence(vec![Some(lit("1", "integer"))]));
-        for a in &terms {
+        for order in BOTH {
+            is_total(order, &terms);
+        }
+    }
+
+    /// Asserts that `order` is a total order on `terms`.
+    fn is_total(order: TermOrder, terms: &[Term]) {
+        let compare = |a: &Term, b: &Term| order.compare(a, b);
+        for a in terms {
             assert_eq!(compare(a, a), Equal, "{a}");
-            for b in &terms {
+            for b in terms {
                 let ab = compare(a, b);
                 assert_eq!(ab, compare(b, a).reverse(), "{a} vs {b}");
                 assert_eq!(ab == Equal, a == b, "only the same term compares equal: {a} vs {b}");
-                for c in &terms {
+                for c in terms {
                     if ab == Less && compare(b, c) == Less {
                         assert_eq!(compare(a, c), Less, "{a} < {b} < {c}");
                     }
@@ -575,7 +634,7 @@ mod tests {
             }
         }
         // And so a sort does not depend on the order it is given.
-        let mut sorted = terms.clone();
+        let mut sorted = terms.to_vec();
         sorted.sort_by(compare);
         let mut reversed: Vec<Term> = terms.iter().rev().cloned().collect();
         reversed.sort_by(compare);

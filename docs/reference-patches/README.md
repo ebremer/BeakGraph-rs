@@ -22,7 +22,7 @@ These come from testing BeakGraph-rs against the Java reference. The defect desc
 | `verify-patch.sh` | the script that ran the before/after checks |
 | `jena-describe-bnode-graph.md` | issue text for Jena (DESCRIBE) |
 | `jena-ntriples-control-chars.md` | issue text for Jena (IRI control characters) |
-| `spec-order-timeline.md` | draft spec text: `time`/`gDay`/`gMonth`/`gMonthDay` on a timeline, format v9 |
+| `spec-order-timeline.md` | spec text: `dateTime`/`time`/`gDay`/`gMonth`/`gMonthDay` on a timeline, format v9, as BeakGraph-rs reads and writes it |
 | `jena-repro/` | the two Jena reproducers as runnable files, plus `d.trig` |
 | `order-probes/` | the programs that produced the v7 order results quoted in the spec draft |
 
@@ -241,25 +241,30 @@ N-Triples.
 
 ## The order is not transitive for timezoned `xsd:time`, `gMonth`, `gMonthDay` and `gDay`
 
-This is spec text only: `spec-order-timeline.md`. It contains:
+This is spec text only: `spec-order-timeline.md`. BeakGraph-rs reads and writes the format it describes
+since 2026-12-24. It contains:
 * the replacement wording for §6.2 rule 3, plus a new §6.2.1 that defines the point on the timeline
   (XSD 1.1 `timeOnTimeline` fill, missing timezone pinned to +00:00, the offset subtracted with carry,
   hour 24 as the end of its day);
-* the §4.1 row for format **v9**, and the writer's stamping rule: 9 only when the dictionary holds two
-  literals of one of the four kinds with different offsets;
+* the §4.1 row for format **v9**, and the writer's stamping rule: 9 only when the v7 order puts three
+  literals of the dictionary in a circle, and how a writer finds one;
 * what readers of each version do;
 * a needed §10.4 addition (no range narrowing around these constants, because ARQ keeps Jena's
   wrapping);
 * worked examples. The TODO's cycle `"01:00:00+02:00"` < `"23:00:00+02:00"` < `"22:00:00Z"` <
   `"01:00:00+02:00"` comes out as A < B < C.
 
-The draft is limited to what was checked with the 0.20.0 comparator (`order-probes/`:
+What it says of v7 was checked with the 0.20.0 comparator (`order-probes/`:
 `OrderProbe.java`, `CycleSearch.java` and `CycleSearchDates.java`, run with the worktree's
 `target/classes` and the reference's dependencies on the class path):
 * every v7 result it quotes;
 * the 3-cycles it quotes for gDay, gMonth, gMonthDay and time, including one with hour 24;
 * no 3-cycle among 160 dateTimes, 40 dates and 30 gYears.
 
+The two 3-cycles of dateTime, with hour 24 at the turn of a year whose text sorts late and with second
+60, were found later, with BeakGraph-rs's copy of the comparison (`order/zones.rs`), and dateTime was
+added to the kinds.
+
 The comparator's date order turned out not to be the timeline order for dates whose offsets are more
-than 24 h apart, though it is transitive. The draft therefore leaves date, dateTime, gYear and
-gYearMonth as they are and says so. Points left to the maintainers are listed at the end of the draft.
+than 24 h apart, though it is transitive. The text therefore leaves date, gYear and gYearMonth as they
+are and says so. What was decided, and why, is at its end.

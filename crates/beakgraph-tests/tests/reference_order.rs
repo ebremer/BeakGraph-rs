@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use beakgraph::dict::IdSpace;
-use beakgraph::order::compare;
+use beakgraph::order::TermOrder;
 use beakgraph::{BeakGraph, Term};
 
 fn open(name: &str) -> BeakGraph {
@@ -15,6 +15,7 @@ fn open(name: &str) -> BeakGraph {
 }
 
 fn ascending(bg: &BeakGraph, space: IdSpace, ids: std::ops::RangeInclusive<u64>, what: &str) -> usize {
+    let compare = |a: &Term, b: &Term| TermOrder::Fields.compare(a, b);
     let mut previous: Option<Term> = None;
     let mut checked = 0;
     for id in ids {

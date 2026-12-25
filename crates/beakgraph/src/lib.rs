@@ -130,5 +130,8 @@ pub use container::Container;
 pub use error::{Error, Result};
 pub use find::QuadsMatching;
 pub use remote::Blocks;
-pub use store::{BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION, QuadIdIter, QuadIds, UnionQuadIds};
+pub use store::{
+    ARRAYS_ONLY_FORMAT_VERSION, BeakGraph, Checked, FORMAT_VERSION, MAX_FORMAT_VERSION, NO_RDF_ARRAY_FORMAT_VERSION, QuadIdIter, QuadIds,
+    TIMELINE_FORMAT_VERSION, UnionQuadIds,
+};
 pub use term::{Direction, Literal, Quad, Term, TripleTerm};

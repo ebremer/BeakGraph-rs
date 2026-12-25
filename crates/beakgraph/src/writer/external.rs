@@ -36,7 +36,8 @@ use super::spill::{Budget, Bytes, Column, Record, Sorter, Workspace, put_term, t
 use super::{Plan, rank_error};
 use crate::arrays::{ArrayOptions, ArraysBuilder, packs_as_numbers};
 use crate::container::{Container, StoreWriter};
-use crate::order::{self, Value};
+use crate::order::zones::{Circle, Zones, at_utc};
+use crate::order::{self, TermOrder, Value};
 use crate::store::DICTIONARY;
 use crate::term::{Quad, Term, TripleTerm};
 use crate::{Error, Result};
@@ -87,11 +88,19 @@ impl TermRecord {
     }
 }
 
-/// The order of terms in a section (SPEC §6), a literal's value worked out once.
-fn term_order(a: &TermRecord, b: &TermRecord) -> Ordering {
-    match (&a.term, &a.value, &b.term, &b.value) {
-        (Term::Literal(x), Some(vx), Term::Literal(y), Some(vy)) => order::compare_valued(x, vx, y, vy),
-        _ => order::compare(&a.term, &b.term),
+/// Two terms with their values in `order` (SPEC §6), a literal's value worked out once.
+fn compare(order: TermOrder, a: (&Term, &Option<Value>), b: (&Term, &Option<Value>)) -> Ordering {
+    match (a, b) {
+        ((Term::Literal(x), Some(vx)), (Term::Literal(y), Some(vy))) => order.compare_valued(x, vx, y, vy),
+        ((x, _), (y, _)) => order.compare(x, y),
+    }
+}
+
+/// How a section's terms are sorted in `order`.
+fn term_order(order: TermOrder) -> fn(&TermRecord, &TermRecord) -> Ordering {
+    match order {
+        TermOrder::Fields => |a, b| compare(TermOrder::Fields, (&a.term, &a.value), (&b.term, &b.value)),
+        TermOrder::Timeline => |a, b| compare(TermOrder::Timeline, (&a.term, &a.value), (&b.term, &b.value)),
     }
 }
 
@@ -176,10 +185,11 @@ impl Record for Lookup {
     }
 }
 
-fn lookup_order(a: &Lookup, b: &Lookup) -> Ordering {
-    match (&a.term, &a.value, &b.term, &b.value) {
-        (Term::Literal(x), Some(vx), Term::Literal(y), Some(vy)) => order::compare_valued(x, vx, y, vy),
-        _ => order::compare(&a.term, &b.term),
+/// How lookups are sorted, to be met with a section's terms in `order`.
+fn lookup_order(order: TermOrder) -> fn(&Lookup, &Lookup) -> Ordering {
+    match order {
+        TermOrder::Fields => |a, b| compare(TermOrder::Fields, (&a.term, &a.value), (&b.term, &b.value)),
+        TermOrder::Timeline => |a, b| compare(TermOrder::Timeline, (&a.term, &a.value), (&b.term, &b.value)),
     }
 }
 
@@ -204,6 +214,9 @@ pub struct DiskStoreBuilder {
     literals: TermSorter,
     /// The small dictionaries of the literals section, noted as terms come.
     smalls: Smalls,
+    /// The timezones of the literals, noted as they come: what says whether
+    /// they may need another order than the one they are being sorted in.
+    zones: Zones,
     rows: u64,
     source_quads: u64,
     /// Whether the store may hold sequences (`-rdfarray`).
@@ -222,7 +235,7 @@ impl DiskStoreBuilder {
         let parent = options.workdir.clone().unwrap_or_else(|| near.to_owned());
         let ws = Workspace::create(&parent)?;
         let budget = Budget { records: options.term_batch, bytes: options.spill_bytes, fan_in: options.fan_in };
-        let sorter = |what| TermSorter::new(&ws, what, budget, threads, term_order);
+        let sorter = |what| TermSorter::new(&ws, what, budget, threads, term_order(TermOrder::Fields));
         Ok(DiskStoreBuilder {
             entities: sorter("entities"),
             predicates: sorter("predicates"),
@@ -232,6 +245,7 @@ impl DiskStoreBuilder {
             threads,
             sequence_index,
             smalls: Smalls::default(),
+            zones: Zones::default(),
             rows: 0,
             source_quads: 0,
             rdf_array: false,
@@ -333,7 +347,9 @@ impl DiskStoreBuilder {
             Term::Iri(_) | Term::Blank(_) => self.entities.push(TermRecord::new(term.clone(), tag)),
             Term::Literal(_) => {
                 self.smalls.note(term);
-                self.literals.push(TermRecord::new(term.clone(), tag))
+                let record = TermRecord::new(term.clone(), tag);
+                record.value.iter().for_each(|v| self.zones.note(v));
+                self.literals.push(record)
             }
             Term::Triple(t) => {
                 self.entities.push(TermRecord::new(t.subject.clone(), INSIDE))?;
@@ -353,17 +369,23 @@ impl DiskStoreBuilder {
 
     /// Writes the store to `dest` in `container`.
     pub fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+        self.write_versioned(dest, container).map(|_| ())
+    }
+
+    /// Writes the store to `dest` in `container`: its format version.
+    pub(crate) fn write_versioned(self, dest: &Path, container: Container) -> Result<u32> {
         super::check_rdf_array(self.rdf_array, self.sequence_index, self.arrays.is_some())?;
         self.zstd_level.map(crate::bits::zstd::check_level).transpose()?;
         let mut w = StoreWriter::create_in(dest, container)?;
         if let Some(level) = self.zstd_level {
             w.zstd_level(level)?;
         }
-        self.write_to(&mut w)?;
-        w.commit()
+        let version = self.write_to(&mut w)?;
+        w.commit()?;
+        Ok(version)
     }
 
-    fn write_to(self, w: &mut StoreWriter) -> Result<()> {
+    fn write_to(self, w: &mut StoreWriter) -> Result<u32> {
         let DiskStoreBuilder {
             ws,
             options,
@@ -373,6 +395,7 @@ impl DiskStoreBuilder {
             predicates,
             literals,
             smalls,
+            zones,
             rows,
             source_quads,
             rdf_array,
@@ -388,7 +411,9 @@ impl DiskStoreBuilder {
         let bg = ".BG";
         w.group(bg)?;
         w.attr(bg, "numQuads", source_quads as i64)?;
-        w.attr(bg, "formatVersion", super::format_version(rdf_array) as i32)?;
+        let (order, literals) = in_an_order(literals, &zones, &ws, term_budget, threads)?;
+        let mut version = super::format_version(rdf_array, false, order);
+        w.attr(bg, "formatVersion", version as i32)?;
         let dictionary = format!("{bg}/{DICTIONARY}");
         w.group(&dictionary)?;
         let wsr = Some(&*ws);
@@ -407,7 +432,7 @@ impl DiskStoreBuilder {
                 let (mut graphs, mut subjects, mut objects) =
                     (Column::new(wsr, "graphs")?, Column::new(wsr, "subjects")?, Column::new(wsr, "objects")?);
                 let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
-                let count = merge_section("entities", entities, &entity_terms, &mut builder, &mut placed, |_, id, met| {
+                let count = merge_section("entities", order, entities, &entity_terms, &mut builder, &mut placed, |_, id, met| {
                     if met.places & 1 << GRAPH != 0 {
                         graphs.push(id)?;
                     }
@@ -425,12 +450,12 @@ impl DiskStoreBuilder {
             });
             let predicates_job = scope.spawn(|| -> Result<_> {
                 let (mut builder, mut placed) = (section(false, Smalls::default())?, placed());
-                merge_section("predicates", predicates, &predicate_terms, &mut builder, &mut placed, |_, _, _| Ok(false))?;
+                merge_section("predicates", order, predicates, &predicate_terms, &mut builder, &mut placed, |_, _, _| Ok(false))?;
                 Ok((builder, placed))
             });
             // The literals, here; the ids of the terms inside composites are looked up after.
             let literals_job = || -> Result<_> {
-                let lookups = || -> LookupSorter { Sorter::new(&ws, "lookups", term_budget, threads, lookup_order) };
+                let lookups = || -> LookupSorter { Sorter::new(&ws, "lookups", term_budget, threads, lookup_order(order)) };
                 let (mut entity_lookups, mut predicate_lookups, mut literal_lookups) = (lookups(), lookups(), lookups());
                 let mut element_ids: IdSorter<3> = Sorter::new(&ws, "element-ids", id_budget, threads, by_ids::<3>);
                 let mut objects = Column::new(wsr, "literal-objects")?;
@@ -441,7 +466,7 @@ impl DiskStoreBuilder {
                 let mut classified = arrays.as_ref().map(ArraysBuilder::new);
                 let only = arrays.as_ref().filter(|a| a.only).map(|a| a.min_leaves);
                 let (mut held, mut probes) = (Vec::new(), lookups());
-                let count = merge_section("literals", literals, &literal_terms, &mut builder, &mut placed, |term, id, met| {
+                let count = merge_section("literals", order, literals, &literal_terms, &mut builder, &mut placed, |term, id, met| {
                     let object = met.places & 1 << OBJECT != 0;
                     if object {
                         objects.push(id)?;
@@ -580,9 +605,10 @@ impl DiskStoreBuilder {
                     )));
                 }
                 if !held.is_empty() {
-                    let sharing = probe(probes, &literal_terms)?;
+                    let sharing = probe(probes, &literal_terms, order)?;
                     a.mark_shared(|id| sharing.contains(&(id - first_object_id)));
-                    w.attr(bg, "formatVersion", crate::store::MAX_FORMAT_VERSION as i32)?;
+                    version = super::format_version(rdf_array, true, order);
+                    w.attr(bg, "formatVersion", version as i32)?;
                 }
                 (!a.is_empty()).then_some((a, options.compress))
             }
@@ -646,8 +672,50 @@ impl DiskStoreBuilder {
         if let Some((a, compress)) = &arrays {
             a.write(w, bg, *compress)?;
         }
-        Ok(())
+        Ok(version)
     }
+}
+
+/// The order the store is written in, and the literals sorted in it, which
+/// were sorted in the order of the versions up to v8 as they came. Where that
+/// one goes round in a circle on them ([`crate::order::zones`]) they are sorted
+/// again, and so are first, to know, those a circle can be among.
+fn in_an_order(
+    mut literals: TermSorter,
+    zones: &Zones,
+    ws: &Arc<Workspace>,
+    budget: Budget,
+    threads: usize,
+) -> Result<(TermOrder, TermSorter)> {
+    if !zones.may_circle() {
+        return Ok((TermOrder::Fields, literals));
+    }
+    let utc: fn(&TermRecord, &TermRecord) -> Ordering = |a, b| match (&a.term, &a.value, &b.term, &b.value) {
+        (Term::Literal(x), Some(vx), Term::Literal(y), Some(vy)) => at_utc(x, vx, y, vy),
+        _ => Ordering::Equal,
+    };
+    let mut concerned = TermSorter::new(ws, "zones", budget, threads, utc);
+    literals.each(|r| match &r.value {
+        Some(v) if zones.concerns(v) => concerned.push(TermRecord { term: r.term.clone(), tag: INSIDE, value: r.value.clone() }),
+        _ => Ok(()),
+    })?;
+    let mut merged = concerned.finish()?;
+    let (mut circle, mut last) = (Circle::default(), None);
+    while let Some(r) = merged.next()? {
+        if last.as_ref() == Some(&r.term) {
+            continue;
+        }
+        if let (Term::Literal(l), Some(v)) = (&r.term, &r.value)
+            && circle.closes(l, v)
+        {
+            drop(merged);
+            let mut sorted = TermSorter::new(ws, "literals", budget, threads, term_order(TermOrder::Timeline));
+            literals.drain(|r| sorted.push(r))?;
+            return Ok((TermOrder::Timeline, sorted));
+        }
+        last = Some(r.term);
+    }
+    Ok((TermOrder::Fields, literals))
 }
 
 /// `-arrays-only`: every leaf and inner sequence of the held sequence with
@@ -664,7 +732,7 @@ fn probe_parts(probes: &mut LookupSorter, elements: &[Option<Term>], ordinal: u6
 
 /// The ordinals of the sequences one of whose probed parts is among the
 /// section's terms at `terms`: both in the section's order, merged.
-fn probe(sorter: LookupSorter, terms: &Path) -> Result<std::collections::HashSet<u64>> {
+fn probe(sorter: LookupSorter, terms: &Path, order: TermOrder) -> Result<std::collections::HashSet<u64>> {
     let mut merged = sorter.finish()?;
     let mut file = TermFile::open(terms)?;
     let with_value = |t: Term| {
@@ -675,11 +743,7 @@ fn probe(sorter: LookupSorter, terms: &Path) -> Result<std::collections::HashSet
     let mut found = std::collections::HashSet::new();
     while let Some(l) = merged.next()? {
         while let Some((t, v)) = &current {
-            let order = match (t, v, &l.term, &l.value) {
-                (Term::Literal(x), Some(vx), Term::Literal(y), Some(vy)) => order::compare_valued(x, vx, y, vy),
-                _ => order::compare(t, &l.term),
-            };
-            match order {
+            match compare(order, (t, v), (&l.term, &l.value)) {
                 Ordering::Less => current = file.next()?.map(with_value),
                 Ordering::Equal => {
                     found.insert(l.ordinal);
@@ -721,13 +785,14 @@ struct Met {
     nested: bool,
 }
 
-/// Merges a section's runs: each new term, the next id, goes to `section`,
+/// Merges a section's runs, sorted in `order`: each new term, the next id, goes to `section`,
 /// to the file `terms` (for the lookups) and to `each` with what its records
 /// said, which answers whether the term is a sequence held only in the
 /// arrays; each of its places, with its id in the section, to `placed`. The
 /// section's size.
 fn merge_section(
     name: &str,
+    order: TermOrder,
     sorter: TermSorter,
     terms: &Path,
     section: &mut SectionBuilder,
@@ -764,7 +829,7 @@ fn merge_section(
         let same = prev.as_ref().is_some_and(|p| p.term == rec.term);
         if !same {
             if let Some(p) = prev.take() {
-                match term_order(&p, &rec) {
+                match compare(order, (&p.term, &p.value), (&rec.term, &rec.value)) {
                     Ordering::Less => {}
                     other => return Err(rank_error(name, &p.term, &rec.term, other)),
                 }

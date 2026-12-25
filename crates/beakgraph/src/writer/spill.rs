@@ -510,6 +510,35 @@ impl<R: Record + 'static, F: Fn(&R, &R) -> Ordering + Sync + Send + Clone + 'sta
         Ok(())
     }
 
+    /// Every record, in no order that means anything, the sort going on after.
+    pub(crate) fn each(&mut self, mut f: impl FnMut(&R) -> Result<()>) -> Result<()> {
+        self.written()?;
+        self.held.iter().try_for_each(&mut f)?;
+        for path in &self.runs {
+            let mut run = RunReader::open(path)?;
+            while let Some(r) = run.next()? {
+                f(&r)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives every record away, in no order that means anything, each run's
+    /// file gone once it is read: for a sort of them in another order.
+    pub(crate) fn drain(mut self, mut f: impl FnMut(R) -> Result<()>) -> Result<()> {
+        self.written()?;
+        std::mem::take(&mut self.held).into_iter().try_for_each(&mut f)?;
+        for path in std::mem::take(&mut self.runs) {
+            let mut run = RunReader::open(&path)?;
+            while let Some(r) = run.next()? {
+                f(r)?;
+            }
+            drop(run);
+            let _ = std::fs::remove_file(path);
+        }
+        Ok(())
+    }
+
     /// The records in order: what is held, and the runs, merged; runs past
     /// `fan_in` are merged in passes first, the oldest first.
     pub(crate) fn finish(mut self) -> Result<Merge<R, F>> {

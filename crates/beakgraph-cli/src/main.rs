@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use beakgraph::BeakGraph;
 use beakgraph::Container;
 use beakgraph::convert::{ArrayOptions, TimeUnit};
-use beakgraph::convert::{BuildOptions, convert_with};
+use beakgraph::convert::{BuildOptions, Converted, convert_with};
 use beakgraph::export::{Exported, has_named_graphs, write_jsonld, write_lines, write_turtle};
 use beakgraph::rdf::Syntax;
 use beakgraph::sparql::QueryResultsFormat;
@@ -41,7 +41,9 @@ Usage: beakgraph [options]
                        collection is an rdf:first/rdf:rest list and () is rdf:nil, N-Triples and
                        N-Quads refuse sequences, SPARQL refuses the rest of SPARQL-array (UNNEST,
                        SEQ, gaps, s[i] ...), and stores are format v6, which older builds read.
-                       The sequences a store holds are read and exported either way
+                       The sequences a store holds are read and exported either way. On or
+                       off, a store of dates or times of several timezones that those versions
+                       cannot order is format v9, which older builds refuse; it is said so
 
   Convert RDF to stores:
     -src <path>        Source file, or a directory tree walked recursively
@@ -951,6 +953,15 @@ fn array_options(options: &Options) -> Result<Option<ArrayOptions>, String> {
     }))
 }
 
+/// What to say of a store that builds before format v9 refuse.
+fn newer(done: &Converted) -> &'static str {
+    if done.format_version >= beakgraph::TIMELINE_FORMAT_VERSION {
+        "\n  It is format v9, which older builds refuse: no version before can order its dates or times of several timezones"
+    } else {
+        ""
+    }
+}
+
 fn run_convert(options: &Options) -> u8 {
     let arrays = match array_options(options) {
         Ok(a) => a,
@@ -1021,7 +1032,7 @@ fn run_convert(options: &Options) -> u8 {
         let root = src.is_dir().then_some(src.as_path());
         let code = match convert_with(&refs, root, &target, Some(container), &build) {
             Ok(done) => {
-                eprintln!("Merged {} source(s), {} quads -> {}", sources.len(), done.source_quads, target.display());
+                eprintln!("Merged {} source(s), {} quads -> {}{}", sources.len(), done.source_quads, target.display(), newer(&done));
                 0
             }
             Err(e) => {
@@ -1114,7 +1125,8 @@ fn run_convert(options: &Options) -> u8 {
                     match result {
                         Ok(done) => {
                             let at = ended(&done_ok);
-                            eprintln!("{at}Converted {} ({} quads) -> {}", source.display(), done.source_quads, target.display());
+                            let (from, to) = (source.display(), target.display());
+                            eprintln!("{at}Converted {from} ({} quads) -> {to}{}", done.source_quads, newer(&done));
                         }
                         Err(e) => {
                             let at = ended(&done_failed);

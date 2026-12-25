@@ -19,6 +19,12 @@ pub use crate::arrays::{ArrayOptions, TimeUnit};
 pub struct Converted {
     /// Statements read from the sources.
     pub source_quads: u64,
+    /// The format version of the store (SPEC §4.1): with rdf-array off
+    /// [`crate::NO_RDF_ARRAY_FORMAT_VERSION`], with it on [`crate::FORMAT_VERSION`]
+    /// or [`crate::ARRAYS_ONLY_FORMAT_VERSION`], and either way
+    /// [`crate::TIMELINE_FORMAT_VERSION`], which builds before v9 refuse, for
+    /// dates or times of several timezones that no earlier version can hold.
+    pub format_version: u32,
 }
 
 /// The base IRI a document is parsed against (SPEC §9.2). A build from one
@@ -153,10 +159,11 @@ impl Builder {
         }
     }
 
-    fn write_in(self, dest: &Path, container: Container) -> Result<()> {
+    /// Writes the store: its format version.
+    fn write(self, dest: &Path, container: Container) -> Result<u32> {
         match self {
-            Builder::Memory(b) => b.write_in(dest, container),
-            Builder::Disk(b) => b.write_in(dest, container),
+            Builder::Memory(b) => b.write_versioned(dest, container),
+            Builder::Disk(b) => b.write_versioned(dest, container),
         }
     }
 }
@@ -226,14 +233,14 @@ pub fn convert_with(
         }
         Ok(())
     })?;
-    let converted = Converted { source_quads: builder.source_quads() };
+    let source_quads = builder.source_quads();
     if let Some(stats) = stats {
         for quad in stats.quads() {
             builder.add_derived(&quad)?;
         }
     }
-    builder.write_in(dest, container.unwrap_or_else(|| Container::for_destination(dest)))?;
-    Ok(converted)
+    let format_version = builder.write(dest, container.unwrap_or_else(|| Container::for_destination(dest)))?;
+    Ok(Converted { source_quads, format_version })
 }
 
 /// Statements a batch, from a document parsed ahead.

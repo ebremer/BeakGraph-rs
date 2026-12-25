@@ -9,6 +9,10 @@ Tests marked *ref* also run the reference jar itself when `BEAKGRAPH_REF_JAR` is
 RDF-array sequences are an option, off unless it is turned on (`-rdfarray true`), in both. Off, a build
 writes format v6; on, v7 or v8. `rdf_array.rs` holds what the option changes, and what it does not.
 
+Either way a build writes format v9 where a store holds dates or times of several timezones that the
+order of the versions before goes round in a circle on (below). The reference does not know v9 yet and
+refuses such a store by its version. `beakgraph` says so when it writes one.
+
 ## Format versions
 
 | Format | Read | Written | Tested |
@@ -16,6 +20,7 @@ writes format v6; on, v7 or v8. `rdf_array.rs` holds what the option changes, an
 | v7, the canonical format (SPECIFICATIONS.md of 0.20.0) | yes | yes, with `-rdfarray true` | `reference_export.rs`: our N-Quads of the reference's stores are its own export's bytes, from every container. `writer_parity.rs` (*ref*): our store of a source is the reference's store of it, dataset for dataset and attribute for attribute, and the reference's `-verify -deep` and `-export` pass on ours. `suite_stores.rs`: the 2,967 stores the reference builds from the suites' documents are built here the same |
 | v6, what both write with rdf-array off, the default | yes | yes | `suite_stores.rs`: the 2,969 stores the reference builds from the suites' documents are built here the same, `formatVersion` included. `turtle_export.rs`, `jsonld_export.rs`, `sparql.rs`, `graph_answers.rs` read the main line's stores (`testdata/export`, `testdata/sparql`) |
 | v7 with native arrays (`-arrays`), v8 (`-arrays-only`, §7.6e) | yes | yes, with `-rdfarray true`, by every engine (`-method 0` to `5`) | `arrays.rs`: the arrays of the reference's own writers, raw byte for byte, compressed by value. `arrays_only.rs` (*ref*): four v8 stores built here are the reference's, dataset for dataset, the arrays by value; its `-verify -deep` and `-export` pass on ours, in every container; ours read its v8 stores as it does. `sparql_array.rs`: the rdf-array suite over v8 stores |
+| v9, ours: a store of dates or times of several timezones that no order of v6 to v8 is an order of, `"01:00:00+02:00"`, `"23:00:00+02:00"` and `"22:00:00Z"` for one ([the text for the specification](reference-patches/spec-order-timeline.md)) | yes | yes, by every engine, for such a store and no other | `timezones.rs`: every term is found, `-verify -deep` passes, the two engines write the same bytes; a store that needs no v9 is not one. In `order/zones.rs`, what is found to be a circle is one, on 40,000 random sets |
 | v3, v4, v5: id sequences single-width | yes | no | `older_versions.rs`: the reference's stores rewritten in that layout (`testdata/v3-v5`), which the reference verifies and exports as it exports the originals; ours the same |
 | Stores of BeakGraph 0.18.0 and before | not tested | - | - (no fixtures yet) |
 

@@ -7,6 +7,20 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
 ## Unreleased
 
 ### Added
+- Format v9, for stores of dates or times of several timezones that no version before can hold. Up to v8 two
+  `xsd:time`, `gDay`, `gMonth`, `gMonthDay` or `dateTime` literals of one timezone are ordered by their fields
+  and two of different ones at UTC, and three can then stand in a circle: `"01:00:00+02:00"`,
+  `"23:00:00+02:00"`, `"22:00:00Z"`. The disk engine mostly refused such literals, "the format's term order is
+  not consistent over these terms". The in-memory engine wrote a store without an error that did not find some
+  of its own terms, so that a query that names one had no answer: of stores of random times of five timezones,
+  6 of 16 with nine times and all 32 with 300 or 1,000, which missed up to 82 of 300. In v9 they are ordered
+  by their points on the timeline (`order::TermOrder`), and every term is found. Only a store that holds such
+  a circle is v9, from either engine; every other is written as before, byte for byte. Builds before this one
+  refuse a v9 store, and so does the reference for now; `beakgraph` says so when it writes one, and
+  `convert::Converted::format_version` does in the library. The text for the specification is
+  [`docs/reference-patches/spec-order-timeline.md`](docs/reference-patches/spec-order-timeline.md).
+- `-verify -deep` finds every store of a version before v9 that misses such a term; one of more than 255
+  literals could pass. Such a store is to be built again. Its quads are all there, and its export is whole.
 - SPARQL: `REGEX` and `REPLACE` take what the reference's do of a pattern: look-ahead and look-behind,
   back-references, atomic groups and possessive quantifiers, `\Q...\E`, `\h`, `\v`, `\R`, `\Z`, `\e`, `\cA`,
   `\0101`, `\p{Punct}` and the like, which were errors: a filter left every row out. Such a pattern may go back

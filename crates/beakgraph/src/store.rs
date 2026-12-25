@@ -8,12 +8,14 @@ use crate::bits::IdSeq;
 use crate::container::{Container, Group, Store};
 use crate::dict::{Dictionary, IdSpace, id_seq};
 use crate::index::{Bound, Index, Position, Scan};
+use crate::order::TermOrder;
 use crate::term::{DEFAULT_GRAPH, DEFAULT_GRAPH_NODE, Quad, Term, UNION_GRAPH, has_scheme};
 use crate::{Error, Result, iri};
 
 /// The format version the writers stamp a store with when rdf-array is on
-/// (SPEC §4.1): 7, or 8 for a store some of whose sequences are held only in
-/// `/.BG/arrays`. With it off, the default, [`NO_RDF_ARRAY_FORMAT_VERSION`].
+/// (SPEC §4.1): 7, or [`ARRAYS_ONLY_FORMAT_VERSION`]. With it off, the default,
+/// [`NO_RDF_ARRAY_FORMAT_VERSION`]. On or off, [`TIMELINE_FORMAT_VERSION`] for
+/// a store that needs it.
 pub const FORMAT_VERSION: u32 = 7;
 
 /// The format version the writers stamp a store with when rdf-array is off:
@@ -21,8 +23,18 @@ pub const FORMAT_VERSION: u32 = 7;
 /// it (SPEC §4.1).
 pub const NO_RDF_ARRAY_FORMAT_VERSION: u32 = 6;
 
-/// The newest format version this build reads (SPEC §4.1, §7.6e).
-pub const MAX_FORMAT_VERSION: u32 = 8;
+/// The format version of a store that holds sequences only in `/.BG/arrays`
+/// (`-arrays-only`, SPEC §4.1, §7.6e).
+pub const ARRAYS_ONLY_FORMAT_VERSION: u32 = 8;
+
+/// The format version of a store that holds dates or times of several
+/// timezones that the order of the versions before goes round in a circle on:
+/// its terms are in the order [`crate::order::TermOrder::Timeline`]. It may
+/// hold sequences, and sequences only in the arrays, or none.
+pub const TIMELINE_FORMAT_VERSION: u32 = 9;
+
+/// The newest format version this build reads (SPEC §4.1).
+pub const MAX_FORMAT_VERSION: u32 = TIMELINE_FORMAT_VERSION;
 
 /// The name of the dictionary group.
 pub const DICTIONARY: &str = "dictionary";
@@ -191,7 +203,7 @@ impl BeakGraph {
         let dictionary_group = bg
             .group(DICTIONARY)
             .ok_or_else(|| Error::format(format!("'{}' has no '{DICTIONARY}' group (SPECIFICATIONS.md §4)", bg.path())))?;
-        let dictionary = Dictionary::open_with(dictionary_group, bg.group(crate::arrays::ARRAYS))?;
+        let dictionary = Dictionary::open_with(dictionary_group, bg.group(crate::arrays::ARRAYS), TermOrder::of_version(format_version))?;
         let index = |name: &'static str, order: [Position; 3]| -> Result<Index> {
             match bg.group(name) {
                 Some(group) => Index::open(group, name, order, format_version),

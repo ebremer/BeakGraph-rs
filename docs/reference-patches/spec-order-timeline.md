@@ -1,14 +1,18 @@
-# Draft: `xsd:time`, `gDay`, `gMonth` and `gMonthDay` on a timeline (format v9)
+# `xsd:dateTime`, `time`, `gDay`, `gMonth` and `gMonthDay` on a timeline (format v9)
 
-This is a proposed change to SPECIFICATIONS.md, written against the v7 text (rdfarray branch), where
-v8 is the last version in §4.1. It replaces the clauses of §6.2 rule 3 that compare these four kinds
-and adds a version. Sections below marked **(normative)** are drop-in text. The rest is explanation for
-the reviewer.
+This is a change to SPECIFICATIONS.md, written against the v7 text (rdfarray branch), where v8 is the
+last version in §4.1. It replaces the clauses of §6.2 rule 3 that compare these five kinds and adds a
+version. Sections below marked **(normative)** are drop-in text. The rest is explanation.
 
-There was no network access while this was written, so the XSD statements are from memory and should
-be checked against XSD 1.1 Part 2 before adoption: the `timeOnTimeline` fill (year 1972, month 12,
-last day of the month) and the mapping of a time's `24:00:00` to `00:00:00`. Every statement about
-BeakGraph 0.20.0 (v7) and about Jena was checked by running them.
+BeakGraph-rs reads and writes v9 as it is written here, since 2026-12-24 (`crates/beakgraph/src/order`,
+`tests/timezones.rs`). The first draft had `dateTime` left as it was and stamped 9 every store with two
+timezones among the literals of a kind; "Decisions" below says what changed and why.
+
+XSD 1.1 Part 2 fills the absent fields of a value from 1972-12-31T00:00:00, with the last day of a month
+that is given (its §D.2.1, read in a summary and not word for word), and maps a time's `24:00:00` to
+`00:00:00` (its §3.3.8.2).
+Every statement about BeakGraph 0.20.0 (v7) and about Jena was checked by running them, but for the two
+circles of `dateTime`, which were found with BeakGraph-rs's copy of the comparison.
 
 ## Why
 
@@ -29,10 +33,29 @@ Together, the two cases are not transitive. The BeakGraph 0.20.0 comparator give
 | `xsd:gMonth` | `"--02"` < `"--01+02:00"` < `"--02+02:00"` < `"--02"` |
 
 When a store holds such a cycle, its dictionary is not in its own order. A binary search then misses
-terms (`Cannot resolve Object (not in dictionary)` on larger mixes). `gMonthDay` has the same cycles,
-and so does hour 24 against a value with another offset (examples below). `xsd:dateTime`, `date`,
-`gYear` and `gYearMonth` are not affected: they have a date, so normalizing them never wraps. A search
-of 160 dateTimes, 40 dates and 30 gYears with ten offsets found no cycle in the 0.20.0 comparator.
+terms (`Cannot resolve Object (not in dictionary)` on larger mixes). A check of each term against the next
+need not notice: a merge sort in two halves leaves each term before the next even where the comparison goes
+round in a circle. BeakGraph-rs before v9, building in memory, wrote all of 32 stores of 300 or 1,000 random
+times of five timezones without an error, and none of them found all its terms.
+
+`gMonthDay` has the same cycles, and so does hour 24 against a value with another offset (examples
+below). `xsd:date`, `gYear` and `gYearMonth` are not affected: they have a year, so normalizing them
+never wraps.
+
+`xsd:dateTime` never wraps either, and is affected in two rare cases, where normalizing carries what the
+fields hold as written:
+
+* Hour 24 is the next day's midnight at UTC and its own day's end by the fields. The two spellings of
+  one instant are then ordered by the fields where their offsets are the same and by their text (§6.3)
+  where they are not, and the two disagree where the text of the later day comes first: at the end of
+  the year 9999, in years before 0000, or with white space before one of them.
+* Second 60, a leap second, is the next minute at UTC only. `00:00:60.5` is before `00:01:00.2` by the
+  fields and after it at UTC.
+
+| kind | v7: a < b, b < c and c < a |
+|---|---|
+| `xsd:dateTime` | `"9999-12-31T24:00:00Z"` < `"10000-01-01T00:00:00Z"` < `"10000-01-01T01:00:00+01:00"` < `"9999-12-31T24:00:00Z"` |
+| `xsd:dateTime` | `"2020-01-01T00:00:60.5Z"` < `"2020-01-01T00:01:00.2Z"` < `"2020-01-01T01:01:00.3+01:00"` < `"2020-01-01T00:00:60.5Z"` |
 
 XSD's own order puts each of these values at one point on the timeline. XSD 1.0 compares a time as a
 dateTime on an arbitrary date. XSD 1.1 fixes that date and fills the other missing fields too
@@ -48,8 +71,8 @@ already requires, and it has no wrapping.
    duration. A literal is in a space only if it is a *well-formed* instance.
    * Instant space: first by kind rank `gDay < gMonth < gMonthDay < gYear < gYearMonth < dateTime`.
      Within one kind:
-     * gDay, gMonth, gMonthDay: compare the literals' **points on the timeline** (§6.2.1);
-     * gYear, gYearMonth, dateTime: compare as instants after **pinning a missing timezone to UTC**
+     * gDay, gMonth, gMonthDay, dateTime: compare the literals' **points on the timeline** (§6.2.1);
+     * gYear, gYearMonth: compare as instants after **pinning a missing timezone to UTC**
        *(unchanged from v7)*.
 
      Equal points or instants (e.g. `…Z` vs `…+00:00`, or `"---02+12:00"` vs `"---01-12:00"`) fall
@@ -61,10 +84,11 @@ already requires, and it has no wrapping.
 
 ### §6.2.1 The point on the timeline (new, normative)
 
-The point of a well-formed `xsd:time`, `gDay`, `gMonth` or `gMonthDay` literal is the instant reached
-in three steps:
+The point of a well-formed `xsd:dateTime`, `time`, `gDay`, `gMonth` or `gMonthDay` literal is the instant
+reached in three steps:
 
-1. **Fill the absent fields from the reference date 1972-12-31**, as XSD 1.1's `timeOnTimeline` does:
+1. **Fill the absent fields from the reference date 1972-12-31**, as XSD 1.1's `timeOnTimeline` does (a
+   dateTime has them all):
    * the year is 1972 (none of these kinds has one);
    * an absent month (time, gDay) is 12;
    * an absent day (time, gMonth) is the **last** day of the month in 1972. So `"--02"^^xsd:gMonth`
@@ -79,14 +103,14 @@ in three steps:
 Hour 24 (`24:00:00`, minutes and seconds zero) is the end of its day, which is 00:00:00 of the next
 day. For a time this is 1973-01-01T00:00:00 before the offset is subtracted. So `"24:00:00"` comes
 after `"23:59:59"` of the same offset, as it does in v7. *(XSD 1.1 instead maps a time's `24:00:00` to
-`00:00:00`. This draft keeps v7's place for it, because no same-offset pair then changes order. See
-"Decisions" below.)*
+`00:00:00`. This keeps v7's place for it. See "Decisions" below.)* Second 60 is the first second of the
+next minute.
 
 Two points are compared as instants, exactly: seconds are decimals of any precision.
 
-For two literals with the **same** offset this is the order v7 gives: v7 compares their fields as
-written, and so does the timeline, which shifts both by the same amount. Only pairs whose offsets differ
-can order differently.
+For two literals with the **same** offset this is the order v7 gives, but for hour 24 and second 60 of a
+dateTime and second 60 of a time: v7 compares their fields as written, and so does the timeline, which
+shifts both by the same amount. All other pairs that order differently have offsets that differ.
 
 ---
 
@@ -96,30 +120,48 @@ Version table:
 
 | v | Change |
 |---|---|
-| 9 | §6.2 rule 3 compares `xsd:time`, `gDay`, `gMonth` and `gMonthDay` literals by their points on the timeline (§6.2.1). It no longer normalizes a date-less value to UTC around midnight, the month or the year, which v7 did whenever two offsets differed and which is not transitive. Only a store whose dictionary holds two literals of one of these four kinds with **different timezone offsets** is stamped 9; in every other store the v7 and v9 rules agree on every pair it holds, and it is stamped as before. A v8 reader refuses a v9 store by its version, as it must: it would search the store in the v7 order. A v9 reader compares in the order of the store's version: v7's rule 3 in a store stamped 8 or lower, §6.2.1 in a store stamped 9. |
+| 9 | §6.2 rule 3 compares `xsd:dateTime`, `time`, `gDay`, `gMonth` and `gMonthDay` literals by their points on the timeline (§6.2.1). It no longer normalizes a date-less value to UTC around midnight, the month or the year, which v7 did whenever two offsets differed and which is not transitive. Only a store whose dictionary holds three literals of one of these kinds that v7's rule 3 puts in a **circle** (*a* < *b*, *b* < *c* and *c* < *a*) is stamped 9. In every other store v7's rule is a total order of what the store holds, and the store is in that order and stamped as before. A v8 reader refuses a v9 store by its version, as it must: it would search the store in the v7 order. A v9 reader compares in the order of the store's version: v7's rule 3 in a store stamped 8 or lower, §6.2.1 in a store stamped 9. |
 
 The writer bullet below the table becomes:
 
 * **A new writer MUST stamp `formatVersion = 7`**, or 8 when it holds sequences only in
-  `/.BG/arrays` (§7.6e), **or 9 when its dictionary holds two literals of the same one of
-  `xsd:time`, `gDay`, `gMonth`, `gMonthDay` whose timezone offsets differ** (a literal without a
-  timezone counts as +00:00; literals inside triple terms and sequences count too). Version 9
-  includes 8: a store that needs both is stamped 9. The writer MUST write the id sequences
-  block-structured (§5.1a) and produce a correct directory (§8.4).
+  `/.BG/arrays` (§7.6e), **or 9 when v7's rule 3 puts three literals of its dictionary in a circle**
+  (literals inside triple terms and sequences count too, since they are in the dictionary). A store
+  stamped 9 is sorted by §6.2.1, every other by v7's rule 3: a writer MUST NOT stamp 9 a store without a
+  circle. Version 9 includes 6 to 8: it says nothing of sequences, which a reader finds by the datasets
+  that are there. The writer MUST write the id sequences block-structured (§5.1a) and produce a correct
+  directory (§8.4).
+
+### How a writer finds a circle (informative)
+
+Two literals *x* and *y* of a circle have one offset and the third, *z*, another. (v7's rule is a total
+order among literals of one offset, by the fields, and among literals of which no two have one, at UTC,
+so neither has a circle.) Let *x* be before *y* by the fields. The three are a circle exactly where *z*
+lies between the two at UTC and *y* is the first of them there: *y* < *z* < *x*. So:
+
+1. Sort the literals of a kind by their fields at UTC, equal ones by §6.3, whatever their offsets.
+2. Read them in that order, and keep for each offset the greatest literal by v7's rule among those
+   that a literal of another offset has followed since. A literal that is before the one kept for its
+   offset closes a circle.
+
+Nearly no store needs this. A pair of one offset changes places at UTC only where one of the two wraps
+around, has hour 24 or has second 60. A kind that has no such literal, or whose literals all have one
+offset, has no circle, and a writer can note both as the literals come. A writer that sorts as it reads
+sorts by v7's rule, and again only if there is a circle.
 
 ## Readers of other versions (normative)
 
 * **A reader of v8 or lower, given a v9 store**, refuses it ("newer than this build supports"), as
   §4.1 requires. It must not open the store: it would binary-search it in the v7 order and miss terms.
   That is why the order change takes a version and is not a silent fix.
-* **A v9 reader, given a store stamped 7 or 8**, uses v7's rule 3 for every comparison. That is the
-  order the store was written in. Such a store holds no pair of these kinds with different offsets if
-  a v9 writer wrote it. If an older writer wrote it, the store may hold such a pair, and the dictionary
-  may then be out of order (the defect this version repairs). `-verify -deep` compares each dictionary
-  entry with the next, so it may report such a store. It can also miss one: under a comparator that is
-  not transitive, every adjacent pair can ascend while the whole is out of order. A reader that finds
-  such a pair in a store stamped below 9 can only say so; the fix is to rebuild the store with a v9
-  writer.
+* **A v9 reader, given a store stamped 8 or lower**, uses v7's rule 3 for every comparison. That is the
+  order the store was written in. Such a store holds no circle if a v9 writer wrote it. If an older
+  writer wrote it, it may hold one, and a search may then miss terms (the defect this version repairs).
+  To compare each dictionary entry with the next does not always show it: under a comparator that is
+  not transitive every adjacent pair can ascend while the whole is in no order. BeakGraph-rs's
+  `-verify -deep` therefore looks up every literal of a kind that may hold a circle
+  (`testdata/timezones/circle-v6.h5` is such a store: eight times, each before the next, of which a
+  search misses `"12:00:00"`). A reader can only say so; the fix is to rebuild the store with a v9 writer.
 * **A v9 reader, given a v9 store**, uses §6.2.1, in `locate`, in `-verify -deep` and wherever else it
   compares two terms.
 
@@ -176,36 +218,46 @@ In the last row v7 compares `"24:00:00"` with `"12:00:00+02:00"` by normalizing 
 
 ### Which stores are stamped 9
 
-* `{"01:00:00+02:00", "23:00:00+02:00", "22:00:00Z"}`: offsets +02:00 and +00:00 → **9**.
-* `{"01:00:00+02:00", "23:00:00+02:00"}`: one offset → 7. Both rules order it A < B.
-* `{"12:00:00", "13:00:00Z", "--05+02:00"^^gMonth}`: the times have one offset (none counts as
-  +00:00); the gMonth is the only one of its kind → 7.
-* `{"---02", "---01+02:00"}`: offsets +00:00 and +02:00 within gDay → **9**. This pair changes order:
-  v7 puts `---02` first, v9 puts `---01+02:00` (1972-11-30T22:00Z) first.
-* `{"---15", "---10+02:00"}`: offsets differ → **9**, although v7 and v9 agree on this pair. The rule
-  is about offsets, not about pairs: it stays simple to apply, and a reader's binary search for a
-  constant with a third offset then follows the store's own order.
+* `{"01:00:00+02:00", "23:00:00+02:00", "22:00:00Z"}`: a circle → **9**.
+* `{"01:00:00+02:00", "23:00:00+02:00", "20:00:00Z"}`: the first two change places at UTC (23:00 and
+  21:00), and 20:00 is not between them → as before, 7 or 6.
+* `{"08:00:00Z", "10:00:00+01:00", "17:30:00+02:00"}`: three offsets, and none wraps around → as before.
+* `{"12:00:00", "13:00:00Z", "24:00:00"}`: one offset (none counts as +00:00) → as before.
+* `{"---02", "---01+02:00"}`: two literals are never a circle → as before, in v7's order, `---02` first.
+  In a store stamped 9, which has other literals too, `---01+02:00` (1972-11-30T22:00Z) is the first.
+
+A reader that searches a store stamped 8 or lower for a literal it does not hold may meet a circle, of
+that literal and two of the store's. It does not find the literal, which is the right answer.
 
 ---
 
-## Decisions for the maintainers
+## Decisions
+
+Taken in BeakGraph-rs on 2026-12-24. A v9 store of the reference is the same store only if it takes the
+same ones.
 
 1. **The reference date.** Any fixed fill gives a total order. XSD 1.1's (1972-12-31, last day of the
-   month) is proposed because it is XSD's own and lets `--02-29` exist. Both implementations must use
-   the same fill: the spec has to name it.
-2. **Hour 24 in a time.** This draft puts `"24:00:00"` at the end of the reference day: after every
-   other time of its offset, as in v7. XSD 1.1 maps it to `00:00:00` instead (an equal point, so §6.3
-   would order the two terms). The draft's choice changes no same-offset pair from v7. XSD 1.1's would
-   change `"24:00:00"` against every same-offset time from 00:00:01 to 23:59:59.
-3. **What triggers 9.** "Two literals of one of the four kinds with different offsets" is cheap for a
-   writer to check while it collects literals. A narrower trigger, "a pair the two rules order
-   differently", would stamp fewer stores 9 but needs the v7 comparator inside every v9 writer.
+   month) is taken because it is XSD's own and lets `--02-29` exist. Both implementations must use the
+   same fill: the spec has to name it.
+2. **Hour 24 in a time.** `"24:00:00"` is at the end of the reference day: after every other time of its
+   offset, as in v7. XSD 1.1 maps it to `00:00:00` instead (an equal point, so §6.3 would order the two
+   terms), which would change `"24:00:00"` against every same-offset time from 00:00:01 to 23:59:59.
+3. **What triggers 9.** A circle, and nothing less. The first draft had "two literals of one of the four
+   kinds with different offsets", which is simpler to check. It would have stamped 9 the many stores
+   whose times have several offsets and no circle, and the date-times of any two offsets had `dateTime`
+   been among the kinds: stores that are in order as they are, which readers of today would then refuse.
+   With this one every store that v7 can hold is written as v7 writes it, byte for byte. It costs a
+   writer the v7 comparator, which a reader of older stores needs in any case, and one sort of the
+   literals of a kind that may hold a circle.
 4. **Jena.** ARQ's FILTER comparison keeps Jena's normalization (§10.4 addition). Reporting the
    wrapping to Jena is worthwhile: XSD's order has no wrapping, and with Jena 6.2.0
    `?a < ?b && ?b < ?c && ?c < ?a` is `true` for A, B, C above (checked with `arq.sparql` over a
    `VALUES` row), as is `"22:00:00Z"^^xsd:time < "01:00:00+02:00"^^xsd:time`.
-5. **date is left alone.** v7's date order has no cycle (none among 40 dates with ten offsets), but it
-   is not the timeline order either. v7 puts `"2020-01-02+14:00"^^xsd:date` after
-   `"2020-01-01-14:00"^^xsd:date`, yet they start at 2020-01-01T10:00Z and 2020-01-01T14:00Z. That is a
-   difference from XSD, not a defect in the store, and this draft does not change it. A later version
-   could move date onto the same timeline, with a version trigger of its own.
+5. **date is left alone**, and gYear and gYearMonth with it. v7's date order has no cycle (none among 40
+   dates with ten offsets), but it is not the timeline order either. v7 puts
+   `"2020-01-02+14:00"^^xsd:date` after `"2020-01-01-14:00"^^xsd:date`, yet they start at
+   2020-01-01T10:00Z and 2020-01-01T14:00Z. That is a difference from XSD, not a defect in the store, and
+   v9 does not change it. A later version could move date onto the same timeline, with a version trigger of
+   its own.
+6. **dateTime is on the timeline.** Its circles are rare, and without it a store that holds one would
+   still have no version that can hold it.

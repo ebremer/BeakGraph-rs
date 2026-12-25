@@ -544,7 +544,8 @@ impl Key {
             (Value::Boolean(a), Value::Boolean(b)) => Some(a.cmp(b)),
             (Value::Temporal(a), Value::Temporal(b)) => a.compare(b),
             (Value::Text(a), Value::Text(b)) => Some(a.cmp(b)),
-            (Value::Sequence(a), Value::Sequence(b)) => Some(crate::order::compare(a, b)),
+            // By the format's order that has no circle: Java's sort refuses one that has.
+            (Value::Sequence(a), Value::Sequence(b)) => Some(crate::order::TermOrder::Timeline.compare(a, b)),
             (Value::Triple(x), Value::Triple(y)) => Some(
                 x.iter()
                     .zip(y.iter())
