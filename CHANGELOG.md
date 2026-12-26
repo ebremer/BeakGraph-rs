@@ -146,6 +146,10 @@ file records what each stage of the work added, newest first. [`TODO.md`](TODO.m
   repository named, the license in each, docs.rs with every feature.
 
 ### Fixed
+- HDF5: a typed array of `/.BG/arrays` that another program wrote again through HDF5's `scaleoffset` filter is
+  read right where a chunk of integers is as long with the filter as without it, as one of three `int64` can be.
+  Its numbers were wrong, without an error, and so were a format v8 store's sequences, which are stored only
+  there. The fix is Multara's (`dd3d2dc` there). No store that BeakGraph or the reference writes has that filter.
 - SPARQL: a string with a language is a condition as any string is, true unless it is empty: `FILTER("a"@en)`,
   `!?label`, `IF(?label, ...)`. It was an error, and a filter left the row out, which is what the draft of SPARQL
   1.2 and a test of its suite want. With this and the one before, 1,079 of the 1,090 tests of the W3C's SPARQL
